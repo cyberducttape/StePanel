@@ -254,8 +254,9 @@ UMask=0027"
 # port, and a unit without one may not listen on TCP or UDP at all, so tenant
 # code cannot take over the port behind another site's proxy. Outgoing
 # connections and kernel-chosen (port 0) binds are unaffected. systemd needs
-# its BPF framework for this; RHEL-family systemd is built without it and
-# ignores these lines.
+# its BPF framework for this; the RHEL-family and Ubuntu 24.04 builds lack it
+# and ignore these lines, so on those hosts they take effect only after a
+# systemd with the framework is installed.
 listen_policy() {
   if [[ -n ${1:-} ]]; then printf 'SocketBindAllow=tcp:%s\nSocketBindDeny=any' "$1"; else printf 'SocketBindDeny=any'; fi
 }

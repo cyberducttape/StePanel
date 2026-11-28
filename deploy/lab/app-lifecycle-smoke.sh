@@ -238,9 +238,9 @@ fi
 app_cgroup=/sys/fs/cgroup$(systemctl show "$unit" --property=ControlGroup --value)
 [[ -w $app_cgroup/cgroup.procs ]] || { echo "application cgroup is unavailable: $app_cgroup" >&2; exit 1; }
 other_port=$((port + 1))
-# SocketBindAllow/SocketBindDeny need systemd's BPF framework; RHEL-family
-# systemd is built without it and ignores them, so the listening limit only
-# holds where it is present.
+# SocketBindAllow/SocketBindDeny need systemd's BPF framework. Neither the
+# RHEL-family nor the Ubuntu 24.04 systemd is built with it, so the limit is
+# checked only on a host whose systemd has it.
 if ! systemctl --version | grep -q '+BPF_FRAMEWORK'; then
   echo "listening limit not enforced on this host: systemd lacks +BPF_FRAMEWORK"
 elif ( echo "$BASHPID" > "$app_cgroup/cgroup.procs"

@@ -65,9 +65,9 @@ remove_site_pools() {
 # session of a user in user-<uid>.slice. A drop-in on that slice gives every
 # session of the site user the tenant egress policy (no private networks or
 # cloud metadata); systemd combines a slice's IP rules into every unit below
-# it. No socket-bind rule is set: RHEL-family systemd is built without the
-# BPF framework those rules need and ignores them, so a shell can listen on
-# a free port. Only site users get the drop-in; administrator sessions are
+# it. No socket-bind rule is set: the supported distributions' systemd is
+# built without the BPF framework those rules need and ignores them, so a
+# shell can listen on a free port. Only site users get the drop-in; administrator sessions are
 # untouched.
 # tenant_egress_lines prints the tenant egress policy the installer wrote, or
 # the cloud metadata denial when there is none (as stepanel-appctl does).
