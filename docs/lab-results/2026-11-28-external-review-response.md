@@ -51,3 +51,27 @@ worker count and memory limit at the next pool rewrite, and the seal step's
 recursive chown re-owned whatever was there. Profiles now live in the
 root-only `/etc/stepanel/php-state/<site>/`; an old copy in `.php` is read
 only while it is still a root-owned, unlinked file.
+
+## Installed-host evidence
+
+KVM run [46191468489](https://github.com/cyberducttape/StePanel/actions/runs/46191468489)
+(Rocky Linux 9, branch `tenant-isolation`) passed boot, install with 24
+smoke passes, every abrupt-loss scenario, ENOSPC, operator alerts and
+tenant egress. The install smokes now check on the host that:
+
+- a request served through the web server runs in the site's dedicated
+  PHP-FPM master, in its slice, seeing only its own site; a profile planted
+  in the site's `.php` directory has no effect; and the site is served again
+  from the shared pool afterwards;
+- package commands run in the site slice inside the sandbox;
+- a running application sees only its own site under `/var/www/sites` and
+  can connect out;
+- an SSH/SFTP session of a site user cannot reach the cloud metadata address.
+
+The runs before it found five defects, all fixed: transient units reject
+`localhost` in `IPAddressAllow`; site deletion called a function before it
+was defined; PHP-FPM cannot reopen journald's stderr socket; the seal step
+re-owned PHP profiles kept in the site tree; and Rocky's systemd ignores
+socket-bind rules (`-BPF_FRAMEWORK`), so the listening limit is unenforced on
+RHEL-family hosts. Ubuntu, where systemd has the BPF framework, is exercised
+by the six-host recovery cohort.
