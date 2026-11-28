@@ -282,9 +282,17 @@ run_site_package_command() {
   # as the site's long-running units, and may not listen on TCP or UDP.
   egress=$(tenant_egress_policy) || return 1
   # The umask stays the package manager's default: built assets must remain
-  # readable by the web server as before.
+  # readable by the web server as before. A transient unit's IPAddressAllow=
+  # does not accept the symbolic name "localhost" that unit files do, so it is
+  # spelled as the loopback ranges.
   while IFS= read -r line; do
-    [[ -n $line && $line != UMask=* ]] && sandbox_properties+=("--property=$line")
+    [[ -n $line && $line != UMask=* ]] || continue
+    if [[ $line == IPAddressAllow=* ]]; then
+      line=" ${line#IPAddressAllow=} "
+      line=${line// localhost / 127.0.0.0/8 ::1/128 }
+      line="IPAddressAllow=${line# }"; line=${line% }
+    fi
+    sandbox_properties+=("--property=$line")
   done < <(printf '%s\n%s\n%s\n' "$tenant_sandbox" "$egress" "$(listen_policy)")
   [[ -d $working_dir && ! -L $working_dir && $# -gt 0 ]] || {
     echo 'invalid isolated package command' >&2

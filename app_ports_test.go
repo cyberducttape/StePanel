@@ -61,9 +61,6 @@ func TestAppPortConflict(t *testing.T) {
 	writeTestAppManifest(t, cfg, "other", ".json.bak", 4001)
 	writeTestAppManifest(t, cfg, "demo", ".json", 3000)
 	writeTestAppManifest(t, cfg, "demo", ".json.bak", 3001)
-	if err := os.WriteFile(filepath.Join(cfg.AppRoot, "broken.json"), []byte("not json"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	for _, port := range []int{4000, 4001} {
 		if err := appPortConflict(cfg, "demo", appPortKindNode, port); !errors.Is(err, errAppPortTaken) {
 			t.Errorf("port %d of another site = %v, want errAppPortTaken", port, err)
@@ -674,5 +671,66 @@ func TestAppRollbackReportsAProxyThatCouldNotMove(t *testing.T) {
 	}
 	if got := manifestPort(t, manifestPath); got != 4000 {
 		t.Fatalf("the committed rollback was undone: manifest port %d, want 4000", got)
+	}
+}
+
+// TestCorruptManifestMakesPortOwnershipUnknown: a manifest that cannot be
+// read may have named any port, so no application is given a port until it
+// is repaired; the check reports unknown ownership, never "free".
+func TestCorruptManifestMakesPortOwnershipUnknown(t *testing.T) {
+	for _, tc := range []struct{ name, path, content string }{
+		{"Node manifest", "broken.json", "not json"},
+		{"Node rollback manifest", "broken.json.bak", "{"},
+		{"Python manifest", filepath.Join(pythonManifestDir, "broken.json"), "not json"},
+		{"Python manifest for another site", filepath.Join(pythonManifestDir, "broken.json"), `{"site":"other","port":4100}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{AppRoot: filepath.Join(t.TempDir(), "apps")}
+			path := filepath.Join(cfg.AppRoot, tc.path)
+			if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := appPortConflict(cfg, "demo", appPortKindNode, 3000)
+			if !errors.Is(err, errAppPortOwnershipUnknown) || errors.Is(err, errAppPortTaken) {
+				t.Fatalf("port check with a corrupt manifest = %v, want unknown ownership", err)
+			}
+		})
+	}
+}
+
+// TestSiteServiceRemovalSurvivesAnotherSitesCorruptManifest: deleting a site
+// must not depend on every other site's manifest being readable.
+func TestSiteServiceRemovalSurvivesAnotherSitesCorruptManifest(t *testing.T) {
+	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sites", "shop", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(root, "appctl-ran")
+	helper := filepath.Join(root, "helper")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\ntouch "+shellQuote(marker)+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app.Config.WebRoot, app.Config.AppRoot, app.Config.AppCtl, app.Config.SiteCtl, app.Config.GitCtl = root, filepath.Join(root, "apps"), helper, helper, ""
+	writeTestAppManifest(t, app.Config, "shop", ".json", 4100)
+	if err := os.WriteFile(filepath.Join(app.Config.AppRoot, "other.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	access, err := app.authorizeDurableSiteJob("shop", "admin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.siteManager = nil
+	if err := app.removeSiteServices(context.Background(), access); err != nil {
+		t.Fatalf("site deletion with another site's corrupt manifest: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the application helper did not run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(app.Config.AppRoot, "shop.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the deleted site's manifest remains: %v", err)
 	}
 }

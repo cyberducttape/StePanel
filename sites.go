@@ -207,7 +207,7 @@ func (a *App) siteOverviewList(w http.ResponseWriter, r *http.Request) {
 	var result []siteOverview
 	var err error
 	if a.MetadataCache != nil {
-		result, err = a.MetadataCache.GetOrBuildSiteOverviews(a.buildSiteOverviewSnapshot)
+		result, err = a.MetadataCache.GetOrBuildSiteOverviews(r.Context(), a.buildSiteOverviewSnapshot)
 	} else {
 		result, err = a.buildSiteOverviewSnapshot()
 	}

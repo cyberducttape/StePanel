@@ -167,8 +167,10 @@ func TestAppUnitsExposeOnlyThePlacedSitesHomePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(data)
-	if got := strings.Count(script, "\n$home_protection\n"); got != 4 {
-		t.Fatalf("app, worker, Python and task units use $home_protection %d times, want 4", got)
+	// The app, worker, Python and task units take it through the shared
+	// tenant sandbox (TestTenantUnitsShareOneSandbox checks they all use it).
+	if got := strings.Count(script, "\n$home_protection\n"); got != 1 || !strings.Contains(script, "tenant_sandbox=\"NoNewPrivileges=true\nPrivateTmp=true\nPrivateDevices=true\nProtectSystem=strict\n$home_protection\n") {
+		t.Fatalf("$home_protection appears %d times; want it once, in the tenant sandbox", got)
 	}
 	if strings.Count(script, "home_protection='ProtectHome=true'") != 1 || !strings.Contains(script, `home_protection=$'ProtectHome=tmpfs\nBindPaths='"$public_root $site_private"`) {
 		t.Fatal("stepanel-appctl must default to ProtectHome=true and bind only a placed site's document root and private state")

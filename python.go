@@ -367,74 +367,96 @@ func (a *App) reconcilePythonApps(ctx context.Context) (reconciled []string, fai
 		return nil, failed
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), ".json") {
+		site, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), ".") || !ok {
 			continue
 		}
-		data, readErr := readStateFile(filepath.Join(manifestDir, entry.Name()), maxAppStateFileBytes)
-		if readErr != nil {
-			failed[entry.Name()] = readErr.Error()
-			continue
-		}
-		var app PythonApp
-		if err := json.Unmarshal(data, &app); err != nil {
-			failed[entry.Name()] = fmt.Sprintf("decode Python manifest: %v", err)
-			continue
-		}
-		if safeUser(app.Site) == "" || app.Site+".json" != entry.Name() {
+		if safeUser(site) != site || site == "" {
 			failed[entry.Name()] = "Python manifest has an invalid site"
 			continue
 		}
-		if app.State != "pending" {
+		applied, err := a.reconcilePythonApp(ctx, site)
+		if err != nil {
+			failed[site] = err.Error()
 			continue
 		}
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(ctx, app.Site)
-		if lockErr != nil {
-			failed[app.Site] = lockErr.Error()
-			continue
+		if applied {
+			reconciled = append(reconciled, site)
 		}
-		if err := a.applyPythonApp(operationCtx, app); err != nil {
-			app.LastError = err.Error()
-			if saveErr := savePythonApp(a.Config.AppRoot, app); saveErr != nil {
-				// Log state save failure alongside application error
-				failed[app.Site] = fmt.Sprintf("apply failed: %v; state save failed: %v", err, saveErr)
-				releaseUnlock()
-				continue
-			}
-			failed[app.Site] = err.Error()
-			releaseUnlock()
-			continue
-		}
-		if err := operationCtx.Err(); err != nil {
-			app.LastError = err.Error()
-			if saveErr := savePythonApp(a.Config.AppRoot, app); saveErr != nil {
-				failed[app.Site] = fmt.Sprintf("apply cancelled: %v; state save failed: %v", err, saveErr)
-				releaseUnlock()
-				continue
-			}
-			failed[app.Site] = err.Error()
-			releaseUnlock()
-			continue
-		}
-		app.State, app.LastError = "running", ""
-		if err := savePythonApp(a.Config.AppRoot, app); err != nil {
-			failed[app.Site] = err.Error()
-			releaseUnlock()
-			continue
-		}
-		if err := operationCtx.Err(); err != nil {
-			app.State, app.LastError = "pending", err.Error()
-			if saveErr := savePythonApp(a.Config.AppRoot, app); saveErr != nil {
-				failed[app.Site] = fmt.Sprintf("apply cancelled: %v; state save failed: %v", err, saveErr)
-			} else {
-				failed[app.Site] = err.Error()
-			}
-			releaseUnlock()
-			continue
-		}
-		reconciled = append(reconciled, app.Site)
-		releaseUnlock()
 	}
 	return reconciled, failed
+}
+
+// reconcilePythonApp applies one site's pending Python application. The
+// manifest is read again under the site's lock, so a deploy that changed it
+// meanwhile is never overwritten with stale state, and the lock refuses a
+// suspended site. The site must still have its document root, and the port
+// is checked again under the host-wide port lock: a manifest that was valid
+// when it was written is not necessarily valid when it is recovered.
+func (a *App) reconcilePythonApp(ctx context.Context, site string) (bool, error) {
+	operationCtx, releaseUnlock, err := a.acquireSiteMutationLockContext(ctx, site)
+	if err != nil {
+		return false, err
+	}
+	defer releaseUnlock()
+	path, err := pythonManifestPath(a.Config.AppRoot, site)
+	if err != nil {
+		return false, err
+	}
+	data, err := readStateFile(path, maxAppStateFileBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var app PythonApp
+	if err := json.Unmarshal(data, &app); err != nil {
+		return false, fmt.Errorf("decode Python manifest: %w", err)
+	}
+	if app.Site != site {
+		return false, errors.New("Python manifest has an invalid site")
+	}
+	if app.State != "pending" {
+		return false, nil
+	}
+	fail := func(cause error) (bool, error) {
+		app.LastError = cause.Error()
+		if saveErr := savePythonApp(a.Config.AppRoot, app); saveErr != nil {
+			return false, fmt.Errorf("%v; state save failed: %v", cause, saveErr)
+		}
+		return false, cause
+	}
+	// The document root is resolved now, as a deploy does, rather than
+	// trusted from the manifest: the site may have moved or gone.
+	root, err := siteDocRoot(a.Config, site)
+	if err != nil {
+		return fail(fmt.Errorf("site document root is invalid: %w", err))
+	}
+	if info, statErr := os.Stat(root); statErr != nil || !info.IsDir() {
+		return fail(errors.New("site document root does not exist"))
+	}
+	app.Root = root
+	_, releasePorts, err := a.acquireAppPortLock(operationCtx)
+	if err != nil {
+		return fail(fmt.Errorf("application port check is busy: %w", err))
+	}
+	portErr := appPortConflict(a.Config, site, appPortKindPython, app.Port)
+	releasePorts()
+	if portErr != nil {
+		return fail(fmt.Errorf("Python application port %d: %w", app.Port, portErr))
+	}
+	if err := a.applyPythonApp(operationCtx, app); err != nil {
+		return fail(err)
+	}
+	if err := operationCtx.Err(); err != nil {
+		return fail(fmt.Errorf("Python reconciliation cancelled because the mutation lock was lost: %w", err))
+	}
+	app.State, app.LastError = "running", ""
+	if err := savePythonApp(a.Config.AppRoot, app); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (a *App) pythonAction(w http.ResponseWriter, r *http.Request) {

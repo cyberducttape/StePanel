@@ -46,4 +46,12 @@ while IFS= read -r line; do
   [[ $line =~ $reader_pattern ]] || fail "appctl would reject the installer's line: $line"
 done <<<"$lines"
 grep -Fq "[[ \$line =~ ^IPAddress(Allow|Deny)=[0-9A-Fa-f:./\\ a-z]+\$ ]]" deploy/integrations/stepanel-appctl || fail 'appctl policy check changed; update this contract'
+# The allow list is a security boundary: addresses are parsed, not matched
+# against a character class.
+for good in ::1 :: fe80::1 2001:db8::1 2001:0db8:0000:0000:0000:0000:0000:0001 ::ffff:192.0.2.1 64:ff9b::192.0.2.33 1:2:3:4:5:6:7:8 1:2:3:4:5:6:192.0.2.1 fd00::/8 10.0.0.0/8 192.0.2.7; do
+  install_tenant_egress_address_valid "$good" || fail "valid address '$good' was rejected"
+done
+for bad in :::: 1:::2 1::2::3 :1::2 1::2: 12345::1 1:2:3:4:5:6:7 1:2:3:4:5:6:7:8:9 1:2:3:4:5:6:7::8 g::1 ::1/129 1.2.3.4:: ::1.2.3 ::1.2.3.256 1:2:3:4:5:6:7:1.2.3.4 1::/64/1 256.1.1.1 10.0.0.0/33; do
+  if install_tenant_egress_address_valid "$bad"; then fail "malformed address '$bad' was accepted"; fi
+done
 echo 'tenant egress contract passed'

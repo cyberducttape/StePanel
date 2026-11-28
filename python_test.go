@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -69,7 +70,11 @@ func TestReconcilePythonAppsRetainsPendingStateWhenHelperFails(t *testing.T) {
 	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	service := &App{Config: Config{AppRoot: appRoot, AppCtl: helper}}
+	webRoot := filepath.Join(dir, "www")
+	if err := os.MkdirAll(filepath.Join(webRoot, "sites", "demo", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	service := &App{Config: Config{AppRoot: appRoot, AppCtl: helper, WebRoot: webRoot}}
 	_, failed := service.reconcilePythonApps(context.Background())
 	if failed[app.Site] == "" {
 		t.Fatalf("failed applications = %#v", failed)
@@ -93,7 +98,7 @@ func TestReconcilePythonAppsReportsCorruptManifest(t *testing.T) {
 	}
 	service := &App{Config: Config{AppRoot: appRoot}}
 	_, failed := service.reconcilePythonApps(context.Background())
-	if failed["broken.json"] == "" {
+	if failed["broken"] == "" {
 		t.Fatalf("failed applications = %#v, want corrupt manifest failure", failed)
 	}
 }
@@ -116,7 +121,58 @@ func TestReconcilePythonAppsRejectsOversizedManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, failed := (&App{Config: Config{AppRoot: appRoot}}).reconcilePythonApps(context.Background())
-	if failed["large.json"] == "" {
+	if failed["large"] == "" {
 		t.Fatalf("oversized Python manifest was not reported: %#v", failed)
+	}
+}
+
+// TestReconcilePythonAppsRevalidatesBeforeApplying: a pending manifest is
+// recovered only if it is still valid now, not merely when it was written.
+func TestReconcilePythonAppsRevalidatesBeforeApplying(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, cfg Config)
+		want    string
+	}{
+		{"port now claimed by another application", func(t *testing.T, cfg Config) {
+			writeTestAppManifest(t, cfg, "other", ".json", 8000)
+		}, "port 8000"},
+		{"site no longer exists", func(t *testing.T, cfg Config) {
+			if err := os.RemoveAll(filepath.Join(cfg.WebRoot, "sites", "demo")); err != nil {
+				t.Fatal(err)
+			}
+		}, "document root"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := Config{AppRoot: filepath.Join(dir, "apps"), WebRoot: filepath.Join(dir, "www")}
+			if err := os.MkdirAll(filepath.Join(cfg.WebRoot, "sites", "demo", "public"), 0750); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(dir, "helper-ran")
+			cfg.AppCtl = filepath.Join(dir, "helper")
+			if err := os.WriteFile(cfg.AppCtl, []byte("#!/bin/sh\ntouch "+shellQuote(marker)+"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := savePythonApp(cfg.AppRoot, PythonApp{Site: "demo", Version: "3.13", EntryPoint: "app:app", Port: 8000, Workers: 1, Root: filepath.Join(cfg.WebRoot, "sites", "demo", "public"), State: "pending"}); err != nil {
+				t.Fatal(err)
+			}
+			tc.prepare(t, cfg)
+			reconciled, failed := (&App{Config: cfg}).reconcilePythonApps(context.Background())
+			if len(reconciled) != 0 || !strings.Contains(failed["demo"], tc.want) {
+				t.Fatalf("reconciled %v, failed %#v; want demo refused for %q", reconciled, failed, tc.want)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the helper ran for a refused recovery: %v", err)
+			}
+			path, err := pythonManifestPath(cfg.AppRoot, "demo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(data), `"state": "pending"`) {
+				t.Fatalf("refused manifest = %s (%v), want it still pending", data, err)
+			}
+		})
 	}
 }

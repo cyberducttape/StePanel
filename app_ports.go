@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,6 +14,10 @@ import (
 
 // errAppPortTaken is returned when an application may not use a port.
 var errAppPortTaken = errors.New("application port is not available")
+
+// errAppPortOwnershipUnknown is returned while a manifest cannot be read:
+// the port it named is unknown, so no port is assigned until it is repaired.
+var errAppPortOwnershipUnknown = errors.New("application port ownership is unknown")
 
 // appPortListening reports whether something accepts connections on the
 // loopback port. Tests replace it so they do not depend on the host.
@@ -94,8 +97,7 @@ func pythonPortOwners(cfg Config) ([]appPortOwner, error) {
 			Port int    `json:"port"`
 		}
 		if err := json.Unmarshal(data, &manifest); err != nil || manifest.Site != site {
-			log.Printf("application port check: skipping unusable Python manifest %s", name)
-			continue
+			return nil, fmt.Errorf("%w: Python application manifest %s is unreadable or names another site", errAppPortOwnershipUnknown, name)
 		}
 		owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: manifest.Port})
 	}
@@ -132,10 +134,10 @@ func appRootPortOwners(cfg Config) ([]appPortOwner, error) {
 			Port int    `json:"port"`
 		}
 		if err := json.Unmarshal(data, &manifest); err != nil {
-			// An unreadable manifest names no port; deploy refuses to
-			// overwrite it for its own site, so it cannot hide one here.
-			log.Printf("application port check: skipping unparsable manifest %s: %v", name, err)
-			continue
+			// A corrupt manifest may have named a port that another
+			// application must not take, so ownership is unknown: refuse
+			// to decide until it is repaired or removed.
+			return nil, fmt.Errorf("%w: application manifest %s is unreadable: %v", errAppPortOwnershipUnknown, name, err)
 		}
 		owner := appPortOwner{site: manifest.Site, kind: appPortKindNode, port: manifest.Port}
 		switch {
