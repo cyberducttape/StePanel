@@ -39,18 +39,28 @@ http_get() {
   return 1
 }
 
+# open_basedir keeps PHP inside its own site, so the probe only reports its
+# worker's PID; root then reads that worker's cgroup and mount namespace.
+# Idle workers live for ten seconds (pm.process_idle_timeout), long enough.
 cat > "$probe" <<'PHP'
 <?php
 header('Content-Type: text/plain');
-echo "cgroup=", trim(file_get_contents('/proc/self/cgroup')), "\n";
-$sites = @scandir('/var/www/sites');
-echo "sites=", is_array($sites) ? implode(',', array_values(array_diff($sites, ['.', '..']))) : 'unreadable', "\n";
+echo getmypid(), "\n";
 PHP
 chown "$site_user:$site_user" "$probe"; chmod 0644 "$probe"
 
 # Shared: the pool runs in the distribution's PHP-FPM service.
-shared=$(http_get /stepanel-dedicated-probe.php) || fail 'the probe is not served from the shared pool'
-[[ $shared == *'cgroup=0::/system.slice/php'* ]] || fail "shared PHP runs outside the distribution service: $shared"
+# worker_view PATH requests the probe and prints "CGROUP|SITES" for the PHP
+# worker that served it: its cgroup and what it sees under /var/www/sites.
+worker_view() {
+  local pid
+  pid=$(http_get /stepanel-dedicated-probe.php) || return 1
+  pid=${pid//[^0-9]/}
+  [[ -n $pid && -d /proc/$pid ]] || return 1
+  printf '%s|%s\n' "$(cat "/proc/$pid/cgroup")" "$(ls -A "/proc/$pid/root/var/www/sites" | tr '\n' ',')"
+}
+shared=$(worker_view) || fail 'the probe is not served from the shared pool'
+[[ $shared == 0::/system.slice/php* ]] || fail "shared PHP runs outside the distribution service: $shared"
 
 # Dedicated: its own master, in the site's slice, seeing only its own site.
 "$helper" resources "$site" 5 dedicated || fail 'switching to dedicated PHP failed'
@@ -64,9 +74,9 @@ done
 for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
   [[ ! -e $pool ]] || fail "the shared pool $pool is still installed"
 done
-dedicated=$(http_get /stepanel-dedicated-probe.php) || fail 'the probe is not served from the dedicated master'
-[[ $dedicated == *"/stepanel-php"*"-fpm@$site.service"* ]] || fail "dedicated PHP runs outside its unit: $dedicated"
-grep -qx "sites=$site" <<< "$dedicated" || fail "dedicated PHP sees other sites: $dedicated"
+dedicated=$(worker_view) || fail 'the probe is not served from the dedicated master'
+[[ ${dedicated%%|*} == *"/stepanel-php"*"-fpm@$site.service" ]] || fail "dedicated PHP runs outside its unit: $dedicated"
+[[ ${dedicated#*|} == "$site," ]] || fail "dedicated PHP sees other sites: $dedicated"
 
 # A profile the account planted (it owns the state directory) is refused, and
 # an explicit mode from the panel still rewrites it.
@@ -83,6 +93,6 @@ rm -f -- "$php_state/resources.env.root"
 "$helper" resources "$site" 5 shared || fail 'switching back to shared PHP failed'
 [[ -z $(find /etc/systemd/system -maxdepth 1 -name "stepanel-php*-fpm@$site.service" -print -quit) ]] || fail 'a dedicated unit survived the switch back'
 [[ ! -e /etc/stepanel/php-fpm/$site ]] || fail 'dedicated PHP configuration survived the switch back'
-back=$(http_get /stepanel-dedicated-probe.php) || fail 'the probe is not served after returning to the shared pool'
-[[ $back == *'cgroup=0::/system.slice/php'* ]] || fail "PHP did not return to the shared service: $back"
+back=$(worker_view) || fail 'the probe is not served after returning to the shared pool'
+[[ $back == 0::/system.slice/php* ]] || fail "PHP did not return to the shared service: $back"
 echo 'dedicated PHP-FPM smoke passed: own master in the site slice, own site only, planted profile refused, shared pool restored'
