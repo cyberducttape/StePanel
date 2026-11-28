@@ -36,6 +36,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Customer Redis/Valkey allocation changes fail closed again, as documented:
+  a September change had replaced the gate with a token scope check, letting
+  customers record database allocations that nothing isolates.
+
 - Hosting-plan account limits were not enforced: a site's slice named its
   account slice with `Slice=`, which systemd ignores in a slice unit, so no
   site ran inside its account's aggregate slice. Slice names also nested by

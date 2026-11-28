@@ -86,6 +86,28 @@ apply.
   the account slice as its parent (`systemctl show -p Slice`), and that two
   sites named `a` and `a-b` have sibling slices.
 
+## Other per-site names checked
+
+- **Sound:** PHP-FPM pool files and sockets (`stepanel-<site>.conf`, and
+  sockets with a dotted PHP version that no site name can contain),
+  release stages (`.stepanel-release-<site>-<decimal>`), WordPress
+  database names (hashed), site Unix users (hashed).
+- **Collide, but refused:** route and proxy files `site-<site>-<domain>`;
+  every helper refuses a file that serves another domain. WPress import
+  database names (`<site>_<suffix>`); `stepanel-dbctl` refuses to create or
+  restore over a database that exists or is registered to another site.
+
+## Regression found on the way: customer Redis allocations
+
+`docs/SHARED_HOSTING.md` promises that customer Redis/Valkey `PUT` and
+`DELETE` fail closed until a reviewed adapter enforces ACL, namespace and
+memory isolation. `cce70ebd` (2026-09-20) replaced that gate with a token
+scope check, so a customer could record an allocation, any database number
+0–15 included, on a shared server that gives a site no ACL user or memory
+limit. Nothing enforced it (the installer does not install Redis), but the
+panel promised an isolation that does not exist. The gate is restored on
+branch `unit-ownership` (`TestCustomerRedisMutationsFailClosed`).
+
 ## Status
 
 - **Finding 1 (units):** fixed on branch `unit-ownership`, not yet on
