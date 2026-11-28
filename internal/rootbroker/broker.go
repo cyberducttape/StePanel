@@ -559,13 +559,15 @@ func (b *Broker) handleTaskRequest(ctx context.Context, req *TaskRequest) (*Resp
 	}
 	var args []string
 	siteUser, err := b.resolveSiteUser(&SiteRequest{Site: req.Site}, false)
-	if err != nil && req.Action != "kill" {
+	if err != nil {
 		return &Response{OK: false, Error: err.Error()}, nil
 	}
 	switch req.Action {
 	case "kill":
-		unit := "stepanel-task-" + req.Site + "-" + req.Name + ".service"
-		args = []string{"kill", "--kill-who=all", "--signal=SIGTERM", unit}
+		// The unit name stepanel-task-<site>-<name> does not identify its
+		// site (site shop's task blog-x is site shop-blog's task x), so the
+		// helper checks the unit belongs to this site before signalling it.
+		args = []string{"task-kill", req.Site, siteUser, req.Name}
 	case "delete", "history":
 		// stepanel-appctl names these task-delete and task-history; its bare
 		// "delete" action removes every unit of the whole site.
@@ -582,11 +584,7 @@ func (b *Broker) handleTaskRequest(ctx context.Context, req *TaskRequest) (*Resp
 	default:
 		return &Response{OK: false, Error: "invalid task operation"}, nil
 	}
-	path := b.appctlPath
-	if req.Action == "kill" {
-		path = b.systemctlPath
-	}
-	cmd := stepanelhelper.NewCommand(ctx, path, args...)
+	cmd := stepanelhelper.NewCommand(ctx, b.appctlPath, args...)
 	output, err := stepanelhelper.RunCapped(ctx, cmd, maxBrokerCommandOutput)
 	if err != nil {
 		return &Response{OK: false, Error: fmt.Sprintf("task %s failed: %v: %s", req.Action, err, strings.TrimSpace(string(output)))}, nil

@@ -103,14 +103,17 @@ slice=$(systemctl show "$active_unit" --property=Slice --value)
 kill_mode=$(systemctl show "$active_unit" --property=KillMode --value)
 tasks_max=$(systemctl show "$active_unit" --property=TasksMax --value)
 runtime_max=$(systemctl show "$active_unit" --property=RuntimeMaxUSec --value)
-slice_control_group=$(systemctl show "stepanel-site-$site.slice" --property=ControlGroup --value)
+# Slice names escape '-' (systemd-escape) so a site's slice never nests in
+# another site's.
+site_slice="stepanel-site-${site//-/\\x2d}.slice"
+slice_control_group=$(systemctl show "$site_slice" --property=ControlGroup --value)
 child_cgroup=$(sed -n 's/^0:://p' "$marker_prefix.cgroup")
 
 [[ -n $control_group && $child_cgroup == "$control_group" ]] || {
   echo "detached child cgroup $child_cgroup does not match transient unit $control_group" >&2
   exit 1
 }
-[[ $slice == "stepanel-site-$site.slice" ]] || {
+[[ $slice == "$site_slice" ]] || {
   echo "package unit is in unexpected slice $slice" >&2
   exit 1
 }

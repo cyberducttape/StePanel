@@ -36,6 +36,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- An SSH key entry is exactly one key, stored in canonical form; a second
+  key line in one submission used to be authorized without being listed.
+
+- Customer Redis/Valkey allocation changes fail closed again, as documented:
+  a September change had replaced the gate with a token scope check, letting
+  customers record database allocations that nothing isolates.
+
+- Hosting-plan account limits were not enforced: a site's slice named its
+  account slice with `Slice=`, which systemd ignores in a slice unit, so no
+  site ran inside its account's aggregate slice. Slice names also nested by
+  `-`, putting site `a-b` inside site `a`'s slice and limits. Slices are now
+  named with escaped components, a site in an account is named below the
+  account's slice, and the next resource reconcile moves existing services.
+
+- Site names may contain `-`, so systemd unit names did not identify their
+  site: site `foo`'s Python unit is site `foo-python`'s Node unit, and site
+  `shop`'s worker `blog-x` is site `shop-blog`'s worker `x`. Deploys could
+  overwrite another tenant's unit, and suspending or deleting a site stopped
+  or removed units of every site whose name began with its own. The helper
+  now decides ownership by each unit's `Description=` line before writing,
+  starting, stopping, killing or removing a unit.
+
 - A customer's Node deployment could route its domain to any loopback or
   private-network backend (the panel, another tenant's application, local
   services, LAN hosts), outside the tenant egress block, and could claim

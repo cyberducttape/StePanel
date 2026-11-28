@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Contract for the unit ownership checks in stepanel-appctl. Site names may
+# contain '-', so unit names do not identify their site: the helper must
+# decide by each unit's Description line, never by the name pattern.
+set -Eeuo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+fail() { echo "appctl unit ownership contract: $*" >&2; exit 1; }
+helper=deploy/integrations/stepanel-appctl
+
+awk '/^unit_owned\(\) \{/,/^\}/; /^claim_unit\(\) \{/,/^\}/; /^owned_site_units\(\) \{/,/^\}/' "$helper" > "$work/ownership.sh"
+grep -q '^owned_site_units()' "$work/ownership.sh" || fail 'owned_site_units was not found in stepanel-appctl'
+# shellcheck source=/dev/null
+. "$work/ownership.sh"
+
+dir=$work/system
+mkdir -p "$dir"
+unit() { printf '[Unit]\nDescription=%s\n[Service]\nExecStart=/bin/true\n' "$2" > "$dir/$1"; }
+unit stepanel-app-shop.service 'StePanel Node app shop'
+unit stepanel-app-shop-python.service 'StePanel Node app shop-python'
+unit stepanel-worker-shop-queue.service 'StePanel worker shop/queue'
+unit stepanel-worker-shop-blog-x.service 'StePanel worker shop-blog/x'
+unit stepanel-task-shop-nightly.timer 'StePanel scheduled task timer shop/nightly'
+unit stepanel-task-shop-blog-cron.timer 'StePanel scheduled task timer shop-blog/cron'
+unit stepanel-app-foo-python.service 'StePanel Python app foo'
+ln -s "$dir/stepanel-worker-shop-queue.service" "$dir/stepanel-worker-shop-link.service"
+
+got=$(owned_site_units "$dir" shop | sort | tr '\n' ' ')
+want='stepanel-app-shop.service stepanel-task-shop-nightly.timer stepanel-worker-shop-queue.service '
+[[ $got == "$want" ]] || fail "units of shop = '$got', want '$want'"
+got=$(owned_site_units "$dir" shop-blog | sort | tr '\n' ' ')
+want='stepanel-task-shop-blog-cron.timer stepanel-worker-shop-blog-x.service '
+[[ $got == "$want" ]] || fail "units of shop-blog = '$got', want '$want'"
+got=$(owned_site_units "$dir" shop-python | tr '\n' ' ')
+[[ $got == 'stepanel-app-shop-python.service ' ]] || fail "units of shop-python = '$got'"
+got=$(owned_site_units "$dir" foo | tr '\n' ' ')
+[[ $got == 'stepanel-app-foo-python.service ' ]] || fail "units of foo = '$got'"
+[[ -z $(owned_site_units "$dir" nosuchsite) ]] || fail 'a site with no units owns some'
+
+claim_unit "$dir/stepanel-app-shop.service" 'StePanel Node app shop' || fail 'shop may not rewrite its own Node unit'
+claim_unit "$dir/stepanel-app-new.service" 'StePanel Node app new' || fail 'a new unit was refused'
+! claim_unit "$dir/stepanel-app-shop-python.service" 'StePanel Python app shop' 2>/dev/null || fail "shop's Python deploy may overwrite shop-python's Node unit"
+! claim_unit "$dir/stepanel-worker-shop-blog-x.service" 'StePanel worker shop/blog-x' 2>/dev/null || fail "shop's worker blog-x may overwrite shop-blog's worker x"
+! claim_unit "$dir/stepanel-worker-shop-link.service" 'StePanel worker shop/link' 2>/dev/null || fail 'a symlinked unit was accepted'
+! unit_owned "$dir/stepanel-app-shop.service" 'StePanel Node app sho' || fail 'a Description prefix was accepted'
+
+# Every path that stops, disables, removes or restarts several units must
+# select them by ownership, not by a name glob.
+! grep -nE 'list-unit-files .*stepanel-(worker|task)-\$site' "$helper" || fail 'a unit glob selects units by name'
+! grep -nE 'rm -f "/etc/systemd/system/stepanel-app-\$\{site\}' "$helper" || fail 'app units are removed by name'
+# Slice names: '-' separates levels of the slice tree, so names are escaped
+# and a site in an account is named below the account's slice.
+awk '/^slice_component\(\)/; /^account_slice_for\(\)/; /^site_slice_for\(\) \{/,/^\}/' "$helper" > "$work/slices.sh"
+# shellcheck source=/dev/null
+. "$work/slices.sh"
+[[ $(site_slice_for shop) == 'stepanel-site-shop.slice' ]] || fail 'a plain site slice name changed'
+[[ $(site_slice_for shop-blog) == 'stepanel-site-shop\x2dblog.slice' ]] || fail "site shop-blog's slice nests in shop's: $(site_slice_for shop-blog)"
+[[ $(site_slice_for shop alice) == 'stepanel-account-alice-site-shop.slice' ]] || fail "a site in an account is not under the account slice: $(site_slice_for shop alice)"
+[[ $(site_slice_for a-b smoke-acct) == 'stepanel-account-smoke\x2dacct-site-a\x2db.slice' ]] || fail "escaped account site slice: $(site_slice_for a-b smoke-acct)"
+[[ $(account_slice_for smoke-acct) == 'stepanel-account-smoke\x2dacct.slice' ]] || fail "account slice: $(account_slice_for smoke-acct)"
+if command -v systemd-escape >/dev/null; then
+  [[ $(slice_component shop-blog) == "$(systemd-escape -- shop-blog)" ]] || fail 'slice components are not escaped as systemd-escape does'
+fi
+! grep -nE 'Slice=stepanel-(site|account)-\$' "$helper" || fail 'a unit names its slice without the escaped helpers'
+! grep -nE '^ *\$parent_slice' "$helper" || fail 'a slice unit still sets Slice=, which systemd ignores'
+echo 'appctl unit ownership contract passed'
+

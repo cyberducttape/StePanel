@@ -17,7 +17,7 @@ require() {
 require 'systemd-run --quiet --wait --collect --service-type=exec'
 require '--property=KillMode=control-group --property=TasksMax=256'
 require '--property=RuntimeMaxSec=15min --property=TimeoutStopSec=10s'
-require '--property="Slice=stepanel-site-$site.slice"'
+require '--property="Slice=$site_slice"'
 require '--property="ReadWritePaths=$public_root $site_private"'
 require '--property="SupplementaryGroups=$supplementary_groups"'
 require "trap 'stop_package_unit_on_signal 143' TERM"
@@ -26,7 +26,7 @@ require 'systemctl stop "$active_package_unit"'
 
 # The administrator incident probe must report the managed site slice and
 # read OOM evidence only beneath the ControlGroup path returned by systemd.
-require 'unit="stepanel-site-$site.slice"'
+require 'unit=$site_slice'
 require '--property=ActiveState --property=SubState --property=Result'
 require '[[ $control_group == /* && $control_group != *..* && $control_group =~'
 require 'cgroup_dir="/sys/fs/cgroup$control_group"'

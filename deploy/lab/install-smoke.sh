@@ -526,6 +526,20 @@ apply_smoke_vhost "$site" ci-smoke.localhost
 /usr/local/sbin/stepanel-appctl resource-apply "$site" 100 100 128 512 100 256
 bash /work/deploy/lab/site-package-cgroup-smoke.sh \
   "$site" "$site_user" "/var/www/sites/$site/public"
+# A site in a hosting account runs inside the account's aggregate slice: the
+# parent comes from the slice name (systemd ignores Slice= in a slice unit),
+# and each name component is escaped so '-' cannot nest one site or account
+# inside another.
+escaped_site=${site//-/\\x2d}
+account_site_slice="stepanel-account-smoke\x2dacct-site-$escaped_site.slice"
+/usr/local/sbin/stepanel-appctl account-resource-apply smoke-acct 200 100 256 1024 100 512
+/usr/local/sbin/stepanel-appctl resource-apply "$site" 100 100 128 512 100 256 smoke-acct
+[[ $(systemctl show "$account_site_slice" --property=Slice --value) == 'stepanel-account-smoke\x2dacct-site.slice' ]] || { echo "site slice $account_site_slice is not under its account" >&2; exit 1; }
+[[ $(systemctl show 'stepanel-account-smoke\x2dacct-site.slice' --property=Slice --value) == 'stepanel-account-smoke\x2dacct.slice' ]] || { echo 'account site slices are not under the account slice' >&2; exit 1; }
+[[ ! -e /etc/systemd/system/stepanel-site-$escaped_site.slice ]] || { echo 'the slice the site left is still installed' >&2; exit 1; }
+/usr/local/sbin/stepanel-appctl resource-apply "$site" 100 100 128 512 100 256
+[[ $(systemctl show "stepanel-site-$escaped_site.slice" --property=Slice --value) == stepanel-site.slice ]] || { echo 'site slice did not return to stepanel-site.slice' >&2; exit 1; }
+[[ ! -e /etc/systemd/system/$account_site_slice ]] || { echo 'the account slice the site left is still installed' >&2; exit 1; }
 socket_root=$(sed -n 's/^STEPANEL_PHP_SOCKET_ROOT="\([^"]*\)"$/\1/p' /etc/ste-panel.env)
 [[ $socket_root == /run/php || $socket_root == /run/php-fpm ]] || { echo "unexpected PHP socket root: $socket_root" >&2; exit 1; }
 for fpm_unit in $(systemctl list-unit-files --type=service --no-legend 'php*-fpm.service' 'php-fpm.service' | awk '{print $1}'); do
