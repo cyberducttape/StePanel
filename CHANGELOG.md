@@ -36,6 +36,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Sites on the `agency` plan run PHP under their own PHP-FPM master in the
+  site's resource slice, with the tenant egress policy and only their own site
+  visible; other plans keep the shared PHP-FPM service.
+- PHP profile files in a site's `.php` directory are read only if root-owned:
+  the site's account could plant its own and raise its PHP worker and memory
+  limits.
+- Every unit that runs tenant code shares one sandbox, may listen only on its
+  own application port, and sees only its own site; package commands run in
+  the same sandbox and egress policy; SSH and SFTP sessions get the egress
+  policy and may not listen.
+
 - An SSH key entry is exactly one key, stored in canonical form; a second
   key line in one submission used to be authorized without being listed.
 

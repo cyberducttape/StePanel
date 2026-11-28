@@ -23,7 +23,7 @@ record answers each one against the branches as they now stand.
 
 | Area | State |
 |---|---|
-| CPU, memory, processes | Site slice for apps, workers, tasks and package commands. Slices nest by account and no longer by `-` (#119). **PHP-FPM pools share the distribution's PHP-FPM service cgroup**; SSH/SFTP sessions run in the user's logind slice. |
+| CPU, memory, processes | Site slice for apps, workers, tasks, package commands and, on plans with dedicated PHP, the site's PHP-FPM master. Slices nest by account and no longer by `-` (#119). Other plans' PHP pools share the distribution's PHP-FPM service; SSH/SFTP sessions run in the user's logind slice. |
 | Disk capacity | User and project quotas. |
 | Disk throughput | `IOWeight` only; per-device `io.max` open. |
 | Filesystem visibility | Units: read-only system, own site tree only (`/var/www/sites` is an empty tmpfs with the site bound in; placed sites see only their home paths). PHP: `open_basedir` and Unix permissions. SSH/SFTP: Unix permissions, no chroot. |
@@ -31,13 +31,21 @@ record answers each one against the branches as they now stand.
 | Network | Egress policy on every unit, PHP-FPM, package commands and (new) SSH/SFTP sessions; listening restricted to the unit's own port. Loopback reachable (finding 3). |
 | Units of one tenant vs. another | Ownership by `Description=`, not by name (#119). |
 
-### PHP-FPM: the decision still to make
+### PHP-FPM
 
-Per-tenant CPU, memory and process limits for PHP need each site's pool in
-its own master process inside the site's slice. That costs roughly 10 MB per
-idle master, about 10 GB for 1,000 sites (more if a site keeps several PHP
-versions). PHP-FPM does not support socket activation natively, so idle
-masters cannot simply be stopped. Options: per-site masters for every site;
-per-site masters only for sites on plans that need hard limits, with the
-rest in the shared pool; or a supervised on-demand start behind the socket.
-This is a product trade-off and is not implemented.
+Decided: per-site masters for plans that need hard limits (the `agency`
+plan, `DedicatedPHP`), the shared pool for the rest. A dedicated master,
+`stepanel-php<version>-fpm@<site>.service`, runs in the site's slice with
+the egress and listening policies, other sites hidden, and only the
+capabilities needed to start the pool and hand over its socket. It runs as
+root like the distribution's master; `NoNewPrivileges` and a read-only `/var`
+are not used because PHP's `mail()` runs the setgid `sendmail`/`postdrop`.
+The socket path is unchanged. The install smoke checks that a request served
+through the web server runs in the master's cgroup and sees only its site.
+
+While adding it, a further problem turned up: PHP profiles
+(`resources.env`, `runtime.env`) live in the site account's own `.php`
+directory, inside `open_basedir`, and were read without checking their
+owner. The account (or its PHP code) could plant its own and raise its
+worker count and memory limit at the next pool rewrite. Only root-owned,
+unlinked profiles are read now.
