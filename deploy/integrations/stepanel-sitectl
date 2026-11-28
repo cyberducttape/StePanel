@@ -985,7 +985,9 @@ write_dedicated_master() {
   install -d -m 0755 -o root -g root -- /etc/stepanel/php-fpm "$dedicated_php_root" "$dir"
   write_pool "$dir/pool.conf" "$socket"
   staged=$(mktemp "$dir/.php-fpm.conf.XXXXXX")
-  printf '; Managed by StePanel. Manual changes will be replaced.\n[global]\nerror_log = /proc/self/fd/2\ndaemonize = no\ninclude = %s\n' "$dir/pool.conf" > "$staged"
+  # The service's stderr is a journald socket, which cannot be reopened
+  # through /proc; syslog also reaches the journal, tagged with the site.
+  printf '; Managed by StePanel. Manual changes will be replaced.\n[global]\nerror_log = syslog\nsyslog.ident = stepanel-php-fpm-%s\ndaemonize = no\ninclude = %s\n' "$site" "$dir/pool.conf" > "$staged"
   chmod 0644 "$staged"
   if [[ -f $dir/php-fpm.conf ]] && cmp -s "$staged" "$dir/php-fpm.conf"; then rm -f -- "$staged"; else mv -fT -- "$staged" "$dir/php-fpm.conf"; pool_changed=1; fi
   if ! "$binary" -tt --fpm-config "$dir/php-fpm.conf" >/dev/null 2>&1; then
