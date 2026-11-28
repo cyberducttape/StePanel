@@ -61,7 +61,14 @@ application, a proxy, or a domain.
   the replaced release on loopback and its port moves to the rolled-back
   port (`TestAppRollbackMovesTheProxyThatServedTheApp`,
   `TestAppRollbackReportsAProxyThatCouldNotMove`). The rollback drill now
-  also checks the proxy serves the app after a fresh rollback.
+  also checks the proxy serves the app after a fresh rollback. On the branch
+  (`83f5c5c1`), run
+  [46162762559](https://github.com/cyberducttape/StePanel/actions/runs/46162762559)
+  passed app-deploy, app-stop, app-start, app-restart and app-rollback at
+  `committed`, and run
+  [46166458413](https://github.com/cyberducttape/StePanel/actions/runs/46166458413)
+  passed app-rollback at `runtime-applied`, where the fresh rollback moved
+  the app and its proxy to the other port and the domain served the app.
 - **Cross-site port race.** The port check ran under the deploying site's
   lock, not a host-wide port lock. Two sites deploying the same free port at
   the same moment could both pass it; the second unit then failed to bind.
