@@ -60,9 +60,11 @@ remove_site_pools() {
 # SSH and SFTP sessions are not systemd units of ours: logind puts each
 # session of a user in user-<uid>.slice. A drop-in on that slice gives every
 # session of the site user the tenant egress policy (no private networks or
-# cloud metadata), and forbids listening on TCP or UDP, so a shell cannot take
-# over the port behind another site's proxy. Only site users get it; the
-# administrator's sessions are untouched.
+# cloud metadata); systemd combines a slice's IP rules into every unit below
+# it. Socket-bind rules on a slice do not reach the units below it (verified
+# on Rocky Linux 9, KVM run 46184800631), so a shell can still listen on a
+# free port. Only site users get the drop-in; administrator sessions are
+# untouched.
 # tenant_egress_lines prints the tenant egress policy the installer wrote, or
 # the cloud metadata denial when there is none (as stepanel-appctl does).
 tenant_egress_lines() {
@@ -91,7 +93,6 @@ apply_login_policy() {
   {
     printf '# Managed by StePanel: SSH and SFTP sessions of %s.\n[Slice]\n' "$site_user"
     tenant_egress_lines || exit 1
-    printf 'SocketBindDeny=any\n'
   } > "$staged" || { rm -f -- "$staged"; return 1; }
   chmod 0644 "$staged"
   if [[ -f $path && ! -L $path ]] && cmp -s "$staged" "$path"; then

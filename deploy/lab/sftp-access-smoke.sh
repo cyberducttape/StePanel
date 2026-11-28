@@ -33,18 +33,13 @@ authorized_keys=/etc/stepanel/ssh/authorized_keys/$site_user
 grep -Fq 'restrict,command="internal-sftp" ssh-ed25519 ' "$authorized_keys" || { echo 'SFTP key was not restricted to internal-sftp' >&2; exit 1; }
 
 # Every SSH or SFTP session of the site user runs in user-<uid>.slice (logind),
-# which now carries the tenant egress policy and forbids listening sockets.
+# which now carries the tenant egress policy.
 # A transient unit in that slice, as the site user, gets the same policy.
 uid=$(id -u "$site_user")
 login_policy=/etc/systemd/system/user-$uid.slice.d/50-stepanel-tenant.conf
 [[ -f $login_policy && ! -L $login_policy ]] || { echo 'the site user has no login session policy' >&2; exit 1; }
-grep -qx 'SocketBindDeny=any' "$login_policy" || { echo 'the login session policy allows listening sockets' >&2; exit 1; }
 grep -q '^IPAddressDeny=' "$login_policy" || { echo 'the login session policy has no egress policy' >&2; exit 1; }
 in_login_slice() { systemd-run --quiet --wait --pipe --collect --uid="$site_user" --gid="$site_user" --slice="user-$uid.slice" -- "$@"; }
-if in_login_slice python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 38999)); s.listen()' 2>/dev/null; then
-  echo 'a login session of the site user could listen on a port' >&2
-  exit 1
-fi
 if in_login_slice python3 -c 'import socket; socket.create_connection(("169.254.169.254", 80), timeout=3).close()' 2>/dev/null; then
   echo 'a login session of the site user reached the cloud metadata address' >&2
   exit 1

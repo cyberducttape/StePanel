@@ -33,8 +33,9 @@ This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
 - Every unit that runs tenant code (apps, workers, tasks, package commands)
   shares one sandbox: read-only system, private `/tmp`, only its own site
   visible, the tenant egress policy, and no listening sockets except an
-  application's own port. SSH and SFTP sessions get the egress policy and
-  may not listen.
+  application's own port. SSH and SFTP sessions get the egress policy, but a
+  site with shell access can still listen on a free port (systemd does not
+  apply socket-bind rules from a login slice to its sessions).
 - Administrators can apply resource profiles to managed application, worker,
   scheduled-task, and filesystem user-quota boundaries. Database provisioning,
   credential rotation, and deletion are customer-scoped and capped by plan;
