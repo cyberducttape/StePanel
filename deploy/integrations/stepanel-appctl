@@ -844,6 +844,11 @@ EOF
     for owned_unit in "${owned[@]}"; do
       if [[ $owned_unit == *.timer ]]; then services+=("${owned_unit%.timer}.service"); else services+=("$owned_unit"); fi
     done
+    # A site with dedicated PHP (stepanel-sitectl) moves its PHP-FPM master too.
+    for owned_unit in /etc/systemd/system/stepanel-php*-fpm@"$site".service; do
+      [[ -f $owned_unit && ! -L $owned_unit ]] || continue
+      grep -qE "^Description=StePanel PHP-FPM [0-9.a-z]+ for $site\$" "$owned_unit" && services+=("${owned_unit##*/}")
+    done
     moved=()
     systemd_lock
     for service in "${services[@]}"; do

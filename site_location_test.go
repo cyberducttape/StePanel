@@ -210,3 +210,41 @@ func TestPlacedSitesUseTheAccountQuotaNotAPerSiteOne(t *testing.T) {
 		t.Fatalf("tenantless account quota = %d/%d/%v", disk, inodes, ok)
 	}
 }
+
+// TestDedicatedPHPFollowsTheAccountPlan: sites of a plan that requires hard
+// limits get their own PHP-FPM master; everything else shares the service.
+func TestDedicatedPHPFollowsTheAccountPlan(t *testing.T) {
+	a := &App{Accounts: &AccountStore{accounts: map[string]HostingAccount{
+		"big":   {Username: "big", Plan: "agency"},
+		"small": {Username: "small", Plan: "starter"},
+	}}}
+	for _, tc := range []struct{ account, want string }{{"big", "dedicated"}, {"small", "shared"}, {"", "shared"}, {"unknown", "shared"}} {
+		if got := a.phpIsolationFor(ResourceProfile{Site: "shop", Account: tc.account}); got != tc.want {
+			t.Errorf("phpIsolationFor(account %q) = %q, want %q", tc.account, got, tc.want)
+		}
+	}
+	if !hostingPlans["agency"].DedicatedPHP || hostingPlans["starter"].DedicatedPHP || hostingPlans["professional"].DedicatedPHP {
+		t.Fatal("only the agency plan should require dedicated PHP")
+	}
+
+	cfg := placedSiteConfig(t)
+	root := t.TempDir()
+	calls := filepath.Join(root, "calls")
+	stub := filepath.Join(root, "helper")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+calls+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SiteCtl, cfg.AppCtl, cfg.Sudo = stub, stub, filepath.Join(root, "sudo")
+	if err := os.WriteFile(cfg.Sudo, []byte("#!/bin/sh\nwhile [ \"${1#-}\" != \"$1\" ]; do shift; done\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.Config = cfg
+	profile := ResourceProfile{Site: "shop", Account: "big", CPUPercent: 100, CPUWeight: 100, MemoryHighMB: 256, MemoryMB: 512, IOWeight: 100, TasksMax: 128, PHPWorkers: 4}
+	if err := a.applyResourceProfile(context.Background(), profile, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(calls)
+	if err != nil || !strings.Contains(string(data), "resources shop 4 dedicated") {
+		t.Fatalf("helper calls = %q (%v), want the dedicated PHP mode passed to the site helper", data, err)
+	}
+}

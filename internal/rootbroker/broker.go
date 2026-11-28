@@ -1102,7 +1102,11 @@ func (b *Broker) siteResources(ctx context.Context, req *SiteRequest) (*Response
 	if err != nil {
 		return &Response{OK: false, Error: err.Error()}, nil
 	}
-	output, err := b.host.RunSiteHelper(ctx, "resources", req.Site, siteUser, strconv.Itoa(req.PHPWorkers))
+	args := []string{"resources", req.Site, siteUser, strconv.Itoa(req.PHPWorkers)}
+	if req.PHPIsolation != "" {
+		args = append(args, req.PHPIsolation)
+	}
+	output, err := b.host.RunSiteHelper(ctx, args...)
 	return siteHelperResponse("site resources", output, err)
 }
 

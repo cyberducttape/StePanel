@@ -13,8 +13,38 @@ site=$2
 suspension_root=/etc/stepanel/suspended
 suspension_marker=$suspension_root/$site
 site_php_suspended() { [[ -f $suspension_marker && ! -L $suspension_marker ]]; }
+# A site whose plan needs hard limits runs its pool under its own PHP-FPM
+# master (stepanel-php<version>-fpm@<site>.service, or stepanel-php-fpm@ on
+# hosts with one PHP), inside the site's resource slice, instead of in the
+# distribution's shared PHP-FPM service. Site names cannot contain '@', so the
+# instance part names the site exactly; the Description is checked as well.
+dedicated_php_root=/etc/stepanel/php-fpm/$site
+dedicated_php_units() {
+  local path name
+  for path in /etc/systemd/system/stepanel-php*-fpm@"$site".service; do
+    [[ -f $path && ! -L $path ]] || continue
+    name=${path##*/}
+    grep -qE "^Description=StePanel PHP-FPM [0-9.a-z]+ for $site\$" "$path" && printf '%s\n' "$name"
+  done
+  return 0
+}
+remove_dedicated_php() {
+  local units unit
+  mapfile -t units < <(dedicated_php_units)
+  if (( ${#units[@]} > 0 )); then
+    if [[ ${STEPANEL_IDENTITY_REPAIR_OFFLINE:-0} != 1 ]]; then
+      systemctl stop "${units[@]}" 2>/dev/null || true
+      systemctl --no-reload disable "${units[@]}" 2>/dev/null || true
+    fi
+    for unit in "${units[@]}"; do rm -rf -- "/etc/systemd/system/$unit" "/etc/systemd/system/$unit.d"; done
+    [[ ${STEPANEL_IDENTITY_REPAIR_OFFLINE:-0} == 1 ]] || systemctl daemon-reload
+  fi
+  [[ ! -d $dedicated_php_root || -L $dedicated_php_root ]] || rm -rf --one-file-system -- "$dedicated_php_root"
+  return 0
+}
 remove_site_pools() {
   local pool removed=0 unit
+  remove_dedicated_php
   for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
     [[ -e $pool && ! -L $pool ]] || continue
     rm -f -- "$pool"
@@ -27,12 +57,67 @@ remove_site_pools() {
   done
 }
 
+# SSH and SFTP sessions are not systemd units of ours: logind puts each
+# session of a user in user-<uid>.slice. A drop-in on that slice gives every
+# session of the site user the tenant egress policy (no private networks or
+# cloud metadata), and forbids listening on TCP or UDP, so a shell cannot take
+# over the port behind another site's proxy. Only site users get it; the
+# administrator's sessions are untouched.
+# tenant_egress_lines prints the tenant egress policy the installer wrote, or
+# the cloud metadata denial when there is none (as stepanel-appctl does).
+tenant_egress_lines() {
+  local policy=/etc/stepanel/tenant-egress.units line
+  if [[ -f $policy && ! -L $policy ]]; then
+    while IFS= read -r line; do
+      [[ $line =~ ^IPAddress(Allow|Deny)=[0-9A-Fa-f:./\ a-z]+$ ]] || { echo "invalid tenant egress policy line in $policy" >&2; return 1; }
+      printf '%s\n' "$line"
+    done < "$policy"
+  else
+    printf '%s\n' 'IPAddressDeny=169.254.0.0/16 100.100.100.200/32 fd00:ec2::254/128'
+  fi
+}
+login_policy_path() {
+  local uid
+  uid=$(id -u "$1") || return 1
+  [[ $uid =~ ^[1-9][0-9]*$ ]] || { echo "refusing a login policy for UID $uid" >&2; return 1; }
+  printf '/etc/systemd/system/user-%s.slice.d/50-stepanel-tenant.conf' "$uid"
+}
+apply_login_policy() {
+  local path dir staged
+  path=$(login_policy_path "$site_user") || return 1
+  dir=${path%/*}
+  install -d -m 0755 -o root -g root -- "$dir"
+  staged=$(mktemp "$dir/.stepanel-tenant.XXXXXX") || return 1
+  {
+    printf '# Managed by StePanel: SSH and SFTP sessions of %s.\n[Slice]\n' "$site_user"
+    tenant_egress_lines || exit 1
+    printf 'SocketBindDeny=any\n'
+  } > "$staged" || { rm -f -- "$staged"; return 1; }
+  chmod 0644 "$staged"
+  if [[ -f $path && ! -L $path ]] && cmp -s "$staged" "$path"; then
+    rm -f -- "$staged"
+    return 0
+  fi
+  mv -fT -- "$staged" "$path"
+  systemctl daemon-reload
+}
+remove_login_policy() {
+  local path
+  path=$(login_policy_path "$1") || return 0
+  [[ -e $path ]] || return 0
+  rm -f -- "$path"
+  rmdir --ignore-fail-on-non-empty -- "${path%/*}" 2>/dev/null || true
+  systemctl daemon-reload
+}
 # Production always supplies the persisted identity as argv[3]. The old
 # direct-helper shape is retained only for explicitly unsafe lab smoke
 # scripts; it is never accepted by the installed production broker path.
 legacy_shape=0
 case "$action:$#" in
   prepare:2|prepare-root:2|seal:2|delete:2|access:4|ftp:3|runtime:11|resources:3|quota:4|quota-clear:2|php-suspend:2|php-resume:2|login-lock:2|login-unlock:2) legacy_shape=1 ;;
+  # resources SITE WORKERS MODE; the persisted shape's fourth argument is the
+  # worker count, never a mode.
+  resources:4) [[ $4 == shared || $4 == dedicated ]] && legacy_shape=1 ;;
 esac
 if (( legacy_shape )); then
   [[ ${STEPANEL_UNSAFE_LAB:-0} == 1 ]] || { echo 'persisted site Unix account is required' >&2; exit 1; }
@@ -41,7 +126,7 @@ if (( legacy_shape )); then
   site_user="sp-${prefix}-${hash:0:8}"
   set -- "$1" "$2" "$site_user" "${@:3}"
 fi
-(( $# == 3 || $# == 4 || $# == 5 || $# == 12 )) || { echo 'usage: stepanel-sitectl prepare|prepare-root|seal|php-suspend|php-resume SITE SITE_USER | resources SITE SITE_USER PHP_WORKERS | ftp SITE SITE_USER ENABLE | quota SITE SITE_USER DISK_MB INODES | quota-clear SITE SITE_USER | runtime SITE SITE_USER VERSION MEMORY EXEC UPLOAD POST INPUT OPCACHE DISPLAY ERROR' >&2; exit 64; }
+(( $# == 3 || $# == 4 || $# == 5 || $# == 12 )) || { echo 'usage: stepanel-sitectl prepare|prepare-root|seal|php-suspend|php-resume SITE SITE_USER | resources SITE SITE_USER PHP_WORKERS [shared|dedicated] | ftp SITE SITE_USER ENABLE | quota SITE SITE_USER DISK_MB INODES | quota-clear SITE SITE_USER | runtime SITE SITE_USER VERSION MEMORY EXEC UPLOAD POST INPUT OPCACHE DISPLAY ERROR' >&2; exit 64; }
 
 web_group_config=/etc/ste-panel.env
 [[ -f $web_group_config && ! -L $web_group_config ]] || { echo 'authoritative web group configuration is unavailable' >&2; exit 1; }
@@ -116,6 +201,7 @@ if [[ $action == delete ]] && (( site_placed )); then
   [[ $# == 3 ]] || { echo 'usage: stepanel-sitectl delete SITE SITE_USER' >&2; exit 64; }
   # A placed site shares its account's user, home, SSH and FTPS access with
   # the account's other sites; remove only what belongs to this site.
+  remove_dedicated_php
   for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
     [[ -e $pool && ! -L $pool ]] || continue
     rm -f "$pool"
@@ -141,6 +227,7 @@ if [[ $action == delete ]]; then
   if id "$site_user" >/dev/null 2>&1; then
     existing_home=$(getent passwd "$site_user" | cut -d: -f6)
     [[ $existing_home == "$site_root" ]] || { echo "refusing site deletion: account $site_user belongs to a different site" >&2; exit 1; }
+    remove_dedicated_php
     for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
       [[ -e $pool && ! -L $pool ]] || continue
       rm -f "$pool"
@@ -246,52 +333,6 @@ set_unknown_password() {
   command -v openssl >/dev/null 2>&1 || { echo 'openssl is required to unlock the site account' >&2; return 1; }
   hash=$(openssl passwd -6 -stdin <<< "$(openssl rand -base64 48)") || return 1
   usermod --password "$hash" "$site_user"
-}
-# SSH and SFTP sessions are not systemd units of ours: logind puts each
-# session of a user in user-<uid>.slice. A drop-in on that slice gives every
-# session of the site user the tenant egress policy (no private networks or
-# cloud metadata), and forbids listening on TCP or UDP, so a shell cannot take
-# over the port behind another site's proxy. Only site users get it; the
-# administrator's sessions are untouched.
-login_policy_path() {
-  local uid
-  uid=$(id -u "$1") || return 1
-  [[ $uid =~ ^[1-9][0-9]*$ ]] || { echo "refusing a login policy for UID $uid" >&2; return 1; }
-  printf '/etc/systemd/system/user-%s.slice.d/50-stepanel-tenant.conf' "$uid"
-}
-apply_login_policy() {
-  local path dir staged policy=/etc/stepanel/tenant-egress.units line
-  path=$(login_policy_path "$site_user") || return 1
-  dir=${path%/*}
-  install -d -m 0755 -o root -g root -- "$dir"
-  staged=$(mktemp "$dir/.stepanel-tenant.XXXXXX") || return 1
-  {
-    printf '# Managed by StePanel: SSH and SFTP sessions of %s.\n[Slice]\n' "$site_user"
-    if [[ -f $policy && ! -L $policy ]]; then
-      while IFS= read -r line; do
-        [[ $line =~ ^IPAddress(Allow|Deny)=[0-9A-Fa-f:./\ a-z]+$ ]] || { echo "invalid tenant egress policy line in $policy" >&2; return 1; }
-        printf '%s\n' "$line"
-      done < "$policy"
-    else
-      printf '%s\n' 'IPAddressDeny=169.254.0.0/16 100.100.100.200/32 fd00:ec2::254/128'
-    fi
-    printf 'SocketBindDeny=any\n'
-  } > "$staged" || { rm -f -- "$staged"; return 1; }
-  chmod 0644 "$staged"
-  if [[ -f $path && ! -L $path ]] && cmp -s "$staged" "$path"; then
-    rm -f -- "$staged"
-    return 0
-  fi
-  mv -fT -- "$staged" "$path"
-  systemctl daemon-reload
-}
-remove_login_policy() {
-  local path
-  path=$(login_policy_path "$1") || return 0
-  [[ -e $path ]] || return 0
-  rm -f -- "$path"
-  rmdir --ignore-fail-on-non-empty -- "${path%/*}" 2>/dev/null || true
-  systemctl daemon-reload
 }
 ensure_sshd_runtime_dir() {
   local runtime_dir=/run/sshd owner mode
@@ -517,7 +558,12 @@ read_php_state() {
   local name=$1
   (
     stepanel_cd_dir "$owner_base" "$php_state" || exit 1
-    [[ -f $name && ! -L $name ]] || exit 0
+    [[ -e $name || -L $name ]] || exit 0
+    # The directory belongs to the site's account (PHP writes its sessions
+    # there), so the account could replace a profile with its own file and
+    # raise its own limits. Only a file root wrote is trusted; anything else
+    # fails until the profile is applied again, which rewrites it.
+    [[ -f $name && ! -L $name && $(stat -c '%u %h' -- "$name") == '0 1' ]] || { echo "PHP state file $name is not a root-owned file; apply the site's PHP profile again" >&2; exit 1; }
     head -c 65536 -- "$name"
   )
 }
@@ -581,6 +627,10 @@ parse_config_file() {
         [[ $value =~ ^[0-9]+$ ]] && (( value >= 1 && value <= 512 )) || { echo "invalid php_max_children in $filepath: $value" >&2; return 1; }
         php_max_children="$value"
         ;;
+      php_isolation)
+        [[ $value == shared || $value == dedicated ]] || { echo "invalid php_isolation in $filepath: $value" >&2; return 1; }
+        php_isolation="$value"
+        ;;
       *)
         echo "unknown configuration key in $filepath: $key" >&2
         return 1
@@ -608,9 +658,19 @@ if [[ $action == runtime ]]; then
   # that parse_config_file intentionally does not interpret.
   printf 'php_version=%s\nmemory_limit=%s\nmax_execution_time=%s\nupload_max_filesize=%s\npost_max_size=%s\nmax_input_vars=%s\nopcache_enabled=%s\ndisplay_errors=%s\nerror_reporting=%s\n' "$php_version" "$memory_limit" "$max_execution_time" "$upload_max_filesize" "$post_max_size" "$max_input_vars" "$opcache_enabled" "$display_errors" "$error_reporting" | write_php_state runtime.env || { echo 'could not write the PHP runtime profile' >&2; exit 1; }
 elif [[ $action == resources ]]; then
-  workers=$4
+  workers=$4; requested_isolation=${5:-}
   [[ $workers =~ ^[0-9]+$ ]] && (( workers >= 1 && workers <= 512 )) || { echo 'invalid PHP worker limit' >&2; exit 1; }
-  printf 'php_max_children=%s\n' "$workers" | write_php_state resources.env || { echo 'could not write the PHP resource profile' >&2; exit 1; }
+  [[ -z $requested_isolation || $requested_isolation == shared || $requested_isolation == dedicated ]] || { echo 'invalid PHP isolation mode' >&2; exit 1; }
+  # Without a mode (an older caller, identity repair) the site keeps its own.
+  php_isolation=shared
+  if [[ -n $requested_isolation ]]; then
+    # An explicit mode replaces the file outright, so a profile the account
+    # tampered with cannot block the panel from rewriting it.
+    php_isolation=$requested_isolation
+  else
+    parse_config_file "$php_state/resources.env" || { echo 'failed to parse PHP resources configuration' >&2; exit 1; }
+  fi
+  printf 'php_max_children=%s\nphp_isolation=%s\n' "$workers" "$php_isolation" | write_php_state resources.env || { echo 'could not write the PHP resource profile' >&2; exit 1; }
 elif [[ $action == quota ]]; then
   disk_mb=$4; inodes=$5
   [[ $disk_mb =~ ^[0-9]+$ && $inodes =~ ^[0-9]+$ ]] || { echo 'invalid filesystem quota' >&2; exit 1; }
@@ -644,6 +704,7 @@ elif [[ $action == quota-clear ]]; then
 fi
 
 php_max_children=5
+php_isolation=shared
 parse_config_file "$profile" || { echo 'failed to parse PHP runtime configuration' >&2; exit 1; }
 parse_config_file "$php_state/resources.env" || { echo 'failed to parse PHP resources configuration' >&2; exit 1; }
 
@@ -821,48 +882,204 @@ EOF
   pool_changed=1
 }
 
-pool_changed=0
-pool_written=0
-for pool_root in /etc/php/*/fpm/pool.d; do
-  [[ -d $pool_root ]] || continue
-  version_root=$(dirname "$(dirname "$pool_root")")
-  version=${version_root##*/}
-  [[ -z $php_version || $version == "$php_version" ]] || continue
-  validator=$(command -v "php-fpm$version") || { echo "php-fpm$version validator was not found" >&2; false; }
-  validators+=("$validator")
-  /usr/local/sbin/stepanel-ensure-php-socket-root "$socket_root"
-  write_pool "$pool_root/stepanel-$site.conf" "$socket_root/stepanel-$site-$version.sock"
-  pool_written=1
-done
-if [[ -d /etc/php-fpm.d ]]; then
-  validator=$(command -v php-fpm) || { echo 'php-fpm validator was not found' >&2; false; }
-  validators+=("$validator")
-  /usr/local/sbin/stepanel-ensure-php-socket-root "$socket_root"
-  write_pool "/etc/php-fpm.d/stepanel-$site.conf" "$socket_root/stepanel-$site.sock"
-  pool_written=1
-fi
-if (( ! pool_written )); then
-  echo 'PHP-FPM pool directory was not found' >&2
-  exit 1
-fi
-
-# Skip validation and reload only when no pool changed and every PHP-FPM unit
-# is running: a reload also starts a stopped PHP-FPM.
-fpm_all_active=1
-for unit in "${fpm_units[@]}"; do systemctl is-active --quiet "$unit" || fpm_all_active=0; done
-if (( pool_changed == 0 && fpm_all_active == 1 )); then validators=(); fi
-for validator in "${validators[@]}"; do
-  validator_output=$(mktemp)
-  if ! "$validator" -tt >"$validator_output" 2>&1; then
-    cat "$validator_output" >&2 || true
-    rm -f "$validator_output"
-    echo "$validator rejected the managed pool" >&2
-    false
+# pool_targets_list prints "version socket validator pool_dir" for every PHP
+# the site's pool is written for: each selected Debian/Ubuntu version, or the
+# single RHEL-family PHP ("default").
+pool_targets_list() {
+  local pool_root version_root version validator listed=0
+  for pool_root in /etc/php/*/fpm/pool.d; do
+    [[ -d $pool_root ]] || continue
+    version_root=$(dirname "$(dirname "$pool_root")")
+    version=${version_root##*/}
+    [[ -z $php_version || $version == "$php_version" ]] || continue
+    validator=$(command -v "php-fpm$version") || { echo "php-fpm$version validator was not found" >&2; return 1; }
+    printf '%s %s %s %s\n' "$version" "$socket_root/stepanel-$site-$version.sock" "$validator" "$pool_root"
+    listed=1
+  done
+  if [[ -d /etc/php-fpm.d ]]; then
+    validator=$(command -v php-fpm) || { echo 'php-fpm validator was not found' >&2; return 1; }
+    printf '%s %s %s %s\n' default "$socket_root/stepanel-$site.sock" "$validator" /etc/php-fpm.d
+    listed=1
   fi
-  rm -f "$validator_output"
-done
-if [[ ${STEPANEL_IDENTITY_REPAIR_OFFLINE:-0} != 1 ]] && (( pool_changed == 1 || fpm_all_active == 0 )); then
-  for unit in "${fpm_units[@]}"; do systemctl reload-or-restart "$unit"; done
+  (( listed )) || { echo 'PHP-FPM pool directory was not found' >&2; return 1; }
+}
+pool_target_output=$(pool_targets_list) || exit 1
+mapfile -t pool_target_lines <<< "$pool_target_output"
+
+reload_shared_fpm() {
+  local unit
+  [[ ${STEPANEL_IDENTITY_REPAIR_OFFLINE:-0} != 1 ]] || return 0
+  for unit in "${fpm_units[@]}"; do systemctl reload-or-restart "$unit" || return 1; done
+}
+
+apply_shared_pools() {
+  local line version socket validator pool_root fpm_all_active=1 unit validator_output
+  # A dedicated master holds the socket path; stop it before the shared
+  # service takes the path over.
+  if [[ -n $(dedicated_php_units) ]]; then remove_dedicated_php; pool_changed=1; fi
+  for line in "${pool_target_lines[@]}"; do
+    read -r version socket validator pool_root <<< "$line"
+    validators+=("$validator")
+    /usr/local/sbin/stepanel-ensure-php-socket-root "$socket_root"
+    write_pool "$pool_root/stepanel-$site.conf" "$socket"
+  done
+  # Skip validation and reload only when no pool changed and every PHP-FPM
+  # unit is running: a reload also starts a stopped PHP-FPM.
+  for unit in "${fpm_units[@]}"; do systemctl is-active --quiet "$unit" || fpm_all_active=0; done
+  if (( pool_changed == 0 && fpm_all_active == 1 )); then validators=(); fi
+  for validator in "${validators[@]}"; do
+    validator_output=$(mktemp)
+    if ! "$validator" -tt >"$validator_output" 2>&1; then
+      cat "$validator_output" >&2 || true
+      rm -f "$validator_output"
+      echo "$validator rejected the managed pool" >&2
+      false
+    fi
+    rm -f "$validator_output"
+  done
+  if (( pool_changed == 1 || fpm_all_active == 0 )); then reload_shared_fpm; fi
+}
+
+# The resource slice the site's other units use (stepanel-appctl names it the
+# same way; scripts/test-appctl-unit-ownership.sh keeps the two in step).
+slice_component() { printf '%s' "${1//-/\\x2d}"; }
+dedicated_php_slice() {
+  local record="/etc/stepanel/resources/$site.account" account=''
+  if [[ -f $record && ! -L $record ]]; then IFS= read -r account < "$record" || true; fi
+  if [[ $account =~ ^[a-z0-9_-]{1,32}$ ]]; then
+    printf 'stepanel-account-%s-site-%s.slice' "$(slice_component "$account")" "$(slice_component "$site")"
+  else
+    printf 'stepanel-site-%s.slice' "$(slice_component "$site")"
+  fi
+}
+
+# write_dedicated_master VERSION SOCKET BINARY renders the site's own master
+# for one PHP version: config, pool and unit. The master runs as root, as the
+# distribution's does, to start the pool as the site user and hand the socket
+# to the web server group; its capabilities are only those. PHP's mail() runs
+# the setgid sendmail/postdrop, so NoNewPrivileges and a read-only /var are
+# not used: the system itself is read-only (ProtectSystem=full), other sites
+# are hidden, and the egress and listening policies apply.
+write_dedicated_master() {
+  local version=$1 socket=$2 binary=$3 dir unit unit_name staged rw_paths home_lines view_lines egress
+  dir="$dedicated_php_root/$version"
+  if [[ $version == default ]]; then unit_name="stepanel-php-fpm@$site.service"; else unit_name="stepanel-php$version-fpm@$site.service"; fi
+  unit="/etc/systemd/system/$unit_name"
+  if [[ -e $unit ]] && ! grep -qxF "Description=StePanel PHP-FPM $version for $site" "$unit"; then
+    echo "$unit_name belongs to another site" >&2; return 1
+  fi
+  install -d -m 0755 -o root -g root -- /etc/stepanel/php-fpm "$dedicated_php_root" "$dir"
+  write_pool "$dir/pool.conf" "$socket"
+  staged=$(mktemp "$dir/.php-fpm.conf.XXXXXX")
+  printf '; Managed by StePanel. Manual changes will be replaced.\n[global]\nerror_log = /proc/self/fd/2\ndaemonize = no\ninclude = %s\n' "$dir/pool.conf" > "$staged"
+  chmod 0644 "$staged"
+  if [[ -f $dir/php-fpm.conf ]] && cmp -s "$staged" "$dir/php-fpm.conf"; then rm -f -- "$staged"; else mv -fT -- "$staged" "$dir/php-fpm.conf"; pool_changed=1; fi
+  if ! "$binary" -tt --fpm-config "$dir/php-fpm.conf" >/dev/null 2>&1; then
+    "$binary" -tt --fpm-config "$dir/php-fpm.conf" >&2 || true
+    echo "$binary rejected the dedicated pool of $site" >&2
+    return 1
+  fi
+  if (( site_placed )); then
+    rw_paths="$public_root $site_private $socket_root"
+    home_lines=$'ProtectHome=tmpfs\nBindPaths='"$public_root $site_private"
+    view_lines='TemporaryFileSystem=/var/www/sites:mode=0755'
+  else
+    rw_paths="$site_home $socket_root"
+    home_lines='ProtectHome=true'
+    view_lines=$'TemporaryFileSystem=/var/www/sites:mode=0755\nBindPaths='"$site_home"
+  fi
+  egress=$(tenant_egress_lines) || return 1
+  staged=$(mktemp "/etc/systemd/system/.stepanel-php.XXXXXX")
+  cat > "$staged" <<UNIT
+[Unit]
+Description=StePanel PHP-FPM $version for $site
+After=network.target
+[Service]
+Type=notify
+ExecStartPre=+/usr/local/sbin/stepanel-ensure-php-socket-root $socket_root
+ExecStart=$binary --nodaemonize --fpm-config $dir/php-fpm.conf
+ExecReload=/bin/kill -USR2 \$MAINPID
+Restart=on-failure
+RestartSec=2s
+Slice=$(dedicated_php_slice)
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+$home_lines
+$view_lines
+ReadWritePaths=$rw_paths
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Tenant egress policy: no private networks or cloud instance metadata.
+$egress
+SocketBindDeny=any
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 0644 "$staged"
+  if [[ -f $unit && ! -L $unit ]] && cmp -s "$staged" "$unit"; then rm -f -- "$staged"; else mv -fT -- "$staged" "$unit"; pool_changed=1; fi
+  dedicated_wanted+=("$unit_name")
+}
+
+apply_dedicated_pools() {
+  local line version socket validator pool_root unit removed=0 pool
+  dedicated_wanted=()
+  for line in "${pool_target_lines[@]}"; do
+    read -r version socket validator pool_root <<< "$line"
+    /usr/local/sbin/stepanel-ensure-php-socket-root "$socket_root"
+    write_dedicated_master "$version" "$socket" "$validator" || return 1
+  done
+  # The shared service gives up the socket paths before the masters start.
+  for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
+    [[ -e $pool && ! -L $pool ]] || continue
+    rm -f -- "$pool"; removed=1
+  done
+  if (( removed )); then pool_changed=1; reload_shared_fpm || return 1; fi
+  [[ ${STEPANEL_IDENTITY_REPAIR_OFFLINE:-0} != 1 ]] || return 0
+  systemctl daemon-reload
+  # Versions no longer selected lose their master.
+  for unit in $(dedicated_php_units); do
+    [[ " ${dedicated_wanted[*]} " == *" $unit "* ]] && continue
+    systemctl stop "$unit" 2>/dev/null || true
+    systemctl --no-reload disable "$unit" 2>/dev/null || true
+    rm -f -- "/etc/systemd/system/$unit"
+  done
+  systemctl --no-reload enable "${dedicated_wanted[@]}" >/dev/null 2>&1 || return 1
+  for unit in "${dedicated_wanted[@]}"; do
+    if (( pool_changed == 1 )) || ! systemctl is-active --quiet "$unit"; then
+      systemctl restart "$unit" || return 1
+    fi
+    systemctl is-active --quiet "$unit" || return 1
+  done
+}
+
+pool_changed=0
+if [[ $php_isolation == dedicated ]]; then
+  trap - ERR
+  if ! apply_dedicated_pools; then
+    # Never leave the site without PHP: fall back to the shared pool and
+    # report the failure so the profile stays pending.
+    echo "the dedicated PHP-FPM master of $site did not start; serving the site from the shared pool" >&2
+    remove_dedicated_php
+    pool_changed=1
+    trap pool_error ERR
+    apply_shared_pools
+    trap - ERR
+    cleanup_pool_temp
+    exit 1
+  fi
+else
+  apply_shared_pools
 fi
 trap - ERR
 cleanup_pool_temp

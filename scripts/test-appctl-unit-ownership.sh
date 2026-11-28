@@ -64,5 +64,19 @@ if command -v systemd-escape >/dev/null; then
 fi
 ! grep -nE 'Slice=stepanel-(site|account)-\$' "$helper" || fail 'a unit names its slice without the escaped helpers'
 ! grep -nE '^ *\$parent_slice' "$helper" || fail 'a slice unit still sets Slice=, which systemd ignores'
+# stepanel-sitectl names the slice of a site's dedicated PHP-FPM master; it
+# must be the slice stepanel-appctl gives the site's other units.
+sitectl=deploy/integrations/stepanel-sitectl
+awk '/^slice_component\(\)/' "$sitectl" > "$work/sitectl-slices.sh"
+grep -q '^slice_component()' "$work/sitectl-slices.sh" || fail 'slice_component was not found in stepanel-sitectl'
+for name in shop shop-blog a_b-c; do
+  [[ $(bash -c ". '$work/sitectl-slices.sh'; slice_component '$name'") == "$(slice_component "$name")" ]] || fail "the two helpers escape $name differently"
+done
+grep -qF "printf 'stepanel-account-%s-site-%s.slice'" "$sitectl" || fail 'stepanel-sitectl does not name account site slices like stepanel-appctl'
+grep -qF "printf 'stepanel-site-%s.slice'" "$sitectl" || fail 'stepanel-sitectl does not name site slices like stepanel-appctl'
+# PHP profiles live in a directory the site account owns; only root-owned,
+# unlinked files may be read.
+grep -qF "\$(stat -c '%u %h' -- \"\$name\") == '0 1'" "$sitectl" || fail 'stepanel-sitectl reads PHP state files without checking they are root-owned'
 echo 'appctl unit ownership contract passed'
+
 

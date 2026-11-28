@@ -175,6 +175,7 @@ type SiteRequest struct {
 	FTPEnabled          *bool  `json:"ftp,omitempty"`
 	FTPPassword         string `json:"ftp_password,omitempty"`
 	PHPWorkers          int    `json:"php_workers,omitempty"`
+	PHPIsolation        string `json:"php_isolation,omitempty"`
 	CountersOnly        bool   `json:"counters_only,omitempty"` // Skip /proc worker RSS scans for periodic telemetry.
 	DiskMB              int    `json:"disk_mb,omitempty"`
 	Inodes              int    `json:"inodes,omitempty"`
