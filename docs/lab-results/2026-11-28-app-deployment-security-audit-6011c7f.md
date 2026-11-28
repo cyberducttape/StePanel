@@ -38,19 +38,46 @@ application, a proxy, or a domain.
 
 ## Open
 
-- **Manifest name collision.** A site named `foo-python` keeps its Node
-  manifest at `foo-python.json`, the path of site `foo`'s Python manifest.
-  The port check tells the two apart by the manifest's `site` field. A Node
-  deploy refuses to overwrite a manifest whose site does not match, and the
-  Python startup reconcile skips non-pending manifests. The remaining effect
-  is that the two sites can block or overwrite each other's app state. This
-  needs a manifest layout that cannot collide, or a reserved site-name
-  suffix.
+- **Manifest name collision.** A site named `foo-python` kept its Node
+  manifest at `foo-python.json`, the path of site `foo`'s Python manifest,
+  and a Python deploy for `foo` wrote that path without checking it, so one
+  tenant could overwrite another's Node application state. Fixed on branch
+  `app-port-lock`: Python manifests live in `python/<site>.json`, legacy
+  files move there at startup under the site lock, and the Node app list
+  reads only `<site>.json` files whose site field matches (it had also
+  listed Python manifests and activation journals). Tests:
+  `TestPythonManifestCannotReplaceAnotherSitesNodeManifest`,
+  `TestLegacyPythonManifestsMoveToTheirDirectory`,
+  `TestManagedAppsListsOnlyNodeManifests`.
+- **Deleted sites kept their application state.** Site deletion removed the
+  services but left the Node, rollback and Python manifests, which kept
+  claiming ports and would give a later site of the same name the old
+  release as its rollback target. Fixed on the same branch:
+  `TestSiteServiceRemovalForgetsApplicationState`,
+  `TestRemoveSiteAppStateForgetsOnlyThatSite`.
 - **Rollback does not move the proxy.** Rolling back to a release on another
-  port leaves the proxy on the current port until it is deployed again.
-- **Cross-site port race.** The port check runs under the deploying site's
+  port left the proxy on the current port until it was deployed again. Fixed
+  on branch `app-port-lock`: after the rollback commits, a proxy that served
+  the replaced release on loopback and its port moves to the rolled-back
+  port (`TestAppRollbackMovesTheProxyThatServedTheApp`,
+  `TestAppRollbackReportsAProxyThatCouldNotMove`). The rollback drill now
+  also checks the proxy serves the app after a fresh rollback. On the branch
+  (`83f5c5c1`), run
+  [46162762559](https://github.com/cyberducttape/StePanel/actions/runs/46162762559)
+  passed app-deploy, app-stop, app-start, app-restart and app-rollback at
+  `committed`, and run
+  [46166458413](https://github.com/cyberducttape/StePanel/actions/runs/46166458413)
+  passed app-rollback at `runtime-applied`, where the fresh rollback moved
+  the app and its proxy to the other port and the domain served the app.
+- **Cross-site port race.** The port check ran under the deploying site's
   lock, not a host-wide port lock. Two sites deploying the same free port at
-  the same moment could both pass it; the second unit then fails to bind.
+  the same moment could both pass it; the second unit then failed to bind.
+  Fixed on branch `app-port-lock` (not yet on `main`, so the running cohort's
+  source stays unchanged): Node deploy, Node rollback and Python deploy hold
+  the `app-port:registry` lock from the check until the manifest names the
+  port. Python releases it before the dependency install. Tests:
+  `TestAppPortClaimsAreSerializedAcrossSites`,
+  `TestPythonDeploymentReleasesThePortLockBeforeInstalling`.
 
 ## App crash drills on an installed host
 

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -299,7 +300,379 @@ func TestPythonDeploymentRefusesAnotherApplicationsPort(t *testing.T) {
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the helper ran for a refused deployment: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(app.Config.AppRoot, "shop-python.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(app.Config.AppRoot, pythonManifestDir, "shop.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused deployment left a manifest: %v", err)
+	}
+}
+
+func newPythonPortLockFixture(t *testing.T, helperScript string) (*App, AuthorizedDurableSite) {
+	t.Helper()
+	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("k", 32))
+	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sites", "shop", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(root, "appctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n"+helperScript+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app.Config.WebRoot, app.Config.AppRoot, app.Config.AppCtl = root, filepath.Join(root, "apps"), helper
+	access, err := app.authorizeDurableSiteJob("shop", "admin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, access
+}
+
+// TestAppPortClaimsAreSerializedAcrossSites holds the host-wide port lock as
+// another site's deployment would between its port check and its manifest
+// write. The deployment must wait, then see the other site's claim.
+func TestAppPortClaimsAreSerializedAcrossSites(t *testing.T) {
+	app, access := newPythonPortLockFixture(t, "exit 0")
+	_, releasePorts, err := app.acquireAppPortLock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.applyPythonDeployment(context.Background(), "admin", access, PythonApp{Site: "shop", Version: "3.13", EntryPoint: "app:app", Port: 8000, Workers: 1})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		releasePorts()
+		t.Fatalf("deployment finished while another site held the port lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	writeTestAppManifest(t, app.Config, "victim", ".json", 8000)
+	releasePorts()
+	select {
+	case err := <-done:
+		if pythonDeploymentStatus(err) != http.StatusConflict {
+			t.Fatalf("deploy after another site claimed the port = %v, want a conflict", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("deployment did not resume after the port lock was released")
+	}
+}
+
+// TestPythonDeploymentReleasesThePortLockBeforeInstalling keeps a slow
+// dependency install from blocking every other site's application deploy.
+func TestPythonDeploymentReleasesThePortLockBeforeInstalling(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "continue")
+	started := filepath.Join(t.TempDir(), "started")
+	app, access := newPythonPortLockFixture(t, "touch "+shellQuote(started)+"\nwhile [ ! -e "+shellQuote(gate)+" ]; do sleep 0.05; done")
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.applyPythonDeployment(context.Background(), "admin", access, PythonApp{Site: "shop", Version: "3.13", EntryPoint: "app:app", Port: 8000, Workers: 1})
+		done <- err
+	}()
+	defer func() {
+		if err := os.WriteFile(gate, nil, 0600); err != nil {
+			t.Error(err)
+		}
+		<-done
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the install helper never started")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, releasePorts, err := app.acquireAppPortLock(ctx)
+	if err != nil {
+		t.Fatalf("port lock still held during the install: %v", err)
+	}
+	releasePorts()
+	if err := appPortConflict(app.Config, "other", appPortKindNode, 8000); !errors.Is(err, errAppPortTaken) {
+		t.Fatalf("pending Python manifest did not claim its port during the install: %v", err)
+	}
+}
+
+func writeLegacyPythonManifest(t *testing.T, cfg Config, site string, port int, state string) {
+	t.Helper()
+	data, err := json.Marshal(PythonApp{Site: site, Version: "3.12", EntryPoint: "app:app", Port: port, Workers: 1, State: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.AppRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.AppRoot, site+"-python.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPythonManifestCannotReplaceAnotherSitesNodeManifest covers the old
+// layout's collision: site foo's Python manifest was foo-python.json, the
+// Node manifest path of a site named foo-python.
+func TestPythonManifestCannotReplaceAnotherSitesNodeManifest(t *testing.T) {
+	cfg := Config{AppRoot: filepath.Join(t.TempDir(), "apps")}
+	writeTestAppManifest(t, cfg, "foo-python", ".json", 4300)
+	before, err := os.ReadFile(filepath.Join(cfg.AppRoot, "foo-python.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := savePythonApp(cfg.AppRoot, PythonApp{Site: "foo", Version: "3.12", EntryPoint: "app:app", Port: 4400, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(cfg.AppRoot, "foo-python.json"))
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("site foo's Python manifest changed foo-python's Node manifest: %s (%v)", after, err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.AppRoot, pythonManifestDir, "foo.json")); err != nil {
+		t.Fatalf("Python manifest not in its own directory: %v", err)
+	}
+	for _, site := range []string{"../foo", "foo/bar", ""} {
+		if _, err := pythonManifestPath(cfg.AppRoot, site); err == nil {
+			t.Errorf("pythonManifestPath accepted site %q", site)
+		}
+	}
+}
+
+func TestLegacyPythonManifestsMoveToTheirDirectory(t *testing.T) {
+	cfg := Config{AppRoot: filepath.Join(t.TempDir(), "apps")}
+	writeLegacyPythonManifest(t, cfg, "foo", 4400, "running")
+	writeTestAppManifest(t, cfg, "bar-python", ".json", 4500) // a Node manifest, not legacy Python
+	// A newer manifest at the new path wins over a stale legacy one.
+	writeLegacyPythonManifest(t, cfg, "baz", 4600, "running")
+	if err := savePythonApp(cfg.AppRoot, PythonApp{Site: "baz", Version: "3.13", EntryPoint: "app:app", Port: 4700, Workers: 1, State: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := appPortConflict(cfg, "other", appPortKindNode, 4400); !errors.Is(err, errAppPortTaken) {
+		t.Fatalf("an unmigrated legacy Python manifest did not claim its port: %v", err)
+	}
+	_, failed := (&App{Config: cfg}).reconcilePythonApps(context.Background())
+	if len(failed) != 0 {
+		t.Fatalf("reconcile failures: %#v", failed)
+	}
+	for _, gone := range []string{"foo-python.json", "baz-python.json"} {
+		if _, err := os.Stat(filepath.Join(cfg.AppRoot, gone)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("legacy manifest %s was not moved: %v", gone, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cfg.AppRoot, "bar-python.json")); err != nil {
+		t.Fatalf("site bar-python's Node manifest was moved or removed: %v", err)
+	}
+	for site, port := range map[string]int{"foo": 4400, "baz": 4700} {
+		path, err := pythonManifestPath(cfg.AppRoot, site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		var app PythonApp
+		if err != nil || json.Unmarshal(data, &app) != nil || app.Site != site || app.Port != port {
+			t.Errorf("Python manifest for %s = %s (%v), want port %d", site, data, err, port)
+		}
+	}
+	if err := appPortConflict(cfg, "other", appPortKindNode, 4600); err != nil {
+		t.Errorf("the stale legacy manifest's port is still claimed: %v", err)
+	}
+}
+
+func TestManagedAppsListsOnlyNodeManifests(t *testing.T) {
+	cfg := Config{AppRoot: filepath.Join(t.TempDir(), "apps")}
+	writeTestAppManifest(t, cfg, "shop", ".json", 4100)
+	writeTestAppManifest(t, cfg, "shop", ".json.bak", 4000)
+	writeTestAppManifest(t, cfg, "foo-python", ".json", 4200)
+	writeLegacyPythonManifest(t, cfg, "bar", 4300, "running")
+	if err := savePythonApp(cfg.AppRoot, PythonApp{Site: "baz", Version: "3.12", EntryPoint: "app:app", Port: 4400, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.AppRoot, ".activation-0123.json"), []byte(`{"site":"shop","state":"runtime_applied"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := managedAppsWithError(cfg.AppRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sites []string
+	for _, app := range apps {
+		sites = append(sites, app.Site)
+	}
+	if strings.Join(sites, ",") != "foo-python,shop" {
+		t.Fatalf("managed Node apps = %v, want foo-python and shop only", sites)
+	}
+}
+
+func TestRemoveSiteAppStateForgetsOnlyThatSite(t *testing.T) {
+	cfg := Config{AppRoot: filepath.Join(t.TempDir(), "apps")}
+	writeTestAppManifest(t, cfg, "shop", ".json", 4100)
+	writeTestAppManifest(t, cfg, "shop", ".json.bak", 4000)
+	writeLegacyPythonManifest(t, cfg, "shop", 4200, "running")
+	if err := savePythonApp(cfg.AppRoot, PythonApp{Site: "shop", Version: "3.12", EntryPoint: "app:app", Port: 4300, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	writeTestAppManifest(t, cfg, "shopping", ".json", 4400)
+	if err := removeSiteAppState(cfg, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	owners, err := appPortOwners(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 1 || owners[0].site != "shopping" {
+		t.Fatalf("port owners after removing shop = %+v, want only shopping", owners)
+	}
+	// A legacy-path file that is another site's Node manifest stays.
+	writeTestAppManifest(t, cfg, "shop-python", ".json", 4500)
+	if err := removeSiteAppState(cfg, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.AppRoot, "shop-python.json")); err != nil {
+		t.Fatalf("removing shop's state removed site shop-python's Node manifest: %v", err)
+	}
+	if err := removeSiteAppState(Config{AppRoot: filepath.Join(t.TempDir(), "missing")}, "shop"); err != nil {
+		t.Fatalf("removing state from a missing application directory: %v", err)
+	}
+}
+
+// TestSiteServiceRemovalForgetsApplicationState: a deleted site's manifests
+// would otherwise keep its ports claimed and hand a later site of the same
+// name the old release as its rollback target.
+func TestSiteServiceRemovalForgetsApplicationState(t *testing.T) {
+	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sites", "shop", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	ok := filepath.Join(root, "ok")
+	if err := os.WriteFile(ok, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app.Config.WebRoot, app.Config.AppRoot, app.Config.AppCtl, app.Config.SiteCtl, app.Config.GitCtl = root, filepath.Join(root, "apps"), ok, ok, ""
+	writeTestAppManifest(t, app.Config, "shop", ".json", 4100)
+	writeTestAppManifest(t, app.Config, "shop", ".json.bak", 4000)
+	if err := savePythonApp(app.Config.AppRoot, PythonApp{Site: "shop", Version: "3.12", EntryPoint: "app:app", Port: 4200, Workers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	writeTestAppManifest(t, app.Config, "other", ".json", 4300)
+	access, err := app.authorizeDurableSiteJob("shop", "admin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.siteManager = nil
+	if err := app.removeSiteServices(context.Background(), access); err != nil {
+		t.Fatal(err)
+	}
+	owners, err := appPortOwners(app.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) != 1 || owners[0].site != "other" {
+		t.Fatalf("application state after deleting shop = %+v, want only other's", owners)
+	}
+}
+
+// rollbackProxyFixture is an app on port 3000 with a rollback release on
+// port 4000 and, if proxyBackend is set, a Caddy proxy for its domain.
+func rollbackProxyFixture(t *testing.T, proxyBackend string, proxyExit int) (*App, string, string) {
+	t.Helper()
+	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("k", 32))
+	a, manifestPath, _ := newAppStateFixture(t, 0)
+	root := filepath.Dir(a.Config.AppRoot)
+	previous := AppManifest{Site: "demo", Domain: "demo.example.test", Version: "22.1.0", Port: 4000, Root: filepath.Join(a.Config.WebRoot, "sites", "demo", "public"), State: "running"}
+	data, err := json.Marshal(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath+".bak", data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	proxyLog := filepath.Join(root, "proxy-args")
+	proxyCtl := filepath.Join(root, "proxyctl")
+	if err := os.WriteFile(proxyCtl, []byte("#!/bin/sh\necho \"$@\" >> '"+proxyLog+"'\nexit "+strconv.Itoa(proxyExit)+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.Config.WebServer, a.Config.ProxyRoot, a.Config.ProxyCtl, a.Config.AuditLog = "caddy", filepath.Join(root, "proxy"), proxyCtl, filepath.Join(root, "audit.jsonl")
+	if err := os.MkdirAll(a.Config.ProxyRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if proxyBackend != "" {
+		config := "demo.example.test {\n\treverse_proxy " + proxyBackend + "\n}\n"
+		if err := os.WriteFile(filepath.Join(a.Config.ProxyRoot, "demo-demo_example_test.caddy"), []byte(config), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Auth = Auth{Username: "admin"}
+	return a, manifestPath, proxyLog
+}
+
+func rollBackDemo(a *App) *httptest.ResponseRecorder {
+	request := appDeployTestRequest(`{}`)
+	request.URL.Path = "/api/apps/demo/rollback"
+	response := httptest.NewRecorder()
+	a.appAction(response, request)
+	return response
+}
+
+func manifestPort(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest AppManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest.Port
+}
+
+func TestAppRollbackMovesTheProxyThatServedTheApp(t *testing.T) {
+	for _, tc := range []struct {
+		name, backend, wantArgs string
+		moved                   bool
+	}{
+		{"loopback proxy on the old port moves", "127.0.0.1:3000", "apply demo demo.example.test 127.0.0.1:4000", true},
+		{"localhost proxy keeps its host", "localhost:3000", "apply demo demo.example.test localhost:4000", true},
+		{"a proxy to another backend stays", "10.0.0.5:3000", "", false},
+		{"a proxy on another port stays", "127.0.0.1:5000", "", false},
+		{"no proxy", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, manifestPath, proxyLog := rollbackProxyFixture(t, tc.backend, 0)
+			response := rollBackDemo(a)
+			if response.Code != http.StatusAccepted {
+				t.Fatalf("rollback = %d %s", response.Code, response.Body.String())
+			}
+			if got := manifestPort(t, manifestPath); got != 4000 {
+				t.Fatalf("manifest port after rollback = %d, want 4000", got)
+			}
+			var body struct {
+				ProxyMoved bool `json:"proxy_moved"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.ProxyMoved != tc.moved {
+				t.Fatalf("response %s (%v), want proxy_moved=%v", response.Body.String(), err, tc.moved)
+			}
+			args, err := os.ReadFile(proxyLog)
+			if tc.wantArgs == "" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("proxy helper ran: %q (%v)", args, err)
+				}
+				return
+			}
+			if err != nil || strings.TrimSpace(string(args)) != tc.wantArgs {
+				t.Fatalf("proxy helper args = %q (%v), want %q", args, err, tc.wantArgs)
+			}
+		})
+	}
+}
+
+func TestAppRollbackReportsAProxyThatCouldNotMove(t *testing.T) {
+	a, manifestPath, _ := rollbackProxyFixture(t, "127.0.0.1:3000", 1)
+	response := rollBackDemo(a)
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "deploy the proxy again") {
+		t.Fatalf("rollback with a failing proxy helper = %d %s", response.Code, response.Body.String())
+	}
+	if got := manifestPort(t, manifestPath); got != 4000 {
+		t.Fatalf("the committed rollback was undone: manifest port %d, want 4000", got)
 	}
 }

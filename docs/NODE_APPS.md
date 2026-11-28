@@ -42,9 +42,26 @@ or private backend. No application may take a port that another
 application names (another site's Node, Node rollback or Python manifest, or
 the same site's application of the other kind), and a port something else is already listening on
 is refused unless the site's application already runs there. Rollback is
-refused if the previous release's port has since become unavailable.
-Rollback does not move the proxy: rolling back to a release on another port
-leaves the proxy on the current port until it is deployed again.
+refused if the previous release's port has since become unavailable. Port
+claims are serialized across sites, so two sites cannot claim the same free
+port at once.
+
+Application state lives in the panel's application directory
+(`STEPANEL_APP_ROOT`): `<site>.json` and `<site>.json.bak` for a Node
+application and its rollback release, and `python/<site>.json` for a Python
+application. Python manifests from older releases, stored as
+`<site>-python.json`, are moved into `python/` at startup. Deleting a site
+removes all three, so a later site with the same name starts with no release
+or port claim.
+
+When a rollback changes the port, it moves the site's proxy for that domain
+to the rolled-back release's port, but only if the proxy pointed at the
+replaced release on loopback (`127.0.0.1`, `::1` or `localhost`) and its port
+(Caddy and Apache). A proxy an administrator pointed elsewhere is left alone,
+and the response's `proxy_moved` says whether it moved. The proxy moves after
+the rollback commits: if that step fails the response is 502 and the proxy
+must be deployed again, and a crash between the two leaves the proxy on the
+previous port until it is.
 
 The installer enables the required proxy integration and installs
 `/usr/local/sbin/stepanel-proxyctl`. The Apache, Caddy, and OpenLiteSpeed
