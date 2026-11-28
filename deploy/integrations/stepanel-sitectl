@@ -146,6 +146,7 @@ if [[ $action == delete ]]; then
       rm -f "$pool"
     done
     rm -f "/etc/stepanel/ssh/authorized_keys/$site_user" "/etc/ssh/sshd_config.d/stepanel-$site_user.conf" "/etc/ssh/sshd_config.d/stepanel-ftp-$site_user.conf"
+    remove_login_policy "$site_user"
     ftp_userlist=/etc/vsftpd/stepanel.users
     if [[ -f $ftp_userlist && ! -L $ftp_userlist ]] && grep -Fxq -- "$site_user" "$ftp_userlist"; then
       list_staged=$(mktemp /etc/vsftpd/.users.XXXXXX)
@@ -246,6 +247,52 @@ set_unknown_password() {
   hash=$(openssl passwd -6 -stdin <<< "$(openssl rand -base64 48)") || return 1
   usermod --password "$hash" "$site_user"
 }
+# SSH and SFTP sessions are not systemd units of ours: logind puts each
+# session of a user in user-<uid>.slice. A drop-in on that slice gives every
+# session of the site user the tenant egress policy (no private networks or
+# cloud metadata), and forbids listening on TCP or UDP, so a shell cannot take
+# over the port behind another site's proxy. Only site users get it; the
+# administrator's sessions are untouched.
+login_policy_path() {
+  local uid
+  uid=$(id -u "$1") || return 1
+  [[ $uid =~ ^[1-9][0-9]*$ ]] || { echo "refusing a login policy for UID $uid" >&2; return 1; }
+  printf '/etc/systemd/system/user-%s.slice.d/50-stepanel-tenant.conf' "$uid"
+}
+apply_login_policy() {
+  local path dir staged policy=/etc/stepanel/tenant-egress.units line
+  path=$(login_policy_path "$site_user") || return 1
+  dir=${path%/*}
+  install -d -m 0755 -o root -g root -- "$dir"
+  staged=$(mktemp "$dir/.stepanel-tenant.XXXXXX") || return 1
+  {
+    printf '# Managed by StePanel: SSH and SFTP sessions of %s.\n[Slice]\n' "$site_user"
+    if [[ -f $policy && ! -L $policy ]]; then
+      while IFS= read -r line; do
+        [[ $line =~ ^IPAddress(Allow|Deny)=[0-9A-Fa-f:./\ a-z]+$ ]] || { echo "invalid tenant egress policy line in $policy" >&2; return 1; }
+        printf '%s\n' "$line"
+      done < "$policy"
+    else
+      printf '%s\n' 'IPAddressDeny=169.254.0.0/16 100.100.100.200/32 fd00:ec2::254/128'
+    fi
+    printf 'SocketBindDeny=any\n'
+  } > "$staged" || { rm -f -- "$staged"; return 1; }
+  chmod 0644 "$staged"
+  if [[ -f $path && ! -L $path ]] && cmp -s "$staged" "$path"; then
+    rm -f -- "$staged"
+    return 0
+  fi
+  mv -fT -- "$staged" "$path"
+  systemctl daemon-reload
+}
+remove_login_policy() {
+  local path
+  path=$(login_policy_path "$1") || return 0
+  [[ -e $path ]] || return 0
+  rm -f -- "$path"
+  rmdir --ignore-fail-on-non-empty -- "${path%/*}" 2>/dev/null || true
+  systemctl daemon-reload
+}
 ensure_sshd_runtime_dir() {
   local runtime_dir=/run/sshd owner mode
   [[ ! -L $runtime_dir ]] || { echo 'sshd runtime directory must not be a symlink' >&2; return 1; }
@@ -328,6 +375,7 @@ if [[ $action == access ]]; then
     reload_sshd_if_running 2>/dev/null || true
     rm -f "$key_backup" "$config_backup"
   }
+  apply_login_policy || { restore_access; echo 'could not apply the login session policy' >&2; exit 1; }
   if [[ $shell == 1 ]]; then
     usermod --shell /bin/bash "$site_user" || { restore_access; echo 'could not enable the site shell' >&2; exit 1; }
   else
