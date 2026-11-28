@@ -49,4 +49,20 @@ claim_unit "$dir/stepanel-app-new.service" 'StePanel Node app new' || fail 'a ne
 # select them by ownership, not by a name glob.
 ! grep -nE 'list-unit-files .*stepanel-(worker|task)-\$site' "$helper" || fail 'a unit glob selects units by name'
 ! grep -nE 'rm -f "/etc/systemd/system/stepanel-app-\$\{site\}' "$helper" || fail 'app units are removed by name'
+# Slice names: '-' separates levels of the slice tree, so names are escaped
+# and a site in an account is named below the account's slice.
+awk '/^slice_component\(\)/; /^account_slice_for\(\)/; /^site_slice_for\(\) \{/,/^\}/' "$helper" > "$work/slices.sh"
+# shellcheck source=/dev/null
+. "$work/slices.sh"
+[[ $(site_slice_for shop) == 'stepanel-site-shop.slice' ]] || fail 'a plain site slice name changed'
+[[ $(site_slice_for shop-blog) == 'stepanel-site-shop\x2dblog.slice' ]] || fail "site shop-blog's slice nests in shop's: $(site_slice_for shop-blog)"
+[[ $(site_slice_for shop alice) == 'stepanel-account-alice-site-shop.slice' ]] || fail "a site in an account is not under the account slice: $(site_slice_for shop alice)"
+[[ $(site_slice_for a-b smoke-acct) == 'stepanel-account-smoke\x2dacct-site-a\x2db.slice' ]] || fail "escaped account site slice: $(site_slice_for a-b smoke-acct)"
+[[ $(account_slice_for smoke-acct) == 'stepanel-account-smoke\x2dacct.slice' ]] || fail "account slice: $(account_slice_for smoke-acct)"
+if command -v systemd-escape >/dev/null; then
+  [[ $(slice_component shop-blog) == "$(systemd-escape -- shop-blog)" ]] || fail 'slice components are not escaped as systemd-escape does'
+fi
+! grep -nE 'Slice=stepanel-(site|account)-\$' "$helper" || fail 'a unit names its slice without the escaped helpers'
+! grep -nE '^ *\$parent_slice' "$helper" || fail 'a slice unit still sets Slice=, which systemd ignores'
 echo 'appctl unit ownership contract passed'
+

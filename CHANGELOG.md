@@ -36,6 +36,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Hosting-plan account limits were not enforced: a site's slice named its
+  account slice with `Slice=`, which systemd ignores in a slice unit, so no
+  site ran inside its account's aggregate slice. Slice names also nested by
+  `-`, putting site `a-b` inside site `a`'s slice and limits. Slices are now
+  named with escaped components, a site in an account is named below the
+  account's slice, and the next resource reconcile moves existing services.
+
 - Site names may contain `-`, so systemd unit names did not identify their
   site: site `foo`'s Python unit is site `foo-python`'s Node unit, and site
   `shop`'s worker `blog-x` is site `shop-blog`'s worker `x`. Deploys could

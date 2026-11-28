@@ -98,8 +98,20 @@ apply.
   name. Contract: `scripts/test-appctl-unit-ownership.sh`. The `Description=`
   lines have not changed since each unit kind was introduced, so existing
   units keep their owner.
-- **Findings 2 and 3 (slices):** open. Renaming slices moves running
-  services between cgroups and needs an installed-host check before it can
-  be trusted.
+- **Findings 2 and 3 (slices):** fixed on the same branch. Slice names
+  escape each component as `systemd-escape` does (`stepanel-site-shop\x2dblog.slice`),
+  and a site whose resource profile names an account is named below that
+  account's slice (`stepanel-account-<account>-site-<site>.slice`) instead
+  of setting `Slice=`, which systemd ignores in a slice unit.
+  `resource-apply` records the account in `/etc/stepanel/resources/<site>.account`;
+  every unit of the site takes its `Slice=` from that record, and
+  `resource-apply` moves existing services with a `50-stepanel-slice.conf`
+  drop-in and a restart, then removes the slice the site left. Sites whose
+  names have no `-` and no account keep their slice name. A transient-unit
+  probe under the systemd 259 user manager confirmed the escaped account
+  site slice sits in `stepanel-account-smoke\x2dacct-site.slice` inside
+  `stepanel-account-smoke\x2dacct.slice`. The install smoke now checks the
+  same chain on the installed host, and that the site returns to
+  `stepanel-site.slice` when the account is removed.
 
 A code change on `main` restarts the recovery cohort.
