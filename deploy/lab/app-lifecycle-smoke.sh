@@ -223,6 +223,34 @@ PY
 expect_status 202 POST /api/apps/deploy "$deploy_body"
 expect_app active enabled running
 
+# The tenant sandbox is in force, not only accepted by systemd. Inside the
+# application's mount namespace /var/www/sites holds only this site; a process
+# in its cgroup running as the site user may not listen on another port, but
+# can still connect out (an implicit, kernel-chosen bind).
+main_pid=$(systemctl show "$unit" --property=MainPID --value)
+[[ $main_pid =~ ^[1-9][0-9]*$ ]] || { echo "application has no main process: $main_pid" >&2; exit 1; }
+visible=$(ls -A "/proc/$main_pid/root/var/www/sites" | tr '\n' ' ')
+if [[ -z $placed_user ]]; then
+  [[ $visible == "$site " ]] || { echo "the application sees other sites under /var/www/sites: $visible" >&2; exit 1; }
+else
+  [[ -z $visible ]] || { echo "a placed application sees /var/www/sites entries: $visible" >&2; exit 1; }
+fi
+app_cgroup=/sys/fs/cgroup$(systemctl show "$unit" --property=ControlGroup --value)
+[[ -w $app_cgroup/cgroup.procs ]] || { echo "application cgroup is unavailable: $app_cgroup" >&2; exit 1; }
+other_port=$((port + 1))
+if ( echo "$BASHPID" > "$app_cgroup/cgroup.procs"
+     exec setpriv --reuid="$site_user" --regid="$site_user" --clear-groups \
+       python3 -c 'import socket, sys; s = socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen()' "$other_port" ) 2>/dev/null; then
+  echo "a process in the application's cgroup could listen on port $other_port" >&2
+  exit 1
+fi
+( echo "$BASHPID" > "$app_cgroup/cgroup.procs"
+  exec setpriv --reuid="$site_user" --regid="$site_user" --clear-groups \
+    python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5).close()' "$port" ) || {
+  echo 'a process in the application cgroup could not connect out' >&2
+  exit 1
+}
+
 # Stop must also disable the unit so the application stays down after a reboot.
 expect_status 202 POST "/api/apps/$site/stop"
 expect_app inactive disabled stopped
