@@ -91,18 +91,19 @@ func TestStopRunnerTransientUnitUsesOnlyHelperPID(t *testing.T) {
 	stopRunnerTransientUnit(fakeSystemctl, 0)
 }
 
-func TestBrokerTaskKillUsesOnlyValidatedSystemdUnit(t *testing.T) {
-	broker, err := newTestBroker(t, t.TempDir(), log.New(os.Stderr, "[test] ", 0))
+func TestBrokerTaskKillGoesThroughTheHelperOwnershipCheck(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "appctl")
+	script := "#!/bin/sh\n" +
+		"[ \"$#\" -eq 4 ] && [ \"$1\" = task-kill ] && [ \"$2\" = demo ] && [ \"$3\" = " + siteidentity.UnixUser("demo") + " ] && [ \"$4\" = nightly ]\n"
+	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	broker, err := newTestBroker(t, root, log.New(os.Stderr, "[test] ", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeSystemctl := filepath.Join(t.TempDir(), "systemctl")
-	script := "#!/bin/sh\n" +
-		"[ \"$#\" -eq 4 ] && [ \"$1\" = kill ] && [ \"$2\" = --kill-who=all ] && [ \"$3\" = --signal=SIGTERM ] && [ \"$4\" = stepanel-task-demo-nightly.service ]\n"
-	if err := os.WriteFile(fakeSystemctl, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	broker.systemctlPath = fakeSystemctl
+	broker.appctlPath = helper
 	response, err := broker.Execute(context.Background(), &Request{
 		RequestType: "task",
 		Task:        &TaskRequest{Action: "kill", Site: "demo", Name: "nightly"},

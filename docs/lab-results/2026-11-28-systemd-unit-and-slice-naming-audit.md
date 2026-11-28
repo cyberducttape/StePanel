@@ -88,4 +88,18 @@ apply.
 
 ## Status
 
-Open. Fixes are not on `main`; a code change restarts the recovery cohort.
+- **Finding 1 (units):** fixed on branch `unit-ownership`, not yet on
+  `main`. `stepanel-appctl` decides ownership by `Description=`
+  (`unit_owned`, `claim_unit`, `owned_site_units`): apply refuses to write
+  over another site's unit; suspend, resume, delete and the environment
+  restart act only on the site's own units; start, stop, restart and task
+  kill refuse a unit the site does not own. The root broker's task kill now
+  goes through the helper's check instead of calling `systemctl kill` on the
+  name. Contract: `scripts/test-appctl-unit-ownership.sh`. The `Description=`
+  lines have not changed since each unit kind was introduced, so existing
+  units keep their owner.
+- **Findings 2 and 3 (slices):** open. Renaming slices moves running
+  services between cgroups and needs an installed-host check before it can
+  be trusted.
+
+A code change on `main` restarts the recovery cohort.

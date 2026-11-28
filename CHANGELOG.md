@@ -36,6 +36,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Site names may contain `-`, so systemd unit names did not identify their
+  site: site `foo`'s Python unit is site `foo-python`'s Node unit, and site
+  `shop`'s worker `blog-x` is site `shop-blog`'s worker `x`. Deploys could
+  overwrite another tenant's unit, and suspending or deleting a site stopped
+  or removed units of every site whose name began with its own. The helper
+  now decides ownership by each unit's `Description=` line before writing,
+  starting, stopping, killing or removing a unit.
+
 - A customer's Node deployment could route its domain to any loopback or
   private-network backend (the panel, another tenant's application, local
   services, LAN hosts), outside the tenant egress block, and could claim
