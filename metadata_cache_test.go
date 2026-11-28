@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -28,7 +29,7 @@ func TestMetadataCacheSiteOverviewBuildIsSingleflightAndInvalidated(t *testing.T
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			items, err := cache.GetOrBuildSiteOverviews(build)
+			items, err := cache.GetOrBuildSiteOverviews(context.Background(), build)
 			results <- items
 			errs <- err
 		}()
@@ -51,14 +52,14 @@ func TestMetadataCacheSiteOverviewBuildIsSingleflightAndInvalidated(t *testing.T
 	if got := builds.Load(); got != 1 {
 		t.Fatalf("concurrent cold requests built %d snapshots, want 1", got)
 	}
-	cached, err := cache.GetOrBuildSiteOverviews(func() ([]siteOverview, error) {
+	cached, err := cache.GetOrBuildSiteOverviews(context.Background(), func() ([]siteOverview, error) {
 		return nil, nil
 	})
 	if err != nil || cached[0].Routes[0].Domain != "a.example" {
 		t.Fatalf("cached snapshot changed unexpectedly: %#v, %v", cached, err)
 	}
 	cache.InvalidateSite("site-a")
-	if _, err := cache.GetOrBuildSiteOverviews(func() ([]siteOverview, error) {
+	if _, err := cache.GetOrBuildSiteOverviews(context.Background(), func() ([]siteOverview, error) {
 		builds.Add(1)
 		return []siteOverview{{Site: "site-b"}}, nil
 	}); err != nil {
@@ -227,7 +228,7 @@ func TestMetadataCacheStaleness(t *testing.T) {
 // refreshes it, and the expiry counts from the end of that build.
 func TestMetadataCacheServesStaleSnapshotDuringRefresh(t *testing.T) {
 	cache := NewMetadataCache(20 * time.Millisecond)
-	if _, err := cache.GetOrBuildSiteOverviews(func() ([]siteOverview, error) {
+	if _, err := cache.GetOrBuildSiteOverviews(context.Background(), func() ([]siteOverview, error) {
 		return []siteOverview{{Site: "old"}}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -242,7 +243,7 @@ func TestMetadataCacheServesStaleSnapshotDuringRefresh(t *testing.T) {
 	}
 	for range 5 {
 		start := time.Now()
-		items, err := cache.GetOrBuildSiteOverviews(slow)
+		items, err := cache.GetOrBuildSiteOverviews(context.Background(), slow)
 		if err != nil || items[0].Site != "old" {
 			t.Fatalf("stale read = %v, %v; want the old snapshot", items, err)
 		}
@@ -253,7 +254,7 @@ func TestMetadataCacheServesStaleSnapshotDuringRefresh(t *testing.T) {
 	close(release)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		items, err := cache.GetOrBuildSiteOverviews(slow)
+		items, err := cache.GetOrBuildSiteOverviews(context.Background(), slow)
 		if err == nil && items[0].Site == "new" {
 			break
 		}
@@ -286,7 +287,7 @@ func TestMetadataCacheInvalidationDoesNotBlockAndIsNotServedStale(t *testing.T) 
 		return []siteOverview{{Site: "before-change"}}, nil
 	}
 	go func() {
-		_, _ = cache.GetOrBuildSiteOverviews(build)
+		_, _ = cache.GetOrBuildSiteOverviews(context.Background(), build)
 	}()
 	<-started
 	invalidated := make(chan struct{})
@@ -302,7 +303,7 @@ func TestMetadataCacheInvalidationDoesNotBlockAndIsNotServedStale(t *testing.T) 
 	}
 	result := make(chan []siteOverview, 1)
 	go func() {
-		items, _ := cache.GetOrBuildSiteOverviews(build)
+		items, _ := cache.GetOrBuildSiteOverviews(context.Background(), build)
 		result <- items
 	}()
 	close(release)
@@ -321,7 +322,7 @@ func TestMetadataCacheInvalidationDoesNotBlockAndIsNotServedStale(t *testing.T) 
 func TestMetadataCacheRefreshFailuresAndSnapshotOwnership(t *testing.T) {
 	cold := NewMetadataCache(time.Minute)
 	var coldBuilds atomic.Int32
-	if _, err := cold.GetOrBuildSiteOverviews(func() ([]siteOverview, error) {
+	if _, err := cold.GetOrBuildSiteOverviews(context.Background(), func() ([]siteOverview, error) {
 		coldBuilds.Add(1)
 		return nil, errors.New("inventory unavailable")
 	}); err == nil || coldBuilds.Load() != 1 {
@@ -329,7 +330,7 @@ func TestMetadataCacheRefreshFailuresAndSnapshotOwnership(t *testing.T) {
 	}
 
 	cache := NewMetadataCache(10 * time.Millisecond)
-	items, err := cache.GetOrBuildSiteOverviews(func() ([]siteOverview, error) {
+	items, err := cache.GetOrBuildSiteOverviews(context.Background(), func() ([]siteOverview, error) {
 		return []siteOverview{{Site: "kept", Routes: []siteRoute{{Domain: "kept.example"}}}}, nil
 	})
 	if err != nil {
@@ -338,12 +339,34 @@ func TestMetadataCacheRefreshFailuresAndSnapshotOwnership(t *testing.T) {
 	items[0].Site, items[0].Routes[0].Domain = "mutated", "mutated.example"
 	time.Sleep(20 * time.Millisecond)
 	failing := func() ([]siteOverview, error) { return nil, errors.New("scan failed") }
-	again, err := cache.GetOrBuildSiteOverviews(failing)
+	again, err := cache.GetOrBuildSiteOverviews(context.Background(), failing)
 	if err != nil || again[0].Site != "kept" || again[0].Routes[0].Domain != "kept.example" {
 		t.Fatalf("snapshot after a caller mutation and a failing refresh = %v, %v", again, err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if still, err := cache.GetOrBuildSiteOverviews(failing); err != nil || still[0].Site != "kept" {
+	if still, err := cache.GetOrBuildSiteOverviews(context.Background(), failing); err != nil || still[0].Site != "kept" {
 		t.Fatalf("a failed refresh discarded the usable snapshot: %v, %v", still, err)
+	}
+}
+
+// TestOverviewWaitEndsWithTheCallersContext: a caller waiting for a missing
+// snapshot stops when its request ends instead of piling up behind a stuck
+// build; the build still finishes for later callers.
+func TestOverviewWaitEndsWithTheCallersContext(t *testing.T) {
+	cache := NewMetadataCache(time.Minute)
+	release := make(chan struct{})
+	build := func() ([]siteOverview, error) {
+		<-release
+		return []siteOverview{{Site: "demo"}}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := cache.GetOrBuildSiteOverviews(ctx, build); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("wait on a stuck build = %v, want the caller's deadline", err)
+	}
+	close(release)
+	items, err := cache.GetOrBuildSiteOverviews(context.Background(), build)
+	if err != nil || len(items) != 1 || items[0].Site != "demo" {
+		t.Fatalf("after the build finished: %v %v", items, err)
 	}
 }

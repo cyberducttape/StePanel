@@ -32,6 +32,20 @@ authorized_keys=/etc/stepanel/ssh/authorized_keys/$site_user
 [[ -f $authorized_keys && ! -L $authorized_keys ]] || { echo 'SFTP authorized-key file was not published' >&2; exit 1; }
 grep -Fq 'restrict,command="internal-sftp" ssh-ed25519 ' "$authorized_keys" || { echo 'SFTP key was not restricted to internal-sftp' >&2; exit 1; }
 
+# Every SSH or SFTP session of the site user runs in user-<uid>.slice (logind),
+# which now carries the tenant egress policy.
+# A transient unit in that slice, as the site user, gets the same policy.
+uid=$(id -u "$site_user")
+login_policy=/etc/systemd/system/user-$uid.slice.d/50-stepanel-tenant.conf
+[[ -f $login_policy && ! -L $login_policy ]] || { echo 'the site user has no login session policy' >&2; exit 1; }
+grep -q '^IPAddressDeny=' "$login_policy" || { echo 'the login session policy has no egress policy' >&2; exit 1; }
+in_login_slice() { systemd-run --quiet --wait --pipe --collect --uid="$site_user" --gid="$site_user" --slice="user-$uid.slice" -- "$@"; }
+if in_login_slice python3 -c 'import socket; socket.create_connection(("169.254.169.254", 80), timeout=3).close()' 2>/dev/null; then
+  echo 'a login session of the site user reached the cloud metadata address' >&2
+  exit 1
+fi
+in_login_slice python3 -c 'print("ok")' >/dev/null || { echo 'a login session of the site user could not run at all' >&2; exit 1; }
+
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/host"
 port=$((22000 + ($$ % 1000)))
 install -d -m 0755 /run/sshd
@@ -78,4 +92,6 @@ set -e
 "$helper" access "$site" 1 0 </dev/null || { echo 'SFTP policy with no keys was rejected' >&2; exit 1; }
 [[ ! -e $authorized_keys ]] || { echo 'empty SFTP key list left an authorized-key file' >&2; exit 1; }
 [[ $(getent shadow "$site_user" | cut -d: -f2) == '!'* ]] || { echo 'empty SFTP key list left the account unlocked' >&2; exit 1; }
+"$helper" delete "$site" >/dev/null
+[[ ! -e $login_policy ]] || { echo 'site deletion left the login session policy' >&2; exit 1; }
 echo 'SFTP-only OpenSSH client/server smoke passed'

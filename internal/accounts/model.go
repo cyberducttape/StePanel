@@ -27,13 +27,18 @@ type HostingPlan struct {
 	Inodes        int    `json:"inodes"`
 	DatabaseLimit int    `json:"database_limit"`
 	RedisMemoryMB int    `json:"redis_memory_mb"`
+	// DedicatedPHP runs each of the plan's sites under its own PHP-FPM master
+	// inside the site's resource slice, so PHP is held to the site's CPU,
+	// memory and process limits and its egress policy. Other plans share the
+	// distribution's PHP-FPM service, which costs no memory per site.
+	DedicatedPHP bool `json:"dedicated_php"`
 }
 
 // Plans are the built-in hosting plans by name.
 var Plans = map[string]HostingPlan{
 	"starter":      {Name: "starter", SiteLimit: 1, CPUPercent: 100, MemoryMB: 512, TasksMax: 128, PHPWorkers: 8, DiskMB: 10240, Inodes: 200000, DatabaseLimit: 1, RedisMemoryMB: 128},
 	"professional": {Name: "professional", SiteLimit: 5, CPUPercent: 200, MemoryMB: 1024, TasksMax: 256, PHPWorkers: 16, DiskMB: 51200, Inodes: 1000000, DatabaseLimit: 10, RedisMemoryMB: 1024},
-	"agency":       {Name: "agency", SiteLimit: 25, CPUPercent: 400, MemoryMB: 2048, TasksMax: 512, PHPWorkers: 32, DiskMB: 204800, Inodes: 5000000, DatabaseLimit: 50, RedisMemoryMB: 4096},
+	"agency":       {Name: "agency", SiteLimit: 25, CPUPercent: 400, MemoryMB: 2048, TasksMax: 512, PHPWorkers: 32, DiskMB: 204800, Inodes: 5000000, DatabaseLimit: 50, RedisMemoryMB: 4096, DedicatedPHP: true},
 }
 
 // HostingAccount is a customer login: a tenant owner or a tenant member.

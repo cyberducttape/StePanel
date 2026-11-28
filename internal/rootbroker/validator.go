@@ -622,6 +622,9 @@ func (v *Validator) validateSiteRequest(req *SiteRequest) error {
 		if req.PHPWorkers < 1 || req.PHPWorkers > 512 {
 			return fmt.Errorf("php_workers must be between 1 and 512")
 		}
+		if req.PHPIsolation != "" && req.PHPIsolation != "shared" && req.PHPIsolation != "dedicated" {
+			return fmt.Errorf("php_isolation must be shared or dedicated")
+		}
 	case "quota":
 		if req.DiskMB < 1 || req.DiskMB > 1048576 || req.Inodes < 1 || req.Inodes > 1000000000 {
 			return fmt.Errorf("quota is out of range")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -493,6 +494,12 @@ func (a *App) removeSiteServices(ctx context.Context, site SiteCapability) error
 	}
 	hasApplication := false
 	owners, err := appPortOwners(a.Config)
+	if errors.Is(err, errAppPortOwnershipUnknown) {
+		// Some manifest is unreadable, possibly another site's: assume this
+		// site may have an application and remove its services anyway.
+		log.Printf("site termination %s: %v; removing application services in case they exist", siteName, err)
+		owners, hasApplication, err = nil, true, nil
+	}
 	if err != nil {
 		return fmt.Errorf("inspect application manifests before termination: %w", err)
 	}

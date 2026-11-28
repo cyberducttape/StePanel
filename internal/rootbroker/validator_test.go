@@ -1,6 +1,9 @@
 package rootbroker
 
 import (
+	"context"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -603,6 +606,36 @@ func TestValidateDBLoginSuspensionRequiresOnlyDatabaseAndSite(t *testing.T) {
 			if err := v.validateDBRequest(req); err == nil {
 				t.Fatalf("%s: %s accepted", action, name)
 			}
+		}
+	}
+}
+
+func TestSiteResourcesCarryThePHPIsolationMode(t *testing.T) {
+	v := NewValidator(t.TempDir())
+	for _, mode := range []string{"", "shared", "dedicated"} {
+		if err := v.validateSiteRequest(&SiteRequest{Action: "resources", Site: "example", PHPWorkers: 4, PHPIsolation: mode}); err != nil {
+			t.Errorf("php_isolation=%q rejected: %v", mode, err)
+		}
+	}
+	if err := v.validateSiteRequest(&SiteRequest{Action: "resources", Site: "example", PHPWorkers: 4, PHPIsolation: "root"}); err == nil {
+		t.Error("an unknown php_isolation mode was accepted")
+	}
+	for _, mode := range []string{"", "dedicated"} {
+		host := &fakeHost{}
+		broker, err := newBroker(t.TempDir(), t.TempDir(), log.New(io.Discard, "", 0), host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := broker.Execute(context.Background(), &Request{RequestType: "site", Site: &SiteRequest{Action: "resources", Site: "demo", PHPWorkers: 4, PHPIsolation: mode}}); err != nil {
+			t.Fatal(err)
+		}
+		if len(host.helper) != 1 {
+			t.Fatalf("helper calls = %v", host.helper)
+		}
+		got := strings.Join(host.helper[0], " ")
+		want := "resources demo"
+		if !strings.HasPrefix(got, want) || (mode == "" && strings.HasSuffix(got, "dedicated")) || (mode != "" && !strings.HasSuffix(got, " 4 "+mode)) {
+			t.Fatalf("mode %q: helper called with %q", mode, got)
 		}
 	}
 }

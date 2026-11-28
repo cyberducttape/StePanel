@@ -68,3 +68,51 @@ func TestTenantCodeUnitsCarryTheEgressPolicy(t *testing.T) {
 		t.Error("appctl must fall back to denying cloud metadata when no policy file exists")
 	}
 }
+
+// TestTenantUnitsShareOneSandbox keeps every unit that runs tenant code on
+// the same isolation block and listening-port policy, so the Node, worker,
+// Python and task units cannot drift apart again, and keeps package commands
+// (which run site-supplied build scripts) inside the same sandbox.
+func TestTenantUnitsShareOneSandbox(t *testing.T) {
+	appctl, err := os.ReadFile("deploy/integrations/stepanel-appctl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(appctl)
+	prefix := `tenant_sandbox="`
+	start := strings.Index(source, prefix)
+	if start < 0 {
+		t.Fatal("the tenant sandbox block was not found in stepanel-appctl")
+	}
+	block := source[start+len(prefix):]
+	block = "\n" + block[:strings.Index(block, `"`)] + "\n"
+	for _, setting := range []string{"NoNewPrivileges=true", "PrivateTmp=true", "PrivateDevices=true", "ProtectSystem=strict", "$home_protection", "$site_view", "ProtectKernelTunables=true", "ProtectKernelModules=true", "ProtectKernelLogs=true", "ProtectControlGroups=true", "ProtectProc=invisible", "RestrictNamespaces=true", "RestrictSUIDSGID=true", "CapabilityBoundingSet=", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6"} {
+		if !strings.Contains(block, "\n"+setting+"\n") {
+			t.Errorf("the tenant sandbox does not set %s", setting)
+		}
+	}
+	templates := 0
+	for _, description := range []string{"Description=StePanel Node app $site", "Description=StePanel worker $site/$name", "Description=StePanel Python app $site", "Description=StePanel scheduled task $site/$name"} {
+		start := strings.Index(source, description)
+		if start < 0 {
+			t.Fatalf("unit template %q not found", description)
+		}
+		unit := source[start:]
+		unit = unit[:strings.Index(unit, "\nEOF")]
+		if !strings.Contains(unit, "\n$tenant_sandbox\n") || !strings.Contains(unit, "\n$(listen_policy") {
+			t.Errorf("unit template %q does not use the tenant sandbox and listen policy", description)
+		}
+		for _, drift := range []string{"\nNoNewPrivileges=", "\nPrivateTmp=", "\nProtectSystem=", "\nUMask="} {
+			if strings.Contains(unit, drift) {
+				t.Errorf("unit template %q sets %s itself instead of through the sandbox", description, strings.TrimSpace(drift))
+			}
+		}
+		templates++
+	}
+	if !strings.Contains(source, `"${sandbox_properties[@]}" -- "$@"`) {
+		t.Error("package commands do not run inside the tenant sandbox")
+	}
+	if templates != 4 {
+		t.Fatalf("checked %d unit templates, want 4", templates)
+	}
+}

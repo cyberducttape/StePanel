@@ -200,6 +200,11 @@ if [[ $action != account-resource-apply ]]; then
   if (( site_placed )); then
     home_protection=$'ProtectHome=tmpfs\nBindPaths='"$public_root $site_private"
   fi
+  # Other sites' trees are not visible either: /var/www/sites is an empty
+  # tmpfs holding only this site's own tree (a legacy site lives there; a
+  # placed site needs none of it).
+  site_view='TemporaryFileSystem=/var/www/sites:mode=0755'
+  (( site_placed )) || site_view+=$'\nBindPaths='"$site_home"
   if (( site_placed )); then
     stepanel_require_site_user "${3:-}" || exit 1
     site_user=$3
@@ -216,6 +221,40 @@ if [[ $action != account-resource-apply ]]; then
     exit 1
   fi
 fi
+# The isolation every unit that runs tenant code gets (apps, workers and
+# scheduled tasks), kept in one place so the unit kinds cannot drift apart.
+# The tenant egress policy and the listening-port policy are added per unit.
+tenant_sandbox="NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+$home_protection
+$site_view
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0027"
+# listen_policy [PORT]: a unit may listen on TCP only on its own application
+# port, and a unit without one may not listen on TCP or UDP at all, so tenant
+# code cannot take over the port behind another site's proxy. Outgoing
+# connections and kernel-chosen (port 0) binds are unaffected. systemd needs
+# its BPF framework for this; RHEL-family systemd is built without it and
+# ignores these lines.
+listen_policy() {
+  if [[ -n ${1:-} ]]; then printf 'SocketBindAllow=tcp:%s\nSocketBindDeny=any' "$1"; else printf 'SocketBindDeny=any'; fi
+}
 unit="stepanel-app-${site}.service"
 site_slice=$(site_slice_for "$site" "$(recorded_resource_account "$site")")
 id "$site_user" >/dev/null 2>&1 || { echo 'isolated site user does not exist' >&2; exit 1; }
@@ -237,8 +276,26 @@ trap 'stop_package_unit_on_signal 129' HUP
 # child that creates a new session. The site's resource slice supplies the
 # configured CPU/memory ceiling; this unit adds a per-operation task ceiling.
 run_site_package_command() {
-  local working_dir=$1 output unit status supplementary_groups
+  local working_dir=$1 output unit status supplementary_groups line egress
+  local -a sandbox_properties=()
   shift
+  # Package managers run code the site supplies (npm lifecycle scripts,
+  # PEP-517 backends), so the command gets the same sandbox and egress policy
+  # as the site's long-running units, and may not listen on TCP or UDP.
+  egress=$(tenant_egress_policy) || return 1
+  # The umask stays the package manager's default: built assets must remain
+  # readable by the web server as before. A transient unit's IPAddressAllow=
+  # does not accept the symbolic name "localhost" that unit files do, so it is
+  # spelled as the loopback ranges.
+  while IFS= read -r line; do
+    [[ -n $line && $line != UMask=* ]] || continue
+    if [[ $line == IPAddressAllow=* ]]; then
+      line=" ${line#IPAddressAllow=} "
+      line=${line// localhost / 127.0.0.0/8 ::1/128 }
+      line="IPAddressAllow=${line# }"; line=${line% }
+    fi
+    sandbox_properties+=("--property=$line")
+  done < <(printf '%s\n%s\n%s\n' "$tenant_sandbox" "$egress" "$(listen_policy)")
   [[ -d $working_dir && ! -L $working_dir && $# -gt 0 ]] || {
     echo 'invalid isolated package command' >&2
     return 64
@@ -262,7 +319,7 @@ run_site_package_command() {
     --property=NoNewPrivileges=yes --property=PrivateTmp=yes \
     --property=ProtectSystem=strict --property=ProtectProc=invisible \
     --property="ReadWritePaths=$public_root $site_private" \
-    --property=RestrictSUIDSGID=yes -- "$@"; then
+    --property=RestrictSUIDSGID=yes "${sandbox_properties[@]}" -- "$@"; then
     status=0
   else
     status=$?
@@ -489,22 +546,10 @@ Environment=PATH=$node_dir/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$node_bin $npm_cli start
 Restart=on-failure
 RestartSec=5s
-NoNewPrivileges=true
+$tenant_sandbox
 # Tenant egress policy: no private networks or cloud instance metadata.
 $tenant_egress
-PrivateDevices=true
-PrivateTmp=true
-ProtectControlGroups=true
-$home_protection
-ProtectKernelModules=true
-ProtectKernelTunables=true
-ProtectSystem=strict
-LockPersonality=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-RestrictNamespaces=true
-SystemCallArchitectures=native
-CapabilityBoundingSet=
-UMask=0027
+$(listen_policy "$port")
 LimitNOFILE=65536
 TasksMax=256
 ReadWritePaths=$root
@@ -578,15 +623,12 @@ Restart=on-failure
 RestartSec=5s
 MemoryMax=${memory}M
 TasksMax=$((processes * 64))
-NoNewPrivileges=true
+$tenant_sandbox
 # Tenant egress policy: no private networks or cloud instance metadata.
 $tenant_egress
-PrivateDevices=true
-ProtectSystem=strict
-$home_protection
+$(listen_policy)
 ReadWritePaths=$root
 EnvironmentFile=-/etc/stepanel/environment/$site.env
-UMask=0027
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -694,17 +736,14 @@ WorkingDirectory=$root
 ExecStart=$venv/bin/python -m gunicorn --workers $workers --bind 127.0.0.1:$port $entry
 Restart=on-failure
 RestartSec=5s
-NoNewPrivileges=true
+$tenant_sandbox
 # Tenant egress policy: no private networks or cloud instance metadata.
 $tenant_egress
-PrivateDevices=true
-ProtectSystem=strict
-$home_protection
+$(listen_policy "$port")
 ReadWritePaths=$root
 EnvironmentFile=-/etc/stepanel/environment/$site.env
 MemoryMax=1G
 TasksMax=256
-UMask=0027
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -807,6 +846,11 @@ EOF
     for owned_unit in "${owned[@]}"; do
       if [[ $owned_unit == *.timer ]]; then services+=("${owned_unit%.timer}.service"); else services+=("$owned_unit"); fi
     done
+    # A site with dedicated PHP (stepanel-sitectl) moves its PHP-FPM master too.
+    for owned_unit in /etc/systemd/system/stepanel-php*-fpm@"$site".service; do
+      [[ -f $owned_unit && ! -L $owned_unit ]] || continue
+      grep -qE "^Description=StePanel PHP-FPM [0-9.a-z]+ for $site\$" "$owned_unit" && services+=("${owned_unit##*/}")
+    done
     moved=()
     systemd_lock
     for service in "${services[@]}"; do
@@ -895,21 +939,17 @@ KillMode=control-group
 CPUQuota=${task_cpu}%
 MemoryMax=${task_memory}M
 TasksMax=$task_tasks
-NoNewPrivileges=true
-PrivateDevices=true
-PrivateTmp=true
-ProtectSystem=strict
-$home_protection
+$tenant_sandbox
 ReadWritePaths=$root
 # Tenant egress policy: no private networks or cloud instance metadata.
 $tenant_egress
+$(listen_policy)
 RuntimeDirectory=stepanel-task-$site-$name
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 ExecStartPre=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-start $site $site_user $name
 ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-result $site $site_user $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
 EnvironmentFile=-/etc/stepanel/environment/$site.env
-UMask=0027
 EOF
     if [[ -n $webhook ]]; then
       # The webhook URL may carry a credential, so it never enters the tenant

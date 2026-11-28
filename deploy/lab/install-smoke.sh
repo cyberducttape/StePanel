@@ -601,6 +601,7 @@ done
   echo "public PHP-FPM status URL returned HTTP $public_status; expected 403 or 404" >&2
   exit 1
 }
+bash /work/deploy/lab/php-dedicated-smoke.sh "$site" "$STEPANEL_WEBSERVER"
 bash /work/deploy/lab/task-safeguards-smoke.sh "$site"
 if [[ $STEPANEL_WEBSERVER == apache ]]; then
   apachectl -t 2>/dev/null || httpd -t

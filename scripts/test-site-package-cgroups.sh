@@ -19,6 +19,10 @@ require '--property=KillMode=control-group --property=TasksMax=256'
 require '--property=RuntimeMaxSec=15min --property=TimeoutStopSec=10s'
 require '--property="Slice=$site_slice"'
 require '--property="ReadWritePaths=$public_root $site_private"'
+# Package commands run site code: they get the tenant sandbox and egress
+# policy, and transient units need localhost spelled as loopback ranges.
+require '"${sandbox_properties[@]}" -- "$@"'
+require 'line=${line// localhost / 127.0.0.0/8 ::1/128 }'
 require '--property="SupplementaryGroups=$supplementary_groups"'
 require "trap 'stop_package_unit_on_signal 143' TERM"
 require 'exit "$1"'

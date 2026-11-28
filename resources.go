@@ -565,7 +565,7 @@ func (a *App) applyResourceProfile(ctx context.Context, p ResourceProfile, clear
 	}
 	placed := location.Placed
 	if a.Config.Production {
-		if err := runTypedSiteMutation(ctx, a.Config, rootbroker.SiteRequest{Action: "resources", Site: p.Site, PHPWorkers: p.PHPWorkers}); err != nil {
+		if err := runTypedSiteMutation(ctx, a.Config, rootbroker.SiteRequest{Action: "resources", Site: p.Site, PHPWorkers: p.PHPWorkers, PHPIsolation: a.phpIsolationFor(p)}); err != nil {
 			return err
 		}
 		if placed {
@@ -579,7 +579,7 @@ func (a *App) applyResourceProfile(ctx context.Context, p ResourceProfile, clear
 		}
 		return nil
 	}
-	if err := runHelperCommandWithTimeout(ctx, a.Config, helperConfigMutationTimeout, a.Config.SiteCtl, "resources", p.Site, strconv.Itoa(p.PHPWorkers)); err != nil {
+	if err := runHelperCommandWithTimeout(ctx, a.Config, helperConfigMutationTimeout, a.Config.SiteCtl, "resources", p.Site, strconv.Itoa(p.PHPWorkers), a.phpIsolationFor(p)); err != nil {
 		return err
 	}
 	if placed {
@@ -595,6 +595,23 @@ func (a *App) applyResourceProfile(ctx context.Context, p ResourceProfile, clear
 		}
 	}
 	return nil
+}
+
+// phpIsolationFor decides whether a site's PHP runs under its own PHP-FPM
+// master ("dedicated") or in the shared service ("shared"): dedicated when the
+// profile's hosting account is on a plan that requires it.
+func (a *App) phpIsolationFor(p ResourceProfile) string {
+	if p.Account == "" || a.Accounts == nil {
+		return "shared"
+	}
+	account, ok := a.Accounts.Get(p.Account)
+	if !ok {
+		return "shared"
+	}
+	if plan, ok := hostingPlans[account.Plan]; ok && plan.DedicatedPHP {
+		return "dedicated"
+	}
+	return "shared"
 }
 
 // accountFilesystemQuota is the disk and inode limit of a hosting account:

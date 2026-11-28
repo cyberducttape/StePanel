@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -126,8 +127,9 @@ func (mc *MetadataCache) InvalidateSite(site string) {
 // or invalidated snapshot (a change happened since it was built) is waited
 // for, so a reader never sees state from before a change it may have made.
 // A failed build keeps the previous snapshot and is recorded. Authorization
-// must be applied after this method.
-func (mc *MetadataCache) GetOrBuildSiteOverviews(build func() ([]siteOverview, error)) ([]siteOverview, error) {
+// must be applied after this method. A caller stops waiting when ctx ends; the
+// build itself keeps running and serves the next caller.
+func (mc *MetadataCache) GetOrBuildSiteOverviews(ctx context.Context, build func() ([]siteOverview, error)) ([]siteOverview, error) {
 	for {
 		mc.overviewMu.Lock()
 		current := mc.siteOverviews != nil && mc.overviewsGen == mc.overviewInvalidGen
@@ -147,7 +149,11 @@ func (mc *MetadataCache) GetOrBuildSiteOverviews(build func() ([]siteOverview, e
 		}
 		done := mc.overviewRefresh
 		mc.overviewMu.Unlock()
-		<-done
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 		mc.overviewMu.Lock()
 		valid := mc.siteOverviews != nil && mc.overviewsGen >= wanted && mc.overviewsGen == mc.overviewInvalidGen
 		switch {

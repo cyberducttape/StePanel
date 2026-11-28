@@ -21,6 +21,23 @@ This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
   quotas; failed quota application remains pending, suspends the affected
   account, and blocks a false applied state until an administrator verifies
   enforcement and explicitly unsuspends it.
+- **PHP isolation follows the plan.** On the `agency` plan each site's PHP
+  runs under its own PHP-FPM master (`stepanel-php<version>-fpm@<site>`,
+  or `stepanel-php-fpm@<site>` with a single PHP) inside the site's resource
+  slice, so PHP is held to the site's CPU, memory and process limits, its
+  egress policy and a view of only its own site. Other plans share the
+  distribution's PHP-FPM service, where PHP is limited only by its worker
+  count and per-request memory limit. A dedicated master costs about 10 MB
+  of memory per site even when idle. If one fails to start, the site is
+  served from the shared pool and its profile stays pending.
+- Every unit that runs tenant code (apps, workers, tasks, package commands)
+  shares one sandbox: read-only system, private `/tmp`, only its own site
+  visible, the tenant egress policy, and no listening sockets except an
+  application's own port. The listening limit needs systemd's BPF framework:
+  Ubuntu's systemd has it, but RHEL-family systemd (Rocky, AlmaLinux) is
+  built without it and ignores the setting, so there any tenant process can
+  listen on a free port. SSH and SFTP sessions get the egress policy but no
+  listening limit.
 - Administrators can apply resource profiles to managed application, worker,
   scheduled-task, and filesystem user-quota boundaries. Database provisioning,
   credential rotation, and deletion are customer-scoped and capped by plan;
