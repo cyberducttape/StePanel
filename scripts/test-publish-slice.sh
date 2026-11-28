@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 fail() { echo "publish_slice contract: $*" >&2; exit 1; }
 
-awk '/^publish_slice\(\) \{/,/^\}/' deploy/integrations/stepanel-appctl > "$work/publish_slice.sh"
+awk '/^same_content\(\)/; /^publish_slice\(\) \{/,/^\}/' deploy/integrations/stepanel-appctl > "$work/publish_slice.sh"
 grep -q 'systemctl daemon-reload' "$work/publish_slice.sh" || fail 'publish_slice was not found in stepanel-appctl'
 
 reloads=$work/reloads

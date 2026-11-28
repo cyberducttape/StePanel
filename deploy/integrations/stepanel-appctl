@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# same_content A B: B is a regular file with exactly A's bytes. cmp(1) is in
+# diffutils, which minimal RHEL-family images do not install; sha256sum is
+# coreutils.
+same_content() { [[ -f $1 && -f $2 && ! -L $2 ]] && [[ $(sha256sum < "$1") == "$(sha256sum < "$2")" ]]; }
 
 # tenant_egress holds the IPAddressAllow/IPAddressDeny lines every unit that
 # runs tenant code gets (written by install.sh from
@@ -29,7 +33,7 @@ publish_slice() {
   staged=$(mktemp "$path.XXXXXX")
   cat > "$staged"
   chmod 0644 "$staged"; chown root:root "$staged"
-  if [[ -f $path && ! -L $path ]] && cmp -s "$staged" "$path" \
+  if [[ -f $path && ! -L $path ]] && same_content "$staged" "$path" \
     && [[ $(systemctl show -p NeedDaemonReload --value "$unit" 2>/dev/null) == no ]]; then
     rm -f "$staged"
     return 0
@@ -250,8 +254,9 @@ UMask=0027"
 # port, and a unit without one may not listen on TCP or UDP at all, so tenant
 # code cannot take over the port behind another site's proxy. Outgoing
 # connections and kernel-chosen (port 0) binds are unaffected. systemd needs
-# its BPF framework for this; RHEL-family systemd is built without it and
-# ignores these lines.
+# its BPF framework for this; the RHEL-family and Ubuntu 24.04 builds lack it
+# and ignore these lines, so on those hosts they take effect only after a
+# systemd with the framework is installed.
 listen_policy() {
   if [[ -n ${1:-} ]]; then printf 'SocketBindAllow=tcp:%s\nSocketBindDeny=any' "$1"; else printf 'SocketBindDeny=any'; fi
 }
@@ -1089,7 +1094,7 @@ EOF
     # Reconciliation is intentionally idempotent: avoid rewriting the
     # environment file and restarting every managed service when the desired
     # content is already present. Never compare through a symlink.
-    if [[ -f $target && ! -L $target ]] && cmp -s "$staged" "$target"; then
+    if [[ -f $target && ! -L $target ]] && same_content "$staged" "$target"; then
       rm -f "$staged"
       chmod 0600 "$target"
       chown root:root "$target"
