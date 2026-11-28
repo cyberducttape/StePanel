@@ -1,0 +1,91 @@
+# systemd unit and slice naming audit (2026-11-28, `3213273f`)
+
+This is an internal audit, not the independent security review the release
+gates require. It continues
+[the app deployment security audit](./2026-11-28-app-deployment-security-audit-6011c7f.md):
+that audit found application manifests colliding because site names may
+contain `-`. The same ambiguity runs through the systemd units and slices that
+the root helper `stepanel-appctl` renders.
+
+Site names match `^[a-z0-9_-]{1,32}$` and are chosen by tenant owners
+(`POST /api/sites`, `site:deploy`); worker and task names may also contain
+`-` and are customer-supplied.
+
+## Findings
+
+### 1. Unit names do not identify their site
+
+| Unit | Name | Collides with |
+|---|---|---|
+| Node app | `stepanel-app-<site>.service` | the Python app of site `<site minus -python>` |
+| Python app | `stepanel-app-<site>-python.service` | the Node app of site `<site>-python` |
+| Worker | `stepanel-worker-<site>-<name>.service` | site `<site>-x`'s worker `<rest>` |
+| Task | `stepanel-task-<site>-<name>.service`/`.timer` | site `<site>-x`'s task `<rest>` |
+
+Effects, all in root-owned state:
+
+- **Overwrite.** A Python deploy for `foo` writes the unit of site
+  `foo-python`'s Node app; site `shop`'s worker `blog-x` writes site
+  `shop-blog`'s worker `x`. The rendered unit runs as the acting site's
+  user, so no privilege is gained, but the other tenant's service is
+  replaced.
+- **Suspend, resume and delete act on other sites.** `site_units`, the
+  `delete` action and `env-apply`'s restart list glob
+  `stepanel-worker-<site>-*` and `stepanel-task-<site>-*`, which also match
+  every site whose name starts with `<site>-`. Deleting site `shop` stops,
+  disables and removes `shop-blog`'s workers and tasks, and the Python unit
+  name of `shop`, which may be `shop-python`'s Node app. Suspending `shop`
+  stops them and records them for resume.
+- **Python actions.** `python-start`/`stop`/`restart` for `foo` act on
+  `stepanel-app-foo-python.service` even when it is `foo-python`'s Node app.
+
+Every unit already carries an unambiguous `Description=` (`StePanel Node app
+<site>`, `StePanel Python app <site>`, `StePanel worker <site>/<name>`,
+`StePanel scheduled task <site>/<name>`, `StePanel scheduled task timer
+<site>/<name>`), so the helper can check ownership without renaming units.
+
+### 2. Site slices nest inside other sites' slices
+
+systemd encodes the slice tree in the name: `stepanel-site-a-b.slice` is a
+child of `stepanel-site-a.slice` (systemd.slice(5)). Site `a-b`'s processes
+therefore count against, and are limited by, site `a`'s CPU, memory, IO and
+task limits, and site `a`'s usage figures include `a-b`. The two sites can
+belong to different tenants. Account slices (`stepanel-account-<account>`)
+nest the same way when an account name contains `-`.
+
+### 3. Hosting-plan account limits are not enforced
+
+`resource-apply` gives a site placed in a hosting account
+`Slice=stepanel-account-<account>.slice` inside its own slice unit. systemd
+refuses a parent other than the one the name implies:
+
+```
+$ systemd-analyze verify stepanel-site-shop.slice      # systemd 259
+stepanel-site-shop.slice:4: Failed to assign slice stepanel-account-alice.slice
+to unit stepanel-site-shop.slice, ignoring: Invalid argument
+```
+
+The account's aggregate slice is created with the plan's limits, but no site
+runs inside it, so a hosting account's sites together are not held to the
+plan's aggregate CPU, memory, IO or task limits. Each site's own limits still
+apply.
+
+## Fix direction
+
+- **Units:** before writing, starting, stopping, disabling or removing a unit,
+  the helper checks that an existing unit's `Description=` names this site
+  (and name), and refuses or skips otherwise; the globs filter by the same
+  check. No unit is renamed, so existing installations keep working.
+- **Slices:** name slices with systemd-escaped components so that `-` in a
+  site or account name cannot create nesting, and place a site in its account
+  by name (`stepanel-account-<account>-site-<site>.slice`, each component
+  escaped) rather than with `Slice=`. Units' `Slice=` lines and the
+  resource-status lookup follow the new name, and existing slices migrate on
+  the next resource reconcile.
+- **Evidence:** an installed-host check that a placed site's slice reports
+  the account slice as its parent (`systemctl show -p Slice`), and that two
+  sites named `a` and `a-b` have sibling slices.
+
+## Status
+
+Open. Fixes are not on `main`; a code change restarts the recovery cohort.

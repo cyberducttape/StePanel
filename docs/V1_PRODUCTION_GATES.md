@@ -200,6 +200,13 @@ published only as a certified envelope, never as targets.
 
 ### P0 — required before 1.0
 
+**Evidence update (2026-11-28):** An internal audit of the units and slices
+`stepanel-appctl` renders found that site names containing `-` make unit and
+slice names ambiguous across tenants, and that hosting-plan account limits
+are not enforced because systemd ignores `Slice=` in a slice unit
+([systemd unit and slice naming audit](./lab-results/2026-11-28-systemd-unit-and-slice-naming-audit.md)).
+These are open release blockers for tenant isolation.
+
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
 that **offsite restores failed with real rclone**: every download used a
