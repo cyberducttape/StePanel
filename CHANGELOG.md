@@ -44,7 +44,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   could plant its own and raise its PHP worker and memory limits, and a seal
   re-owned files there. The panel rewrites every site's profile at startup.
 - Every unit that runs tenant code shares one sandbox, may listen only on its
-  own application port, and sees only its own site; package commands run in
+  own application port (where systemd has its BPF framework; RHEL-family
+  systemd ignores this), and sees only its own site; package commands run in
   the same sandbox and egress policy; SSH and SFTP sessions get the egress
   policy.
 

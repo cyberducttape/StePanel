@@ -249,7 +249,9 @@ UMask=0027"
 # listen_policy [PORT]: a unit may listen on TCP only on its own application
 # port, and a unit without one may not listen on TCP or UDP at all, so tenant
 # code cannot take over the port behind another site's proxy. Outgoing
-# connections and kernel-chosen (port 0) binds are unaffected.
+# connections and kernel-chosen (port 0) binds are unaffected. systemd needs
+# its BPF framework for this; RHEL-family systemd is built without it and
+# ignores these lines.
 listen_policy() {
   if [[ -n ${1:-} ]]; then printf 'SocketBindAllow=tcp:%s\nSocketBindDeny=any' "$1"; else printf 'SocketBindDeny=any'; fi
 }

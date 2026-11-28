@@ -238,7 +238,12 @@ fi
 app_cgroup=/sys/fs/cgroup$(systemctl show "$unit" --property=ControlGroup --value)
 [[ -w $app_cgroup/cgroup.procs ]] || { echo "application cgroup is unavailable: $app_cgroup" >&2; exit 1; }
 other_port=$((port + 1))
-if ( echo "$BASHPID" > "$app_cgroup/cgroup.procs"
+# SocketBindAllow/SocketBindDeny need systemd's BPF framework; RHEL-family
+# systemd is built without it and ignores them, so the listening limit only
+# holds where it is present.
+if ! systemctl --version | grep -q '+BPF_FRAMEWORK'; then
+  echo "listening limit not enforced on this host: systemd lacks +BPF_FRAMEWORK"
+elif ( echo "$BASHPID" > "$app_cgroup/cgroup.procs"
      exec setpriv --reuid="$site_user" --regid="$site_user" --clear-groups \
        python3 -c 'import socket, sys; s = socket.socket(); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen()' "$other_port" ) 2>/dev/null; then
   echo "a process in the application's cgroup could listen on port $other_port" >&2
