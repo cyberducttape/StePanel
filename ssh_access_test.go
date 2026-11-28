@@ -48,6 +48,25 @@ func TestParseSSHKeyRejectsOptionsAndDSA(t *testing.T) {
 	if _, err := parseSSHKey("not a key"); err == nil {
 		t.Fatal("parseSSHKey accepted garbage input")
 	}
+
+	// One entry is one key: a smuggled second key would be authorized but
+	// never listed or fingerprinted.
+	second := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl hidden"
+	for _, raw := range []string{ed25519Key + "\n" + second, ed25519Key + "\n" + `command="/bin/sh" ` + second} {
+		if _, err := parseSSHKey(raw); err == nil {
+			t.Fatalf("parseSSHKey accepted more than one line: %q", raw)
+		}
+	}
+	// The stored form is canonical: a leading comment line, surrounding
+	// whitespace and extra spacing in the submission do not reach
+	// authorized_keys.
+	if key, err := parseSSHKey("# laptop\n" + ed25519Key); err != nil || key.PublicKey != ed25519Key {
+		t.Fatalf("key after a comment line = %q (%v), want %q", key.PublicKey, err, ed25519Key)
+	}
+	key, err = parseSSHKey("  ssh-ed25519   AAAAC3NzaC1lZDI1NTE5AAAAILGGHud+PeTCPf04AEzm7tsgAAzjEG+0BzCWyJxwtSZ4   test@example.com  \n")
+	if err != nil || key.PublicKey != ed25519Key {
+		t.Fatalf("canonical key = %q (%v), want %q", key.PublicKey, err, ed25519Key)
+	}
 }
 
 func TestOpenSiteAccessStoreNormalizesLegacyEntries(t *testing.T) {
