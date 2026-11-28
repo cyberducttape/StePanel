@@ -242,6 +242,25 @@ expect_app inactive disabled stopped
 expect_status 202 POST /api/apps/deploy "$deploy_body"
 expect_app active enabled running
 
+# A resource profile that names an account moves the running application
+# into that account's slice (named below the account's slice, with '-'
+# escaped), and removing the account moves it back; it keeps serving.
+escaped_site=${site//-/\\x2d}
+"$appctl" account-resource-apply lifecycle-acct 200 100 256 1024 100 512
+"$appctl" resource-apply "$site" "$site_user" 100 100 128 512 100 256 lifecycle-acct
+account_slice="stepanel-account-lifecycle\x2dacct-site-$escaped_site.slice"
+[[ $(systemctl show "$unit" --property=Slice --value) == "$account_slice" ]] || {
+  echo "running application is in $(systemctl show "$unit" --property=Slice --value), want $account_slice" >&2
+  exit 1
+}
+expect_app active enabled running
+"$appctl" resource-apply "$site" "$site_user" 100 100 128 512 100 256
+[[ $(systemctl show "$unit" --property=Slice --value) == "stepanel-site-$escaped_site.slice" ]] || {
+  echo "application did not return to its site slice: $(systemctl show "$unit" --property=Slice --value)" >&2
+  exit 1
+}
+expect_app active enabled running
+
 # Once the unit is gone the helper must refuse lifecycle actions.
 "$appctl" delete "$site" "$site_user"
 [[ ! -e /etc/systemd/system/$unit ]] || { echo "application unit survived delete" >&2; exit 1; }

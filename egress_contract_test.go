@@ -40,7 +40,19 @@ func TestTenantCodeUnitsCarryTheEgressPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	units := strings.Split(string(appctl), "[Service]")[1:]
+	// Unit templates are heredocs; a one-line drop-in written with printf
+	// (such as the slice drop-in resource-apply uses to move services) only
+	// overrides one setting and is not a template.
+	var units []string
+	for i, part := range strings.Split(string(appctl), "[Service]") {
+		if i == 0 {
+			continue
+		}
+		if strings.HasPrefix(part, `\nSlice=%s\n'`) {
+			continue
+		}
+		units = append(units, part)
+	}
 	if len(units) < 4 {
 		t.Fatalf("expected the Node, generic, Python and task unit templates, found %d", len(units))
 	}

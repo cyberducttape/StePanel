@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -116,6 +117,11 @@ func (a *App) applyAppDeployment(operationCtx context.Context, principal siteOpe
 		}
 		previousManifest = &parsed
 	}
+	operationCtx, releasePorts, err := a.acquireAppPortLock(operationCtx)
+	if err != nil {
+		return AppManifest{}, http.StatusConflict, "application port check is busy", err
+	}
+	defer releasePorts()
 	if err := appPortConflict(a.Config, app.Site, appPortKindNode, app.Port); err != nil {
 		if errors.Is(err, errAppPortTaken) {
 			return AppManifest{}, http.StatusConflict, err.Error(), err
@@ -354,6 +360,63 @@ func removeAppBackup(cfg Config, site string) error {
 	return err
 }
 
+// moveAppProxyAfterRollback points the site's proxy at the rolled-back
+// release when the rollback changed the port and the proxy served the
+// release it replaced, on loopback and that release's port. A proxy an
+// administrator pointed elsewhere, one for a different domain, or one this
+// web server's configuration cannot be read back from is left alone. It runs
+// after the activation committed: a crash before it leaves the proxy where
+// it was, as a rollback did before the proxy moved with it.
+func (a *App) moveAppProxyAfterRollback(ctx context.Context, principal siteOperationPrincipal, from, to AppManifest) (bool, error) {
+	if from.Port == to.Port || !strings.EqualFold(from.Domain, to.Domain) {
+		return false, nil
+	}
+	path, err := safePath(a.Config.ProxyRoot, proxyConfigName(a.Config.WebServer, from.Site, from.Domain))
+	if err != nil {
+		return false, fmt.Errorf("locate the proxy configuration: %w", err)
+	}
+	config, hadProxy, err := readOptionalFile(path, maxProxyConfigFileBytes)
+	if err != nil {
+		return false, fmt.Errorf("read the proxy configuration: %w", err)
+	}
+	if !hadProxy {
+		return false, nil
+	}
+	backend, err := previousNodeProxyBackend(a.Config.WebServer, config)
+	if err != nil {
+		log.Printf("app rollback %s: leaving the proxy in place: %v", from.Site, err)
+		return false, nil
+	}
+	if customerNodeBackendAllowed("http://"+backend, from.Port) != nil {
+		return false, nil
+	}
+	host, _, err := net.SplitHostPort(backend)
+	if err != nil {
+		return false, nil
+	}
+	target := "http://" + net.JoinHostPort(host, strconv.Itoa(to.Port))
+	if _, err := a.applyProxyDeployment(ctx, principal, proxyRequest{Site: from.Site, Domain: from.Domain, Backend: target}); err != nil {
+		return false, fmt.Errorf("move the proxy to port %d: %w", to.Port, err)
+	}
+	return true, nil
+}
+
+// removeSiteAppState removes a deleted site's Node manifest, Node rollback
+// manifest and Python manifest.
+func removeSiteAppState(cfg Config, site string) error {
+	manifestPath, err := safePath(cfg.AppRoot, site+".json")
+	if err != nil {
+		return err
+	}
+	if err := removeAppManifest(cfg, site, manifestPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove Node manifest: %w", err)
+	}
+	if err := removeAppBackup(cfg, site); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove Node rollback manifest: %w", err)
+	}
+	return removePythonManifest(cfg.AppRoot, site)
+}
+
 // removeAppManifest removes only the manifest for a validated site identity.
 // Opening the configured app directory without following symlinks and unlinking
 // by basename prevents a persisted journal from turning recovery into a
@@ -427,6 +490,13 @@ func (a *App) appAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "current app manifest is invalid", 500)
 			return
 		}
+		portCtx, releasePorts, err := a.acquireAppPortLock(operationCtx)
+		if err != nil {
+			http.Error(w, "application port check is busy", http.StatusConflict)
+			return
+		}
+		defer releasePorts()
+		operationCtx = portCtx
 		if err := appPortConflict(a.Config, parts[0], appPortKindNode, previous.Port); err != nil {
 			log.Printf("app rollback %s: %v", parts[0], err)
 			if errors.Is(err, errAppPortTaken) {
@@ -452,6 +522,16 @@ func (a *App) appAction(w http.ResponseWriter, r *http.Request) {
 		if cleanupPending {
 			log.Printf("app rollback %s: committed activation journal cleanup is pending startup recovery", parts[0])
 		}
+		a.invalidateAppsCache()
+		moved, proxyErr := a.moveAppProxyAfterRollback(operationCtx, siteOperationPrincipalFromRequest(a.Auth, r), currentManifest, previous)
+		if proxyErr != nil {
+			log.Printf("app rollback %s: %v", parts[0], proxyErr)
+			http.Error(w, fmt.Sprintf("the app was rolled back to port %d, but its proxy could not be moved there; deploy the proxy again", previous.Port), http.StatusBadGateway)
+			return
+		}
+		TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "app.rollback", parts[0], "systemd action")
+		writeJSON(w, http.StatusAccepted, map[string]any{"site": parts[0], "action": parts[1], "proxy_moved": moved})
+		return
 	} else if status, message, err := a.runAppStateAction(operationCtx, parts[0], parts[1]); err != nil {
 		log.Printf("app %s %s: %v", parts[1], parts[0], err)
 		a.invalidateAppsCache()

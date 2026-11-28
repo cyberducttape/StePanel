@@ -85,18 +85,30 @@ func validateSSHLabel(label string) bool {
 	return true
 }
 func parseSSHKey(raw string) (SSHKey, error) {
-	key, _, options, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(raw)))
+	key, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(raw)))
 	if err != nil {
 		return SSHKey{}, errors.New("invalid SSH public key")
 	}
 	if len(options) != 0 {
 		return SSHKey{}, errors.New("SSH key options are managed by StePanel and are not permitted")
 	}
+	// ParseAuthorizedKey reads the first key and returns the rest unparsed.
+	// One entry is one key: a second line would be authorized without being
+	// listed or fingerprinted, and a comment line would make every later
+	// apply of the site's keys fail.
+	if len(strings.TrimSpace(string(rest))) != 0 || strings.ContainsAny(comment, "\r\n\x00") {
+		return SSHKey{}, errors.New("submit exactly one SSH public key per entry")
+	}
 	typ := key.Type()
 	if typ == "ssh-dss" {
 		return SSHKey{}, errors.New("DSA SSH keys are not permitted")
 	}
-	return SSHKey{PublicKey: strings.TrimSpace(raw), Fingerprint: ssh.FingerprintSHA256(key)}, nil
+	// Store the canonical form, not the submitted text.
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+	if comment = strings.TrimSpace(comment); comment != "" {
+		line += " " + comment
+	}
+	return SSHKey{PublicKey: line, Fingerprint: ssh.FingerprintSHA256(key)}, nil
 }
 
 func (a *App) applySiteAccess(ctx context.Context, access SiteAccess) error {

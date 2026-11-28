@@ -118,13 +118,45 @@ disable_units() {
   systemd_unlock
 }
 
+# Unit names do not identify their site (see owned_site_units below), so a
+# unit belongs to a site when its Description says so.
+# unit_owned PATH DESCRIPTION: PATH is a regular unit file with exactly this
+# Description.
+unit_owned() { [[ -f $1 && ! -L $1 ]] && grep -qxF -- "Description=$2" "$1"; }
+
+# A slice's name is its place in the tree: '-' separates levels, so
+# stepanel-site-a-b.slice would sit inside stepanel-site-a.slice. Each
+# component is escaped as systemd-escape does ('-' becomes \x2d), and a site
+# that belongs to a hosting account is named below that account's slice;
+# systemd ignores a Slice= setting in a slice unit.
+slice_component() { printf '%s' "${1//-/\\x2d}"; }
+account_slice_for() { printf 'stepanel-account-%s.slice' "$(slice_component "$1")"; }
+# site_slice_for SITE [ACCOUNT]
+site_slice_for() {
+  if [[ -n ${2:-} ]]; then
+    printf 'stepanel-account-%s-site-%s.slice' "$(slice_component "$2")" "$(slice_component "$1")"
+  else
+    printf 'stepanel-site-%s.slice' "$(slice_component "$1")"
+  fi
+}
+# The account a site's slice belongs to is recorded by resource-apply; every
+# unit of the site is placed in the slice that record names.
+resource_record_root=/etc/stepanel/resources
+recorded_resource_account() {
+  local record="$resource_record_root/$1.account" recorded=''
+  if [[ -f $record && ! -L $record ]]; then IFS= read -r recorded < "$record" || true; fi
+  [[ $recorded =~ ^[a-z0-9_-]{1,32}$ ]] && printf '%s' "$recorded"
+  return 0
+}
+
 # Account operations use second parameter as account name, not site name
 if [[ $action == account-resource-apply ]]; then
   (( $# == 8 )) || { echo 'usage: stepanel-appctl account-resource-apply ACCOUNT CPU_PERCENT CPU_WEIGHT MEMORY_HIGH_MB MEMORY_MAX_MB IO_WEIGHT TASKS_MAX' >&2; exit 64; }
   account=$2; cpu=$3; cpu_weight=$4; memory_high=$5; memory=$6; io_weight=$7; tasks=$8
   [[ $account =~ ^[a-z0-9_-]{1,32}$ && $cpu =~ ^[0-9]+$ && $cpu_weight =~ ^[0-9]+$ && $memory_high =~ ^[0-9]+$ && $memory =~ ^[0-9]+$ && $io_weight =~ ^[0-9]+$ && $tasks =~ ^[0-9]+$ ]] || { echo 'invalid account resource limits' >&2; exit 1; }
   (( cpu >= 25 && cpu <= 6400 && cpu_weight >= 1 && cpu_weight <= 10000 && memory_high >= 64 && memory_high <= memory && memory <= 1048576 && io_weight >= 1 && io_weight <= 10000 && tasks >= 16 && tasks <= 100000 )) || { echo 'account resource limits out of range' >&2; exit 1; }
-  slice="/etc/systemd/system/stepanel-account-$account.slice"
+  account_slice=$(account_slice_for "$account")
+  slice="/etc/systemd/system/$account_slice"
   systemd_lock
   publish_slice "$slice" <<EOF
 [Unit]
@@ -137,8 +169,15 @@ MemoryMax=${memory}M
 IOWeight=$io_weight
 TasksMax=$tasks
 EOF
+  # An account named with '-' had an unescaped slice before; no site ran in
+  # it, so it is only removed.
+  legacy="/etc/systemd/system/stepanel-account-$account.slice"
+  if [[ $legacy != "$slice" ]] && unit_owned "$legacy" "StePanel aggregate resource boundary for $account"; then
+    rm -f -- "$legacy"
+    systemctl daemon-reload
+  fi
   systemd_unlock
-  systemctl start "stepanel-account-$account.slice"
+  systemctl start "$account_slice"
   exit 0
 fi
 
@@ -178,6 +217,7 @@ if [[ $action != account-resource-apply ]]; then
   fi
 fi
 unit="stepanel-app-${site}.service"
+site_slice=$(site_slice_for "$site" "$(recorded_resource_account "$site")")
 id "$site_user" >/dev/null 2>&1 || { echo 'isolated site user does not exist' >&2; exit 1; }
 active_package_unit=
 # A trapped signal does not terminate bash, so the handler must exit itself;
@@ -216,7 +256,7 @@ run_site_package_command() {
     --property="StandardOutput=append:$output" --property="StandardError=append:$output" \
     --uid="$site_user" --gid="$site_user" --working-directory="$working_dir" \
     --property="SupplementaryGroups=$supplementary_groups" \
-    --property="Slice=stepanel-site-$site.slice" \
+    --property="Slice=$site_slice" \
     --property=KillMode=control-group --property=TasksMax=256 \
     --property=RuntimeMaxSec=15min --property=TimeoutStopSec=10s \
     --property=NoNewPrivileges=yes --property=PrivateTmp=yes \
@@ -241,14 +281,35 @@ run_site_package_command() {
 # the record exists, nothing here may enable or start one of the site's units.
 suspension_root=/etc/stepanel/suspended
 suspension_units=$suspension_root/$site.units
-site_units() {
-  local unit
-  for unit in "/etc/systemd/system/stepanel-app-${site}.service" "/etc/systemd/system/stepanel-app-${site}-python.service" \
-    /etc/systemd/system/stepanel-worker-"$site"-*.service /etc/systemd/system/stepanel-task-"$site"-*.timer; do
-    [[ -f $unit && ! -L $unit ]] && printf '%s\n' "${unit##*/}"
+# Unit names do not identify their site: site names may contain '-', so
+# stepanel-app-foo-python.service is both foo's Python app and foo-python's
+# Node app, and stepanel-worker-shop-blog-x.service both shop's worker
+# "blog-x" and shop-blog's worker "x". Every unit's Description names its
+# site unambiguously, so ownership is decided by that line.
+# claim_unit PATH DESCRIPTION: refuse to write over another site's unit.
+claim_unit() {
+  [[ ! -e $1 && ! -L $1 ]] && return 0
+  unit_owned "$1" "$2" && return 0
+  echo "${1##*/} belongs to another site" >&2
+  return 1
+}
+# owned_site_units DIR SITE: the app, worker and task timer units in DIR that
+# belong to SITE.
+owned_site_units() {
+  local dir=$1 owner=$2 path name
+  unit_owned "$dir/stepanel-app-$owner.service" "StePanel Node app $owner" && printf '%s\n' "stepanel-app-$owner.service"
+  unit_owned "$dir/stepanel-app-$owner-python.service" "StePanel Python app $owner" && printf '%s\n' "stepanel-app-$owner-python.service"
+  for path in "$dir/stepanel-worker-$owner-"*.service; do
+    name=${path##*/stepanel-worker-"$owner"-}; name=${name%.service}
+    unit_owned "$path" "StePanel worker $owner/$name" && printf '%s\n' "${path##*/}"
+  done
+  for path in "$dir/stepanel-task-$owner-"*.timer; do
+    name=${path##*/stepanel-task-"$owner"-}; name=${name%.timer}
+    unit_owned "$path" "StePanel scheduled task timer $owner/$name" && printf '%s\n' "${path##*/}"
   done
   return 0
 }
+site_units() { owned_site_units /etc/systemd/system "$site"; }
 if [[ $action == suspend ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl suspend SITE SITE_USER' >&2; exit 64; }
   [[ ! -L $suspension_root && ! -L $suspension_units ]] || { echo 'suspension state must not be a symlink' >&2; exit 1; }
@@ -280,10 +341,12 @@ if [[ $action == resume ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl resume SITE SITE_USER' >&2; exit 64; }
   [[ ! -L $suspension_units ]] || { echo 'suspension state must not be a symlink' >&2; exit 1; }
   [[ -f $suspension_units ]] || exit 0
+  mapfile -t owned < <(site_units)
   restore=()
   while IFS= read -r unit; do
     [[ $unit =~ ^stepanel-(app-${site}(-python)?\.service|worker-${site}-[A-Za-z0-9_-]{1,32}\.service|task-${site}-[A-Za-z0-9_-]{1,64}\.timer)$ ]] || { echo 'invalid unit in the suspension record' >&2; exit 1; }
-    [[ -f /etc/systemd/system/$unit ]] && restore+=("$unit")
+    [[ -f /etc/systemd/system/$unit ]] || continue
+    if printf '%s\n' "${owned[@]}" | grep -qxF -- "$unit"; then restore+=("$unit"); fi
   done < "$suspension_units"
   if (( ${#restore[@]} > 0 )); then
     enable_units "${restore[@]}" || { echo 'could not re-enable the units of the resumed site' >&2; exit 1; }
@@ -306,15 +369,23 @@ fi
 # arguments after validating it, so the dispatch branch sees two arguments.
 if [[ $action == delete ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl delete SITE SITE_USER' >&2; exit 64; }
-  systemctl stop "stepanel-app-${site}.service" "stepanel-app-${site}-python.service" 2>/dev/null || true
-  mapfile -t worker_units < <(systemctl list-unit-files --type=service --no-legend "stepanel-worker-$site-*.service" 2>/dev/null | awk '{print $1}')
+  # Only this site's units: the name patterns also match other sites.
+  mapfile -t owned < <(site_units)
+  app_units=(); worker_units=(); task_timer_units=()
+  for unit in "${owned[@]}"; do
+    case $unit in
+      stepanel-app-*) app_units+=("$unit") ;;
+      stepanel-worker-*) worker_units+=("$unit") ;;
+      stepanel-task-*.timer) task_timer_units+=("$unit") ;;
+    esac
+  done
+  if (( ${#app_units[@]} > 0 )); then systemctl stop "${app_units[@]}" 2>/dev/null || true; fi
   if (( ${#worker_units[@]} > 0 )); then systemctl stop "${worker_units[@]}" 2>/dev/null || true; fi
-  mapfile -t task_timer_units < <(systemctl list-unit-files --type=timer --no-legend "stepanel-task-$site-*.timer" 2>/dev/null | awk '{print $1}')
   task_service_units=()
   for timer_unit in "${task_timer_units[@]}"; do task_service_units+=("${timer_unit%.timer}.service"); done
   if (( ${#task_timer_units[@]} > 0 )); then systemctl stop "${task_timer_units[@]}" "${task_service_units[@]}" 2>/dev/null || true; fi
   systemd_lock
-  systemctl --no-reload disable "stepanel-app-${site}.service" "stepanel-app-${site}-python.service" 2>/dev/null || true
+  if (( ${#app_units[@]} > 0 )); then systemctl --no-reload disable "${app_units[@]}" 2>/dev/null || true; fi
   if (( ${#worker_units[@]} > 0 )); then
     systemctl --no-reload disable "${worker_units[@]}" 2>/dev/null || true
   fi
@@ -322,8 +393,10 @@ if [[ $action == delete ]]; then
     systemctl --no-reload disable "${task_timer_units[@]}" 2>/dev/null || true
     for timer_unit in "${task_timer_units[@]}"; do rm -f "/etc/systemd/system/$timer_unit" "/etc/systemd/system/${timer_unit%.timer}.service"; done
   fi
-  rm -f "/etc/systemd/system/stepanel-app-${site}.service" "/etc/systemd/system/stepanel-app-${site}-python.service"
-  for unit in "${worker_units[@]}"; do rm -f "/etc/systemd/system/$unit"; done
+  for unit in "${app_units[@]}" "${worker_units[@]}"; do rm -f "/etc/systemd/system/$unit"; done
+  for unit in "${app_units[@]}" "${worker_units[@]}" "${task_service_units[@]}"; do rm -rf -- "/etc/systemd/system/$unit.d"; done
+  unit_owned "/etc/systemd/system/$site_slice" "StePanel resource boundary for $site" && rm -f -- "/etc/systemd/system/$site_slice"
+  rm -f -- "$resource_record_root/$site.account"
   rm -rf "/var/lib/stepanel/tasks/$site"
   rm -f -- "$suspension_units"
   systemctl daemon-reload
@@ -372,6 +445,7 @@ case "$action" in
     node_bin="$node_dir/bin/node"
     npm_cli="$node_dir/lib/node_modules/npm/bin/npm-cli.js"
     path="/etc/systemd/system/$unit"
+    claim_unit "$path" "StePanel Node app $site" || exit 1
     staged=$(mktemp "/etc/systemd/system/.stepanel-app.XXXXXX")
     backup=$(mktemp)
     existed=0
@@ -405,7 +479,7 @@ After=network-online.target
 [Service]
 User=$site_user
 Group=$site_user
-Slice=stepanel-site-$site.slice
+Slice=$site_slice
 WorkingDirectory=$root
 Environment=PORT=$port NODE_ENV=production HOME=$site_home
 EnvironmentFile=-/etc/stepanel/environment/$site.env
@@ -474,6 +548,7 @@ EOF
     [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ && $type =~ ^(laravel|horizon|node|celery|rq)$ && $root == "$public_root" ]] || { echo 'invalid worker parameters' >&2; exit 1; }
     [[ $processes =~ ^[0-9]+$ && $memory =~ ^[0-9]+$ && $retries =~ ^[0-9]+$ ]] || { echo 'invalid worker limits' >&2; exit 1; }
     unit="stepanel-worker-${site}-${name}.service"; path="/etc/systemd/system/$unit"
+    claim_unit "$path" "StePanel worker $site/$name" || exit 1
     # The executable is deliberately a fixed, runtime-specific command. A
     # future build runner may provide artifacts, but this helper never accepts
     # arbitrary command text from the API.
@@ -496,7 +571,7 @@ After=network-online.target
 [Service]
 User=$site_user
 Group=$site_user
-Slice=stepanel-site-$site.slice
+Slice=$site_slice
 WorkingDirectory=$root
 ExecStart=$exec_start
 Restart=on-failure
@@ -534,6 +609,9 @@ EOF
     (( $# == 3 )) || { echo 'usage: stepanel-appctl worker-delete SITE NAME' >&2; exit 64; }
     name=$3; [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid worker name' >&2; exit 1; }
     unit="stepanel-worker-${site}-${name}.service"
+    if [[ -e /etc/systemd/system/$unit ]] && ! unit_owned "/etc/systemd/system/$unit" "StePanel worker $site/$name"; then
+      echo "$unit belongs to another site" >&2; exit 1
+    fi
     systemctl stop "$unit" 2>/dev/null || true
     systemd_lock
     systemctl --no-reload disable "$unit" 2>/dev/null || true
@@ -548,6 +626,7 @@ EOF
     # The virtualenv lives beside, not inside, the document root: it is made of
     # symlinks, which the vhost helpers refuse to publish, and must not be served.
     unit="stepanel-app-${site}-python.service"; venv="$site_private/.venv"; legacy_venv="$root/.venv"; lockfile=/usr/local/share/stepanel/python/gunicorn-23.0.0.requirements.txt
+    claim_unit "/etc/systemd/system/$unit" "StePanel Python app $site" || exit 1
     command -v "python$version" >/dev/null || { echo "python$version is not installed" >&2; exit 1; }
     [[ -f $lockfile && ! -L $lockfile ]] || { echo 'Python dependency lockfile is unavailable' >&2; exit 1; }
     venv_stage=; venv_backup=; venv_published=0
@@ -610,7 +689,7 @@ After=network-online.target
 [Service]
 User=$site_user
 Group=$site_user
-Slice=stepanel-site-$site.slice
+Slice=$site_slice
 WorkingDirectory=$root
 ExecStart=$venv/bin/python -m gunicorn --workers $workers --bind 127.0.0.1:$port $entry
 Restart=on-failure
@@ -695,15 +774,13 @@ EOF
     [[ $cpu =~ ^[0-9]+$ && $cpu_weight =~ ^[0-9]+$ && $memory_high =~ ^[0-9]+$ && $memory =~ ^[0-9]+$ && $io_weight =~ ^[0-9]+$ && $tasks =~ ^[0-9]+$ ]] || { echo 'invalid resource limits' >&2; exit 1; }
     [[ -z $account || $account =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid resource account' >&2; exit 1; }
     (( cpu >= 25 && cpu <= 6400 && cpu_weight >= 1 && cpu_weight <= 10000 && memory_high >= 64 && memory_high <= memory && memory <= 1048576 && io_weight >= 1 && io_weight <= 10000 && tasks >= 16 && tasks <= 100000 )) || { echo 'resource limits out of range' >&2; exit 1; }
-    slice="/etc/systemd/system/stepanel-site-$site.slice"
-    parent_slice=""
-    [[ -z $account ]] || parent_slice="Slice=stepanel-account-$account.slice"
+    new_slice=$(site_slice_for "$site" "$account")
+    slice="/etc/systemd/system/$new_slice"
     systemd_lock
     publish_slice "$slice" <<EOF
 [Unit]
 Description=StePanel resource boundary for $site
 [Slice]
-$parent_slice
 CPUQuota=${cpu}%
 CPUWeight=$cpu_weight
 MemoryHigh=${memory_high}M
@@ -711,11 +788,47 @@ MemoryMax=${memory}M
 IOWeight=$io_weight
 TasksMax=$tasks
 EOF
+    install -d -m 0755 -o root -g root -- "$resource_record_root"
+    record="$resource_record_root/$site.account"
+    if [[ -n $account ]]; then
+      staged=$(mktemp "$resource_record_root/.$site.account.XXXXXX")
+      printf '%s\n' "$account" > "$staged"; chmod 0644 "$staged"
+      mv -fT -- "$staged" "$record"
+    else
+      rm -f -- "$record"
+    fi
     systemd_unlock
-    systemctl start "stepanel-site-$site.slice" ;;
+    systemctl start "$new_slice"
+    # Move the site's existing services into the slice: a drop-in overrides
+    # the Slice= their unit files were written with, and a restart moves a
+    # running service. A task's service moves at its next run.
+    mapfile -t owned < <(site_units)
+    services=()
+    for owned_unit in "${owned[@]}"; do
+      if [[ $owned_unit == *.timer ]]; then services+=("${owned_unit%.timer}.service"); else services+=("$owned_unit"); fi
+    done
+    moved=()
+    systemd_lock
+    for service in "${services[@]}"; do
+      [[ -f /etc/systemd/system/$service && ! -L /etc/systemd/system/$service ]] || continue
+      [[ $(systemctl show "$service" --property=Slice --value 2>/dev/null) == "$new_slice" ]] && continue
+      install -d -m 0755 -o root -g root -- "/etc/systemd/system/$service.d"
+      printf '[Service]\nSlice=%s\n' "$new_slice" > "/etc/systemd/system/$service.d/50-stepanel-slice.conf"
+      moved+=("$service")
+    done
+    # Slices this site used before: the unescaped name, or the other side of
+    # an account change. Only files describing this site are removed.
+    for previous in "stepanel-site-$site.slice" "$(site_slice_for "$site")" /etc/systemd/system/stepanel-account-*-site-"$(slice_component "$site")".slice; do
+      previous=${previous##*/}
+      [[ $previous != "$new_slice" ]] || continue
+      unit_owned "/etc/systemd/system/$previous" "StePanel resource boundary for $site" && rm -f -- "/etc/systemd/system/$previous"
+    done
+    systemctl daemon-reload
+    systemd_unlock
+    if (( ${#moved[@]} > 0 )); then systemctl try-restart "${moved[@]}" 2>/dev/null || true; fi ;;
   resource-status)
     (( $# == 2 )) || { echo 'usage: stepanel-appctl resource-status SITE' >&2; exit 64; }
-    unit="stepanel-site-$site.slice"
+    unit=$site_slice
     status=$(systemctl show "$unit" --property=ActiveState --property=SubState --property=Result --property=CPUQuotaPerSecUSec --property=CPUWeight --property=MemoryHigh --property=MemoryMax --property=MemoryCurrent --property=IOWeight --property=TasksMax --property=TasksCurrent --property=CPUUsageNSec --no-pager) || exit $?
     printf '%s\n' "$status"
     control_group=$(systemctl show "$unit" --property=ControlGroup --value --no-pager 2>/dev/null || true)
@@ -758,17 +871,19 @@ EOF
     { printf '#!/usr/bin/env bash\nset -Eeuo pipefail\ncd %q\n' "$root"; printf 'exec /bin/bash -lc %q\n' "$decoded_command"; } > "$staged"
     chown root:root "$staged"; chmod 0755 "$staged"
     unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
+    claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
+    claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     systemd_lock
     tenant_egress=$(tenant_egress_policy)
     cat > "/etc/systemd/system/$unit" <<EOF
 [Unit]
 Description=StePanel scheduled task $site/$name
-After=stepanel-site-$site.slice
+After=$site_slice
 [Service]
 Type=oneshot
 User=$site_user
 Group=$site_user
-Slice=stepanel-site-$site.slice
+Slice=$site_slice
 WorkingDirectory=$root
 # Run the script through bash rather than executing it: on SELinux hosts
 # systemd may not execute files labelled var_lib_t (the task directory), but
@@ -903,11 +1018,16 @@ EOF
   task-kill)
     (( $# == 3 )) || { echo 'usage: stepanel-appctl task-kill SITE NAME' >&2; exit 64; }
     name=$3; [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task name' >&2; exit 1; }
+    unit_owned "/etc/systemd/system/stepanel-task-$site-$name.service" "StePanel scheduled task $site/$name" || { echo 'task is not configured for this site' >&2; exit 1; }
     systemctl kill --kill-who=all --signal=SIGTERM "stepanel-task-$site-$name.service" ;;
   task-delete)
     (( $# == 3 )) || { echo 'usage: stepanel-appctl task-delete SITE NAME' >&2; exit 64; }
     name=$3; [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task name' >&2; exit 1; }
     unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
+    if { [[ -e /etc/systemd/system/$unit ]] && ! unit_owned "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name"; } ||
+      { [[ -e /etc/systemd/system/$timer ]] && ! unit_owned "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; }; then
+      echo "task $name belongs to another site" >&2; exit 1
+    fi
     systemctl stop "$timer" "$unit" 2>/dev/null || true
     systemd_lock
     systemctl --no-reload disable "$timer" 2>/dev/null || true
@@ -936,14 +1056,15 @@ EOF
       exit 0
     fi
     mv -f "$staged" "$target"
-    systemctl try-restart "stepanel-app-$site.service" "stepanel-app-$site-python.service" 2>/dev/null || true
-    mapfile -t worker_units < <(systemctl list-unit-files --type=service --no-legend "stepanel-worker-$site-*.service" 2>/dev/null | awk '{print $1}')
-    if (( ${#worker_units[@]} > 0 )); then
-      systemctl try-restart "${worker_units[@]}" 2>/dev/null || true
+    mapfile -t owned < <(site_units)
+    services=()
+    for unit in "${owned[@]}"; do [[ $unit == *.timer ]] || services+=("$unit"); done
+    if (( ${#services[@]} > 0 )); then
+      systemctl try-restart "${services[@]}" 2>/dev/null || true
     fi ;;
   start|stop|restart)
     (( $# == 2 )) || { echo "usage: stepanel-appctl $action SITE" >&2; exit 64; }
-    [[ -f /etc/systemd/system/$unit ]] || { echo 'application is not configured' >&2; exit 1; }
+    unit_owned "/etc/systemd/system/$unit" "StePanel Node app $site" || { echo 'application is not configured' >&2; exit 1; }
     # A stopped application stays stopped across reboots, so stop also
     # disables the unit and start/restart enable it again.
     if [[ $action == stop ]]; then
@@ -955,10 +1076,12 @@ EOF
     fi ;;
   python-start|python-stop|python-restart)
     (( $# == 2 )) || { echo "usage: stepanel-appctl $action SITE" >&2; exit 64; }
+    unit_owned "/etc/systemd/system/stepanel-app-${site}-python.service" "StePanel Python app $site" || { echo 'Python application is not configured' >&2; exit 1; }
     systemctl "${action#python-}" "stepanel-app-${site}-python.service" ;;
   worker-start|worker-stop|worker-restart)
     (( $# == 3 )) || { echo "usage: stepanel-appctl $action SITE NAME" >&2; exit 64; }
     name=$3; [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid worker name' >&2; exit 1; }
+    unit_owned "/etc/systemd/system/stepanel-worker-${site}-${name}.service" "StePanel worker $site/$name" || { echo 'worker is not configured for this site' >&2; exit 1; }
     systemctl "${action#worker-}" "stepanel-worker-${site}-${name}.service" ;;
   *) echo 'usage: stepanel-appctl apply|delete|suspend|resume|start|stop|restart|python-start|python-stop|python-restart|worker-start|worker-stop|worker-restart SITE ...' >&2; exit 64 ;;
 esac

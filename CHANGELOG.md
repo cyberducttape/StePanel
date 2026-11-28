@@ -36,6 +36,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- An SSH key entry is exactly one key, stored in canonical form; a second
+  key line in one submission used to be authorized without being listed.
+
+- Customer Redis/Valkey allocation changes fail closed again, as documented:
+  a September change had replaced the gate with a token scope check, letting
+  customers record database allocations that nothing isolates.
+
+- Hosting-plan account limits were not enforced: a site's slice named its
+  account slice with `Slice=`, which systemd ignores in a slice unit, so no
+  site ran inside its account's aggregate slice. Slice names also nested by
+  `-`, putting site `a-b` inside site `a`'s slice and limits. Slices are now
+  named with escaped components, a site in an account is named below the
+  account's slice, and the next resource reconcile moves existing services.
+
+- Site names may contain `-`, so systemd unit names did not identify their
+  site: site `foo`'s Python unit is site `foo-python`'s Node unit, and site
+  `shop`'s worker `blog-x` is site `shop-blog`'s worker `x`. Deploys could
+  overwrite another tenant's unit, and suspending or deleting a site stopped
+  or removed units of every site whose name began with its own. The helper
+  now decides ownership by each unit's `Description=` line before writing,
+  starting, stopping, killing or removing a unit.
+
 - A customer's Node deployment could route its domain to any loopback or
   private-network backend (the panel, another tenant's application, local
   services, LAN hosts), outside the tenant egress block, and could claim
@@ -44,7 +66,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   may take a port another application's manifest or rollback manifest names,
   or one something else is already listening on (a Python app bound to
   another site's port would otherwise be served under that site's domain). Rollback is refused if the previous release's port is
-  no longer available.
+  no longer available. Port claims are serialized host-wide (the
+  `app-port:registry` lock, held from the check until the manifest names the
+  port), so two sites deploying the same free port at once cannot both pass.
+- A Python deployment for site `foo` wrote its manifest to `foo-python.json`,
+  the Node manifest path of a site named `foo-python`, so one tenant could
+  overwrite another's Node application state. Python manifests now live in
+  `python/<site>.json` under the application directory, and legacy files are
+  moved there at startup. Deleting a site now removes its Node, rollback and
+  Python manifests; before, they kept claiming ports and a later site with
+  the same name inherited the old release as its rollback target. The Node
+  application list no longer shows Python manifests or activation journals.
 - A customer's Node deployment did not check that its domain was a verified
   claim of the site, so one tenant could put a proxy on another tenant's
   domain or any domain pointed at the host. The domain must now be verified
@@ -76,6 +108,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   start.
 
 ### Fixed
+
+- An app rollback to a release on another port now moves the site's proxy
+  with it when the proxy served the replaced release on loopback; before, the
+  domain kept pointing at a port nothing listened on until the proxy was
+  deployed again.
 
 - An app start, stop, restart or deployment interrupted by a crash no longer
   leaves the panel unready after reboot on broker installs: startup recovery

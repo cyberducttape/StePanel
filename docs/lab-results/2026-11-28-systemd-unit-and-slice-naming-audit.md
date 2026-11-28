@@ -86,6 +86,71 @@ apply.
   the account slice as its parent (`systemctl show -p Slice`), and that two
   sites named `a` and `a-b` have sibling slices.
 
+## Other per-site names checked
+
+- **Sound:** PHP-FPM pool files and sockets (`stepanel-<site>.conf`, and
+  sockets with a dotted PHP version that no site name can contain),
+  release stages (`.stepanel-release-<site>-<decimal>`), WordPress
+  database names (hashed), site Unix users (hashed).
+- **Collide, but refused:** route and proxy files `site-<site>-<domain>`;
+  every helper refuses a file that serves another domain. WPress import
+  database names (`<site>_<suffix>`); `stepanel-dbctl` refuses to create or
+  restore over a database that exists or is registered to another site.
+
+## Regression found on the way: customer Redis allocations
+
+`docs/SHARED_HOSTING.md` promises that customer Redis/Valkey `PUT` and
+`DELETE` fail closed until a reviewed adapter enforces ACL, namespace and
+memory isolation. `cce70ebd` (2026-09-20) replaced that gate with a token
+scope check, so a customer could record an allocation, any database number
+0–15 included, on a shared server that gives a site no ACL user or memory
+limit. Nothing enforced it (the installer does not install Redis), but the
+panel promised an isolation that does not exist. The gate is restored on
+branch `unit-ownership` (`TestCustomerRedisMutationsFailClosed`).
+
+## Customer endpoint pass
+
+- **SSH keys (`ssh:write`): fixed on the same branch.** `parseSSHKey` read
+  the first key with `ssh.ParseAuthorizedKey` and ignored the rest, but
+  stored the whole submission. A second key line passed the root helper's
+  per-line check (which does refuse options) and was authorized without
+  being listed or fingerprinted. Only the tenant's own members could do
+  this. An entry is now exactly one key, stored canonically. Keys already
+  stored keep their submitted text until replaced.
+- **Domain claims: sound.** Claim requests are lowercased and validated;
+  checks look up the exact claim, so a differently cased domain elsewhere
+  fails closed rather than matching another claim. A claim is bound to the
+  site and the tenant that verified it.
+- Databases (registration enforced by `stepanel-dbctl`), customer backups,
+  tasks (webhooks through `safehttp`) and the build runner were reviewed
+  earlier and not re-examined in depth here.
+
 ## Status
 
-Open. Fixes are not on `main`; a code change restarts the recovery cohort.
+- **Finding 1 (units):** fixed on branch `unit-ownership`, not yet on
+  `main`. `stepanel-appctl` decides ownership by `Description=`
+  (`unit_owned`, `claim_unit`, `owned_site_units`): apply refuses to write
+  over another site's unit; suspend, resume, delete and the environment
+  restart act only on the site's own units; start, stop, restart and task
+  kill refuse a unit the site does not own. The root broker's task kill now
+  goes through the helper's check instead of calling `systemctl kill` on the
+  name. Contract: `scripts/test-appctl-unit-ownership.sh`. The `Description=`
+  lines have not changed since each unit kind was introduced, so existing
+  units keep their owner.
+- **Findings 2 and 3 (slices):** fixed on the same branch. Slice names
+  escape each component as `systemd-escape` does (`stepanel-site-shop\x2dblog.slice`),
+  and a site whose resource profile names an account is named below that
+  account's slice (`stepanel-account-<account>-site-<site>.slice`) instead
+  of setting `Slice=`, which systemd ignores in a slice unit.
+  `resource-apply` records the account in `/etc/stepanel/resources/<site>.account`;
+  every unit of the site takes its `Slice=` from that record, and
+  `resource-apply` moves existing services with a `50-stepanel-slice.conf`
+  drop-in and a restart, then removes the slice the site left. Sites whose
+  names have no `-` and no account keep their slice name. A transient-unit
+  probe under the systemd 259 user manager confirmed the escaped account
+  site slice sits in `stepanel-account-smoke\x2dacct-site.slice` inside
+  `stepanel-account-smoke\x2dacct.slice`. The install smoke now checks the
+  same chain on the installed host, and that the site returns to
+  `stepanel-site.slice` when the account is removed.
+
+A code change on `main` restarts the recovery cohort.

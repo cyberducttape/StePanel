@@ -78,6 +78,16 @@ func (a *App) siteRedis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A customer allocation would only be metadata: nothing yet gives a site
+	// its own Redis/Valkey ACL user, keyspace or memory limit, so a database
+	// number would promise an isolation the shared server does not provide.
+	// Customer mutations fail closed until a reviewed runtime isolation
+	// adapter exists (docs/SHARED_HOSTING.md); administrators manage
+	// allocations as operator records.
+	if r.Method != http.MethodGet && !a.Auth.IsAdministrator(r) {
+		http.Error(w, "customer Redis mutations require a configured runtime isolation adapter", http.StatusServiceUnavailable)
+		return
+	}
 	isRead := r.Method == http.MethodGet
 	if isRead {
 		if !a.Auth.HasRequiredCustomerScope(r, "redis:read") && !a.Auth.IsAdministrator(r) {
