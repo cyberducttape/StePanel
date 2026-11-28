@@ -60,7 +60,8 @@ worker_view() {
   printf '%s|%s\n' "$(cat "/proc/$pid/cgroup")" "$(ls -A "/proc/$pid/root/var/www/sites" | tr '\n' ',')"
 }
 shared=$(worker_view) || fail 'the probe is not served from the shared pool'
-[[ $shared == 0::/system.slice/php* ]] || fail "shared PHP runs outside the distribution service: $shared"
+# In a container the cgroup path is nested below the container's own scope.
+[[ ${shared%%|*} == 0::*/system.slice/php* ]] || fail "shared PHP runs outside the distribution service: $shared"
 
 # Dedicated: its own master, in the site's slice, seeing only its own site.
 "$helper" resources "$site" 5 dedicated || fail 'switching to dedicated PHP failed'
@@ -97,5 +98,5 @@ rm -f -- "$php_state/resources.env"
 [[ -z $(find /etc/systemd/system -maxdepth 1 -name "stepanel-php*-fpm@$site.service" -print -quit) ]] || fail 'a dedicated unit survived the switch back'
 [[ ! -e /etc/stepanel/php-fpm/$site ]] || fail 'dedicated PHP configuration survived the switch back'
 back=$(worker_view) || fail 'the probe is not served after returning to the shared pool'
-[[ $back == 0::/system.slice/php* ]] || fail "PHP did not return to the shared service: $back"
+[[ ${back%%|*} == 0::*/system.slice/php* ]] || fail "PHP did not return to the shared service: $back"
 echo 'dedicated PHP-FPM smoke passed: own master in the site slice, own site only, planted profile refused, shared pool restored'

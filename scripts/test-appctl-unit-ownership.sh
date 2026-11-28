@@ -78,6 +78,9 @@ grep -qF "printf 'stepanel-site-%s.slice'" "$sitectl" || fail 'stepanel-sitectl 
 # .php directory is read only while it is a root-owned, unlinked file.
 grep -qx 'php_profile_root=/etc/stepanel/php-state/$site' "$sitectl" || fail 'PHP profiles are not kept in the root-only profile directory'
 grep -qF "\$(stat -c '%u %h' -- \"\$name\") == '0 1'" "$sitectl" || fail 'stepanel-sitectl reads old PHP state files without checking they are root-owned'
+# Minimal RHEL-family images have no diffutils, so the helpers compare files
+# with same_content (coreutils) rather than cmp.
+! grep -nE '(^|[^_[:alnum:]])cmp ' deploy/integrations/stepanel-* || fail 'a helper uses cmp, which minimal RHEL images lack'
 echo 'appctl unit ownership contract passed'
 
 

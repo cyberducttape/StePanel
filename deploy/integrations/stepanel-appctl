@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# same_content A B: B is a regular file with exactly A's bytes. cmp(1) is in
+# diffutils, which minimal RHEL-family images do not install; sha256sum is
+# coreutils.
+same_content() { [[ -f $1 && -f $2 && ! -L $2 ]] && [[ $(sha256sum < "$1") == "$(sha256sum < "$2")" ]]; }
 
 # tenant_egress holds the IPAddressAllow/IPAddressDeny lines every unit that
 # runs tenant code gets (written by install.sh from
@@ -29,7 +33,7 @@ publish_slice() {
   staged=$(mktemp "$path.XXXXXX")
   cat > "$staged"
   chmod 0644 "$staged"; chown root:root "$staged"
-  if [[ -f $path && ! -L $path ]] && cmp -s "$staged" "$path" \
+  if [[ -f $path && ! -L $path ]] && same_content "$staged" "$path" \
     && [[ $(systemctl show -p NeedDaemonReload --value "$unit" 2>/dev/null) == no ]]; then
     rm -f "$staged"
     return 0
@@ -1089,7 +1093,7 @@ EOF
     # Reconciliation is intentionally idempotent: avoid rewriting the
     # environment file and restarting every managed service when the desired
     # content is already present. Never compare through a symlink.
-    if [[ -f $target && ! -L $target ]] && cmp -s "$staged" "$target"; then
+    if [[ -f $target && ! -L $target ]] && same_content "$staged" "$target"; then
       rm -f "$staged"
       chmod 0600 "$target"
       chown root:root "$target"
