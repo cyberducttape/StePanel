@@ -108,6 +108,23 @@ limit. Nothing enforced it (the installer does not install Redis), but the
 panel promised an isolation that does not exist. The gate is restored on
 branch `unit-ownership` (`TestCustomerRedisMutationsFailClosed`).
 
+## Customer endpoint pass
+
+- **SSH keys (`ssh:write`): fixed on the same branch.** `parseSSHKey` read
+  the first key with `ssh.ParseAuthorizedKey` and ignored the rest, but
+  stored the whole submission. A second key line passed the root helper's
+  per-line check (which does refuse options) and was authorized without
+  being listed or fingerprinted. Only the tenant's own members could do
+  this. An entry is now exactly one key, stored canonically. Keys already
+  stored keep their submitted text until replaced.
+- **Domain claims: sound.** Claim requests are lowercased and validated;
+  checks look up the exact claim, so a differently cased domain elsewhere
+  fails closed rather than matching another claim. A claim is bound to the
+  site and the tenant that verified it.
+- Databases (registration enforced by `stepanel-dbctl`), customer backups,
+  tasks (webhooks through `safehttp`) and the build runner were reviewed
+  earlier and not re-examined in depth here.
+
 ## Status
 
 - **Finding 1 (units):** fixed on branch `unit-ownership`, not yet on

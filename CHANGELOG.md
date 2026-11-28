@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- An SSH key entry is exactly one key, stored in canonical form; a second
+  key line in one submission used to be authorized without being listed.
+
 - Customer Redis/Valkey allocation changes fail closed again, as documented:
   a September change had replaced the gate with a token scope check, letting
   customers record database allocations that nothing isolates.
