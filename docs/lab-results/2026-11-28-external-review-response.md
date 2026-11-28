@@ -17,7 +17,7 @@ record answers each one against the branches as they now stand.
 | 9 | Root package size | **Open.** Follows the incremental extraction in [CODE_ORGANIZATION.md](../CODE_ORGANIZATION.md). | — |
 | 10 | Node and Python lifecycles differ | **Open.** Python recovery now shares the lock, port and identity checks; one runtime lifecycle contract is the next step. | — |
 | 11 | Overview cache waits ignore the context | **Fixed** for the waiting caller; a bounded build deadline is open. | `tenant-isolation` |
-| 12 | Support bundle cost | **Open**, low priority. | — |
+| 12 | Support bundle cost | **Partly fixed.** One bundle is generated at a time; a concurrent request gets 429 with `Retry-After`. Durable bundle jobs, preview and anonymization remain open. | #122 |
 
 ## Tenant isolation contract
 

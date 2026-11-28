@@ -3,8 +3,11 @@ package stepanel
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,4 +108,27 @@ func TestSupportBundleMarksDurableJobHistoryUnavailable(t *testing.T) {
 		return
 	}
 	t.Fatal("support bundle omitted job-list-status.json")
+}
+
+func TestSupportBundleAllowsOneGenerationAtATime(t *testing.T) {
+	app := &App{Auth: Auth{Username: "admin"}, Metrics: NewMetrics()}
+	request := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/api/admin/support-bundle", nil)
+		r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "admin"))
+		w := httptest.NewRecorder()
+		app.supportBundle(w, r)
+		return w
+	}
+	supportBundleInFlight.Store(true)
+	busy := request()
+	supportBundleInFlight.Store(false)
+	if busy.Code != http.StatusTooManyRequests || busy.Header().Get("Retry-After") == "" {
+		t.Fatalf("concurrent support bundle = %d (Retry-After %q), want 429", busy.Code, busy.Header().Get("Retry-After"))
+	}
+	if done := request(); done.Code != http.StatusOK {
+		t.Fatalf("support bundle after the previous one finished = %d %s", done.Code, done.Body.String())
+	}
+	if supportBundleInFlight.Load() {
+		t.Fatal("the support bundle slot was not released")
+	}
 }

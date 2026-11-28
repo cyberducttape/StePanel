@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -47,6 +48,11 @@ type supportBundleConfig struct {
 	GitReleaseMaxAgeHours int    `json:"git_release_max_age_hours"`
 }
 
+// supportBundleInFlight allows one bundle at a time: each collects readiness,
+// operational checks, metrics and job history, and repeated requests would
+// only repeat that work.
+var supportBundleInFlight atomic.Bool
+
 func (a *App) supportBundle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -56,6 +62,12 @@ func (a *App) supportBundle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "administrator access required", http.StatusForbidden)
 		return
 	}
+	if !supportBundleInFlight.CompareAndSwap(false, true) {
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, "a support bundle is already being generated; try again shortly", http.StatusTooManyRequests)
+		return
+	}
+	defer supportBundleInFlight.Store(false)
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="stepanel-support-%s.zip"`, stamp))
