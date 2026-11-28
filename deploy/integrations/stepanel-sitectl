@@ -1084,6 +1084,10 @@ if [[ $php_isolation == dedicated ]]; then
     # Never leave the site without PHP: fall back to the shared pool and
     # report the failure so the profile stays pending.
     echo "the dedicated PHP-FPM master of $site did not start; serving the site from the shared pool" >&2
+    for unit in "${dedicated_wanted[@]}"; do
+      systemctl status "$unit" --no-pager --lines=0 >&2 2>/dev/null || true
+      journalctl --no-pager --lines=25 --unit="$unit" >&2 2>/dev/null || true
+    done
     remove_dedicated_php
     pool_changed=1
     trap pool_error ERR
