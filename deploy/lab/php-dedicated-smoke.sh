@@ -78,16 +78,19 @@ dedicated=$(worker_view) || fail 'the probe is not served from the dedicated mas
 [[ ${dedicated%%|*} == *"/stepanel-php"*"-fpm@$site.service" ]] || fail "dedicated PHP runs outside its unit: $dedicated"
 [[ ${dedicated#*|} == "$site," ]] || fail "dedicated PHP sees other sites: $dedicated"
 
-# A profile the account planted (it owns the state directory) is refused, and
-# an explicit mode from the panel still rewrites it.
-mv -f -- "$php_state/resources.env" "$php_state/resources.env.root"
+# PHP profiles live in a root-only directory now. A profile the account
+# plants in its own .php directory (which it owns, and which PHP can write)
+# has no effect, even after a seal makes files there root-owned.
+profile_root=/etc/stepanel/php-state/$site
+[[ -f $profile_root/resources.env && $(stat -c '%u %a' "$profile_root") == '0 700' ]] || fail 'the PHP profile is not in its root-only directory'
 printf 'php_max_children=512\nphp_isolation=shared\n' > "$php_state/resources.env"
 chown "$site_user:$site_user" "$php_state/resources.env"
-if "$helper" resources "$site" 5 >/dev/null 2>&1; then fail 'a profile owned by the site account was trusted'; fi
-"$helper" resources "$site" 5 dedicated || fail 'the panel could not rewrite a tampered profile'
-[[ $(stat -c %u "$php_state/resources.env") == 0 ]] || fail 'the rewritten profile is not root-owned'
-grep -qx 'php_max_children=5' "$php_state/resources.env" || fail 'the tampered worker limit survived'
-rm -f -- "$php_state/resources.env.root"
+"$helper" resources "$site" 5 || fail 'reapplying the PHP profile failed'
+for pool in /etc/stepanel/php-fpm/"$site"/*/pool.conf; do
+  grep -qx 'pm.max_children = 5' "$pool" || fail "a planted profile changed the worker limit: $(grep max_children "$pool")"
+done
+[[ -n $(find /etc/systemd/system -maxdepth 1 -name "stepanel-php*-fpm@$site.service" -print -quit) ]] || fail 'a planted profile switched the site back to the shared pool'
+rm -f -- "$php_state/resources.env"
 
 # Back to shared: the master is gone and the site is served again.
 "$helper" resources "$site" 5 shared || fail 'switching back to shared PHP failed'

@@ -203,6 +203,7 @@ if [[ $action == delete ]] && (( site_placed )); then
   # A placed site shares its account's user, home, SSH and FTPS access with
   # the account's other sites; remove only what belongs to this site.
   remove_dedicated_php
+  rm -rf -- "/etc/stepanel/php-state/$site"
   for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
     [[ -e $pool && ! -L $pool ]] || continue
     rm -f "$pool"
@@ -229,6 +230,7 @@ if [[ $action == delete ]]; then
     existing_home=$(getent passwd "$site_user" | cut -d: -f6)
     [[ $existing_home == "$site_root" ]] || { echo "refusing site deletion: account $site_user belongs to a different site" >&2; exit 1; }
     remove_dedicated_php
+    rm -rf -- "/etc/stepanel/php-state/$site"
     for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
       [[ -e $pool && ! -L $pool ]] || continue
       rm -f "$pool"
@@ -537,35 +539,46 @@ if [[ $action == ftp ]]; then
   exit 0
 fi
 
-# write_php_state NAME publishes stdin as a root-owned file in the PHP state
-# directory. The directory is entered with stepanel_cd_dir and the file is
-# renamed by its single name, so the site's account cannot redirect the write
-# with a planted link; -T refuses to move the file into a planted directory.
+# A site's PHP profiles (runtime.env, resources.env) live in a root-only
+# directory. They used to sit in the site's .php directory, which belongs to
+# the site's account and is inside the pool's open_basedir: the account, or
+# its PHP code, could plant its own and raise its worker count and memory
+# limit, and seal's recursive chown made any file there site-owned (or a
+# planted one root-owned). php_profile_root is outside every site tree.
+php_profile_root=/etc/stepanel/php-state/$site
+
+# write_php_state NAME publishes stdin as a root-only file in the site's
+# profile directory.
 write_php_state() {
-  local name=$1
-  (
-    stepanel_cd_dir "$owner_base" "$php_state" || exit 1
-    staged=$(mktemp ".$name.XXXXXX") || exit 1
-    if ! { cat > "$staged" && chown root:root "$staged" && chmod 0600 "$staged" && mv -fT -- "$staged" "$name"; }; then
-      rm -f -- "$staged"
-      exit 1
-    fi
-  )
+  local name=$1 staged
+  [[ ! -L /etc/stepanel/php-state && ! -L $php_profile_root ]] || { echo 'PHP profile directory must not be a symlink' >&2; return 1; }
+  install -d -m 0700 -o root -g root -- /etc/stepanel/php-state "$php_profile_root" || return 1
+  staged=$(mktemp "$php_profile_root/.$name.XXXXXX") || return 1
+  if ! { cat > "$staged" && chmod 0600 "$staged" && mv -fT -- "$staged" "$php_profile_root/$name"; }; then
+    rm -f -- "$staged"
+    return 1
+  fi
 }
 
-# read_php_state NAME prints a regular file from the PHP state directory, or
-# nothing when it is absent, resolved the same way as write_php_state.
+# read_php_state NAME prints the site's profile, or nothing when it has none.
+# A profile from before the move is read from the .php directory only while
+# it is still a root-owned, unlinked file; anything else there is ignored
+# (the panel applies the site's profiles again at startup, which writes them
+# to the profile directory).
 read_php_state() {
   local name=$1
+  if [[ -f $php_profile_root/$name && ! -L $php_profile_root/$name ]]; then
+    head -c 65536 -- "$php_profile_root/$name"
+    return 0
+  fi
   (
-    stepanel_cd_dir "$owner_base" "$php_state" || exit 1
+    stepanel_cd_dir "$owner_base" "$php_state" 2>/dev/null || exit 0
     [[ -e $name || -L $name ]] || exit 0
-    # The directory belongs to the site's account (PHP writes its sessions
-    # there), so the account could replace a profile with its own file and
-    # raise its own limits. Only a file root wrote is trusted; anything else
-    # fails until the profile is applied again, which rewrites it.
-    [[ -f $name && ! -L $name && $(stat -c '%u %h' -- "$name") == '0 1' ]] || { echo "PHP state file $name is not a root-owned file; apply the site's PHP profile again" >&2; exit 1; }
-    head -c 65536 -- "$name"
+    if [[ -f $name && ! -L $name && $(stat -c '%u %h' -- "$name") == '0 1' ]]; then
+      head -c 65536 -- "$name"
+    else
+      echo "ignoring PHP state file $php_state/$name: it is not a root-owned file" >&2
+    fi
   )
 }
 

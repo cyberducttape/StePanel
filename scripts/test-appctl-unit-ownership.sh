@@ -74,9 +74,10 @@ for name in shop shop-blog a_b-c; do
 done
 grep -qF "printf 'stepanel-account-%s-site-%s.slice'" "$sitectl" || fail 'stepanel-sitectl does not name account site slices like stepanel-appctl'
 grep -qF "printf 'stepanel-site-%s.slice'" "$sitectl" || fail 'stepanel-sitectl does not name site slices like stepanel-appctl'
-# PHP profiles live in a directory the site account owns; only root-owned,
-# unlinked files may be read.
-grep -qF "\$(stat -c '%u %h' -- \"\$name\") == '0 1'" "$sitectl" || fail 'stepanel-sitectl reads PHP state files without checking they are root-owned'
+# PHP profiles live outside every site tree; an old copy in the site's own
+# .php directory is read only while it is a root-owned, unlinked file.
+grep -qx 'php_profile_root=/etc/stepanel/php-state/$site' "$sitectl" || fail 'PHP profiles are not kept in the root-only profile directory'
+grep -qF "\$(stat -c '%u %h' -- \"\$name\") == '0 1'" "$sitectl" || fail 'stepanel-sitectl reads old PHP state files without checking they are root-owned'
 echo 'appctl unit ownership contract passed'
 
 

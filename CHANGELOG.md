@@ -39,9 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Sites on the `agency` plan run PHP under their own PHP-FPM master in the
   site's resource slice, with the tenant egress policy and only their own site
   visible; other plans keep the shared PHP-FPM service.
-- PHP profile files in a site's `.php` directory are read only if root-owned:
-  the site's account could plant its own and raise its PHP worker and memory
-  limits.
+- PHP profiles moved from the site's own `.php` directory to the root-only
+  `/etc/stepanel/php-state/<site>/`: the site's account (or its PHP code)
+  could plant its own and raise its PHP worker and memory limits, and a seal
+  re-owned files there. The panel rewrites every site's profile at startup.
 - Every unit that runs tenant code shares one sandbox, may listen only on its
   own application port, and sees only its own site; package commands run in
   the same sandbox and egress policy; SSH and SFTP sessions get the egress

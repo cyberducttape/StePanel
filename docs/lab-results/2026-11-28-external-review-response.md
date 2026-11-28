@@ -47,5 +47,7 @@ While adding it, a further problem turned up: PHP profiles
 (`resources.env`, `runtime.env`) live in the site account's own `.php`
 directory, inside `open_basedir`, and were read without checking their
 owner. The account (or its PHP code) could plant its own and raise its
-worker count and memory limit at the next pool rewrite. Only root-owned,
-unlinked profiles are read now.
+worker count and memory limit at the next pool rewrite, and the seal step's
+recursive chown re-owned whatever was there. Profiles now live in the
+root-only `/etc/stepanel/php-state/<site>/`; an old copy in `.php` is read
+only while it is still a root-owned, unlinked file.
