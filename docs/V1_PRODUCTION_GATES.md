@@ -205,7 +205,11 @@ published only as a certified envelope, never as targets.
 slice names ambiguous across tenants, and that hosting-plan account limits
 are not enforced because systemd ignores `Slice=` in a slice unit
 ([systemd unit and slice naming audit](./lab-results/2026-11-28-systemd-unit-and-slice-naming-audit.md)).
-These are open release blockers for tenant isolation.
+These are open release blockers for tenant isolation. The procedures for the
+physical power-loss and production-mount gates, which need real hardware,
+are in the [physical host test plan](./PHYSICAL_HOST_TEST_PLAN.md); the
+[security review package](./SECURITY_REVIEW_PACKAGE.md) is updated for the
+independent review.
 
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found

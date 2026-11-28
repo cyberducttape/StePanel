@@ -7,7 +7,7 @@ first, and what automated analysis has already been done, so review time is
 spent on attack paths rather than orientation. It is not a review and makes
 no claim that one has happened.
 
-**Prepared:** 2026-11-25 against `main` at `defd0db2`; updated 2026-11-26 at `44661a0c` (see [changes since](#changes-since-the-first-preparation)).
+**Prepared:** 2026-11-25 against `main` at `defd0db2`; updated 2026-11-26 at `44661a0c` and 2026-11-28 (see [changes since](#changes-since-the-first-preparation)).
 
 ## What is promised
 
@@ -67,6 +67,13 @@ Suggested attack hypotheses:
 8. Make a restore accept attacker-controlled offsite objects: oversized or
    replaced objects between the stat and the stream, a missing signature
    that strict verification should reject.
+9. Find a name derived from a site, account, worker or task name that does
+   not identify its owner. Site names may contain `-` and `_`; the internal
+   audits below found application manifests, systemd units and slices that
+   collided across tenants this way. Look for more: files, units, locks,
+   database and Unix names, cgroup paths, and globs over any of them.
+10. Get a customer to change state that is documented as administrator-only
+    or fail-closed (the Redis allocation gate had regressed this way).
 
 ## Automated analysis already done
 
@@ -130,6 +137,22 @@ Security-relevant changes on 2026-11-26:
 - **Supply chain.** The nvm installer is checksum-verified before it runs,
   and a test requires every shipped HTTPS download to verify a pinned
   SHA-256.
+
+Security-relevant findings on 2026-11-28, from internal audits (not the
+independent review):
+
+- [App deployment security audit](./lab-results/2026-11-28-app-deployment-security-audit-6011c7f.md):
+  customer Node deployments could proxy any loopback or private backend,
+  take other sites' ports, and use an unverified domain; Python deployments
+  took any port (all fixed on `main`). A Python deploy could overwrite
+  another tenant's Node manifest, port claims raced across sites, and
+  deleted sites kept their manifests (fixed in PR #118, pending merge).
+- [systemd unit and slice naming audit](./lab-results/2026-11-28-systemd-unit-and-slice-naming-audit.md):
+  unit names did not identify their site, so deploys, suspension, deletion
+  and task kill could act on another tenant's units; slices nested by `-`,
+  and hosting-plan account limits were never enforced because systemd
+  ignores `Slice=` in a slice unit; customer Redis allocation changes no
+  longer failed closed (all fixed in PR #119, pending merge).
 
 ## Evidence a reviewer can rerun
 
