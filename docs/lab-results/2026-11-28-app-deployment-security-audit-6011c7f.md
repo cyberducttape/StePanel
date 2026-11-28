@@ -56,7 +56,12 @@ application, a proxy, or a domain.
   `TestSiteServiceRemovalForgetsApplicationState`,
   `TestRemoveSiteAppStateForgetsOnlyThatSite`.
 - **Rollback does not move the proxy.** Rolling back to a release on another
-  port leaves the proxy on the current port until it is deployed again.
+  port left the proxy on the current port until it was deployed again. Fixed
+  on branch `app-port-lock`: after the rollback commits, a proxy that served
+  the replaced release on loopback and its port moves to the rolled-back
+  port (`TestAppRollbackMovesTheProxyThatServedTheApp`,
+  `TestAppRollbackReportsAProxyThatCouldNotMove`). The rollback drill now
+  also checks the proxy serves the app after a fresh rollback.
 - **Cross-site port race.** The port check ran under the deploying site's
   lock, not a host-wide port lock. Two sites deploying the same free port at
   the same moment could both pass it; the second unit then failed to bind.

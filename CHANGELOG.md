@@ -87,6 +87,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- An app rollback to a release on another port now moves the site's proxy
+  with it when the proxy served the replaced release on loopback; before, the
+  domain kept pointing at a port nothing listened on until the proxy was
+  deployed again.
+
 - An app start, stop, restart or deployment interrupted by a crash no longer
   leaves the panel unready after reboot on broker installs: startup recovery
   of the app activation journal now holds the site's mutation lock, whose

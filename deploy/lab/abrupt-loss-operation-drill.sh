@@ -809,15 +809,19 @@ app_rollback() {
       ! listening_on "$gone" || fail "port $gone is still served after recovery"
       no_activation_journal
       if [[ $point != committed ]]; then
-        # The proxy was never moved; it serves only if the app is back on
-        # the current release's port.
+        # The rollback had not committed, so it never moved the proxy; it
+        # serves only if the app is back on the current release's port.
         probe / | grep -Fq DRILL_APP || fail 'the app is not served through the proxy after recovery'
       fi
       api POST "/api/apps/$site/rollback" > /dev/null || fail 'a fresh app rollback after recovery failed'
       [[ $(manifest_port) == "$want_backup" ]] || fail "a fresh rollback left the manifest on port $(manifest_port), want $want_backup"
       for _ in $(seq 1 30); do listening_on "$want_backup" && break; sleep 1; done
       listening_on "$want_backup" || fail "a fresh rollback left nothing listening on port $want_backup"
-      echo "interrupted app rollback at $point recovered to port $want with every layer agreeing; a fresh rollback moved the app to port $want_backup"
+      # A rollback moves a proxy that served the release it replaces. At
+      # committed the guest died before that move, so the proxy still names
+      # the current release's port, which the fresh rollback returns to.
+      probe / | grep -Fq DRILL_APP || fail 'the app is not served through the proxy after a fresh rollback'
+      echo "interrupted app rollback at $point recovered to port $want with every layer agreeing; a fresh rollback moved the app and its proxy to port $want_backup"
       ;;
   esac
 }

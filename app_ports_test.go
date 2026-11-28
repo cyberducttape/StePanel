@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -567,5 +568,111 @@ func TestSiteServiceRemovalForgetsApplicationState(t *testing.T) {
 	}
 	if len(owners) != 1 || owners[0].site != "other" {
 		t.Fatalf("application state after deleting shop = %+v, want only other's", owners)
+	}
+}
+
+// rollbackProxyFixture is an app on port 3000 with a rollback release on
+// port 4000 and, if proxyBackend is set, a Caddy proxy for its domain.
+func rollbackProxyFixture(t *testing.T, proxyBackend string, proxyExit int) (*App, string, string) {
+	t.Helper()
+	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("k", 32))
+	a, manifestPath, _ := newAppStateFixture(t, 0)
+	root := filepath.Dir(a.Config.AppRoot)
+	previous := AppManifest{Site: "demo", Domain: "demo.example.test", Version: "22.1.0", Port: 4000, Root: filepath.Join(a.Config.WebRoot, "sites", "demo", "public"), State: "running"}
+	data, err := json.Marshal(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath+".bak", data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	proxyLog := filepath.Join(root, "proxy-args")
+	proxyCtl := filepath.Join(root, "proxyctl")
+	if err := os.WriteFile(proxyCtl, []byte("#!/bin/sh\necho \"$@\" >> '"+proxyLog+"'\nexit "+strconv.Itoa(proxyExit)+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.Config.WebServer, a.Config.ProxyRoot, a.Config.ProxyCtl, a.Config.AuditLog = "caddy", filepath.Join(root, "proxy"), proxyCtl, filepath.Join(root, "audit.jsonl")
+	if err := os.MkdirAll(a.Config.ProxyRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if proxyBackend != "" {
+		config := "demo.example.test {\n\treverse_proxy " + proxyBackend + "\n}\n"
+		if err := os.WriteFile(filepath.Join(a.Config.ProxyRoot, "demo-demo_example_test.caddy"), []byte(config), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Auth = Auth{Username: "admin"}
+	return a, manifestPath, proxyLog
+}
+
+func rollBackDemo(a *App) *httptest.ResponseRecorder {
+	request := appDeployTestRequest(`{}`)
+	request.URL.Path = "/api/apps/demo/rollback"
+	response := httptest.NewRecorder()
+	a.appAction(response, request)
+	return response
+}
+
+func manifestPort(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest AppManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest.Port
+}
+
+func TestAppRollbackMovesTheProxyThatServedTheApp(t *testing.T) {
+	for _, tc := range []struct {
+		name, backend, wantArgs string
+		moved                   bool
+	}{
+		{"loopback proxy on the old port moves", "127.0.0.1:3000", "apply demo demo.example.test 127.0.0.1:4000", true},
+		{"localhost proxy keeps its host", "localhost:3000", "apply demo demo.example.test localhost:4000", true},
+		{"a proxy to another backend stays", "10.0.0.5:3000", "", false},
+		{"a proxy on another port stays", "127.0.0.1:5000", "", false},
+		{"no proxy", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, manifestPath, proxyLog := rollbackProxyFixture(t, tc.backend, 0)
+			response := rollBackDemo(a)
+			if response.Code != http.StatusAccepted {
+				t.Fatalf("rollback = %d %s", response.Code, response.Body.String())
+			}
+			if got := manifestPort(t, manifestPath); got != 4000 {
+				t.Fatalf("manifest port after rollback = %d, want 4000", got)
+			}
+			var body struct {
+				ProxyMoved bool `json:"proxy_moved"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.ProxyMoved != tc.moved {
+				t.Fatalf("response %s (%v), want proxy_moved=%v", response.Body.String(), err, tc.moved)
+			}
+			args, err := os.ReadFile(proxyLog)
+			if tc.wantArgs == "" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("proxy helper ran: %q (%v)", args, err)
+				}
+				return
+			}
+			if err != nil || strings.TrimSpace(string(args)) != tc.wantArgs {
+				t.Fatalf("proxy helper args = %q (%v), want %q", args, err, tc.wantArgs)
+			}
+		})
+	}
+}
+
+func TestAppRollbackReportsAProxyThatCouldNotMove(t *testing.T) {
+	a, manifestPath, _ := rollbackProxyFixture(t, "127.0.0.1:3000", 1)
+	response := rollBackDemo(a)
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "deploy the proxy again") {
+		t.Fatalf("rollback with a failing proxy helper = %d %s", response.Code, response.Body.String())
+	}
+	if got := manifestPort(t, manifestPath); got != 4000 {
+		t.Fatalf("the committed rollback was undone: manifest port %d, want 4000", got)
 	}
 }
