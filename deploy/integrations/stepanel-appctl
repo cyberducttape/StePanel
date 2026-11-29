@@ -983,7 +983,15 @@ EOF
     done
     systemctl daemon-reload
     systemd_unlock
-    if (( ${#moved[@]} > 0 )); then systemctl try-restart "${moved[@]}" 2>/dev/null || true; fi ;;
+    # A service that failed to restart, or is not in the new slice, means the
+    # plan's limits are not in force for it: report that instead of success.
+    if (( ${#moved[@]} > 0 )); then
+      systemctl try-restart "${moved[@]}" || { echo "could not restart services into $new_slice" >&2; exit 1; }
+      for service in "${moved[@]}"; do
+        unit_running "$service" || continue
+        [[ $(systemctl show "$service" --property=Slice --value) == "$new_slice" ]] || { echo "$service is not in $new_slice after the restart" >&2; exit 1; }
+      done
+    fi ;;
   resource-status)
     (( $# == 2 )) || { echo 'usage: stepanel-appctl resource-status SITE' >&2; exit 64; }
     unit=$site_slice
@@ -1244,7 +1252,8 @@ EOF
     running=()
     for unit in "${services[@]}"; do [[ $unit == *.timer || $unit == stepanel-task-* ]] || running+=("$unit"); done
     if (( ${#running[@]} > 0 )); then
-      systemctl try-restart "${running[@]}" 2>/dev/null || true
+      # A service that cannot restart is not running with the new variables.
+      systemctl try-restart "${running[@]}" || { echo 'could not restart services with the new environment' >&2; exit 1; }
     fi ;;
   start|stop|restart)
     (( $# == 2 )) || { echo "usage: stepanel-appctl $action SITE" >&2; exit 64; }
@@ -1261,7 +1270,16 @@ EOF
   python-start|python-stop|python-restart)
     (( $# == 2 )) || { echo "usage: stepanel-appctl $action SITE" >&2; exit 64; }
     unit_owned "/etc/systemd/system/stepanel-app-${site}-python.service" "StePanel Python app $site" || { echo 'Python application is not configured' >&2; exit 1; }
-    systemctl "${action#python-}" "stepanel-app-${site}-python.service" ;;
+    # As for Node: a stopped application stays stopped across reboots, so
+    # stop also disables the unit and start/restart enable it again.
+    python_unit="stepanel-app-${site}-python.service"
+    if [[ $action == python-stop ]]; then
+      systemctl stop "$python_unit"
+      disable_units "$python_unit"
+    else
+      enable_units "$python_unit"
+      systemctl "${action#python-}" "$python_unit"
+    fi ;;
   worker-start|worker-stop|worker-restart)
     (( $# == 3 )) || { echo "usage: stepanel-appctl $action SITE NAME" >&2; exit 64; }
     name=$3; [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid worker name' >&2; exit 1; }

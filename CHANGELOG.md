@@ -152,6 +152,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A stopped Python application stays stopped after a reboot: Python stop now
+  disables its unit and start/restart enable it, as for Node.
+- Resource-profile changes fail if their services do not restart into the new
+  slice; environment changes fail when a service cannot restart.
+
 - An app rollback to a release on another port now moves the site's proxy
   with it when the proxy served the replaced release on loopback; before, the
   domain kept pointing at a port nothing listened on until the proxy was
