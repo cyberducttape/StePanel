@@ -28,11 +28,17 @@ work=$(mktemp -d)
 cookies="$work/cookies.txt"
 stub_runtime=0
 site_created=0
+python_unit_created=0
 site_user=
 placed_user=
 
 cleanup() {
   local status=$?
+  if (( python_unit_created )); then
+    systemctl disable --now "stepanel-app-$site-python.service" >/dev/null 2>&1 || true
+    rm -f -- "/etc/systemd/system/stepanel-app-$site-python.service"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
   if [[ -n $site_user ]]; then
     "$appctl" delete "$site" "$site_user" >/dev/null 2>&1 || true
   fi
@@ -346,6 +352,42 @@ expect_app active enabled running
   exit 1
 }
 expect_app active enabled running
+
+# A Python application has the same persistent start/stop contract as Node:
+# stop disables it so boot cannot restart it, and an explicit start or restart
+# enables it again. Use a bounded stand-in service so the lifecycle itself is
+# tested independently of Python package installation.
+python_unit="stepanel-app-$site-python.service"
+python_unit_file="/etc/systemd/system/$python_unit"
+[[ ! -e $python_unit_file && ! -L $python_unit_file ]] || { echo "Python lifecycle test unit already exists: $python_unit" >&2; exit 1; }
+python_unit_created=1
+cat > "$python_unit_file" <<EOF
+[Unit]
+Description=StePanel Python app $site
+[Service]
+Type=simple
+User=$site_user
+Group=$site_user
+ExecStart=/usr/bin/sleep infinity
+Restart=no
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 0644 "$python_unit_file"
+systemctl daemon-reload
+systemctl enable --now "$python_unit"
+[[ $(systemctl is-active "$python_unit") == active && $(systemctl is-enabled "$python_unit") == enabled ]] || { echo 'Python test unit did not start enabled' >&2; exit 1; }
+"$appctl" python-stop "$site"
+[[ $(systemctl is-active "$python_unit" || true) == inactive && $(systemctl is-enabled "$python_unit" || true) == disabled ]] || { echo 'python-stop did not stop and disable its unit' >&2; exit 1; }
+"$appctl" python-start "$site"
+[[ $(systemctl is-active "$python_unit") == active && $(systemctl is-enabled "$python_unit") == enabled ]] || { echo 'python-start did not start and enable its unit' >&2; exit 1; }
+"$appctl" python-stop "$site"
+"$appctl" python-restart "$site"
+[[ $(systemctl is-active "$python_unit") == active && $(systemctl is-enabled "$python_unit") == enabled ]] || { echo 'python-restart did not start and enable its unit' >&2; exit 1; }
+"$appctl" python-stop "$site"
+rm -f -- "$python_unit_file"
+systemctl daemon-reload
+python_unit_created=0
 
 # Once the unit is gone the helper must refuse lifecycle actions.
 "$appctl" delete "$site" "$site_user"

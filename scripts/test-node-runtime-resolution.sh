@@ -72,7 +72,7 @@ expect_ok 20.11.1 'the previous version after a failed upgrade'
 
 # The generated unit runs the resolved runtime by absolute path, with no
 # shell, nvm, or PATH lookup that could select another node.
-grep -Fq 'ExecStart=$node_bin $npm_cli start' "$helper" || { echo 'FAIL: the unit does not run the resolved node by absolute path' >&2; failures=$((failures + 1)); }
+grep -Fq 'ExecStart=$env_exec $site_env_file $node_bin $npm_cli start' "$helper" || { echo 'FAIL: the unit does not load site variables as the site user and run the resolved node by absolute path' >&2; failures=$((failures + 1)); }
 ! grep -Fq 'nvm use' "$helper" || { echo 'FAIL: the unit still selects Node through nvm' >&2; failures=$((failures + 1)); }
 
 (( failures == 0 )) || exit 1

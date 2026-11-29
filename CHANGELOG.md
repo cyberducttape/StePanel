@@ -154,8 +154,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - A stopped Python application stays stopped after a reboot: Python stop now
   disables its unit and start/restart enable it, as for Node.
-- A resource or environment change whose services fail to restart, or do not
-  land in the new slice, is reported as a failure instead of success.
+- Resource-profile changes fail if their services do not restart into the new
+  slice; environment changes fail when a service cannot restart.
 
 - An app rollback to a release on another port now moves the site's proxy
   with it when the proxy served the replaced release on loopback; before, the
