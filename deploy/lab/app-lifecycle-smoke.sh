@@ -291,6 +291,11 @@ except OSError:
     pass' "$port" &
   squatter=$!
   for _ in {1..20}; do ss -ltn "sport = :$port" | grep -q LISTEN && break; sleep 0.2; done
+  # The routes survive a reboot without the application starting: the boot
+  # service rebuilds them, including the stopped application's port.
+  nft delete table inet stepanel_app_ports
+  systemctl restart stepanel-app-ports.service
+  nft list table inet stepanel_app_ports | grep -q "tcp dport $port reject" || { echo "the boot service did not protect stopped port $port" >&2; exit 1; }
   if curl --silent --max-time 3 "http://127.0.0.1:$port/" | grep -q SQUATTER; then
     kill "$squatter" 2>/dev/null || true
     echo "a process outside the application received traffic for port $port" >&2

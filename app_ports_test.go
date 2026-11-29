@@ -683,6 +683,11 @@ func TestCorruptManifestMakesPortOwnershipUnknown(t *testing.T) {
 		{"Node rollback manifest", "broken.json.bak", "{"},
 		{"Python manifest", filepath.Join(pythonManifestDir, "broken.json"), "not json"},
 		{"Python manifest for another site", filepath.Join(pythonManifestDir, "broken.json"), `{"site":"other","port":4100}`},
+		{"Node manifest naming another site", "shop.json", `{"site":"other","port":4100}`},
+		{"Node manifest without a site", "shop.json", `{"port":4100}`},
+		{"Node manifest without a port", "shop.json", `{"site":"shop"}`},
+		{"rollback manifest naming another site", "shop.json.bak", `{"site":"other","port":4100}`},
+		{"Python manifest without a port", filepath.Join(pythonManifestDir, "shop.json"), `{"site":"shop"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := Config{AppRoot: filepath.Join(t.TempDir(), "apps")}

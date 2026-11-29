@@ -38,11 +38,23 @@ This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
   without, so tenant code (including SSH shells) can still listen on a free
   port. What it cannot do is receive another site's traffic: nftables routes
   each application port on loopback only to a listener inside that
-  application's own unit (table `inet stepanel_app_ports`, refreshed whenever
-  an application starts or stops), so a process squatting on a stopped
-  application's port is reset. This needs the `nftables` package (installed
-  by the installer) and is skipped inside containers, where cgroup matching
-  cannot work. SSH and SFTP sessions get the egress policy.
+  application's own unit (table `inet stepanel_app_ports`). Limits:
+  - The routes are rebuilt when an application starts or stops, at boot by
+    `stepanel-app-ports.service` (before the web server; stopped applications'
+    ports stay protected), and when `nftables.service` restarts. Any other
+    tool that flushes the whole ruleset (`nft flush ruleset`, a firewall
+    manager) removes them until the next rebuild; run
+    `systemctl restart stepanel-app-ports.service` afterwards.
+  - Every port an application manifest names stays protected (current and
+    rollback releases, Python applications), so a port a deployment is moving
+    away from is never left open. Ports a proxy names but no manifest does
+    are not protected.
+  - A squatter can still bind a stopped application's port and so keep it
+    from starting (denial of service, not a takeover).
+  - It needs the `nftables` package (the installer adds it). On a real host a
+    missing nftables fails the application start; inside a container routing
+    is skipped and logged, because cgroup matching cannot work there.
+  SSH and SFTP sessions get the egress policy.
 - Administrators can apply resource profiles to managed application, worker,
   scheduled-task, and filesystem user-quota boundaries. Database provisioning,
   credential rotation, and deletion are customer-scoped and capped by plan;

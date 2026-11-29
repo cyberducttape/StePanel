@@ -100,6 +100,12 @@ for description in 'StePanel Node app $site' 'StePanel worker $site/$name' 'SteP
 done
 grep -qF 'LD_.*|GLIBC_TUNABLES|GCONV_PATH' "$helper" || fail 'env-apply does not refuse loader variables'
 grep -qF 'deploy/integrations/stepanel-env-exec" /usr/local/sbin/stepanel-env-exec' install.sh || fail 'the installer does not install stepanel-env-exec'
+# Routes cover every port an application manifest names, are rebuilt at boot,
+# and a missing nftables on a real host is an error.
+grep -qF '"$app_root"/*.json.bak' "$helper" || fail 'ports-sync does not protect ports named by rollback manifests'
+grep -qF "echo 'nftables is required to route application ports by owner' >&2; exit 1;" "$helper" || fail 'ports-sync treats a missing nftables as success'
+grep -qx 'ExecStart=/usr/local/sbin/stepanel-appctl ports-sync boot' deploy/stepanel-app-ports.service || fail 'no boot-time port routing service'
+grep -qF 'systemctl enable --now stepanel-app-ports.service' install.sh || fail 'the installer does not enable the boot-time port routing service'
 echo 'appctl unit ownership contract passed'
 
 
