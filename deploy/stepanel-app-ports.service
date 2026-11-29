@@ -1,0 +1,20 @@
+# Routes every managed application port to its own unit (stepanel-appctl
+# ports-sync) at boot, before the web server accepts traffic. Application
+# units refresh the routes when they start and stop, but a stopped (disabled)
+# application never starts at boot, and nftables rules do not survive a
+# reboot. PartOf rebuilds them when nftables.service is restarted, since the
+# distribution ruleset may flush every table.
+[Unit]
+Description=StePanel application port routing
+After=local-fs.target nftables.service firewalld.service
+Before=caddy.service httpd.service apache2.service lsws.service
+PartOf=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/stepanel-appctl ports-sync boot
+ExecReload=/usr/local/sbin/stepanel-appctl ports-sync boot
+
+[Install]
+WantedBy=multi-user.target

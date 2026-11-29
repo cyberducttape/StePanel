@@ -96,8 +96,8 @@ func pythonPortOwners(cfg Config) ([]appPortOwner, error) {
 			Site string `json:"site"`
 			Port int    `json:"port"`
 		}
-		if err := json.Unmarshal(data, &manifest); err != nil || manifest.Site != site {
-			return nil, fmt.Errorf("%w: Python application manifest %s is unreadable or names another site", errAppPortOwnershipUnknown, name)
+		if err := json.Unmarshal(data, &manifest); err != nil || manifest.Site != site || manifest.Port < 1 || manifest.Port > 65535 {
+			return nil, fmt.Errorf("%w: Python application manifest %s is unreadable, names another site or has no valid port", errAppPortOwnershipUnknown, name)
 		}
 		owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: manifest.Port})
 	}
@@ -140,19 +140,24 @@ func appRootPortOwners(cfg Config) ([]appPortOwner, error) {
 			return nil, fmt.Errorf("%w: application manifest %s is unreadable: %v", errAppPortOwnershipUnknown, name, err)
 		}
 		owner := appPortOwner{site: manifest.Site, kind: appPortKindNode, port: manifest.Port}
+		// A manifest whose name is a site but whose content names another
+		// site, no site, or no valid port is damaged, not unrelated: the port
+		// it should name is unknown, so no port is assigned until it is
+		// repaired. A legacy Python manifest (<site>-python.json naming
+		// <site>) is the one file whose name and site differ by design.
+		stem := strings.TrimSuffix(strings.TrimSuffix(name, ".bak"), ".json")
 		switch {
 		case strings.HasSuffix(name, ".json.bak"):
 			owner.rollback = true
-			if manifest.Site != strings.TrimSuffix(name, ".json.bak") {
-				continue
-			}
 		case strings.HasSuffix(name, "-python.json") && manifest.Site == strings.TrimSuffix(name, "-python.json"):
 			owner.kind = appPortKindPython
-		case manifest.Site != strings.TrimSuffix(name, ".json"):
+			stem = manifest.Site
+		}
+		if safeUser(stem) != stem || stem == "" {
 			continue
 		}
-		if safeUser(owner.site) != owner.site || owner.site == "" {
-			continue
+		if manifest.Site != stem || manifest.Port < 1 || manifest.Port > 65535 {
+			return nil, fmt.Errorf("%w: application manifest %s names site %q and port %d", errAppPortOwnershipUnknown, name, manifest.Site, manifest.Port)
 		}
 		owners = append(owners, owner)
 	}

@@ -1106,6 +1106,7 @@ managed_targets=(
   /etc/sudoers.d/stepanel
   /etc/stepanel-audit.key
   /usr/local/sbin/stepanel-driftctl
+  /etc/systemd/system/stepanel-app-ports.service
   /etc/systemd/system/stepanel-config-drift.service
   /etc/systemd/system/stepanel-config-drift.timer
   /etc/stepanel/managed-files.manifest
@@ -1521,6 +1522,7 @@ install_journal_record control_plane_database initialization_complete reversible
 install -m 0644 "$ROOT_DIR/deploy/stepanel.service" /etc/systemd/system/stepanel.service
 install -m 0644 "$ROOT_DIR/deploy/stepanel-worker.service" /etc/systemd/system/stepanel-worker.service
 install -m 0644 "$ROOT_DIR/deploy/stepanel-root-broker.service" /etc/systemd/system/stepanel-root-broker.service
+install -m 0644 -o root -g root "$ROOT_DIR/deploy/stepanel-app-ports.service" /etc/systemd/system/stepanel-app-ports.service
 # Hourly comparison of the managed files with the manifest recorded after commit.
 install -m 0755 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-driftctl" /usr/local/sbin/stepanel-driftctl
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/stepanel-config-drift.service" /etc/systemd/system/stepanel-config-drift.service
@@ -1688,6 +1690,8 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
 fi
 systemctl enable --now stepanel-root-broker.service
 systemctl enable --now stepanel.service stepanel-worker.service
+# Application port routing (stepanel-appctl ports-sync) at every boot.
+systemctl enable --now stepanel-app-ports.service
 install_journal_record activation complete partial "core web, database, PHP-FPM, broker, panel and worker activation attempted; prior service state is restored on handled failure"
 install_journal_record verification started partial "waiting for the installed panel readiness endpoint"
 health_ready=0

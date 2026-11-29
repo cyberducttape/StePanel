@@ -167,17 +167,16 @@ recorded_resource_account() {
 if [[ $action == ports-sync ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl ports-sync SITE' >&2; exit 64; }
   exec 8>/run/lock/stepanel/ports.lock; flock -x 8
-  if ! command -v nft >/dev/null 2>&1; then
-    echo 'nftables is not installed; application ports are not routed by owner' >&2
-    exit 0
-  fi
   # Inside a container, nftables counts cgroup levels from the host's root,
-  # which the container cannot see, so a rule could never match.
+  # which the container cannot see, so a rule could never match: containers
+  # are an evaluation environment and say so. On a real host a missing
+  # nftables is an error, not a quiet success (the installer installs it).
   if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet; then
-    echo 'running in a container; application ports are not routed by owner' >&2
+    echo 'running in a container; application ports are not routed by owner (evaluation only)' >&2
     exit 0
   fi
-  rules=()
+  command -v nft >/dev/null 2>&1 || { echo 'nftables is required to route application ports by owner' >&2; exit 1; }
+  declare -A accepts=() protected=()
   for unit_path in /etc/systemd/system/stepanel-app-*.service; do
     [[ -f $unit_path && ! -L $unit_path ]] || continue
     unit_name=${unit_path##*/}
@@ -189,14 +188,32 @@ if [[ $action == ports-sync ]]; then
       port=$(sed -n 's/^ExecStart=.* --bind 127\.0\.0\.1:\([0-9]\{1,5\}\) .*/\1/p' "$unit_path" | head -n 1)
     fi
     [[ $port =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 )) || continue
+    protected[$port]=1
     state=$(systemctl show "$unit_name" --property=ActiveState --value 2>/dev/null || true)
     if [[ $state == active || $state == activating || $state == reloading ]]; then
       control_group=$(systemctl show "$unit_name" --property=ControlGroup --value 2>/dev/null || true)
       if [[ $control_group == /?* && $control_group != *..* && $control_group =~ ^/[A-Za-z0-9_./@\\-]+$ && -d /sys/fs/cgroup$control_group ]]; then
         level=${control_group//[^\/]/}
-        rules+=("tcp dport $port socket cgroupv2 level ${#level} \"${control_group#/}\" accept")
+        accepts[$port]+="tcp dport $port socket cgroupv2 level ${#level} \"${control_group#/}\" accept"$'\n'
       fi
     fi
+  done
+  # Every port an application manifest still names stays protected: the
+  # current and rollback releases and Python applications, so a port a
+  # deployment is moving away from, or a rollback would return to, is never
+  # left open while a proxy may still point at it.
+  app_root=$(sed -n 's/^STEPANEL_APP_ROOT="\{0,1\}\(\/[^"]*\)"\{0,1\}$/\1/p' /etc/ste-panel.env 2>/dev/null | head -n 1)
+  if [[ -n $app_root && $app_root != *..* && -d $app_root && ! -L $app_root ]]; then
+    for manifest in "$app_root"/*.json "$app_root"/*.json.bak "$app_root"/python/*.json; do
+      [[ -f $manifest && ! -L $manifest ]] || continue
+      port=$(grep -oE '"port"[[:space:]]*:[[:space:]]*[0-9]+' "$manifest" | head -n 1 | grep -oE '[0-9]+$' || true)
+      [[ $port =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 )) || continue
+      protected[$port]=1
+    done
+  fi
+  rules=()
+  for port in $(printf '%s\n' "${!protected[@]}" | sort -n); do
+    while IFS= read -r rule; do [[ -z $rule ]] || rules+=("$rule"); done <<< "${accepts[$port]:-}"
     rules+=("tcp dport $port reject with tcp reset")
   done
   ruleset=$(mktemp)
@@ -635,7 +652,10 @@ WantedBy=multi-user.target
 EOF
     chmod 0644 "$staged"
     chown root:root "$staged"
+    # Checked again under the systemd lock: two sites whose names collide
+    # could both have passed the check above before either published.
     systemd_lock
+    claim_unit "$path" "StePanel Node app $site" || { systemd_unlock; rm -f "$staged"; exit 1; }
     mv -f "$staged" "$path"
     if ! systemctl daemon-reload; then
       systemd_unlock
@@ -708,7 +728,10 @@ ReadWritePaths=$root
 WantedBy=multi-user.target
 EOF
     chmod 0644 "$staged"; chown root:root "$staged"
+    # Checked again under the systemd lock: two sites whose names collide
+    # could both have passed the check above before either published.
     systemd_lock
+    claim_unit "$path" "StePanel worker $site/$name" || { systemd_unlock; rm -f "$staged"; exit 1; }
     mv -f "$staged" "$path"
     systemctl daemon-reload
     systemd_unlock
@@ -825,7 +848,12 @@ TasksMax=256
 WantedBy=multi-user.target
 EOF
     chmod 0644 "$staged"; chown root:root "$staged"
+    # Checked again under the systemd lock: two sites whose names collide
+    # could both have passed the check above before either published.
     systemd_lock
+    # On a lost claim only this deployment's virtualenv is undone: the unit
+    # at the path now belongs to the other site and must not be touched.
+    claim_unit "$unit_path" "StePanel Python app $site" || { systemd_unlock; rm -f "$staged"; rollback_python_venv; exit 1; }
     if ! mv -f "$staged" "$unit_path" || ! systemctl daemon-reload; then
       systemd_unlock
       rollback_python_deployment
@@ -994,7 +1022,12 @@ EOF
     unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
     claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
+    # Checked again under the systemd lock: two sites whose names collide
+    # could both have passed the check above before either published.
     systemd_lock
+    if ! claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || ! claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; then
+      systemd_unlock; rm -f "$staged" "$notify_staged"; exit 1
+    fi
     tenant_egress=$(tenant_egress_policy)
     cat > "/etc/systemd/system/$unit" <<EOF
 [Unit]
