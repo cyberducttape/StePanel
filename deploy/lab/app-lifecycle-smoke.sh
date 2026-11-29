@@ -256,6 +256,36 @@ fi
   exit 1
 }
 
+# The application's port reaches only its own unit (ports-sync): with the
+# application stopped, tenant code listening on the port receives nothing,
+# and once the application starts again the port serves it.
+if command -v nft >/dev/null 2>&1 && ! systemd-detect-virt --container --quiet 2>/dev/null; then
+  nft list table inet stepanel_app_ports | grep -q "tcp dport $port socket cgroupv2" || { nft list table inet stepanel_app_ports >&2 || true; echo "no owner route for port $port" >&2; exit 1; }
+  expect_status 202 POST "/api/apps/$site/stop"
+  expect_app inactive disabled stopped
+  setpriv --reuid="$site_user" --regid="$site_user" --clear-groups python3 -c '
+import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); s.settimeout(30)
+try:
+    c, _ = s.accept(); c.sendall(b"HTTP/1.0 200 OK\r\n\r\nSQUATTER"); c.close()
+except OSError:
+    pass' "$port" &
+  squatter=$!
+  for _ in {1..20}; do ss -ltn "sport = :$port" | grep -q LISTEN && break; sleep 0.2; done
+  if curl --silent --max-time 3 "http://127.0.0.1:$port/" | grep -q SQUATTER; then
+    kill "$squatter" 2>/dev/null || true
+    echo "a process outside the application received traffic for port $port" >&2
+    exit 1
+  fi
+  kill "$squatter" 2>/dev/null || true
+  wait "$squatter" 2>/dev/null || true
+  expect_status 202 POST "/api/apps/$site/start"
+  expect_app active enabled running
+else
+  echo 'application port routing not checked: nftables is unavailable or this is a container'
+fi
+
 # Stop must also disable the unit so the application stays down after a reboot.
 expect_status 202 POST "/api/apps/$site/stop"
 expect_app inactive disabled stopped
