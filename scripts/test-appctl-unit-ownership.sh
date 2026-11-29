@@ -106,6 +106,12 @@ grep -qF '"$app_root"/*.json.bak' "$helper" || fail 'ports-sync does not protect
 grep -qF "echo 'nftables is required to route application ports by owner' >&2; exit 1;" "$helper" || fail 'ports-sync treats a missing nftables as success'
 grep -qx 'ExecStart=/usr/local/sbin/stepanel-appctl ports-sync boot' deploy/stepanel-app-ports.service || fail 'no boot-time port routing service'
 grep -qF 'systemctl enable --now stepanel-app-ports.service' install.sh || fail 'the installer does not enable the boot-time port routing service'
+# Python start/stop persist across reboots like Node, and restarts that move a
+# service into a new slice or environment are checked, not discarded.
+python_actions=$(awk '/^  python-start\|python-stop\|python-restart\)/,/;;$/' "$helper")
+grep -q 'disable_units "$python_unit"' <<< "$python_actions" || fail 'python-stop does not disable the unit'
+grep -q 'enable_units "$python_unit"' <<< "$python_actions" || fail 'python-start does not enable the unit'
+! grep -nE 'try-restart .*\|\| true' "$helper" || fail 'a restart failure is discarded'
 echo 'appctl unit ownership contract passed'
 
 
