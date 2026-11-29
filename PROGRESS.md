@@ -1,3 +1,25 @@
+## Verify current-source nonpublishing install candidate — 2026-11-29
+
+- Exact-source integration CI [46306502743](https://github.com/cyberducttape/StePanel/actions/runs/46306502743)
+  passed its Go and UI E2E jobs; CodeQL [46306502762](https://github.com/cyberducttape/StePanel/actions/runs/46306502762)
+  passed on `cfb7d4d0`.
+- The exact-source nonpublishing `v0.9.0` install preflight
+  [46308026293](https://github.com/cyberducttape/StePanel/actions/runs/46308026293)
+  passed: amd64/arm64 package contents, checksums and SPDX SBOM verified; the
+  Ubuntu 24.04 + Caddy + MariaDB disposable systemd install completed; one
+  recovery-matrix iteration passed; WordPress HTTPS/database recovery measured
+  **7,559 ms** RTO. Candidate SHA-256 values and precise limits are in the
+  [reviewed report](docs/lab-results/2026-11-29-v0.9.0-ubuntu-install-cfb7d4d.md).
+- Project quotas were not enforced on the disposable host, and Git deployment
+  safely refused. This is not quota, physical-host, repeated-recovery, or
+  capacity certification. The generated exact-source release evidence records
+  3 checks passed and 6 incomplete; production remains **NO-GO**. No tag or
+  public release was created.
+- The ongoing six-host recovery cohort is on older source `139971c6`; six full
+  rounds had passed at review time, with round seven running. It is not
+  current-source evidence. The cohort remains below its 20–50 repetition
+  acceptance gate.
+
 ## Make Python service lifecycle predictable — 2026-11-29
 
 - PR [#128](https://github.com/cyberducttape/StePanel/pull/128) merged as

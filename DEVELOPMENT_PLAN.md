@@ -238,13 +238,15 @@ local tag was not pushed and no release was created.
 ### M0aa — Make first-time evaluation and support tiers clear (P1)
 
 **Status:** Partially implemented. The current-source nonpublishing `v0.9.0`
-preflight [45406596940](https://github.com/cyberducttape/StePanel/actions/runs/45406596940)
-passed on product source `ef0ca96d`. The versioned amd64/arm64 archives,
-checksums, exact-source evidence, and SPDX SBOM verified; the Ubuntu 24.04 +
-Caddy + MariaDB host installed and cleaned up, and WordPress HTTPS/database
-recovery measured 4.368 seconds RTO. The candidate remains unpublished and
-production remains NO-GO; quota enforcement was absent on the disposable host.
-See the [reviewed report](docs/lab-results/2026-11-24-v0.9.0-ubuntu-install-45406596940.md).
+The latest exact-source nonpublishing `v0.9.0` preflight
+[46308026293](https://github.com/cyberducttape/StePanel/actions/runs/46308026293)
+passed on product source `cfb7d4d0`. Both architecture archives, checksums,
+exact-source evidence, and SPDX SBOM verified; the Ubuntu 24.04 + Caddy +
+MariaDB disposable systemd install completed; one recovery iteration passed;
+WordPress HTTPS/database recovery measured 7.559 seconds RTO. The candidate is
+not published. Quotas were not enforced on the disposable host; production
+remains NO-GO. The generated evidence records 3 checks passed and 6 incomplete.
+See the [reviewed report](docs/lab-results/2026-11-29-v0.9.0-ubuntu-install-cfb7d4d.md).
 The previous nonpublishing `v0.9.0` candidate preflight passed on exact code
 source `9f041573`:
 [run 45365861546](https://github.com/cyberducttape/StePanel/actions/runs/45365861546).

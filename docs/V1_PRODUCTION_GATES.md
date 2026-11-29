@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-11-29
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -16,16 +16,17 @@ record of each gate's status and remaining work.
 
 ### Release evidence
 
-The latest non-publishing versioned `v0.9.0` candidate
-[45365861546](https://github.com/cyberducttape/StePanel/actions/runs/45365861546)
-passed on exact source `9f04157339f695cf36fb1bb783c6bc3ffe69e29c`. Both Linux
-architecture archives, their checksums and contents, exact-source release
-evidence, and the SPDX SBOM verified. The Ubuntu 24.04 + Caddy + MariaDB
-disposable systemd host installed the versioned archive, completed cleanup,
-and passed the database-backed WordPress HTTPS recovery proof with a measured
-RTO of **7,236 ms**. One recovery-matrix iteration passed. The disposable host
-did not enforce project quotas; Git deployment refused safely. See the
-[reviewed candidate report](./lab-results/2026-11-24-v0.9.0-ubuntu-install-45365861546.md).
+The latest nonpublishing versioned `v0.9.0` candidate
+[46308026293](https://github.com/cyberducttape/StePanel/actions/runs/46308026293)
+passed on exact source `cfb7d4d0f0b1a77c2c0c8c6b96bd26c788908365`. Both Linux
+architecture archives, checksums and contents, exact-source release evidence,
+and the SPDX SBOM verified. The Ubuntu 24.04 + Caddy + MariaDB disposable
+systemd host installed the versioned archive and completed cleanup. The
+database-backed WordPress HTTPS recovery proof passed with a measured RTO of
+**7,559 ms**; one recovery-matrix iteration passed. The disposable host did not
+enforce project quotas; Git deployment refused safely. The generated
+exact-source evidence records 3 executable checks passed and 6 incomplete.
+See the [reviewed candidate report](./lab-results/2026-11-29-v0.9.0-ubuntu-install-cfb7d4d.md).
 The candidate was retained for review and was not published. Production
 remains NO-GO; this one-host result does not close repeated recovery or other
 P0 gates.
