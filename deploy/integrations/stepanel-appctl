@@ -458,6 +458,15 @@ owned_site_units() {
   return 0
 }
 site_units() { owned_site_units /etc/systemd/system "$site"; }
+# unit_running UNIT: the unit is running or on its way up. A unit still
+# activating counts: systemctl start on it is a no-op that keeps the command
+# it was started with, so an apply racing a boot-time start (startup recovery
+# does) must restart it to pick up the new unit file.
+unit_running() {
+  local state
+  state=$(systemctl show "$1" --property=ActiveState --value 2>/dev/null || true)
+  [[ $state == active || $state == activating || $state == reloading ]]
+}
 if [[ $action == suspend ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl suspend SITE SITE_USER' >&2; exit 64; }
   [[ ! -L $suspension_root && ! -L $suspension_units ]] || { echo 'suspension state must not be a symlink' >&2; exit 1; }
@@ -599,7 +608,7 @@ case "$action" in
     existed=0
     was_active=0
     if [[ -f $path ]]; then cp -p "$path" "$backup"; existed=1; fi
-    if systemctl is-active --quiet "$unit"; then was_active=1; fi
+    unit_running "$unit" && was_active=1
     cleanup() { rm -f "$staged" "$backup"; }
     rollback() {
       systemd_lock
@@ -702,7 +711,7 @@ EOF
     esac
     # Track whether service was active before update
     was_active=0
-    if systemctl is-active --quiet "$unit"; then was_active=1; fi
+    unit_running "$unit" && was_active=1
     staged=$(mktemp "/etc/systemd/system/.stepanel-worker.XXXXXX")
     tenant_egress=$(tenant_egress_policy)
     cat > "$staged" <<EOF
@@ -808,7 +817,7 @@ EOF
     [[ -x "$venv/bin/gunicorn" ]] || { echo 'gunicorn could not be installed in the site virtualenv' >&2; exit 1; }
     # Track whether service was active before update
     was_active=0
-    if systemctl is-active --quiet "$unit"; then was_active=1; fi
+    unit_running "$unit" && was_active=1
     unit_path="/etc/systemd/system/$unit"; unit_backup=$(mktemp); unit_existed=0
     if [[ -f $unit_path && ! -L $unit_path ]]; then cp -p "$unit_path" "$unit_backup"; unit_existed=1; fi
     rollback_python_deployment() {
