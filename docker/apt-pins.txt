@@ -5,7 +5,7 @@
 # from this file.
 # Use a dated Debian snapshot or record a complete package lock before making
 # reproducibility claims.
-# Generated: 2026-09-21
+# Updated: 2026-11-29 (CVE-2026-124851 fix: upgrade libzstd1)
 # Base Image: debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
 #
 # To review or update these packages:
@@ -22,5 +22,6 @@
 ca-certificates
 curl
 libpcre2-8-0
+libzstd1 (targeted security upgrade; CVE-2026-124851)
 mariadb-client
 rclone

@@ -23,6 +23,8 @@ FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe6
 # CVE-2025-6020 (HIGH, linux-pam directory traversal): the base image's PAM
 # 1.5.2-6+deb12u2 is fixed in 1.5.2-6+deb12u3, so exactly the four PAM
 # packages are upgraded the same way.
+# CVE-2026-124851 (HIGH, zstd information disclosure): upgrade the base image's
+# vulnerable libzstd1 package to the fixed Bookworm security update.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -31,7 +33,7 @@ RUN apt-get update \
         mariadb-client \
         rclone \
     && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg6.0 \
-        libpam-modules libpam-modules-bin libpam-runtime libpam0g \
+        libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /opt/stepanel --shell /usr/sbin/nologin stepanel \
     && mkdir -p /opt/stepanel/web/static /var/lib/ste-panel/imports /var/www/sites \
