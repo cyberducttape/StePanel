@@ -36,6 +36,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Application port routes are rebuilt at boot by `stepanel-app-ports.service`
+  (before the web server, and again when `nftables.service` restarts), so a
+  stopped application's port stays protected after a reboot; every port an
+  application manifest names (current, rollback, Python) stays protected, so a
+  port a deployment moves away from is never left open; and a missing
+  `nftables` on a real host is an error rather than a silent success.
+- Unit ownership is checked again under the systemd lock just before a unit
+  is published, closing a race between two sites whose names collide.
+- A recognised application manifest that names another site or no valid port
+  makes port ownership unknown instead of being skipped.
+
 - **Local privilege escalation through site environment variables (critical).**
   Units that run tenant code loaded the site's variables with
   `EnvironmentFile=`, and systemd passes those to every command of a unit,

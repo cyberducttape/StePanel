@@ -3,7 +3,7 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-11-20
+**Last reviewed:** 2026-11-29
 
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere.
@@ -31,6 +31,16 @@ open P0 work is repeated installed-host recovery cohorts, application
 recovery certification, proven alert delivery, a measured capacity envelope,
 and upgrade/rollback certification (milestones M1–M5 in the development
 plan).
+
+Since 2026-11-20 the tenant isolation model changed substantially: one
+systemd sandbox for every unit that runs tenant code, account-nested
+resource slices, dedicated PHP-FPM masters for hard-limit plans, root-only
+PHP profiles, nftables routing of application ports to their own unit, and
+separation of site environment variables from root unit hooks. Two
+external reviews on 2026-11-28 and 2026-11-29 drove most of it; see
+[the review response](./lab-results/2026-11-28-external-review-response.md).
+StePanel is still not a security boundary between mutually hostile tenants
+(see [THREAT_MODEL.md](./THREAT_MODEL.md)).
 
 ## Deployment classification
 

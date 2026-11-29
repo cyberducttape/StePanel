@@ -57,6 +57,27 @@ such as `--exec` or `--require`. `stepanel-appctl wp` then runs the fixed
 `wp-config.php` travels on stdin, never in argv. Composer and Node tooling use
 the same `runuser` path.
 
+## systemd hooks and inherited environment
+
+A unit that runs tenant code may also run root steps: hooks prefixed with
+`+` (application port routing, scheduled-task start, result and
+notification). systemd gives every command of a unit the same environment,
+so anything a tenant controls in that environment would reach those root
+steps, including the dynamic loader (`LD_PRELOAD`, `GLIBC_TUNABLES`) before
+any program code runs. The boundary is therefore:
+
+- No unit that runs tenant code loads the site's variables with
+  `EnvironmentFile=`. The tenant command starts through
+  `stepanel-env-exec`, which runs as the site user, loads the site's file
+  and execs the command; the variables reach only the tenant's own process.
+- Root hooks run with systemd's own environment plus fixed `Environment=`
+  lines written by the helper, and start with `env -i` and a fixed `PATH`.
+- Names that steer the loader, libc, a shell, systemd or StePanel are refused
+  at the API, the root broker and `stepanel-appctl env-apply`, as defense in
+  depth; the separation above does not depend on that list.
+- Existing units from before this separation are migrated by the startup
+  environment reconcile with a drop-in that clears `EnvironmentFile=`.
+
 ## Untrusted SQL imports
 
 cPanel, WordPress, and staged database SQL dumps are imported by a

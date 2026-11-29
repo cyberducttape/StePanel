@@ -205,7 +205,14 @@ published only as a certified envelope, never as targets.
 slice names ambiguous across tenants, and that hosting-plan account limits
 are not enforced because systemd ignores `Slice=` in a slice unit
 ([systemd unit and slice naming audit](./lab-results/2026-11-28-systemd-unit-and-slice-naming-audit.md)).
-These are open release blockers for tenant isolation. The procedures for the
+These are open release blockers for tenant isolation. Two further explicit
+gates: **privileged environment separation** (no unit that runs tenant code
+may pass tenant-controlled environment to a root step; review SEC-01) and
+**application port protection persistence** (routes rebuilt at boot,
+covering stopped applications and every port a manifest names, and failing
+closed without nftables; SEC-02/03/05). Both have fixes in review with
+installed-host checks; neither is closed until those pass on the release
+candidate's exact source. The procedures for the
 physical power-loss and production-mount gates, which need real hardware,
 are in the [physical host test plan](./PHYSICAL_HOST_TEST_PLAN.md); the
 [security review package](./SECURITY_REVIEW_PACKAGE.md) is updated for the
