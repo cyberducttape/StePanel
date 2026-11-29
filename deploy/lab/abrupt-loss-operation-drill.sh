@@ -805,7 +805,12 @@ app_rollback() {
       for _ in $(seq 1 30); do unit_active && break; sleep 1; done
       unit_active || fail "stepanel-app-$site.service is not running after recovery"
       for _ in $(seq 1 30); do listening_on "$want" && break; sleep 1; done
-      listening_on "$want" || fail "nothing listens on port $want after recovery"
+      listening_on "$want" || {
+        systemctl status "stepanel-app-$site.service" --no-pager >&2 || true
+        journalctl --no-pager -n 60 -u "stepanel-app-$site.service" >&2 || true
+        ss -ltnp >&2 || true
+        fail "nothing listens on port $want after recovery"
+      }
       ! listening_on "$gone" || fail "port $gone is still served after recovery"
       no_activation_journal
       if [[ $point != committed ]]; then
