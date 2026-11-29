@@ -59,7 +59,7 @@ case "$action" in
   # These are invoked from the task unit's ExecStartPre/ExecStopPost hooks.
   # They must not wait on the site lock while a task-delete/site-delete helper
   # holds that lock and synchronously asks systemd to stop the task unit.
-  task-start|task-result|task-notify) ;;
+  task-start|task-result|task-notify|ports-sync) ;;
   *) exec 9>"/run/lock/stepanel/$lock_scope/$site.lock"; flock -x 9 ;;
 esac
 
@@ -152,6 +152,68 @@ recorded_resource_account() {
   [[ $recorded =~ ^[a-z0-9_-]{1,32}$ ]] && printf '%s' "$recorded"
   return 0
 }
+
+# ports-sync routes every managed application port to its own unit only.
+# Units may not be able to stop other tenant code listening on a free port
+# (SocketBindAllow/SocketBindDeny need a systemd BPF framework the supported
+# distributions lack), so traffic is steered instead: on loopback, a
+# connection to an application's port is accepted only when the listening
+# socket belongs to that application's unit cgroup, and reset otherwise. A
+# squatter on a stopped application's port therefore receives nothing.
+# nftables resolves a cgroup path when a rule loads and a unit gets a new
+# cgroup each time it starts, so the units' ExecStartPost/ExecStopPost hooks
+# run this again. It is global and takes its own lock, never a site's: the
+# hooks run inside unit start and stop, which site operations wait on.
+if [[ $action == ports-sync ]]; then
+  (( $# == 2 )) || { echo 'usage: stepanel-appctl ports-sync SITE' >&2; exit 64; }
+  exec 8>/run/lock/stepanel/ports.lock; flock -x 8
+  if ! command -v nft >/dev/null 2>&1; then
+    echo 'nftables is not installed; application ports are not routed by owner' >&2
+    exit 0
+  fi
+  # Inside a container, nftables counts cgroup levels from the host's root,
+  # which the container cannot see, so a rule could never match.
+  if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet; then
+    echo 'running in a container; application ports are not routed by owner' >&2
+    exit 0
+  fi
+  rules=()
+  for unit_path in /etc/systemd/system/stepanel-app-*.service; do
+    [[ -f $unit_path && ! -L $unit_path ]] || continue
+    unit_name=${unit_path##*/}
+    description=$(sed -n 's/^Description=//p' "$unit_path" | head -n 1)
+    port=
+    if [[ $description =~ ^StePanel\ Node\ app\ ([a-z0-9_-]{1,32})$ && $unit_name == "stepanel-app-${BASH_REMATCH[1]}.service" ]]; then
+      port=$(sed -n 's/^Environment=PORT=\([0-9]\{1,5\}\) .*/\1/p' "$unit_path" | head -n 1)
+    elif [[ $description =~ ^StePanel\ Python\ app\ ([a-z0-9_-]{1,32})$ && $unit_name == "stepanel-app-${BASH_REMATCH[1]}-python.service" ]]; then
+      port=$(sed -n 's/^ExecStart=.* --bind 127\.0\.0\.1:\([0-9]\{1,5\}\) .*/\1/p' "$unit_path" | head -n 1)
+    fi
+    [[ $port =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 )) || continue
+    state=$(systemctl show "$unit_name" --property=ActiveState --value 2>/dev/null || true)
+    if [[ $state == active || $state == activating || $state == reloading ]]; then
+      control_group=$(systemctl show "$unit_name" --property=ControlGroup --value 2>/dev/null || true)
+      if [[ $control_group == /?* && $control_group != *..* && $control_group =~ ^/[A-Za-z0-9_./@\\-]+$ && -d /sys/fs/cgroup$control_group ]]; then
+        level=${control_group//[^\/]/}
+        rules+=("tcp dport $port socket cgroupv2 level ${#level} \"${control_group#/}\" accept")
+      fi
+    fi
+    rules+=("tcp dport $port reject with tcp reset")
+  done
+  ruleset=$(mktemp)
+  {
+    printf 'table inet stepanel_app_ports\ndelete table inet stepanel_app_ports\n'
+    printf 'table inet stepanel_app_ports {\n\tchain input {\n\t\ttype filter hook input priority -10; policy accept;\n'
+    for rule in "${rules[@]}"; do printf '\t\tiifname "lo" %s\n' "$rule"; done
+    printf '\t}\n}\n'
+  } > "$ruleset"
+  if ! nft -f "$ruleset"; then
+    rm -f -- "$ruleset"
+    echo 'could not load the application port routing rules' >&2
+    exit 1
+  fi
+  rm -f -- "$ruleset"
+  exit 0
+fi
 
 # Account operations use second parameter as account name, not site name
 if [[ $action == account-resource-apply ]]; then
@@ -549,6 +611,9 @@ EnvironmentFile=-/etc/stepanel/environment/$site.env
 # use the same version.
 Environment=PATH=$node_dir/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$node_bin $npm_cli start
+# Route the application port to this unit's new cgroup (ports-sync).
+ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
+ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
 Restart=on-failure
 RestartSec=5s
 $tenant_sandbox
@@ -739,6 +804,9 @@ Group=$site_user
 Slice=$site_slice
 WorkingDirectory=$root
 ExecStart=$venv/bin/python -m gunicorn --workers $workers --bind 127.0.0.1:$port $entry
+# Route the application port to this unit's new cgroup (ports-sync).
+ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
+ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
 Restart=on-failure
 RestartSec=5s
 $tenant_sandbox

@@ -33,11 +33,16 @@ This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
 - Every unit that runs tenant code (apps, workers, tasks, package commands)
   shares one sandbox: read-only system, private `/tmp`, only its own site
   visible, the tenant egress policy, and no listening sockets except an
-  application's own port. The listening limit needs systemd's BPF framework,
-  which the systemd of every supported distribution (Rocky, AlmaLinux and
-  Ubuntu 24.04) is built without, so it is currently not enforced: any tenant
-  process can listen on a free port. SSH and SFTP sessions get the egress
-  policy but no listening limit.
+  application's own port. That listening limit needs systemd's BPF
+  framework, which the systemd of every supported distribution is built
+  without, so tenant code (including SSH shells) can still listen on a free
+  port. What it cannot do is receive another site's traffic: nftables routes
+  each application port on loopback only to a listener inside that
+  application's own unit (table `inet stepanel_app_ports`, refreshed whenever
+  an application starts or stops), so a process squatting on a stopped
+  application's port is reset. This needs the `nftables` package (installed
+  by the installer) and is skipped inside containers, where cgroup matching
+  cannot work. SSH and SFTP sessions get the egress policy.
 - Administrators can apply resource profiles to managed application, worker,
   scheduled-task, and filesystem user-quota boundaries. Database provisioning,
   credential rotation, and deletion are customer-scoped and capped by plan;

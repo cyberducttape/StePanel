@@ -81,6 +81,15 @@ grep -qF "\$(stat -c '%u %h' -- \"\$name\") == '0 1'" "$sitectl" || fail 'stepan
 # Minimal RHEL-family images have no diffutils, so the helpers compare files
 # with same_content (coreutils) rather than cmp.
 ! grep -nE '(^|[^_[:alnum:]])cmp ' deploy/integrations/stepanel-* || fail 'a helper uses cmp, which minimal RHEL images lack'
+# Application ports are routed to their own unit, and each start or stop of
+# an application unit refreshes the routes (its cgroup changes on restart).
+grep -q '^if \[\[ \$action == ports-sync \]\]; then' "$helper" || fail 'stepanel-appctl has no ports-sync action'
+grep -qF 'socket cgroupv2 level' "$helper" || fail 'ports-sync does not match the listening socket cgroup'
+for description in 'StePanel Node app $site' 'StePanel Python app $site'; do
+  unit=$(awk -v d="Description=$description" 'index($0, d) == 1 { p = 1 } p && /^EOF/ { exit } p' "$helper")
+  grep -qF 'ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site' <<< "$unit" || fail "$description does not refresh port routes when it starts"
+  grep -qF 'ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site' <<< "$unit" || fail "$description does not refresh port routes when it stops"
+done
 echo 'appctl unit ownership contract passed'
 
 

@@ -36,6 +36,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- An application's port now reaches only its own unit: nftables resets
+  loopback connections to the port unless the listening socket is in the
+  application's cgroup, so tenant code listening on a stopped application's
+  port receives none of its traffic. The installer adds `nftables`.
+
 - Sites on the `agency` plan run PHP under their own PHP-FPM master in the
   site's resource slice, with the tenant egress policy and only their own site
   visible; other plans keep the shared PHP-FPM service.
