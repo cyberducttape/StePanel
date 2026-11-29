@@ -42,6 +42,24 @@ operating model.
 - **Single-Host Production (1.0)**: Target after the open production gates are evidenced; see [Path to 1.0](#path-to-10)
 - **Multi-Tenant Production (2.0)**: Not supported; the single-host panel now has tenant isolation and delegated roles, but requires the multi-host platform described in [After 1.0](#after-10-shared-hosting-platform-20)
 
+## Installed configuration is not verified enforcement
+
+A setting being written is not evidence that the kernel enforces it. Two
+examples found on installed hosts:
+
+- `SocketBindAllow`/`SocketBindDeny` in StePanel's units are ignored by the
+  systemd of every supported distribution, which is built without the BPF
+  framework they need; the listening limit is therefore not enforced.
+- nftables application port routing exists only while its table is loaded;
+  it is rebuilt at boot and on application start and stop, but not after an
+  arbitrary firewall flush.
+
+Claims of isolation in this document and in [SHARED_HOSTING.md](./SHARED_HOSTING.md)
+are backed by installed-host checks in `deploy/lab/` (for example the
+dedicated PHP, application lifecycle, tenant egress and SFTP smokes), and
+their results are recorded per commit in [lab-results](./lab-results/).
+Treat any control without such a check as configured, not enforced.
+
 ## Current Status: Operator Beta
 
 StePanel v0.7.0 is suitable for controlled evaluation and operator-led staging. It is not approved as a general single-host production release until the open gates in `V1_PRODUCTION_GATES.md` have recorded evidence.
