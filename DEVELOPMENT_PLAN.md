@@ -3244,3 +3244,25 @@ that append the domain automatically.
   syntax, frontend unit tests, embedded build, focused customer E2E, full
   `make check`, and documentation references pass.
 
+### M0bv — Make Python application lifecycle controls predictable (P2)
+
+**Status:** Implemented in PR #128 and verified on exact source `0d295172`.
+Python Stop now disables the managed systemd unit so the application remains
+stopped after reboot. Start and Restart enable it again. Resource-profile and
+environment updates now return an error when affected services cannot restart,
+instead of reporting success while the requested configuration may not be in
+use. Local `make check`, all PR CI checks, and the exact-source Ubuntu 24.04 +
+Caddy + MariaDB install/recovery smoke passed; the host smoke exercised Python
+stop/start/stop/restart/stop against an installed systemd service. This is one
+disposable-host run and does not constitute repeated host certification.
+
+**Acceptance criteria**
+
+- Python Stop leaves the service inactive and disabled; it remains stopped
+  across reboot until an explicit Start or Restart.
+- Start and Restart enable the unit and report systemd failures to the caller.
+- Resource-profile and environment changes report service restart failures
+  rather than silently discarding them.
+- Unit ownership contracts, shell syntax, full local checks, PR CI, and an
+  installed-host lifecycle smoke pass on the exact source.
+

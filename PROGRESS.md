@@ -1,3 +1,20 @@
+## Make Python service lifecycle predictable — 2026-11-29
+
+- PR [#128](https://github.com/cyberducttape/StePanel/pull/128) merged as
+  `f0ce3ce6`. The fix makes Python Stop disable its systemd unit, and Start or
+  Restart enable it. Resource-profile and environment changes now surface
+  failed service restarts instead of silently reporting success.
+- Local `make check` passed on the exact PR source `0d295172`. Hosted test,
+  CodeQL, Analyze Go, and documentation checks passed; the exact-source
+  Ubuntu 24.04 + Caddy + MariaDB installed-host install/recovery smoke
+  [46294064216](https://github.com/cyberducttape/StePanel/actions/runs/46294064216)
+  passed in 29m47s, including the Python service lifecycle regression.
+- This is one disposable-host pass, not repeated recovery certification. The
+  PR source commits used `Stephan Loesevitz <stephan.loesevitz@gmail.com>`;
+  GitHub authored its squash commit with the account's noreply address. The
+  local repository identity is set to the requested name and email for future
+  commits.
+
 ## Verify clean local first-run preview — 2026-11-24
 
 - Exercised `bash scripts/evaluate-local.sh` from a disposable worktree at
