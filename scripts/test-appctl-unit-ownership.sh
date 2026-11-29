@@ -90,6 +90,16 @@ for description in 'StePanel Node app $site' 'StePanel Python app $site'; do
   grep -qF 'ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site' <<< "$unit" || fail "$description does not refresh port routes when it starts"
   grep -qF 'ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site' <<< "$unit" || fail "$description does not refresh port routes when it stops"
 done
+# A site's environment never reaches a unit: units with root-run ("+") hooks
+# must not load EnvironmentFile=, and the tenant command starts through
+# stepanel-env-exec, which loads the variables as the site user.
+for description in 'StePanel Node app $site' 'StePanel worker $site/$name' 'StePanel Python app $site' 'StePanel scheduled task $site/$name'; do
+  unit=$(awk -v d="Description=$description" 'index($0, d) == 1 { p = 1 } p && /^EOF/ { exit } p' "$helper")
+  ! grep -q '^EnvironmentFile=' <<< "$unit" || fail "$description loads the site environment with EnvironmentFile="
+  grep -q '^ExecStart=\$env_exec \$site_env_file ' <<< "$unit" || fail "$description does not start through stepanel-env-exec"
+done
+grep -qF 'LD_.*|GLIBC_TUNABLES|GCONV_PATH' "$helper" || fail 'env-apply does not refuse loader variables'
+grep -qF 'deploy/integrations/stepanel-env-exec" /usr/local/sbin/stepanel-env-exec' install.sh || fail 'the installer does not install stepanel-env-exec'
 echo 'appctl unit ownership contract passed'
 
 

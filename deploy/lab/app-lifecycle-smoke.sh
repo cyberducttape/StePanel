@@ -223,6 +223,24 @@ PY
 expect_status 202 POST /api/apps/deploy "$deploy_body"
 expect_app active enabled running
 
+# The site's environment reaches the application process, through
+# stepanel-env-exec as the site user, and never the unit: a unit with
+# EnvironmentFile= would hand it to the root-run hooks too. Loader variables
+# are refused outright.
+printf 'SMOKE_ENV="two words and \\"quotes\\""\n' | "$appctl" env-apply "$site" "$site_user"
+for _ in {1..30}; do
+  env_pid=$(systemctl show "$unit" --property=MainPID --value)
+  [[ $env_pid =~ ^[1-9][0-9]*$ ]] && tr '\0' '\n' < "/proc/$env_pid/environ" 2>/dev/null | grep -qx 'SMOKE_ENV=two words and "quotes"' && break
+  sleep 1
+done
+tr '\0' '\n' < "/proc/$env_pid/environ" | grep -qx 'SMOKE_ENV=two words and "quotes"' || { echo 'the site environment did not reach the application' >&2; exit 1; }
+[[ -z $(systemctl show "$unit" --property=EnvironmentFiles --value) ]] || { echo "the application unit loads an environment file: $(systemctl show "$unit" --property=EnvironmentFiles --value)" >&2; exit 1; }
+if printf 'LD_PRELOAD="/tmp/x.so"\n' | "$appctl" env-apply "$site" "$site_user" 2>/dev/null; then
+  echo 'a loader variable was accepted into the site environment' >&2
+  exit 1
+fi
+expect_app active enabled running
+
 # The tenant sandbox is in force, not only accepted by systemd. Inside the
 # application's mount namespace /var/www/sites holds only this site; a process
 # in its cgroup running as the site user may not listen on another port, but

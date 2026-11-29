@@ -287,6 +287,13 @@ if [[ $action != account-resource-apply ]]; then
     exit 1
   fi
 fi
+# A site's environment variables reach only the tenant's own process:
+# stepanel-env-exec loads them as the site user and execs the command. Units
+# never use EnvironmentFile=, which systemd would also hand to their root-run
+# ("+") hooks, where LD_PRELOAD or GLIBC_TUNABLES would reach the dynamic
+# loader of a root process.
+env_exec=/usr/local/sbin/stepanel-env-exec
+site_env_file=/etc/stepanel/environment/$site.env
 # The isolation every unit that runs tenant code gets (apps, workers and
 # scheduled tasks), kept in one place so the unit kinds cannot drift apart.
 # The tenant egress policy and the listening-port policy are added per unit.
@@ -606,11 +613,10 @@ Group=$site_user
 Slice=$site_slice
 WorkingDirectory=$root
 Environment=PORT=$port NODE_ENV=production HOME=$site_home
-EnvironmentFile=-/etc/stepanel/environment/$site.env
 # The resolved runtime comes first on PATH, so npm scripts that run "node"
 # use the same version.
 Environment=PATH=$node_dir/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=$node_bin $npm_cli start
+ExecStart=$env_exec $site_env_file $node_bin $npm_cli start
 # Route the application port to this unit's new cgroup (ports-sync).
 ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
 ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
@@ -688,7 +694,7 @@ User=$site_user
 Group=$site_user
 Slice=$site_slice
 WorkingDirectory=$root
-ExecStart=$exec_start
+ExecStart=$env_exec $site_env_file $exec_start
 Restart=on-failure
 RestartSec=5s
 MemoryMax=${memory}M
@@ -698,7 +704,6 @@ $tenant_sandbox
 $tenant_egress
 $(listen_policy)
 ReadWritePaths=$root
-EnvironmentFile=-/etc/stepanel/environment/$site.env
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -803,7 +808,7 @@ User=$site_user
 Group=$site_user
 Slice=$site_slice
 WorkingDirectory=$root
-ExecStart=$venv/bin/python -m gunicorn --workers $workers --bind 127.0.0.1:$port $entry
+ExecStart=$env_exec $site_env_file $venv/bin/python -m gunicorn --workers $workers --bind 127.0.0.1:$port $entry
 # Route the application port to this unit's new cgroup (ports-sync).
 ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
 ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site
@@ -814,7 +819,6 @@ $tenant_sandbox
 $tenant_egress
 $(listen_policy "$port")
 ReadWritePaths=$root
-EnvironmentFile=-/etc/stepanel/environment/$site.env
 MemoryMax=1G
 TasksMax=256
 [Install]
@@ -1005,7 +1009,7 @@ WorkingDirectory=$root
 # Run the script through bash rather than executing it: on SELinux hosts
 # systemd may not execute files labelled var_lib_t (the task directory), but
 # bash (bin_t) may read them.
-ExecStart=/bin/bash $script
+ExecStart=$env_exec $site_env_file /bin/bash $script
 TimeoutStartSec=${timeout}s
 TimeoutStopSec=7s
 KillMode=control-group
@@ -1022,7 +1026,6 @@ RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 ExecStartPre=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-start $site $site_user $name
 ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-result $site $site_user $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
-EnvironmentFile=-/etc/stepanel/environment/$site.env
 EOF
     if [[ -n $webhook ]]; then
       # The webhook URL may carry a credential, so it never enters the tenant
@@ -1149,31 +1152,57 @@ EOF
     systemd_unlock ;;
   env-apply)
     (( $# == 2 )) || { echo 'usage: stepanel-appctl env-apply SITE' >&2; exit 64; }
-    install -d -m 0700 -o root -g root /etc/stepanel/environment
-    target="/etc/stepanel/environment/$site.env"
+    # The directory is traversable so a site's user can read its own file,
+    # which holds only that site's variables; the file names are not secret.
+    install -d -m 0711 -o root -g root /etc/stepanel/environment
+    env_group=$(id -gn "$site_user") || { echo 'site user has no group' >&2; exit 1; }
+    target=$site_env_file
     staged=$(mktemp /etc/stepanel/environment/.stepanel-env.XXXXXX)
     while IFS= read -r line; do
       [[ -z $line ]] && continue
-      # Keep in sync with validEnvName in environment.go.
+      # Keep in sync with validEnvName and reservedEnvName in environment.go.
       [[ $line =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { rm -f "$staged"; echo 'invalid environment entry' >&2; exit 1; }
+      if [[ ${line%%=*} =~ ^(LD_.*|GLIBC_TUNABLES|GCONV_PATH|LOCPATH|NLSPATH|HOSTALIASES|RES_OPTIONS|LOCALDOMAIN|MALLOC_.*|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|PS4|IFS|SYSTEMD_.*|NOTIFY_SOCKET|LISTEN_.*|INVOCATION_ID|CREDENTIALS_DIRECTORY|STEPANEL_.*)$ ]]; then
+        rm -f "$staged"; echo "reserved environment variable: ${line%%=*}" >&2; exit 1
+      fi
       printf '%s\n' "$line" >> "$staged"
     done
-    chown root:root "$staged"; chmod 0600 "$staged"
+    chown "root:$env_group" "$staged"; chmod 0640 "$staged"
+    # Units from before stepanel-env-exec loaded this file with
+    # EnvironmentFile=, which reaches their root-run hooks too. A drop-in
+    # clears it and starts the command through the loader instead; it is
+    # applied on every run, so reconciliation at startup migrates them.
+    mapfile -t owned < <(site_units)
+    services=()
+    for unit in "${owned[@]}"; do
+      if [[ $unit == *.timer ]]; then services+=("${unit%.timer}.service"); else services+=("$unit"); fi
+    done
+    migrated=0
+    for unit in "${services[@]}"; do
+      unit_path=/etc/systemd/system/$unit
+      [[ -f $unit_path && ! -L $unit_path ]] || continue
+      grep -qx 'EnvironmentFile=-/etc/stepanel/environment/'"$site"'.env' "$unit_path" || continue
+      command_line=$(sed -n 's/^ExecStart=//p' "$unit_path" | head -n 1)
+      [[ -n $command_line && $command_line != "$env_exec "* ]] || continue
+      install -d -m 0755 -o root -g root -- "$unit_path.d"
+      printf '[Service]\nEnvironmentFile=\nExecStart=\nExecStart=%s %s %s\n' "$env_exec" "$site_env_file" "$command_line" > "$unit_path.d/40-stepanel-env.conf"
+      migrated=1
+    done
+    (( migrated == 0 )) || systemctl daemon-reload
     # Reconciliation is intentionally idempotent: avoid rewriting the
     # environment file and restarting every managed service when the desired
     # content is already present. Never compare through a symlink.
-    if [[ -f $target && ! -L $target ]] && same_content "$staged" "$target"; then
+    if (( migrated == 0 )) && [[ -f $target && ! -L $target ]] && same_content "$staged" "$target"; then
       rm -f "$staged"
-      chmod 0600 "$target"
-      chown root:root "$target"
+      chmod 0640 "$target"
+      chown "root:$env_group" "$target"
       exit 0
     fi
     mv -f "$staged" "$target"
-    mapfile -t owned < <(site_units)
-    services=()
-    for unit in "${owned[@]}"; do [[ $unit == *.timer ]] || services+=("$unit"); done
-    if (( ${#services[@]} > 0 )); then
-      systemctl try-restart "${services[@]}" 2>/dev/null || true
+    running=()
+    for unit in "${services[@]}"; do [[ $unit == *.timer || $unit == stepanel-task-* ]] || running+=("$unit"); done
+    if (( ${#running[@]} > 0 )); then
+      systemctl try-restart "${running[@]}" 2>/dev/null || true
     fi ;;
   start|stop|restart)
     (( $# == 2 )) || { echo "usage: stepanel-appctl $action SITE" >&2; exit 64; }

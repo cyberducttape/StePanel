@@ -48,7 +48,7 @@ func TestTenantCodeUnitsCarryTheEgressPolicy(t *testing.T) {
 		if i == 0 {
 			continue
 		}
-		if strings.HasPrefix(part, `\nSlice=%s\n'`) {
+		if strings.HasPrefix(part, `\nSlice=%s\n'`) || strings.HasPrefix(part, `\nEnvironmentFile=\nExecStart=`) {
 			continue
 		}
 		units = append(units, part)

@@ -479,3 +479,34 @@ func FuzzEnvironmentPersistenceBoundary(f *testing.F) {
 		}
 	})
 }
+
+// TestEnvironmentRefusesReservedAndUnapplicableValuesBeforeStoring: names
+// that steer the loader, libc, a shell, systemd or StePanel, line breaks, and
+// a total that could never be applied are refused before anything is stored.
+func TestEnvironmentRefusesReservedAndUnapplicableValuesBeforeStoring(t *testing.T) {
+	current := map[string]environmentValue{"KEEP": {Value: "1"}}
+	for _, name := range []string{"LD_PRELOAD", "LD_LIBRARY_PATH", "GLIBC_TUNABLES", "GCONV_PATH", "BASH_ENV", "MALLOC_ARENA_MAX", "SYSTEMD_LOG_LEVEL", "NOTIFY_SOCKET", "LISTEN_FDS", "STEPANEL_TOKEN"} {
+		if _, err := mergeEnvironmentUpdate(current, map[string]environmentUpdate{name: {Value: "x"}}); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("reserved name %s = %v, want refused", name, err)
+		}
+	}
+	for _, value := range []string{"a\nb", "a\rb", "a\x00b"} {
+		if _, err := mergeEnvironmentUpdate(current, map[string]environmentUpdate{"APP_VALUE": {Value: value}}); err == nil {
+			t.Errorf("value %q was accepted", value)
+		}
+	}
+	big := strings.Repeat("v", 60000)
+	updates := map[string]environmentUpdate{}
+	for i := 0; i < 20; i++ {
+		updates[fmt.Sprintf("BIG_%02d", i)] = environmentUpdate{Value: big}
+	}
+	if _, err := mergeEnvironmentUpdate(current, updates); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("an environment larger than the broker limit = %v, want refused", err)
+	}
+	if len(current) != 1 || current["KEEP"].Value != "1" {
+		t.Fatalf("a refused update changed the current state: %#v", current)
+	}
+	if _, err := mergeEnvironmentUpdate(current, map[string]environmentUpdate{"DATABASE_URL": {Value: "mysql://u:p@localhost/db"}, "PATH_PREFIX": {Value: "/app"}}); err != nil {
+		t.Fatalf("ordinary variables were refused: %v", err)
+	}
+}

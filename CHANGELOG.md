@@ -36,6 +36,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- **Local privilege escalation through site environment variables (critical).**
+  Units that run tenant code loaded the site's variables with
+  `EnvironmentFile=`, and systemd passes those to every command of a unit,
+  including its root-run hooks (app port routing; scheduled task start, result
+  and notification). A variable such as `LD_PRELOAD` or `GLIBC_TUNABLES` reached
+  the dynamic loader of a root process. Units no longer load the file; the new
+  `stepanel-env-exec` loads it as the site user and execs the tenant command.
+  The startup environment reconcile migrates existing units with a drop-in.
+  Names that steer the loader, libc, a shell, systemd or StePanel are refused
+  by the API, the root broker and the helper.
+- Environment updates are validated in full (reserved names, line breaks,
+  rendered size) before anything is stored, and reconciliation reads each
+  site's variables under its lock instead of applying an older snapshot.
+
 - An application's port now reaches only its own unit: nftables resets
   loopback connections to the port unless the listening socket is in the
   application's cgroup, so tenant code listening on a stopped application's
