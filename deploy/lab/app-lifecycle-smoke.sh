@@ -377,14 +377,14 @@ chmod 0644 "$python_unit_file"
 systemctl daemon-reload
 systemctl enable --now "$python_unit"
 [[ $(systemctl is-active "$python_unit") == active && $(systemctl is-enabled "$python_unit") == enabled ]] || { echo 'Python test unit did not start enabled' >&2; exit 1; }
-"$appctl" python-stop "$site"
+"$appctl" python-stop "$site" "$site_user"
 [[ $(systemctl is-active "$python_unit" || true) == inactive && $(systemctl is-enabled "$python_unit" || true) == disabled ]] || { echo 'python-stop did not stop and disable its unit' >&2; exit 1; }
-"$appctl" python-start "$site"
+"$appctl" python-start "$site" "$site_user"
 [[ $(systemctl is-active "$python_unit") == active && $(systemctl is-enabled "$python_unit") == enabled ]] || { echo 'python-start did not start and enable its unit' >&2; exit 1; }
-"$appctl" python-stop "$site"
-"$appctl" python-restart "$site"
+"$appctl" python-stop "$site" "$site_user"
+"$appctl" python-restart "$site" "$site_user"
 [[ $(systemctl is-active "$python_unit") == active && $(systemctl is-enabled "$python_unit") == enabled ]] || { echo 'python-restart did not start and enable its unit' >&2; exit 1; }
-"$appctl" python-stop "$site"
+"$appctl" python-stop "$site" "$site_user"
 rm -f -- "$python_unit_file"
 systemctl daemon-reload
 python_unit_created=0
