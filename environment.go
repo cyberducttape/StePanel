@@ -81,15 +81,26 @@ func encodeSystemdEnvironmentValue(value string) string {
 func (a *App) reconcileEnvironments(ctx context.Context) (reconciled []string, failed map[string]string) {
 	failed = map[string]string{}
 	a.Environments.mu.RLock()
-	desired := make(map[string]map[string]environmentValue, len(a.Environments.values))
-	for site, vars := range a.Environments.values {
-		desired[site] = vars
+	sites := make([]string, 0, len(a.Environments.values))
+	for site := range a.Environments.values {
+		sites = append(sites, site)
 	}
 	a.Environments.mu.RUnlock()
-	for site, vars := range desired {
+	for _, site := range sites {
 		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(ctx, site)
 		if lockErr != nil {
 			failed[site] = lockErr.Error()
+			continue
+		}
+		// Read the desired state only under the site's lock: a snapshot taken
+		// before it could be older than an update that completed meanwhile,
+		// and applying it would put the host back on the old variables.
+		a.Environments.mu.RLock()
+		vars, exists := a.Environments.values[site]
+		vars = cloneEnvironmentValues(vars)
+		a.Environments.mu.RUnlock()
+		if !exists {
+			releaseUnlock()
 			continue
 		}
 		if err := a.applyEnvironmentLocked(operationCtx, site, vars); err != nil {
@@ -142,8 +153,16 @@ func mergeEnvironmentUpdate(current map[string]environmentValue, updates map[str
 		if !validEnvName(name) {
 			return nil, fmt.Errorf("invalid environment variable name %q", name)
 		}
+		if reservedEnvName(name) {
+			return nil, fmt.Errorf("environment variable %s is reserved", name)
+		}
 		if !utf8.ValidString(update.Value) {
 			return nil, fmt.Errorf("value for %s is not valid UTF-8", name)
+		}
+		// Checked here, before anything is stored: the host file holds one
+		// variable per line, so these could never be applied.
+		if strings.ContainsAny(update.Value, "\x00\r\n") {
+			return nil, fmt.Errorf("value for %s may not contain NUL or line breaks", name)
 		}
 		switch update.Operation {
 		case "", environmentOperationSet:
@@ -161,7 +180,39 @@ func mergeEnvironmentUpdate(current map[string]environmentValue, updates map[str
 			return nil, fmt.Errorf("unsupported operation %q for %s", update.Operation, name)
 		}
 	}
+	// The rendered file must fit the root broker's 1 MiB limit, or the merged
+	// state could be stored but never applied.
+	rendered := 0
+	for name, value := range next {
+		rendered += len(name) + 1 + len(encodeSystemdEnvironmentValue(value.Value)) + 1
+	}
+	if rendered > maxRenderedEnvironmentBytes {
+		return nil, fmt.Errorf("environment is too large: %d bytes once rendered, limit %d", rendered, maxRenderedEnvironmentBytes)
+	}
 	return next, nil
+}
+
+// maxRenderedEnvironmentBytes stays below the root broker's 1 MiB content
+// limit for an environment request.
+const maxRenderedEnvironmentBytes = 1<<20 - 4096
+
+// reservedEnvName reports names a site may not set: variables that steer the
+// dynamic loader, the C library or a shell before any program code runs, the
+// ones systemd itself passes to services, and StePanel's own. Site variables
+// reach only the site's own processes (stepanel-env-exec), so this is defense
+// in depth; stepanel-appctl env-apply refuses the same names.
+func reservedEnvName(name string) bool {
+	switch name {
+	case "GLIBC_TUNABLES", "GCONV_PATH", "LOCPATH", "NLSPATH", "HOSTALIASES", "RES_OPTIONS", "LOCALDOMAIN",
+		"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "IFS", "NOTIFY_SOCKET", "INVOCATION_ID", "CREDENTIALS_DIRECTORY":
+		return true
+	}
+	for _, prefix := range []string{"LD_", "MALLOC_", "SYSTEMD_", "LISTEN_", "STEPANEL_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 type EnvironmentStore struct {

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# stepanel-env-exec FILE COMMAND [ARG...] runs COMMAND with a site's own
+# environment variables. It is the first program of every StePanel unit that
+# runs tenant code and runs as the site's user, never as root.
+#
+# Units do not load the site's environment with EnvironmentFile=: systemd
+# passes those variables to every command of the unit, including its root-run
+# ("+") hooks, where a tenant-chosen LD_PRELOAD or GLIBC_TUNABLES would reach
+# the dynamic loader of a root process. Here they reach only the tenant's own
+# process. This script starts with systemd's clean environment, so nothing
+# the tenant set affects it before it hands over.
+#
+# FILE is the root-written file stepanel-appctl env-apply renders: one
+# NAME="value" per line, with \ " ` $ escaped by a backslash (the systemd
+# EnvironmentFile quoting). A missing FILE means no variables.
+set -Eeuo pipefail
+
+(( $# >= 2 )) || { echo 'usage: stepanel-env-exec FILE COMMAND [ARG...]' >&2; exit 64; }
+file=$1
+shift
+[[ $file == /etc/stepanel/environment/*.env && $file != *..* ]] || { echo 'environment file must be a StePanel site environment' >&2; exit 64; }
+(( EUID != 0 )) || { echo 'refusing to load a site environment as root' >&2; exit 1; }
+
+if [[ -e $file ]]; then
+  [[ -f $file && ! -L $file ]] || { echo 'site environment is not a regular file' >&2; exit 1; }
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -n $line ]] || continue
+    [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=\"(.*)\"$ ]] || { echo 'invalid line in the site environment' >&2; exit 1; }
+    name=${BASH_REMATCH[1]}
+    quoted=${BASH_REMATCH[2]}
+    # Each escape is a backslash and the character after it.
+    value=$(printf '%s' "$quoted" | sed -E 's/\\(.)/\1/g')
+    export "$name=$value"
+  done < "$file"
+fi
+exec "$@"

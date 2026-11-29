@@ -157,7 +157,9 @@ func TestGeneratedUnitsDoNotExecuteSiteOrStateFiles(t *testing.T) {
 			t.Errorf("generated unit executes a non-executable-labelled file directly: %q", forbidden)
 		}
 	}
-	for _, required := range []string{"ExecStart=/bin/bash $script\n", "ExecStart=$venv/bin/python -m gunicorn"} {
+	// The interpreter starts through stepanel-env-exec, which loads the site's
+	// environment as the site user and execs it.
+	for _, required := range []string{"ExecStart=$env_exec $site_env_file /bin/bash $script\n", "ExecStart=$env_exec $site_env_file $venv/bin/python -m gunicorn"} {
 		if !strings.Contains(text, required) {
 			t.Errorf("generated unit is missing %q", required)
 		}

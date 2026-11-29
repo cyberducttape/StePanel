@@ -639,3 +639,16 @@ func TestSiteResourcesCarryThePHPIsolationMode(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentRequestRefusesReservedNames(t *testing.T) {
+	v := NewValidator(t.TempDir())
+	ok := &EnvironmentRequest{Action: "apply", Site: "demo", Content: "APP_KEY=\"x\"\nDATABASE_URL=\"y\"\n"}
+	if err := v.validateEnvironmentRequest(ok); err != nil {
+		t.Fatalf("ordinary environment refused: %v", err)
+	}
+	for _, content := range []string{"LD_PRELOAD=\"/tmp/x.so\"\n", "GLIBC_TUNABLES=\"x\"\n", "APP=\"1\"\nSTEPANEL_X=\"2\"\n", "not a line\n", "A=\"1\"\r\n"} {
+		if err := v.validateEnvironmentRequest(&EnvironmentRequest{Action: "apply", Site: "demo", Content: content}); err == nil {
+			t.Errorf("environment content %q was accepted", content)
+		}
+	}
+}

@@ -472,10 +472,41 @@ func (v *Validator) validateEnvironmentRequest(req *EnvironmentRequest) error {
 	if err := v.ValidateSiteName(req.Site); err != nil {
 		return err
 	}
-	if len(req.Content) > 1<<20 || strings.ContainsRune(req.Content, '\x00') {
+	if len(req.Content) > 1<<20 || strings.ContainsRune(req.Content, '\x00') || strings.ContainsRune(req.Content, '\r') {
 		return errors.New("environment content is invalid or too large")
 	}
+	for _, line := range strings.Split(req.Content, "\n") {
+		if line == "" {
+			continue
+		}
+		name, _, ok := strings.Cut(line, "=")
+		if !ok || !environmentNamePattern.MatchString(name) {
+			return errors.New("environment content has an invalid line")
+		}
+		if reservedEnvironmentName(name) {
+			return fmt.Errorf("environment variable %s is reserved", name)
+		}
+	}
 	return nil
+}
+
+var environmentNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// reservedEnvironmentName mirrors reservedEnvName in the panel: names that
+// steer the dynamic loader, the C library or a shell, systemd's own, and
+// StePanel's. The panel refuses them first; the broker refuses them again.
+func reservedEnvironmentName(name string) bool {
+	switch name {
+	case "GLIBC_TUNABLES", "GCONV_PATH", "LOCPATH", "NLSPATH", "HOSTALIASES", "RES_OPTIONS", "LOCALDOMAIN",
+		"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "IFS", "NOTIFY_SOCKET", "INVOCATION_ID", "CREDENTIALS_DIRECTORY":
+		return true
+	}
+	for _, prefix := range []string{"LD_", "MALLOC_", "SYSTEMD_", "LISTEN_", "STEPANEL_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *Validator) validateRunnerRequest(req *RunnerRequest) error {
