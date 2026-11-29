@@ -71,7 +71,7 @@ func TestAppDeployRestoresManifestWhenHelperFails(t *testing.T) {
 	if err := os.WriteFile(manifestPath, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	oldRollback := []byte(`{"site":"demo","domain":"older.example.test"}`)
+	oldRollback := []byte(`{"site":"demo","domain":"older.example.test","port":2999}`)
 	if err := os.WriteFile(manifestPath+".bak", oldRollback, 0600); err != nil {
 		t.Fatal(err)
 	}

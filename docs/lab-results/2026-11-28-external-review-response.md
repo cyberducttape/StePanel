@@ -7,7 +7,7 @@ record answers each one against the branches as they now stand.
 | # | Finding | Status | Where |
 |---|---|---|---|
 | 1 | Port allocation is check-then-act across sites | **Fixed.** Node deploy, Node rollback, Python deploy and Python recovery hold a host-wide `app-port:registry` lease (in-process and SQLite, the same fenced lock used for sites) from the check until the manifest names the port. A relational claims table would also remove the scan (finding 8); not done yet. | #118 |
-| 2 | Manifest ownership does not prove the listener's identity | **Fixed for routing.** Each application port is routed on loopback only to a listener inside that application's unit cgroup (nftables `socket cgroupv2`, table `inet stepanel_app_ports`, refreshed by each application unit's start and stop hooks), so a squatter on a stopped application's port is reset and never receives its traffic. Binding itself cannot be prevented on the supported distributions (their systemd lacks the BPF framework `SocketBindDeny` needs), so a squatter can still keep the application from starting; that is a denial of service, not a takeover. Skipped inside containers. | app-port-routing |
+| 2 | Manifest ownership does not prove the listener's identity | **Mitigated for routing; lifecycle gaps found by the 2026-11-29 review (SEC-02/03/05) are fixed in review.** Each application port is routed on loopback only to a listener inside that application's unit cgroup (nftables `socket cgroupv2`, table `inet stepanel_app_ports`, refreshed by each application unit's start and stop hooks), so a squatter on a stopped application's port is reset and never receives its traffic. Binding itself cannot be prevented on the supported distributions (their systemd lacks the BPF framework `SocketBindDeny` needs), so a squatter can still keep the application from starting; that is a denial of service, not a takeover. Skipped inside containers. | app-port-routing |
 | 3 | Loopback stays reachable | **Open, documented.** Loopback services must authenticate (MariaDB does; Redis/Valkey customer allocations stay fail-closed until an isolation adapter exists). Per-tenant network namespaces are the long-term fix; the [threat model](../THREAT_MODEL.md) keeps hostile multi-tenant isolation out of scope. The nameserver exception is address-based because `IPAddressAllow=` cannot restrict ports. | — |
 | 4 | Node and Python manifests collide | **Fixed.** Python manifests live in `python/<site>.json`, migrated at startup; regression test for site `foo`'s Python app beside site `foo-python`'s Node app. | #118 |
 | 5 | Python reconciliation does not revalidate | **Fixed.** Lock first, re-read the manifest, check its identity, resolve the document root again, recheck the port under the port lock, then apply; a suspended site is refused by the lock. | `tenant-isolation` |
@@ -76,3 +76,22 @@ socket-bind rules (`-BPF_FRAMEWORK`). Install smoke run 46200831968 then
 showed Ubuntu 24.04's systemd lacks the framework too, so the listening
 limit is unenforced on every supported distribution; the same run passed the
 dedicated PHP and app lifecycle smokes on all six cohort hosts.
+
+## Second review (2026-11-29)
+
+| ID | Finding | Status |
+|---|---|---|
+| SEC-01 | Site environment reaches root unit hooks (`EnvironmentFile=` + `+` hooks) | **Fixed in #125.** Units no longer load the file; `stepanel-env-exec` loads it as the site user; existing units migrated by drop-in; reserved names refused at API, broker and helper. The scheduled-task hooks had this exposure before the port-routing hooks did. |
+| SEC-02 | Port routes lost after reboot when applications are stopped | **Fixed in review.** `stepanel-app-ports.service` rebuilds them at boot before the web server and when `nftables.service` restarts. |
+| SEC-03 | A port changed by a deployment leaves the old port unprotected | **Fixed in review.** Every port a Node, rollback or Python manifest names stays protected. Ports named only by proxies are not. |
+| SEC-04 | Unit ownership checked before the systemd lock | **Fixed in review.** Rechecked under the lock before publication. Immutable site IDs in unit names remain the long-term fix. |
+| SEC-05 | Missing nftables treated as success | **Partly fixed in review.** A real host without nftables fails; containers are an explicit, logged evaluation bypass. A readiness check in `doctor` and refusal of customer deployments while unenforced remain open. |
+| BUG-01 | Python deploy replaces the port claim before the new process runs | Open. |
+| BUG-02 | Invalid environment persisted before validation | **Fixed in #125.** |
+| BUG-03 | Python version change keeps the old virtualenv | Open. |
+| BUG-04 | Stopped Python apps restart after reboot | Open; part of a shared Node/Python lifecycle (finding 10 above). |
+| BUG-05 | Resource and environment restarts discard failures | Open. |
+| BUG-06 | Environment reconcile applies a stale snapshot | **Fixed in #125.** |
+| BUG-07 | Valid-JSON manifests with the wrong site or no port fail open | **Fixed in review.** |
+| PERF-01..05 | Global nftables rebuild; manifest scans; unbounded package output; synchronous support bundles; overview build without a context | Open. |
+| Architecture | Unix domain sockets for backends; package decomposition | Open. Unix sockets would remove the shared TCP port space for apps that support them and are the preferred next step over extending nftables. |
