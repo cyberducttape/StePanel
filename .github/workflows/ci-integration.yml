@@ -399,7 +399,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Frontend unit tests
         run: npm run test:unit
-      - run: npx playwright install --with-deps chromium
+      - name: Install Playwright and Chromium dependencies
+        run: |
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then exit 0; fi
+            (( attempt < 3 )) || exit 1
+            sleep $(( attempt * 15 ))
+          done
       - name: Browser end-to-end and accessibility tests
         env:
           CI: 'true'
