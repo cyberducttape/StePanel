@@ -478,6 +478,17 @@ drill; the harness was corrected to kill the actual helper process and wait
 for the pre-commit snapshot. The corrected installed smoke must pass before
 that check is considered verified. Production remains **NO-GO**.
 
+On current source `361804ee`, the [500-site KVM capacity run
+46624969995](https://github.com/cyberducttape/StePanel/actions/runs/46624969995)
+completed boot and install but failed the ten-minute measured phase: 67,018 of
+67,019 HTTPS site requests succeeded, with one 15-second first-byte timeout
+for `alias3-cap-313.localhost`. Restart readiness was 1.6 seconds, backups and
+scheduled jobs completed, and there were no static probe failures. Available
+runtime samples do not identify the timeout's cause. See the
+[run report](./lab-results/2026-12-01-capacity-large-failed-361804ee.md). The
+zero-failed-page-request capacity gate remains open; this result does not
+certify the 500-site profile.
+
 | Requirement | Current status | Evidence / remaining work |
 |-------------|----------------|---------------------------|
 | Encrypted durable payloads for archive DB credentials | ✅ Implemented | Archive restore rejects missing `STEPANEL_ACCOUNT_KEY`; encrypted-payload tests cover acceptance and rejection. |
