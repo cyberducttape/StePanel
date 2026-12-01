@@ -278,10 +278,14 @@ four readers, and 20 backup jobs (p95 30.7 ms, maximum 72.4 ms). The first KVM
 dispatch for the new `proxy-applied` kill point failed before guest setup
 because the certification wrapper still rejected that value; the wrapper now
 accepts it (`6e795a05`) and a regression contract pins all allowed values
-(`f0112223`). Exact-source app rollback drill
+(`f0112223`). Exact-source KVM run
 [46570730504](https://github.com/cyberducttape/StePanel/actions/runs/46570730504)
-is in progress on the functional fix. Full CI, including frontend tests,
-passed on `f0112223` in
+passed on `6e795a05`: the guest was killed at `app-rollback:proxy-applied`,
+then recovery restored the prior app and proxy generation, and a fresh rollback
+succeeded. The same Rocky 9 guest run passed installed boot, 24 install
+smokes, backup/file/database ENOSPC, operator-alert, and tenant-egress phases.
+Its `VM_DISK_CACHE=none` guest-loss result is not a physical host power-loss
+test. Full CI, including frontend tests, passed on `f0112223` in
 [46571005730](https://github.com/cyberducttape/StePanel/actions/runs/46571005730).
 The 500-site, 10-minute KVM capacity profile is running as
 [46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998),
@@ -289,7 +293,10 @@ on `f0112223`. The automatic Ubuntu 24.04/Caddy/MariaDB install smoke passed
 on `6e795a05` in
 [46570722188](https://github.com/cyberducttape/StePanel/actions/runs/46570722188).
 The six-host Ubuntu/AlmaLinux/Rocky matrix is in progress on `d33c8ca2` in
-[46571609199](https://github.com/cyberducttape/StePanel/actions/runs/46571609199).
+[46571609199](https://github.com/cyberducttape/StePanel/actions/runs/46571609199):
+five combinations passed; Rocky 9/Apache remains active.
+CodeQL's Go analysis passed on the current tree in
+[46575115149](https://github.com/cyberducttape/StePanel/actions/runs/46575115149).
 The exact-source quota run above passed on `3787cece`; its application rollback
 code predates this change. The new proxy killpoint, capacity profile, and
 six-host matrix are still pending evidence. Production remains **NO-GO**.
