@@ -273,9 +273,10 @@ because the certification wrapper still rejected that value; the wrapper now
 accepts it (`6e795a05`) and a regression contract pins all allowed values
 (`f0112223`). Exact-source app rollback drill
 [46570730504](https://github.com/cyberducttape/StePanel/actions/runs/46570730504)
-is in progress on the functional fix. Full CI, including frontend tests, is
-running as [46571005730](https://github.com/cyberducttape/StePanel/actions/runs/46571005730),
-and the 500-site, 10-minute KVM capacity profile is running as
+is in progress on the functional fix. Full CI, including frontend tests,
+passed on `f0112223` in
+[46571005730](https://github.com/cyberducttape/StePanel/actions/runs/46571005730).
+The 500-site, 10-minute KVM capacity profile is running as
 [46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998),
 both on `f0112223`. The exact-source quota run above is still in progress on
 `3787cece`; its application rollback code predates this change. These workflow
