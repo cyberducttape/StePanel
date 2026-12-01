@@ -43,6 +43,26 @@ if getent passwd "$legacy_user" >/dev/null; then
   exit 1
 fi
 
+# Recovery-matrix fixtures intentionally leave retained, root-managed recovery
+# artifacts behind. A later test account must not reuse one of their numeric
+# UIDs, or the identity-repair finalizer will correctly interpret those files
+# as data still owned by the retired identity. Pick an unclaimed fixture UID
+# that is absent both from the account database and from the managed sites
+# tree, rather than asking useradd to reuse the most recently freed system UID.
+legacy_uid=
+for candidate in $(seq 60000 60099); do
+  getent passwd "$candidate" >/dev/null && continue
+  getent group "$candidate" >/dev/null && continue
+  owned_path=$(find -P "$root" -xdev -uid "$candidate" -print -quit) || {
+    echo "could not inspect managed site data for fixture UID $candidate" >&2
+    exit 1
+  }
+  [[ -z $owned_path ]] || continue
+  legacy_uid=$candidate
+  break
+done
+[[ -n $legacy_uid ]] || { echo 'could not find a fixture UID unused by accounts and site data' >&2; exit 1; }
+
 # Stop managed services before writing the real control-plane database so no
 # panel or worker can race the collision fixture or its identity migration.
 while IFS= read -r unit; do
@@ -60,7 +80,7 @@ done < <(systemctl list-units --type=timer --state=active --no-legend --plain | 
 
 mkdir -p "$root/${sites[0]}/public" "$root/${sites[0]}/.php" \
   "$root/${sites[1]}/public" "$root/${sites[1]}/.php"
-useradd --system --home-dir "$root/${sites[0]}" --no-create-home \
+useradd --uid "$legacy_uid" --home-dir "$root/${sites[0]}" --no-create-home \
   --shell /usr/sbin/nologin --user-group "$legacy_user"
 for index in 0 1; do
   site=${sites[$index]}
