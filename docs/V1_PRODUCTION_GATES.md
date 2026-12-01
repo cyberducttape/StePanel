@@ -498,6 +498,17 @@ all configured per-site PHP-FPM sockets before reporting a seal or pool update
 as complete. The exact-source 500-site rerun [46667988580](https://github.com/cyberducttape/StePanel/actions/runs/46667988580)
 is in progress. See the [failure analysis](./lab-results/2026-12-01-capacity-large-failed-5aa37c14.md).
 
+**N-1 fixture network failure (2026-12-01):** Exact-source upgrade matrix
+[46670027944](https://github.com/cyberducttape/StePanel/actions/runs/46670027944)
+on `746102f3` had all four container cases stop while building the disposable
+Ubuntu systemd image. Logs show apt exhausted its bounded retries after
+connections to `archive.ubuntu.com:80` and `security.ubuntu.com:80` timed out;
+the upgrade checks did not run in those cases. The fixture now rewrites those
+Ubuntu archive URLs to HTTPS (`2e3fa4d1`). Exact-source rerun
+[46674425201](https://github.com/cyberducttape/StePanel/actions/runs/46674425201)
+is queued. This is fixture transport hardening; N-1 certification remains
+open until all eight cases pass on current source.
+
 | Requirement | Current status | Evidence / remaining work |
 |-------------|----------------|---------------------------|
 | Encrypted durable payloads for archive DB credentials | ✅ Implemented | Archive restore rejects missing `STEPANEL_ACCOUNT_KEY`; encrypted-payload tests cover acceptance and rejection. |
