@@ -299,6 +299,17 @@ reviewed artifacts show a passing app lifecycle smoke on every host.
 CodeQL's Go analysis passed on the current tree in
 [46575115149](https://github.com/cyberducttape/StePanel/actions/runs/46575115149).
 The nonpublishing `v0.9.0` release-candidate preflight [46589987346](https://github.com/cyberducttape/StePanel/actions/runs/46589987346) passed on exact source `91837888`: it installed the versioned archive on Ubuntu 24.04 + Caddy + MariaDB, passed one recovery-matrix iteration and the WordPress HTTPS recovery proof (4,328 ms RTO), verified amd64/arm64 archive checksums and the SBOM, and generated exact-source evidence. The [reviewed report](./lab-results/2026-12-01-v0.9.0-preflight-91837888.md) records the container limitations: project quotas, nftables, and `+BPF_FRAMEWORK` were unavailable. The workflow did not push a tag or publish a release.
+**Current-source installed-host smoke (2026-12-01):** The automatic Ubuntu
+24.04/Caddy/MariaDB installation smoke passed on exact source `cdbc81cb` in
+[run 46614299360](https://github.com/cyberducttape/StePanel/actions/runs/46614299360).
+It passed the WordPress HTTPS/database recovery proof (4,221 ms RTO), one
+recovery-matrix iteration, and the listed lifecycle, isolation, backup, restore,
+and broker interruption checks. The
+[reviewed report](./lab-results/2026-12-01-current-install-smoke-cdbc81cb.md)
+records that the disposable container had no project quota enforcement,
+`+BPF_FRAMEWORK`, or nftables. This single host smoke does not close the six-host,
+repeated recovery, quota, port-policy, physical-host, or mount gates.
+
 The exact-source quota run above passed on `3787cece`; its application rollback
 code predates this change. Two 500-site, 10-minute Rocky Linux 9 KVM profiles passed on functionally identical code ([46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998), [46591350224](https://github.com/cyberducttape/StePanel/actions/runs/46591350224)): 66,789 and 72,055 PHP page requests with zero errors, 500 sites, 2,000 domains, 100 accounts, two concurrent 512 MiB backups, customer-isolation probes, scheduled backups, and restart under load (readiness returned in 2.1 and 1.6 s). During backups, site p95/p99 were 124/161 ms and 113/159 ms. The [reviewed reports](./lab-results/2026-12-01-capacity-large-f0112223.md) and [repeat report](./lab-results/2026-12-01-capacity-large-repeat-51486512.md) record resource peaks and limitations; both runs used the same four-CPU KVM type, and the repeat recorded a 14.37-second baseline first-byte outlier. The proxy killpoint and six-host matrix also have reviewed passing evidence. The synthetic UI screenshot set was refreshed from `7d32cb0f`, visually reviewed at desktop and mobile sizes, and the README tour GIF regenerated. The tagged-build installed-host capture described in [LIVE_SCREENSHOTS.md](./LIVE_SCREENSHOTS.md) remains open, as do physical-host power-loss and capacity certification. Production remains **NO-GO**.
 
