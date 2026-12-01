@@ -930,6 +930,30 @@ reload_shared_fpm() {
   for unit in "${fpm_units[@]}"; do systemctl reload-or-restart "$unit" || return 1; done
 }
 
+# systemctl reload returns once PHP-FPM has accepted the signal, not once it
+# has parsed every pool and opened its listening sockets. Site creation can
+# publish the vhost immediately after this helper exits, so wait for all
+# configured per-site sockets before reporting the site as sealed. Keep the
+# timeout bounded; the Caddy vhost helper independently fails closed if the
+# socket never appears.
+wait_for_pool_sockets() {
+  local deadline=$((SECONDS + 15)) line version socket validator pool_root
+  local -a missing=()
+  while :; do
+    missing=()
+    for line in "${pool_target_lines[@]}"; do
+      read -r version socket validator pool_root <<< "$line"
+      [[ -S $socket ]] || missing+=("$socket")
+    done
+    (( ${#missing[@]} == 0 )) && return 0
+    if (( SECONDS >= deadline )); then
+      echo "PHP-FPM did not open the managed site socket(s) before the 15s readiness deadline: ${missing[*]}" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
 apply_shared_pools() {
   local line version socket validator pool_root fpm_all_active=1 unit validator_output
   # A dedicated master holds the socket path; stop it before the shared
@@ -956,6 +980,7 @@ apply_shared_pools() {
     rm -f "$validator_output"
   done
   if (( pool_changed == 1 || fpm_all_active == 0 )); then reload_shared_fpm; fi
+  wait_for_pool_sockets
 }
 
 # The resource slice the site's other units use (stepanel-appctl names it the
@@ -1081,6 +1106,7 @@ apply_dedicated_pools() {
     fi
     systemctl is-active --quiet "$unit" || return 1
   done
+  wait_for_pool_sockets
 }
 
 pool_changed=0
