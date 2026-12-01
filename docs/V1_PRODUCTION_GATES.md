@@ -504,10 +504,13 @@ on `746102f3` had all four container cases stop while building the disposable
 Ubuntu systemd image. Logs show apt exhausted its bounded retries after
 connections to `archive.ubuntu.com:80` and `security.ubuntu.com:80` timed out;
 the upgrade checks did not run in those cases. The fixture now rewrites those
-Ubuntu archive URLs to HTTPS (`2e3fa4d1`). Exact-source rerun
-[46674425201](https://github.com/cyberducttape/StePanel/actions/runs/46674425201)
-is queued. This is fixture transport hardening; N-1 certification remains
-open until all eight cases pass on current source.
+Ubuntu archive URLs to HTTPS (`2e3fa4d1`), but its first rerun found that the
+minimal base image has no CA certificates and therefore cannot verify the
+mirror certificate. The fixture now bootstraps `ca-certificates` using apt's
+GPG-signed repository metadata, then refreshes indexes and installs the
+remaining packages with normal TLS verification. The insecure peer check is
+limited to that signed bootstrap; N-1 certification remains open until an
+exact-source run passes all eight cases.
 
 | Requirement | Current status | Evidence / remaining work |
 |-------------|----------------|---------------------------|
