@@ -219,6 +219,22 @@ are in the [physical host test plan](./PHYSICAL_HOST_TEST_PLAN.md); the
 [security review package](./SECURITY_REVIEW_PACKAGE.md) is updated for the
 independent review.
 
+**Repository audit update (2026-11-30, source
+`320f2305b42e8a8adfb2e895b175cb13bedc997e`):** The current tree implements
+the software-side corrections for the findings above: account/site slice
+names escape embedded hyphens and parent slice limits are applied through
+the slice hierarchy; tenant environment files are loaded only after dropping
+to the site identity; application port routes are rebuilt at boot and on
+service transitions, include rollback manifests, and fail closed without
+nftables. `scripts/test-appctl-unit-ownership.sh`,
+`scripts/test-install-tenant-egress.sh`, and
+`scripts/test-site-package-cgroups.sh` pass on this source. The repository
+gate's `go vet`, full Go suite, and coverage floors also passed. Race detection
+did not complete in this audit, and these repository checks do not replace
+the required installed-host verification of the fixes on the release
+candidate. These items therefore remain open release gates; production
+status remains **NO-GO**.
+
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
 that **offsite restores failed with real rclone**: every download used a
