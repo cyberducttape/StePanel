@@ -278,27 +278,28 @@ four readers, and 20 backup jobs (p95 30.7 ms, maximum 72.4 ms). The first KVM
 dispatch for the new `proxy-applied` kill point failed before guest setup
 because the certification wrapper still rejected that value; the wrapper now
 accepts it (`6e795a05`) and a regression contract pins all allowed values
-(`f0112223`). Exact-source KVM run
+(`f0112223`). Exact-source Rocky 9 KVM runs
 [46570730504](https://github.com/cyberducttape/StePanel/actions/runs/46570730504)
-passed on `6e795a05`: the guest was killed at `app-rollback:proxy-applied`,
-then recovery restored the prior app and proxy generation, and a fresh rollback
-succeeded. The same Rocky 9 guest run passed installed boot, 24 install
-smokes, backup/file/database ENOSPC, operator-alert, and tenant-egress phases.
-Its `VM_DISK_CACHE=none` guest-loss result is not a physical host power-loss
-test. Full CI, including frontend tests, passed on `f0112223` in
+and [46578736322](https://github.com/cyberducttape/StePanel/actions/runs/46578736322)
+passed on functionally identical code at `6e795a05` and `34304854`: each guest
+was killed at `app-rollback:proxy-applied`, recovery restored the prior app and
+proxy generation, and a fresh rollback succeeded. Both runs also passed 24
+install smokes, backup/file/database ENOSPC, operator-alert, and tenant-egress
+phases. `VM_DISK_CACHE=none` strengthens guest-loss evidence but is not a
+physical host power-loss test. Full CI, including frontend tests, passed on `f0112223` in
 [46571005730](https://github.com/cyberducttape/StePanel/actions/runs/46571005730).
 The 500-site, 10-minute KVM capacity profile is running as
 [46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998),
 on `f0112223`. The automatic Ubuntu 24.04/Caddy/MariaDB install smoke passed
 on `6e795a05` in
 [46570722188](https://github.com/cyberducttape/StePanel/actions/runs/46570722188).
-The six-host Ubuntu/AlmaLinux/Rocky matrix is in progress on `d33c8ca2` in
-[46571609199](https://github.com/cyberducttape/StePanel/actions/runs/46571609199):
-all six combinations passed; the reviewed artifacts show a passing app lifecycle smoke on every host.
+The six-host Ubuntu/AlmaLinux/Rocky matrix passed on `d33c8ca2` in
+[46571609199](https://github.com/cyberducttape/StePanel/actions/runs/46571609199);
+reviewed artifacts show a passing app lifecycle smoke on every host.
 CodeQL's Go analysis passed on the current tree in
 [46575115149](https://github.com/cyberducttape/StePanel/actions/runs/46575115149).
 The exact-source quota run above passed on `3787cece`; its application rollback
-code predates this change. The 500-site capacity profile is still pending; the proxy killpoint and six-host matrix now have reviewed passing evidence. Physical host power-loss and capacity certification remain open. Production remains **NO-GO**.
+code predates this change. The 500-site capacity profile is still pending; the proxy killpoint and six-host matrix now have reviewed passing evidence. Screenshot acceptance and physical host power-loss remain open, as does capacity certification. Production remains **NO-GO**.
 
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
