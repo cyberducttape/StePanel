@@ -25,7 +25,7 @@ set -Eeuo pipefail
 # RUN_DIR (no rebuild or reboot; results are appended),
 # ABRUPT_LOSS_SCENARIOS (file-restore database-restore git-deploy app-deploy app-stop app-start
 # app-restart app-rollback retention control-plane backup-interrupted) for abrupt-loss-operations,
-# DRILL_APP_POINT (runtime-applied, manifest-written or committed) for app-rollback, and VM_DISK_CACHE (writeback) for
+# DRILL_APP_POINT (runtime-applied, manifest-written, proxy-applied or committed) for app-rollback, and VM_DISK_CACHE (writeback) for
 # the guest disks. With writeback, writes the virtual disk acknowledged survive
 # a guest kill in the host page cache; none or directsync drops that cushion.
 #
@@ -45,7 +45,7 @@ matrix_repeats=${RECOVERY_MATRIX_REPEATS:-1}
 drill_suffix=${DRILL_RUN_SUFFIX:-$(date -u +%y%m%d%H%M)}
 [[ $drill_suffix =~ ^[a-zA-Z0-9_-]{1,16}$ ]] || { echo 'DRILL_RUN_SUFFIX must contain 1–16 letters, digits, underscores, or hyphens' >&2; exit 1; }
 drill_app_point=${DRILL_APP_POINT:-runtime-applied}
-case $drill_app_point in runtime-applied|manifest-written|committed) ;; *) echo 'DRILL_APP_POINT must be runtime-applied, manifest-written or committed' >&2; exit 1 ;; esac
+case $drill_app_point in runtime-applied|manifest-written|proxy-applied|committed) ;; *) echo 'DRILL_APP_POINT must be runtime-applied, manifest-written, proxy-applied or committed' >&2; exit 1 ;; esac
 
 if [[ ! $matrix_repeats =~ ^[1-9][0-9]*$ ]] || (( matrix_repeats > 50 )); then
   echo 'RECOVERY_MATRIX_REPEATS must be an integer from 1 through 50' >&2
