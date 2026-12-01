@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-11-29
+**Last Updated:** 2026-12-01
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -299,7 +299,7 @@ reviewed artifacts show a passing app lifecycle smoke on every host.
 CodeQL's Go analysis passed on the current tree in
 [46575115149](https://github.com/cyberducttape/StePanel/actions/runs/46575115149).
 The exact-source quota run above passed on `3787cece`; its application rollback
-code predates this change. The 500-site capacity profile is still pending; the proxy killpoint and six-host matrix now have reviewed passing evidence. Screenshot acceptance and physical host power-loss remain open, as does capacity certification. Production remains **NO-GO**.
+code predates this change. The 500-site capacity profile is still pending; the proxy killpoint and six-host matrix now have reviewed passing evidence. The synthetic UI screenshot set was refreshed from `7d32cb0f`, visually reviewed at desktop and mobile sizes, and the README tour GIF regenerated. The tagged-build installed-host capture described in [LIVE_SCREENSHOTS.md](./LIVE_SCREENSHOTS.md) remains open, as do physical-host power-loss and capacity certification. Production remains **NO-GO**.
 
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
