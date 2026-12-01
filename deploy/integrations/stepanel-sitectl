@@ -937,6 +937,7 @@ reload_shared_fpm() {
 # timeout bounded; the Caddy vhost helper independently fails closed if the
 # socket never appears.
 wait_for_pool_sockets() {
+  [[ ${STEPANEL_IDENTITY_REPAIR_OFFLINE:-0} != 1 ]] || return 0
   local deadline=$((SECONDS + 15)) line version socket validator pool_root
   local -a missing=()
   while :; do

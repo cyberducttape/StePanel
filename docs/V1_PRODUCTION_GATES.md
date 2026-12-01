@@ -512,6 +512,17 @@ remaining packages with normal TLS verification. The insecure peer check is
 limited to that signed bootstrap; N-1 certification remains open until an
 exact-source run passes all eight cases.
 
+**Installed identity-repair readiness regression (2026-12-01):** Exact-source
+Ubuntu install smoke [46677612372](https://github.com/cyberducttape/StePanel/actions/runs/46677612372)
+on `e4196c7c` passed its WordPress HTTPS/database recovery proof (7.439 s
+RTO), one recovery-matrix iteration, and the other installed-host checks, but
+the final identity-collision smoke stopped after the mapping commit. Identity
+repair correctly marks site-helper calls as offline while services are
+stopped; the new PHP-FPM socket wait had not honored that mode. The helper now
+skips socket readiness checks only in this explicit offline repair mode, so it
+can record pool configuration for the next service start. This exact-source
+fix still needs installed-host rerun evidence.
+
 | Requirement | Current status | Evidence / remaining work |
 |-------------|----------------|---------------------------|
 | Encrypted durable payloads for archive DB credentials | ✅ Implemented | Archive restore rejects missing `STEPANEL_ACCOUNT_KEY`; encrypted-payload tests cover acceptance and rejection. |
