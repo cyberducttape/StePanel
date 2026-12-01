@@ -325,6 +325,13 @@ def summarize(latencies):
     }
 
 
+def retain_slowest_site_sample(samples, sample, limit=20):
+    """Keep a bounded list of the slowest successful PHP page requests."""
+    samples.append(sample)
+    samples.sort(key=lambda item: item["latency_ms"], reverse=True)
+    del samples[limit:]
+
+
 def window_latencies(results, inside, begin, end):
     """Return successful sample latencies in or outside an operation window.
 
@@ -747,6 +754,7 @@ def main():
     sampler.start()
     lock = threading.Lock()
     site_results, site_failures, admin_results, admin_failures = [], [], {}, []
+    slow_site_samples = []
     runtime_metric_samples = []
     customer_results, customer_failures, isolation_failures = {}, [], []
     latest_runtime_metrics = {"sampled_at": None, "body": None}
@@ -768,7 +776,19 @@ def main():
                     runtime_evidence["scrape_age_s"] = round(
                         time.time() - metrics_sampled_at, 1)
             with lock:
-                site_results.append((time.time(), status, seconds, timings))
+                completed_at = time.time()
+                site_results.append((completed_at, status, seconds, timings))
+                if 200 <= status < 400 and seconds >= 1:
+                    phase_ms = {key.removesuffix("_s"): round(value * 1000, 1)
+                                for key, value in timings.items() if key.endswith("_s") and value is not None}
+                    retain_slowest_site_sample(slow_site_samples, {
+                        "started_s": round(max(0, completed_at - seconds - measurement_started), 1),
+                        "completed_s": round(completed_at - measurement_started, 1),
+                        "domain": domain,
+                        "status": status,
+                        "latency_ms": round(seconds * 1000, 1),
+                        "phase_ms": phase_ms,
+                    })
                 if not 200 <= status < 400 and len(site_failures) < 50:
                     site_failures.append({"t": round(time.time() - measurement_started, 1), "domain": domain,
                                           "status": status, "latency_ms": round(seconds * 1000, 1),
@@ -1008,6 +1028,7 @@ def main():
                 site_results, True, *heavy_window),
             "phase_latency_baseline": summarize_phases(phase_window(site_results, False)),
             "phase_latency_during_heavy": summarize_phases(phase_window(site_results, True)),
+            "slow_success_samples": slow_site_samples,
         },
         "admin": {path: {
             "errors": sum(1 for (_, status, _) in results if not 200 <= status < 400),
@@ -1116,6 +1137,13 @@ def main():
         print("\nSite HTTP failures (first 20):")
         for failure in site_failures[:20]:
             print(f"- t={failure['t']}s {failure['domain']} HTTP {failure['status']} ({failure['latency_ms']} ms; phase={failure['failed_phase']}; timings={failure['phase_ms']}): {failure['detail'][:300].replace('|', '/')}")
+    slow_site_samples = report["site_requests"]["slow_success_samples"]
+    if slow_site_samples:
+        print("\n| Slow successful PHP request start s | Complete s | Domain | HTTP | Total ms | TTFB ms | Connect ms | TLS ms |")
+        print("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |")
+        for sample in slow_site_samples:
+            phases = sample["phase_ms"]
+            print(f"| {sample['started_s']} | {sample['completed_s']} | {sample['domain']} | {sample['status']} | {sample['latency_ms']} | {phases.get('time_to_first_byte')} | {phases.get('tcp_connect')} | {phases.get('tls_handshake')} |")
     if admin_failures:
         print("\n| Admin failure at s | Path | Status | Detail |")
         print("| ---: | --- | ---: | --- |")

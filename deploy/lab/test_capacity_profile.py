@@ -69,6 +69,13 @@ class CapacityProbeTest(unittest.TestCase):
         self.assertGreaterEqual(timings["response_transfer_s"], 0)
         self.assertEqual(timings["failed_phase"], "")
 
+    def test_slowest_site_samples_are_bounded_and_ranked(self):
+        samples = []
+        for latency_ms in (1200, 3000, 900, 2200):
+            capacity_profile.retain_slowest_site_sample(
+                samples, {"latency_ms": latency_ms}, limit=2)
+        self.assertEqual([sample["latency_ms"] for sample in samples], [3000, 2200])
+
     def test_connection_failure_is_reported(self):
         with patch.object(capacity_profile.ssl, "create_default_context", return_value=FakeContext(b"")), \
                 patch.object(capacity_profile.socket, "create_connection", side_effect=TimeoutError("probe timeout")):
