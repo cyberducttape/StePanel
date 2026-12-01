@@ -235,7 +235,7 @@ the required installed-host verification of the fixes on the release
 candidate. These items therefore remain open release gates; production
 status remains **NO-GO**.
 
-**Quota-smoke correction (2026-11-30):** The quota-enabled Ubuntu run
+**Quota-smoke correction and rerun (2026-12-01):** The quota-enabled Ubuntu run
 [46457500074](https://github.com/cyberducttape/StePanel/actions/runs/46457500074)
 on source `320f2305` passed installation and the preceding recovery drills,
 then stopped in `app-lifecycle-smoke.sh`: its loopback-egress probe connected
@@ -243,9 +243,15 @@ to the app's own managed port, so the failure did not distinguish an IP
 egress denial from the separate nftables owner-routing policy. The probe did
 not isolate the policy it intended to verify. It now connects from the app
 cgroup to a disposable unmanaged loopback listener. This is a harness
-correction, not evidence that the installed-host port-routing gate passed;
-rerun the quota-enabled smoke on the corrected exact source before counting
-this host evidence. The production decision remains **NO-GO**.
+correction, not evidence that the installed-host port-routing gate passed.
+Corrected-source ext4 run
+[46564212553](https://github.com/cyberducttape/StePanel/actions/runs/46564212553)
+on `3787cece` completed successfully. Review of its uploaded logs confirms the
+full installed smoke completed, including the corrected app lifecycle probe,
+rootless runner/release build, enforced customer starter quota, and a staging
+write rejected with `Disk quota exceeded`. This is a passing ext4 install
+smoke; its app rollback implementation predates the transactional proxy fix.
+Production remains **NO-GO**.
 
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**
@@ -255,9 +261,10 @@ drills, control-plane benchmarks, mixed load, documentation references and
 links, workflow bounds and action pins, Grafana/quota contracts, and asset
 and shell validation all passed. The 200-site mixed-load check served 180
 requests with 4 readers and 20 backup jobs (p95 30.6 ms, max 74.2 ms). The
-exact-source quota-enabled ext4 host rerun is in progress
+exact-source quota-enabled ext4 host rerun
 ([46564212553](https://github.com/cyberducttape/StePanel/actions/runs/46564212553));
-do not count it until the workflow completes and its artifact is reviewed.
+passed on `3787cece`; its installed app rollback predates the transactional
+proxy fix recorded below.
 The repository gate itself explicitly leaves real-host ENOSPC, power-loss,
 distro, screenshot, and load-capacity evidence external. Production remains
 **NO-GO**.
@@ -278,9 +285,14 @@ passed on `f0112223` in
 [46571005730](https://github.com/cyberducttape/StePanel/actions/runs/46571005730).
 The 500-site, 10-minute KVM capacity profile is running as
 [46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998),
-both on `f0112223`. The exact-source quota run above is still in progress on
-`3787cece`; its application rollback code predates this change. These workflow
-dispatches are pending evidence, not passes. Production remains **NO-GO**.
+on `f0112223`. The automatic Ubuntu 24.04/Caddy/MariaDB install smoke passed
+on `6e795a05` in
+[46570722188](https://github.com/cyberducttape/StePanel/actions/runs/46570722188).
+The six-host Ubuntu/AlmaLinux/Rocky matrix is in progress on `d33c8ca2` in
+[46571609199](https://github.com/cyberducttape/StePanel/actions/runs/46571609199).
+The exact-source quota run above passed on `3787cece`; its application rollback
+code predates this change. The new proxy killpoint, capacity profile, and
+six-host matrix are still pending evidence. Production remains **NO-GO**.
 
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
