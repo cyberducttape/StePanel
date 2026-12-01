@@ -31,9 +31,14 @@ site_created=0
 python_unit_created=0
 site_user=
 placed_user=
+loopback_probe_pid=
 
 cleanup() {
   local status=$?
+  if [[ -n $loopback_probe_pid ]]; then
+    kill "$loopback_probe_pid" 2>/dev/null || true
+    wait "$loopback_probe_pid" 2>/dev/null || true
+  fi
   if (( python_unit_created )); then
     systemctl disable --now "stepanel-app-$site-python.service" >/dev/null 2>&1 || true
     rm -f -- "/etc/systemd/system/stepanel-app-$site-python.service"
@@ -273,9 +278,34 @@ elif ( echo "$BASHPID" > "$app_cgroup/cgroup.procs"
   echo "a process in the application's cgroup could listen on port $other_port" >&2
   exit 1
 fi
+# Check the app's loopback egress against a separate, unmanaged listener.
+# Connecting to the app's own port here conflates systemd's IP egress policy
+# with the nftables rule that intentionally filters traffic for managed app
+# ports by listener cgroup.
+loopback_port=$((port + 2))
+python3 - "$loopback_port" "$work/loopback-probe.ready" <<'PY' &
+import socket, sys
+
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(("127.0.0.1", int(sys.argv[1])))
+listener.listen()
+with open(sys.argv[2], "w") as ready:
+    ready.write("ready\n")
+while True:
+    connection, _ = listener.accept()
+    connection.close()
+PY
+loopback_probe_pid=$!
+for _ in {1..50}; do
+  [[ -s $work/loopback-probe.ready ]] && break
+  kill -0 "$loopback_probe_pid" 2>/dev/null || { echo 'loopback probe listener failed to start' >&2; exit 1; }
+  sleep 0.1
+done
+[[ -s $work/loopback-probe.ready ]] || { echo 'loopback probe listener did not become ready' >&2; exit 1; }
 ( echo "$BASHPID" > "$app_cgroup/cgroup.procs"
   exec setpriv --reuid="$site_user" --regid="$site_user" --clear-groups \
-    python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5).close()' "$port" ) || {
+    python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5).close()' "$loopback_port" ) || {
   echo 'a process in the application cgroup could not connect out' >&2
   exit 1
 }

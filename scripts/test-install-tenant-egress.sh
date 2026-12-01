@@ -46,6 +46,11 @@ while IFS= read -r line; do
   [[ $line =~ $reader_pattern ]] || fail "appctl would reject the installer's line: $line"
 done <<<"$lines"
 grep -Fq "[[ \$line =~ ^IPAddress(Allow|Deny)=[0-9A-Fa-f:./\\ a-z]+\$ ]]" deploy/integrations/stepanel-appctl || fail 'appctl policy check changed; update this contract'
+# The installed app lifecycle probe must isolate loopback IP egress from
+# nftables owner routing by targeting a separate unmanaged listener.
+grep -Fq 'loopback_port=$((port + 2))' deploy/lab/app-lifecycle-smoke.sh || fail 'app lifecycle probe does not choose a separate loopback port'
+grep -Fq 'socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5).close()' deploy/lab/app-lifecycle-smoke.sh || fail 'app lifecycle probe no longer tests loopback connectivity'
+grep -Fq '"$loopback_port" ) || {' deploy/lab/app-lifecycle-smoke.sh || fail 'app lifecycle probe targets the wrong listener'
 # The allow list is a security boundary: addresses are parsed, not matched
 # against a character class.
 for good in ::1 :: fe80::1 2001:db8::1 2001:0db8:0000:0000:0000:0000:0000:0001 ::ffff:192.0.2.1 64:ff9b::192.0.2.33 1:2:3:4:5:6:7:8 1:2:3:4:5:6:192.0.2.1 fd00::/8 10.0.0.0/8 192.0.2.7; do

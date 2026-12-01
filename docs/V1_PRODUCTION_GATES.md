@@ -235,6 +235,18 @@ the required installed-host verification of the fixes on the release
 candidate. These items therefore remain open release gates; production
 status remains **NO-GO**.
 
+**Quota-smoke correction (2026-11-30):** The quota-enabled Ubuntu run
+[46457500074](https://github.com/cyberducttape/StePanel/actions/runs/46457500074)
+on source `320f2305` passed installation and the preceding recovery drills,
+then stopped in `app-lifecycle-smoke.sh`: its loopback-egress probe connected
+to the app's own managed port, so the failure did not distinguish an IP
+egress denial from the separate nftables owner-routing policy. The probe did
+not isolate the policy it intended to verify. It now connects from the app
+cgroup to a disposable unmanaged loopback listener. This is a harness
+correction, not evidence that the installed-host port-routing gate passed;
+rerun the quota-enabled smoke on the corrected exact source before counting
+this host evidence. The production decision remains **NO-GO**.
+
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
 that **offsite restores failed with real rclone**: every download used a
