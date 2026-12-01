@@ -16,7 +16,7 @@ on:
       app_point:
         description: Where app-rollback pauses before the guest dies
         type: choice
-        options: [runtime-applied, manifest-written, committed]
+        options: [runtime-applied, manifest-written, proxy-applied, committed]
         default: runtime-applied
 
 permissions:

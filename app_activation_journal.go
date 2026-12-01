@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const appActivationJournalVersion = 3
+const appActivationJournalVersion = 4
 const maxAppActivationJournalBytes = 8 << 20
 
 // appActivationJournal makes application runtime and manifest publication
@@ -31,6 +31,7 @@ type appActivationJournal struct {
 	TargetBackup      []byte       `json:"target_backup,omitempty"`
 	HadTargetBackup   bool         `json:"had_target_backup,omitempty"`
 	RestoreManifest   *AppManifest `json:"restore_manifest,omitempty"`
+	ProxyRollback     bool         `json:"proxy_rollback,omitempty"`
 	State             string       `json:"state"`
 	UpdatedAt         time.Time    `json:"updated_at"`
 	path              string
@@ -128,6 +129,13 @@ func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time
 		} else if journal.RestoreManifest != nil || len(journal.Previous) != 0 {
 			return recovered, fmt.Errorf("application activation journal %s has inconsistent previous generation", entry.Name())
 		}
+		if journal.ProxyRollback {
+			var target AppManifest
+			if journal.Version < 4 || journal.RestoreManifest == nil ||
+				json.Unmarshal(journal.TargetManifest, &target) != nil || !validAppManifest(cfg, target, journal.Site) {
+				return recovered, fmt.Errorf("application activation journal %s has an invalid proxy rollback target", entry.Name())
+			}
+		}
 		journal.path = path
 		siteCtx, unlock, err := lockAppRecoverySite(lockSite, lockWait, journal.Site)
 		if err != nil {
@@ -169,6 +177,9 @@ func recoverAppActivationJournal(ctx context.Context, cfg Config, journal *appAc
 		} else if err := validateCommittedAppManifest(cfg, journal.Site); err != nil {
 			return "", fmt.Errorf("validate committed application %s: %w", journal.Site, err)
 		}
+		if err := reconcileAppRollbackProxy(ctx, cfg, journal, true); err != nil {
+			return "", fmt.Errorf("reconcile rolled-back application %s proxy: %w", journal.Site, err)
+		}
 		if err := journal.cleanup(); err != nil {
 			return "", err
 		}
@@ -196,6 +207,9 @@ func recoverAppActivationJournal(ctx context.Context, cfg Config, journal *appAc
 		if err := restoreAppBackup(cfg, journal.Site, journal.PreviousBackup, journal.HadPreviousBackup); err != nil {
 			return "", fmt.Errorf("restore application %s rollback manifest: %w", journal.Site, err)
 		}
+	}
+	if err := reconcileAppRollbackProxy(ctx, cfg, journal, false); err != nil {
+		return "", fmt.Errorf("restore application %s proxy after interrupted rollback: %w", journal.Site, err)
 	}
 	if err := journal.cleanup(); err != nil {
 		return "", err

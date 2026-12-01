@@ -663,14 +663,79 @@ func TestAppRollbackMovesTheProxyThatServedTheApp(t *testing.T) {
 	}
 }
 
-func TestAppRollbackReportsAProxyThatCouldNotMove(t *testing.T) {
+func TestAppRollbackCompensatesWhenProxyMoveFails(t *testing.T) {
 	a, manifestPath, _ := rollbackProxyFixture(t, "127.0.0.1:3000", 1)
 	response := rollBackDemo(a)
-	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "deploy the proxy again") {
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "previous runtime and manifests were restored") {
 		t.Fatalf("rollback with a failing proxy helper = %d %s", response.Code, response.Body.String())
 	}
-	if got := manifestPort(t, manifestPath); got != 4000 {
-		t.Fatalf("the committed rollback was undone: manifest port %d, want 4000", got)
+	if got := manifestPort(t, manifestPath); got != 3000 {
+		t.Fatalf("failed proxy rollback left manifest port %d, want the original 3000", got)
+	}
+}
+
+func TestAppRollbackProxyTransitionRecoversAtJournalBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		point string
+		port  int
+	}{
+		{point: "proxy-applied", port: 3000},
+		{point: "committed", port: 4000},
+	} {
+		t.Run(tc.point, func(t *testing.T) {
+			a, manifestPath, proxyLog := rollbackProxyFixture(t, "127.0.0.1:3000", 0)
+			proxyPath := filepath.Join(a.Config.ProxyRoot, "demo-demo_example_test.caddy")
+			proxyCtl := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shellQuote(proxyLog) + "\n" +
+				"python3 - " + shellQuote(proxyPath) + " \"$4\" <<'PY'\n" +
+				"from pathlib import Path\nimport re, sys\np = Path(sys.argv[1])\ndata = p.read_text()\ndata = re.sub(r'reverse_proxy\\s+\\S+', 'reverse_proxy ' + sys.argv[2], data)\np.write_text(data)\nPY\n"
+			if err := os.WriteFile(a.Config.ProxyCtl, []byte(proxyCtl), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("STEPANEL_UNSAFE_LAB", "1")
+			t.Setenv("STEPANEL_PAUSE_MARKER_DIR", t.TempDir())
+			t.Setenv("STEPANEL_PAUSE_AT", "app-rollback:"+tc.point)
+			t.Setenv("STEPANEL_KILL_AT", "")
+			type died struct{}
+			paused := false
+			oldPause := pauseForever
+			pauseForever = func() { paused = true; panic(died{}) }
+			t.Cleanup(func() { pauseForever = oldPause })
+			func() {
+				defer func() {
+					if _, ok := recover().(died); !ok {
+						t.Fatalf("rollback never reached app-rollback:%s", tc.point)
+					}
+				}()
+				rollBackDemo(a)
+			}()
+			if !paused {
+				t.Fatalf("rollback did not pause at %s", tc.point)
+			}
+			t.Setenv("STEPANEL_PAUSE_AT", "")
+			pauseForever = oldPause
+			if _, err := recoverAppActivationJournals(a.Config, nil, 0); err != nil {
+				t.Fatalf("startup recovery: %v", err)
+			}
+			if got := manifestPort(t, manifestPath); got != tc.port {
+				t.Fatalf("manifest after recovery uses port %d, want %d", got, tc.port)
+			}
+			data, err := os.ReadFile(proxyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "reverse_proxy 127.0.0.1:"+strconv.Itoa(tc.port)) {
+				t.Fatalf("proxy after recovery = %q, want port %d", data, tc.port)
+			}
+			entries, err := os.ReadDir(a.Config.AppRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), ".activation-") {
+					t.Fatalf("recovery left activation journal %q", entry.Name())
+				}
+			}
+		})
 	}
 }
 

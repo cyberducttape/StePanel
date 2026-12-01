@@ -48,13 +48,13 @@
 #                    unit active, proxy serving, no journal); a fresh restart
 #                    must then succeed.
 #   app-rollback     Guest dies at app-rollback:runtime-applied (or the point
-#                    in DRILL_APP_POINT: manifest-written, committed), after the
-#                    panel moved a Node app back to its previous release's
-#                    port. Before commit, recovery must return to the current
-#                    release (manifest and listener on the current port, the
-#                    rollback manifest still naming the previous one, proxy
-#                    serving); at committed it must keep the previous release.
-#                    No journal may remain, and a fresh rollback must succeed.
+#                    in DRILL_APP_POINT: manifest-written, proxy-applied,
+#                    committed), while a rollback moves a Node app and its
+#                    loopback proxy to the previous release's port. Before
+#                    commit, recovery must return to the current release; at
+#                    committed it must keep the previous release. Manifest,
+#                    listener and proxy must agree, no journal may remain, and
+#                    a fresh rollback must succeed.
 #   retention        Guest dies at backup:prune, while scheduled-backup
 #                    retention is deleting an old backup (renamed out of the
 #                    inventory, not yet removed). Every backup the site still
@@ -770,7 +770,7 @@ backup_port() {
 
 app_rollback() {
   local point=${DRILL_APP_POINT:-runtime-applied} current=$DRILL_APP_PORT_AFTER previous=$DRILL_APP_PORT_BEFORE
-  case $point in runtime-applied|manifest-written|committed) ;; *) fail "unknown DRILL_APP_POINT $point" ;; esac
+  case $point in runtime-applied|manifest-written|proxy-applied|committed) ;; *) fail "unknown DRILL_APP_POINT $point" ;; esac
   case "$action" in
     prepare)
       login
@@ -790,6 +790,7 @@ app_rollback() {
       wait_pause "app-rollback:$point"
       for _ in $(seq 1 30); do listening_on "$previous" && break; sleep 1; done
       listening_on "$previous" || fail "the previous release's port $previous is not served at the pause boundary"
+      probe / | grep -Fq DRILL_APP || fail 'the rollback proxy does not serve the app at the pause boundary'
       echo "app rollback for $site paused at app-rollback:$point with the runtime on port $previous"
       ;;
     verify)
@@ -813,18 +814,12 @@ app_rollback() {
       }
       ! listening_on "$gone" || fail "port $gone is still served after recovery"
       no_activation_journal
-      if [[ $point != committed ]]; then
-        # The rollback had not committed, so it never moved the proxy; it
-        # serves only if the app is back on the current release's port.
-        probe / | grep -Fq DRILL_APP || fail 'the app is not served through the proxy after recovery'
-      fi
+      probe / | grep -Fq DRILL_APP || fail 'the recovered app is not served through its proxy'
       api POST "/api/apps/$site/rollback" > /dev/null || fail 'a fresh app rollback after recovery failed'
       [[ $(manifest_port) == "$want_backup" ]] || fail "a fresh rollback left the manifest on port $(manifest_port), want $want_backup"
       for _ in $(seq 1 30); do listening_on "$want_backup" && break; sleep 1; done
       listening_on "$want_backup" || fail "a fresh rollback left nothing listening on port $want_backup"
-      # A rollback moves a proxy that served the release it replaces. At
-      # committed the guest died before that move, so the proxy still names
-      # the current release's port, which the fresh rollback returns to.
+      # A fresh rollback must move the proxy with the app generation.
       probe / | grep -Fq DRILL_APP || fail 'the app is not served through the proxy after a fresh rollback'
       echo "interrupted app rollback at $point recovered to port $want with every layer agreeing; a fresh rollback moved the app and its proxy to port $want_backup"
       ;;
