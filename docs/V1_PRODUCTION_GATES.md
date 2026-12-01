@@ -489,6 +489,15 @@ runtime samples do not identify the timeout's cause. See the
 zero-failed-page-request capacity gate remains open; this result does not
 certify the 500-site profile.
 
+A repeat on `5aa37c14`, [capacity run 46654930098](https://github.com/cyberducttape/StePanel/actions/runs/46654930098),
+failed during setup at site 464: the vhost helper returned 503 because the
+site's PHP-FPM socket had not appeared after the pool reload. The logs show the
+site-create operation completed sealing just before route publication. This
+identified a product readiness race; `52910b1e` now waits up to 15 seconds for
+all configured per-site PHP-FPM sockets before reporting a seal or pool update
+as complete. The exact-source 500-site rerun [46667988580](https://github.com/cyberducttape/StePanel/actions/runs/46667988580)
+is in progress. See the [failure analysis](./lab-results/2026-12-01-capacity-large-failed-5aa37c14.md).
+
 | Requirement | Current status | Evidence / remaining work |
 |-------------|----------------|---------------------------|
 | Encrypted durable payloads for archive DB credentials | ✅ Implemented | Archive restore rejects missing `STEPANEL_ACCOUNT_KEY`; encrypted-payload tests cover acceptance and rejection. |
