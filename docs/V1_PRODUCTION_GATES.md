@@ -262,6 +262,25 @@ The repository gate itself explicitly leaves real-host ENOSPC, power-loss,
 distro, screenshot, and load-capacity evidence external. Production remains
 **NO-GO**.
 
+**Rollback recovery and current hosted checks (2026-12-01):** The complete
+repository production gate passed on `3c7e083b` after rollback began moving a
+same-domain loopback proxy inside the app activation journal. It included the
+full coverage and race suites, recovery drills, benchmarks, mixed load, and
+repository contracts. The mixed-load check covered 200 sites, 180 requests,
+four readers, and 20 backup jobs (p95 30.7 ms, maximum 72.4 ms). The first KVM
+dispatch for the new `proxy-applied` kill point failed before guest setup
+because the certification wrapper still rejected that value; the wrapper now
+accepts it (`6e795a05`) and a regression contract pins all allowed values
+(`f0112223`). Exact-source app rollback drill
+[46570730504](https://github.com/cyberducttape/StePanel/actions/runs/46570730504)
+is in progress on the functional fix. Full CI, including frontend tests, is
+running as [46571005730](https://github.com/cyberducttape/StePanel/actions/runs/46571005730),
+and the 500-site, 10-minute KVM capacity profile is running as
+[46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998),
+both on `f0112223`. The exact-source quota run above is still in progress on
+`3787cece`; its application rollback code predates this change. These workflow
+dispatches are pending evidence, not passes. Production remains **NO-GO**.
+
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
 that **offsite restores failed with real rclone**: every download used a
