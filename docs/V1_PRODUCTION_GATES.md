@@ -247,6 +247,21 @@ correction, not evidence that the installed-host port-routing gate passed;
 rerun the quota-enabled smoke on the corrected exact source before counting
 this host evidence. The production decision remains **NO-GO**.
 
+**Repository production gate (2026-11-30, source
+`3787cece32e957f992b2248f01c8cb029f637dcb`):**
+`bash scripts/production-gate.sh` passed on the corrected tree. `go vet`, the
+full coverage suite and per-package floors, the full race suite, recovery
+drills, control-plane benchmarks, mixed load, documentation references and
+links, workflow bounds and action pins, Grafana/quota contracts, and asset
+and shell validation all passed. The 200-site mixed-load check served 180
+requests with 4 readers and 20 backup jobs (p95 30.6 ms, max 74.2 ms). The
+exact-source quota-enabled ext4 host rerun is in progress
+([46564212553](https://github.com/cyberducttape/StePanel/actions/runs/46564212553));
+do not count it until the workflow completes and its artifact is reviewed.
+The repository gate itself explicitly leaves real-host ENOSPC, power-loss,
+distro, screenshot, and load-capacity evidence external. Production remains
+**NO-GO**.
+
 **Evidence update (2026-11-26):** A live S3 workflow
 ([offsite-object-lock.yml](../.github/workflows/offsite-object-lock.yml)) found
 that **offsite restores failed with real rclone**: every download used a
