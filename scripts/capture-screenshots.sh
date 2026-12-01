@@ -66,12 +66,14 @@ printf '#!/bin/sh\nexit 0\n' > "$DEMO_ROOT/bin/noop-helper"
 cat > "$DEMO_ROOT/bin/demo-vhostctl" <<HELPER
 #!/bin/sh
 [ "\$1" = apply ] || exit 0
-printf '# demo route for %s\n' "\$3" > "$DEMO_ROOT/vhosts/site-\$2-\$(printf '%s' "\$3" | tr . _).caddy"
+printf '# demo route for %s\n%s {\n}\n' "\$3" "\$3" > "$DEMO_ROOT/vhosts/site-\$2-\$(printf '%s' "\$3" | tr . _).caddy"
 HELPER
 chmod 0755 "$DEMO_ROOT/bin/noop-helper" "$DEMO_ROOT/bin/demo-vhostctl"
 
 (cd "$REPO_ROOT" && go build -o "$DEMO_ROOT/bin/stepanel" ./cmd/stepanel)
 
+# This server contains only synthetic screenshot data; keep its free-space
+# admission floor small enough for constrained disposable /tmp filesystems.
 env -i PATH="$PATH" HOME="$DEMO_ROOT" \
   STEPANEL_ADMIN_USERNAME="$ADMIN_USER" \
   STEPANEL_ADMIN_PASSWORD="$ADMIN_PASS" \
@@ -80,6 +82,7 @@ env -i PATH="$PATH" HOME="$DEMO_ROOT" \
   STEPANEL_AUDIT_KEY="screenshot-audit-key-0123456789012345678" \
   STEPANEL_ENVIRONMENT_KEY="screenshot-env-key-012345678901234567890" \
   STEPANEL_BACKUP_SIGNING_KEY="screenshot-backup-key-0123456789012345" \
+  STEPANEL_MIN_FREE_BYTES=1 \
   STEPANEL_LISTEN="127.0.0.1:$PORT" \
   STEPANEL_IMPORT_ROOT="$DEMO_ROOT/imports" \
   STEPANEL_WEB_ROOT="$DEMO_ROOT/www" \
