@@ -294,7 +294,7 @@ on `6e795a05` in
 [46570722188](https://github.com/cyberducttape/StePanel/actions/runs/46570722188).
 The six-host Ubuntu/AlmaLinux/Rocky matrix is in progress on `d33c8ca2` in
 [46571609199](https://github.com/cyberducttape/StePanel/actions/runs/46571609199):
-five combinations passed; Rocky 9/Apache remains active.
+all six combinations passed; the reviewed artifacts show a passing app lifecycle smoke on every host.
 CodeQL's Go analysis passed on the current tree in
 [46575115149](https://github.com/cyberducttape/StePanel/actions/runs/46575115149).
 The exact-source quota run above passed on `3787cece`; its application rollback
