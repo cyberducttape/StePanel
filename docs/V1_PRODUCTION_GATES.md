@@ -310,6 +310,16 @@ records that the disposable container had no project quota enforcement,
 `+BPF_FRAMEWORK`, or nftables. This single host smoke does not close the six-host,
 repeated recovery, quota, port-policy, physical-host, or mount gates.
 
+**Capacity failure (2026-12-01):** The third 500-site Rocky Linux 9 KVM run
+[46614313730](https://github.com/cyberducttape/StePanel/actions/runs/46614313730)
+on exact source `cdbc81cb` passed guest boot and installation, including 24
+smoke/matrix checks, but failed while publishing the route for site 345. No
+traffic or resource measurements were produced. The
+[failure report](./lab-results/2026-12-01-capacity-large-failed-cdbc81cb.md)
+records the evidence gap. A correlated helper-error log was added before
+rerunning; the prior two 500-site successes do not override this failure, and
+no 500-site production capacity is certified.
+
 The exact-source quota run above passed on `3787cece`; its application rollback
 code predates this change. Two 500-site, 10-minute Rocky Linux 9 KVM profiles passed on functionally identical code ([46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998), [46591350224](https://github.com/cyberducttape/StePanel/actions/runs/46591350224)): 66,789 and 72,055 PHP page requests with zero errors, 500 sites, 2,000 domains, 100 accounts, two concurrent 512 MiB backups, customer-isolation probes, scheduled backups, and restart under load (readiness returned in 2.1 and 1.6 s). During backups, site p95/p99 were 124/161 ms and 113/159 ms. The [reviewed reports](./lab-results/2026-12-01-capacity-large-f0112223.md) and [repeat report](./lab-results/2026-12-01-capacity-large-repeat-51486512.md) record resource peaks and limitations; both runs used the same four-CPU KVM type, and the repeat recorded a 14.37-second baseline first-byte outlier. The proxy killpoint and six-host matrix also have reviewed passing evidence. The synthetic UI screenshot set was refreshed from `7d32cb0f`, visually reviewed at desktop and mobile sizes, and the README tour GIF regenerated. The tagged-build installed-host capture described in [LIVE_SCREENSHOTS.md](./LIVE_SCREENSHOTS.md) remains open, as do physical-host power-loss and capacity certification. Production remains **NO-GO**.
 

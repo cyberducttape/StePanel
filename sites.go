@@ -823,6 +823,8 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := runVhostMutation(operationCtx, a.Config, "apply", input.Site, input.Domain); err != nil {
+		requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+		log.Printf(`{"level":"error","request_id":%q,"path":"/api/sites/deploy","site":%q,"domain":%q,"operation_error":%q}`, requestID, input.Site, input.Domain, err.Error())
 		if a.Routes != nil {
 			route := routeState(name, input.Site, input.Domain, "pending")
 			route.LastError = err.Error()
@@ -995,6 +997,8 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := runVhostMutation(operationCtx, a.Config, "delete", name); err != nil {
+		requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+		log.Printf(`{"level":"error","request_id":%q,"path":"/api/sites/routes/delete","route":%q,"operation_error":%q}`, requestID, name, err.Error())
 		if hasDesired {
 			desired.LastError = err.Error()
 			if saveErr := a.SaveRouteState(desired); saveErr != nil {
