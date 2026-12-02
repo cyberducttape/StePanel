@@ -1652,6 +1652,8 @@ button.activity-link { padding: 0; border: 0; background: transparent; text-alig
 .site-create-form > output:empty { display: none; }
 .site-create-password-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .site-create-password-actions .quiet-action { cursor: pointer; }
+.account-credential-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.account-credential-actions .quiet-action { cursor: pointer; }
 body[data-theme] .site-overview > .site-create-form { border-color: var(--appearance-line) !important; }
 
 /* Site cards: the backup line is its own fact, flagged when missing. */
