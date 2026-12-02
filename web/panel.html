@@ -74,7 +74,7 @@
 
       <section class="import-panel panel-view" id="files" aria-labelledby="files-heading" data-view="files" hidden>
         <div class="section-heading"><div><p class="eyebrow">File manager</p><h1 id="files-heading">Files</h1></div></div>
-        <p class="import-copy">Browse and edit your websites’ files. Changes are made as your account’s system user, exactly as over SFTP, and every change is recorded in your activity.</p>
+        <p class="import-copy">Choose a website to browse its files. Upload files to publish or update your site, or click a text file to edit it. Saving updates the live file immediately; changes are recorded in your activity.</p>
         <div class="file-manager" id="fileManager">
           <div class="file-manager-bar">
             <div class="field"><label for="fileSite">Website</label><select id="fileSite"></select></div>
@@ -86,7 +86,7 @@
             <label class="quiet-action file-upload-label" for="fileUpload">Upload files</label><input type="file" id="fileUpload" multiple class="visually-hidden">
             <button type="button" class="quiet-action" id="fileRefresh">Refresh</button>
           </div>
-          <p class="import-copy" id="fileTransferLimits">Edit files up to 2 MiB. Upload files up to 100 MiB in resumable, checksum-verified chunks; downloads support files up to 40 GiB.</p>
+          <p class="import-copy" id="fileTransferLimits">Upload files up to 100 MiB. Edit text files up to 2 MiB. For larger uploads, open the SFTP instructions below.</p>
           <details class="file-sftp-guide" id="fileSftpGuide" hidden>
             <summary>Need to transfer more than 100 MiB? Use SFTP</summary>
             <div class="file-sftp-guide-content">
@@ -98,7 +98,7 @@
           </details>
           <form class="file-name-form" id="fileNameForm" hidden><div class="field"><label for="fileNameInput" id="fileNameLabel">Name</label><input id="fileNameInput" name="name" maxlength="255" autocomplete="off" spellcheck="false" required></div><button type="submit" class="primary-action" id="fileNameSubmit">Create</button><button type="button" class="quiet-action" id="fileNameCancel">Cancel</button></form>
           <p class="import-note" id="fileStatus" role="status" aria-live="polite">Choose a website to browse its files.</p>
-          <div class="file-table-wrap"><table class="file-table" id="fileTable" hidden><caption class="visually-hidden">Folder contents</caption><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th><th scope="col">Permissions</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody id="fileRows"></tbody></table></div>
+          <div class="file-table-wrap"><table class="file-table" id="fileTable" hidden><caption class="visually-hidden">Folder contents</caption><thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody id="fileRows"></tbody></table></div>
           <section class="file-editor" id="fileEditor" aria-labelledby="fileEditorHeading" hidden>
             <div class="section-heading"><h2 id="fileEditorHeading">Edit file</h2><div class="file-editor-actions"><button type="button" class="quiet-action" id="fileEditorReload" hidden>Reload latest</button><button type="button" class="primary-action" id="fileEditorSave">Save</button><button type="button" class="quiet-action" id="fileEditorClose">Close</button></div></div>
             <label class="visually-hidden" for="fileEditorText">File contents</label>

@@ -455,7 +455,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   failNextMainList = true;
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Files' }).click();
   await expect(page.locator('#files')).toBeVisible();
-  await expect(page.locator('#fileTransferLimits')).toHaveText('Edit files up to 2 MiB. Upload files up to 100 MiB in resumable, checksum-verified chunks; downloads support files up to 40 GiB.');
+  await expect(page.locator('#fileTransferLimits')).toHaveText('Upload files up to 100 MiB. Edit text files up to 2 MiB. For larger uploads, open the SFTP instructions below.');
   const sftpGuide = page.locator('#fileSftpGuide');
   await expect(sftpGuide).toBeVisible();
   await sftpGuide.locator('summary').click();
@@ -478,7 +478,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Files' }).click();
   await expect(page.getByRole('button', { name: 'index.php', exact: true })).toBeVisible();
   await expect(page.locator('#fileRows tr')).toHaveCount(2);
-  await expect(page.locator('#fileRows tr').first().locator('td')).toHaveCount(5);
+  await expect(page.locator('#fileRows tr').first().locator('td')).toHaveCount(4);
   await expect(page.locator('#fileRows tr').first().locator('td').first()).toContainText('wp-content');
   await checkA11y(page);
   // Navigating clears old rows before the new directory response arrives.

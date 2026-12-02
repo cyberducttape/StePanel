@@ -546,7 +546,6 @@
 
     const base = (siteName = site) => `/api/sites/files/${encodeURIComponent(siteName)}`;
     const join = (dir, name) => (dir ? `${dir}/${name}` : name);
-    const docRoot = () => (sites.find((entry) => entry.site === site) || {}).doc_root || '';
     const updateSFTPGuide = () => {
       const selected = sites.find((entry) => entry.site === site);
       const username = String(hosting.unix_user || '').trim();
@@ -577,7 +576,7 @@
 
     const renderBreadcrumbs = () => {
       const parts = path ? path.split('/') : [];
-      const crumbs = [el('button', { type: 'button', onClick: () => open(''), 'aria-current': parts.length ? null : 'location' }, docRoot() || '/')];
+      const crumbs = [el('button', { type: 'button', onClick: () => open(''), 'aria-current': parts.length ? null : 'location' }, 'Website root')];
       parts.forEach((part, index) => {
         crumbs.push(el('span', { className: 'separator', 'aria-hidden': 'true' }, '/'));
         const target = parts.slice(0, index + 1).join('/');
@@ -611,7 +610,6 @@
         el('td', {}, nameButton),
         el('td', {}, entry.type === 'dir' ? '—' : formatBytes(entry.size)),
         el('td', {}, el('time', { datetime: entry.mod_time }, new Date(entry.mod_time).toLocaleString())),
-        el('td', { className: 'mono' }, entry.mode),
         el('td', {}, el('div', { className: 'file-actions' }, actions)),
       ]);
     };

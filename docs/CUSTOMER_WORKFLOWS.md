@@ -100,44 +100,31 @@ deploy key or use a public repository allowed by the host policy.
 
 ## Manage Files
 
-The file manager browses and edits a website's document root. Every change
-runs as the account's system user, exactly as over SFTP, under the site's
-mutation lock, and is recorded in the account's audit trail
-(`site.files.write`, `site.files.mkdir`, `site.files.rename`,
-`site.files.delete`).
+Open **Files**, choose the website you want to update, then upload or manage
+files in its **Website root** folder. This is the folder visitors see when
+they open the site. Use the breadcrumbs above the file list to move through
+folders and return to the root.
 
-- Open files up to 2 MiB in the editor. Inline uploads remain capped at 4 MiB;
-  larger uploads use resumable 4 MiB chunks up to 100 MiB, with a SHA-256
-  check before atomic publication. An interrupted upload can resume for 24
-  hours when the customer reselects the same file in the same browser tab.
-  Downloads stream directly and support regular files up to 40 GiB.
-- Directory views return at most 5,000 entries and identify truncated results.
-  Enumeration is capped while reading the directory, with a short deadline
-  and per-tenant concurrency limit.
-- Saving replaces the file atomically and keeps its permissions; new files
-  are created with mode 0640 and new folders with 0750.
-- Editor reads include a content revision. Saves send that revision with
-  `If-Match`; if another edit changed the file, StePanel returns a conflict
-  and offers **Reload latest** instead of overwriting the newer version.
-- Renames never replace an existing file. Deleting a folder deletes
-  everything in it.
-- Paths outside the document root, `..`, and symbolic-link traversal are
-  refused. Deleting a symbolic link removes only the link itself. The
-  installed helper opens the document root and resolves each path component
-  relative to directory descriptors with no-follow flags, so swapping a
-  directory for a symbolic link cannot redirect an operation between
-  validation and use.
-- Websites from before hosting accounts (in `/var/www/sites`) are not
-  available in the file manager.
+- Choose **Upload files** to publish files from your device. Uploads up to
+  100 MiB are supported and can resume if your browser connection is
+  interrupted.
+- Click a text file to edit it in the panel. Edits are limited to 2 MiB; choose
+  **Save** to update the live file. If someone else changed it while you were
+  editing, choose **Reload latest** to review their copy before saving.
+- Choose **Download** to save a file to your device. Use **Rename** to change
+  a file or folder name.
+- **Delete** removes the selected item immediately. Deleting a folder also
+  removes everything inside it. Take a backup first if you may need those
+  files later.
+- The panel records file changes in **Activity**. It prevents access to files
+  outside the selected website's root folder.
 
-For files larger than the 100 MiB resumable-upload limit, use SFTP. The Files
-page shows the hosting account's Unix username and the selected website's
-document-root folder, and links directly to that website's **Security** page
-for SFTP access and SSH-key settings. Ask the hosting administrator for the
-SFTP hostname and port; availability depends on the host's access policy. Add
-your public key there when key authentication is enabled. Keep the private key
-on your device and never send it to the panel or another person. If you select
-a file above the browser limit, StePanel opens these SFTP instructions
+For files larger than 100 MiB, use SFTP. The Files page shows the hosting
+account's SFTP username and the selected website's folder, and links directly
+to that website's **Security** page for SFTP access and key settings. Ask the
+hosting provider for the SFTP hostname and port. Keep the private key on your
+device and never send it to the panel or another person. If you choose a file
+above the browser upload limit, StePanel opens these SFTP instructions
 automatically.
 
 API tokens need `files:read` to list, read and download, and `files:write`

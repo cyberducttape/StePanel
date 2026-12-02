@@ -115,8 +115,7 @@
 .file-table tbody tr:hover { background: var(--cp-raised); }
 .file-table td:first-child { min-width: 9rem; }
 .file-table td:nth-child(2),
-.file-table td:nth-child(3),
-.file-table td:nth-child(4) { white-space: nowrap; color: var(--cp-muted); }
+.file-table td:nth-child(3) { white-space: nowrap; color: var(--cp-muted); }
 .file-name {
   display: inline-flex;
   align-items: center;
@@ -173,9 +172,7 @@
   .panel-setup-step { grid-template-columns: 28px minmax(0, 1fr); }
   .panel-setup-step a { grid-column: 2; }
   .file-table th:nth-child(3),
-  .file-table td:nth-child(3),
-  .file-table th:nth-child(4),
-  .file-table td:nth-child(4) { display: none; }
+  .file-table td:nth-child(3) { display: none; }
   .file-manager-bar .field { min-width: 0; width: 100%; }
   .file-manager-bar select { width: 100%; }
   .file-editor textarea { min-height: 300px; }
