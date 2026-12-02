@@ -310,6 +310,19 @@ records that the disposable container had no project quota enforcement,
 `+BPF_FRAMEWORK`, or nftables. This single host smoke does not close the six-host,
 repeated recovery, quota, port-policy, physical-host, or mount gates.
 
+**Current-source Ubuntu installed-host and Caddy cache smoke (2026-12-02):**
+The exact-source snapshot archive from `f1d7e3fe` installed and passed on
+Ubuntu 24.04 + Caddy + MariaDB in
+[run 46807599751](https://github.com/cyberducttape/StePanel/actions/runs/46807599751).
+It passed one recovery-matrix iteration, the installed WordPress HTTPS/database
+recovery proof (4,923 ms RTO), and identity-collision repair. The installed
+Caddy test confirmed that a CSS asset update at the same URL stayed cached
+until the privileged cache-clear helper ran, after which the updated bytes
+were served. Caddy logged the configured Otter storage size of 1,024 entries.
+The disposable host did not enforce project quotas. This is one container run;
+it does not close repeated recovery, real-mount, physical-host, or production
+capacity gates. Production remains **NO-GO**.
+
 **Six-host recovery cohort outcome (2026-12-01):** Run
 [46613945077](https://github.com/cyberducttape/StePanel/actions/runs/46613945077)
 on `17a0e8dd` completed one full recovery-matrix iteration on all six
