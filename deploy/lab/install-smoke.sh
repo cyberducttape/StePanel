@@ -701,7 +701,7 @@ else
     echo "Caddy did not serve the cached static asset (HTTP $cache_status, body: $cache_body)" >&2
     exit 1
   }
-  /usr/local/sbin/stepanel-caddy-proxyctl cache-clear
+  /usr/local/sbin/stepanel-proxyctl cache-clear
   cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
     --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
   cache_status=${cache_response##*$'\n'}
