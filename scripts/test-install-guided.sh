@@ -14,6 +14,16 @@ mkdir -p "$fake_repo/scripts" "$fake_bin"
 cp "$repo/scripts/install-guided.sh" "$fake_repo/scripts/install-guided.sh"
 cp "$repo/scripts/install-host-preflight.sh" "$fake_repo/scripts/install-host-preflight.sh"
 cp "$repo/scripts/go-toolchain.sh" "$fake_repo/scripts/go-toolchain.sh"
+cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+mkdir -p "$STEPANEL_CADDY_BUILD_DIR"
+for arch in amd64 arm64; do
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$STEPANEL_CADDY_BUILD_DIR/caddy_linux_$arch"
+  chmod 0755 "$STEPANEL_CADDY_BUILD_DIR/caddy_linux_$arch"
+done
+SH
+chmod 0755 "$fake_repo/scripts/build-caddy.sh"
 printf 'module guided-test\n\ntoolchain go1.26.11\n' > "$fake_repo/go.mod"
 touch "$fake_repo/install.sh"
 chmod 0755 "$fake_repo/install.sh"

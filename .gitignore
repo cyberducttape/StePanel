@@ -2,6 +2,7 @@
 /.stepanel*
 /bin/
 /dist/
+/.stepanel-caddy-build/
 /coverage.out
 /data/
 *.log

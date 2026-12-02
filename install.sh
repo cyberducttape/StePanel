@@ -26,12 +26,14 @@ TAKE_OVER_HOST=0
 # by `stepanel setup` (or written by hand in the same KEY="value" format).
 GUIDED=0
 CONFIG_FILE=""
-INSTALL_USAGE="usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--unsafe-lab]"
+INSTALL_USAGE="usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]"
 while (( $# > 0 )); do
   case $1 in
     --unsafe-lab) UNSAFE_LAB=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --take-over-host) TAKE_OVER_HOST=1 ;;
+    --caddy-cache) STEPANEL_CADDY_CACHE=1 ;;
+    --no-caddy-cache) STEPANEL_CADDY_CACHE=0 ;;
     --guided) GUIDED=1 ;;
     --config)
       [[ $# -ge 2 && -n $2 ]] || { echo "--config requires a file ($INSTALL_USAGE)" >&2; exit 64; }
@@ -234,6 +236,16 @@ fi
 WEB_SERVER="${WEB_SERVER:-caddy}"
 WEB_SERVER="${WEB_SERVER,,}"
 if [[ "$WEB_SERVER" != "apache" && "$WEB_SERVER" != "openlitespeed" && "$WEB_SERVER" != "caddy" ]]; then echo "STEPANEL_WEBSERVER must be apache, openlitespeed, or caddy." >&2; exit 1; fi
+if [[ "$WEB_SERVER" == "caddy" ]]; then
+  if [[ -n "${STEPANEL_CADDY_CACHE+x}" ]]; then
+    [[ "$STEPANEL_CADDY_CACHE" == "0" || "$STEPANEL_CADDY_CACHE" == "1" ]] || { echo 'STEPANEL_CADDY_CACHE must be 0 or 1.' >&2; exit 1; }
+    CADDY_CACHE_ENABLED=$STEPANEL_CADDY_CACHE
+  elif [[ -f /etc/caddy/stepanel-cache-disabled ]]; then
+    CADDY_CACHE_ENABLED=0
+  else
+    CADDY_CACHE_ENABLED=1
+  fi
+fi
 if [[ "$WEB_SERVER" == "openlitespeed" && "$INSTALL_TLS" == "1" ]]; then echo 'STEPANEL_INSTALL_TLS is not integrated with OpenLiteSpeed; configure TLS separately for this webserver.' >&2; exit 1; fi
 if [[ "$WEB_SERVER" == "openlitespeed" && "$INSTALL_MODSEC" == "1" ]]; then echo 'STEPANEL_INSTALL_MODSEC is currently supported only with Apache.' >&2; exit 1; fi
 if [[ "$WEB_SERVER" == "caddy" && "$INSTALL_MODSEC" == "1" ]]; then echo 'STEPANEL_INSTALL_MODSEC is currently supported only with Apache.' >&2; exit 1; fi
@@ -657,6 +669,9 @@ else
   if [[ "$PKG" == "apt" ]]; then caddy_install=(apt-get install -y caddy); else caddy_install=(dnf install -y caddy); fi
   "${caddy_install[@]}" || { echo 'Installing Caddy failed; check the Caddy repository configuration and the package manager output above.' >&2; exit 1; }
   command -v caddy >/dev/null 2>&1 || { echo 'Caddy was selected but the caddy executable is unavailable; configure the Caddy repository first.' >&2; exit 1; }
+  [[ -x "$ROOT_DIR/caddy" ]] || { echo 'This StePanel release is missing its Caddy cache build.' >&2; exit 1; }
+  install -m 0755 -o root -g root "$ROOT_DIR/caddy" "$(command -v caddy)"
+  caddy list-modules | grep -Fxq http.handlers.cache || { echo 'The packaged Caddy binary does not contain the StePanel response-cache module.' >&2; exit 1; }
   APACHE_SERVICE=caddy
 fi
 install_phase "selected web server package installed: $WEB_SERVER"
@@ -1126,7 +1141,7 @@ if [[ "$WEB_SERVER" == "apache" && "$PKG" == "apt" ]]; then
 elif [[ "$WEB_SERVER" == "apache" ]]; then
   managed_targets+=(/etc/httpd/conf.d/stepanel.conf /etc/httpd/conf.d/stepanel-proxy.conf)
 elif [[ "$WEB_SERVER" == "caddy" ]]; then
-  managed_targets+=(/etc/caddy/Caddyfile /etc/caddy/stepanel.d/panel.caddy)
+  managed_targets+=(/etc/caddy/Caddyfile /etc/caddy/stepanel.d/panel.caddy /etc/caddy/stepanel-global.caddy /etc/caddy/stepanel-cache-disabled /etc/systemd/system/caddy.service.d/stepanel-admin.conf)
 fi
 if [[ "$INSTALL_TLS" == "1" && "$WEB_SERVER" == "apache" ]]; then managed_targets+=(/usr/local/sbin/stepanel-certbot); fi
 if [[ -n "$FPM_LENS_BINARY" ]]; then managed_targets+=(/usr/local/bin/fpm-lens); fi
@@ -1314,6 +1329,55 @@ if [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "apache" ]]; then
 fi
 if [[ "$WEB_SERVER" == "caddy" ]]; then
   install -d -m 0755 /etc/caddy/stepanel.d
+  getent passwd caddy >/dev/null 2>&1 || { echo 'The Caddy service account is unavailable.' >&2; exit 1; }
+  caddy_uid=$(id -u caddy)
+  caddy_gid=$(id -g caddy)
+  [[ ! -L /var/lib/caddy ]] || { echo '/var/lib/caddy must not be a symbolic link.' >&2; exit 1; }
+  if [[ ! -d /var/lib/caddy ]]; then
+    install -d -m 0700 -o "$caddy_uid" -g "$caddy_gid" /var/lib/caddy
+  fi
+  [[ $(stat -c %u /var/lib/caddy) == "$caddy_uid" ]] || { echo '/var/lib/caddy must be owned by the Caddy service account for its private admin socket.' >&2; exit 1; }
+  install -d -m 0755 -o root -g root /etc/systemd/system/caddy.service.d
+  cat > /etc/systemd/system/caddy.service.d/stepanel-admin.conf <<'EOF'
+[Service]
+Environment=CADDY_ADMIN=unix//var/lib/caddy/stepanel-admin.sock
+EOF
+  chmod 0644 /etc/systemd/system/caddy.service.d/stepanel-admin.conf
+  chown root:root /etc/systemd/system/caddy.service.d/stepanel-admin.conf
+  cat > /etc/caddy/stepanel-global.caddy <<'EOF'
+{
+  admin unix//var/lib/caddy/stepanel-admin.sock|0600
+  order cache before rewrite
+  cache {
+    otter {
+      configuration {
+        size 1024
+      }
+    }
+    max_cacheable_body_bytes 131072
+    api {
+      basepath /stepanel-cache-admin
+      souin {
+        basepath /souin
+      }
+    }
+  }
+}
+EOF
+  chmod 0644 /etc/caddy/stepanel-global.caddy
+  chown root:root /etc/caddy/stepanel-global.caddy
+  if [[ $CADDY_CACHE_ENABLED == 1 ]]; then
+    rm -f /etc/caddy/stepanel-cache-disabled
+  else
+    install -o root -g root -m 0644 /dev/null /etc/caddy/stepanel-cache-disabled
+  fi
+  if ! grep -Fqx 'import /etc/caddy/stepanel-global.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
+    temp_caddyfile=$(mktemp /etc/caddy/.stepanel-caddyfile.XXXXXX)
+    { printf 'import /etc/caddy/stepanel-global.caddy\n'; [[ ! -f /etc/caddy/Caddyfile ]] || cat /etc/caddy/Caddyfile; } > "$temp_caddyfile"
+    chmod 0644 "$temp_caddyfile"
+    chown root:root "$temp_caddyfile"
+    mv -f "$temp_caddyfile" /etc/caddy/Caddyfile
+  fi
   printf '%s\n' "$PANEL_HOSTNAME {" $'\treverse_proxy 127.0.0.1:8090' '}' > /etc/caddy/stepanel.d/panel.caddy
   if [[ ! -f /etc/caddy/Caddyfile ]]; then
     printf 'import /etc/caddy/stepanel.d/*.caddy\n' > /etc/caddy/Caddyfile
@@ -1321,6 +1385,9 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
     printf '\nimport /etc/caddy/stepanel.d/*.caddy\n' >> /etc/caddy/Caddyfile
   fi
   caddy validate --config /etc/caddy/Caddyfile
+  systemctl daemon-reload
+  systemctl restart caddy
+  /usr/local/sbin/stepanel-vhostctl cache-sync
 fi
 install_journal_record filesystem_migration started manual "recursive app/data ownership and later site ACL updates are not reversed by file/database rollback"
 chown -R root:root "$APP_DIR"

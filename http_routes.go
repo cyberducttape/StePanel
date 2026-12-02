@@ -122,6 +122,7 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/api/sites/git-rollback", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.gitRollback)), http.MethodPost))
 	mux.Handle("/api/sites/git-rollback/preview", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.gitRollbackPreviewHandler)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/caddy/htaccess", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.htaccessMigration)), http.MethodPost))
+	mux.Handle("/api/caddy/cache/clear", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.clearCaddyCache)), http.MethodPost))
 	mux.Handle("/api/apps/", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.appAction)), http.MethodPost))
 	mux.Handle("/api/cpmove/inspect", allowMethods(a.Auth.RequireAdministrator(a.limitConcurrentResource(http.HandlerFunc(a.inspect), "extract")), http.MethodPost))
 	mux.Handle("/api/cpmove/plan", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.cpmovePlan)), http.MethodPost))

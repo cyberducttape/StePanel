@@ -15,10 +15,10 @@ invoking_directory=$PWD
 while (($#)); do
   arg=$1
   case "$arg" in
-    --take-over-host|--dry-run) install_args+=("$arg") ;;
+    --take-over-host|--dry-run|--caddy-cache|--no-caddy-cache) install_args+=("$arg") ;;
     --config)
       [[ $# -ge 2 && -n $2 && $2 != --* && $config_seen == 0 ]] || {
-        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host]" >&2
+        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2
         exit 64
       }
       config_path=$2
@@ -30,7 +30,7 @@ while (($#)); do
     --config=*)
       config_path=${arg#--config=}
       [[ -n $config_path && $config_seen == 0 ]] || {
-        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host]" >&2
+        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2
         exit 64
       }
       [[ $config_path == /* ]] || config_path="$invoking_directory/$config_path"
@@ -38,10 +38,10 @@ while (($#)); do
       config_seen=1
       ;;
     -h|--help)
-      echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host]"
+      echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]"
       exit 0
       ;;
-    *) echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host]" >&2; exit 64 ;;
+    *) echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2; exit 64 ;;
   esac
   shift
 done
@@ -80,7 +80,7 @@ exec 9>"$repo_root/.stepanel-guided.lock"
 flock -x 9
 
 publish_journal="$repo_root/.stepanel-guided-publish"
-publish_binaries=(stepanel stepanel-root stepanelctl)
+publish_binaries=(stepanel stepanel-root stepanelctl caddy)
 restore_journal_binary() {
   local name=$1 target="$repo_root/$1" restore_tmp
   if [[ -f "$publish_journal/$name.existed" ]]; then
@@ -147,9 +147,16 @@ run_go() {
 echo 'Building StePanel with the repository-pinned Go toolchain as your user...'
 (
   cd "$repo_root"
-  for binary in "${publish_binaries[@]}"; do
+  for binary in stepanel stepanel-root stepanelctl; do
     run_go build -trimpath -o "$build_dir/$binary" "./cmd/$binary"
   done
+  STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
+  case "$(uname -m)" in
+    x86_64|amd64) caddy_arch=amd64 ;;
+    aarch64|arm64) caddy_arch=arm64 ;;
+    *) echo "Caddy build does not support $(uname -m)." >&2; exit 1 ;;
+  esac
+  install -m 0755 "$build_dir/caddy-build/caddy_linux_$caddy_arch" "$build_dir/caddy"
 )
 
 # Prepare a durable rollback journal before any binary is published. If the

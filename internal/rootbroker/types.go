@@ -36,7 +36,7 @@ type Request struct {
 	// Vhost operations: apply, delete
 	Vhost *VhostRequest `json:"vhost,omitempty"`
 
-	// Proxy operations: apply, reload
+	// Proxy operations: apply, reload, cache-clear
 	Proxy *ProxyRequest `json:"proxy,omitempty"`
 
 	// Git operations: clone, verify-key
@@ -334,9 +334,10 @@ type ProxyRequest struct {
 }
 
 type ProxyResponse struct {
-	Applied  bool `json:"applied,omitempty"`
-	Reloaded bool `json:"reloaded,omitempty"`
-	Deleted  bool `json:"deleted,omitempty"`
+	Applied      bool `json:"applied,omitempty"`
+	Reloaded     bool `json:"reloaded,omitempty"`
+	Deleted      bool `json:"deleted,omitempty"`
+	CacheCleared bool `json:"cache_cleared,omitempty"`
 }
 
 // --- Git Operations ---

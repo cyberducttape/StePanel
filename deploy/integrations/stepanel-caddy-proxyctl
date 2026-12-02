@@ -19,6 +19,11 @@ valid_backend() {
   (( first == 10 || first == 127 || first == 192 && second == 168 || first == 172 && second >= 16 && second <= 31 ))
 }
 case "${1:-}" in
+cache-clear)
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-proxyctl cache-clear' >&2; exit 64; }
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to clear the Caddy response cache' >&2; exit 1; }
+  curl --fail --silent --show-error --max-time 10 --unix-socket /var/lib/caddy/stepanel-admin.sock --request PURGE http://localhost/stepanel-cache-admin/souin/flush >/dev/null
+  ;;
 apply)
   (( $# == 4 )) || { echo 'usage: stepanel-caddy-proxyctl apply SITE DOMAIN BACKEND' >&2; exit 64; }
   site=$2; domain=${3,,}; backend=$4
@@ -33,7 +38,8 @@ apply)
   fi
   backup=''; [[ -f "$path" ]] && backup=$(mktemp) && cp -p "$path" "$backup"
   tmp=$(mktemp "$root/.stepanel.XXXXXX"); trap 'rm -f "$tmp" "$backup"' EXIT
-  printf '%s {\n\treverse_proxy %s\n}\n' "$domain" "$backend" > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"; mv -f "$tmp" "$path"
+  printf '%s {\n\treverse_proxy %s\n}\n' "$domain" "$backend" > "$tmp"
+  chmod 0644 "$tmp"; chown root:root "$tmp"; mv -f "$tmp" "$path"
   if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl reload "$service"; then
     if [[ -n "$backup" ]]; then mv -f "$backup" "$path"; else rm -f "$path"; fi
     if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then systemctl reload "$service" || true; fi

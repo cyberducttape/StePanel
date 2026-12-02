@@ -3,6 +3,7 @@ version: 2
 before:
   hooks:
     - go mod download
+    - bash scripts/build-caddy.sh
 
 builds:
   - id: stepanel
@@ -59,6 +60,10 @@ archives:
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files:
+      - src: .stepanel-caddy-build/caddy_linux_{{ .Arch }}
+        dst: caddy
+        info:
+          mode: 0755
       - LICENSE
       - README.md
       - SECURITY.md

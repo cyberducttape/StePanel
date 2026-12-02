@@ -22,6 +22,19 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 view_mount_changed=0
 
+write_static_cache_block() {
+  printf '%s\n' \
+    '# BEGIN STEPANEL STATIC ASSET CACHE' \
+    $'\t@stepanel_static_assets {' \
+    $'\t\tpath *.css *.js *.mjs *.png *.jpg *.jpeg *.gif *.webp *.avif *.svg *.ico *.woff *.woff2 *.ttf *.otf *.eot' \
+    $'\t\tfile {path}' \
+    $'\t}' \
+    $'\tcache @stepanel_static_assets {' \
+    $'\t\tttl 1h' \
+    $'\t}' \
+    '# END STEPANEL STATIC ASSET CACHE'
+}
+
 # Caddy's systemd unit may have a private mount namespace. A bind mount added
 # after Caddy started is then invisible to an admin-API reload. Restart only
 # when a site's stable view mount changes so the service receives a fresh
@@ -318,6 +331,67 @@ if [[ $action == delete ]]; then
   exit 0
 fi
 
+if [[ $action == cache-sync ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl cache-sync' >&2; exit 64; }
+  cache_files=()
+  cache_backups=()
+  cache_enabled=1
+  [[ -e /etc/caddy/stepanel-cache-disabled ]] && cache_enabled=0
+  rollback_cache_files() {
+    local index
+    for index in "${!cache_files[@]}"; do
+      mv -f "${cache_backups[$index]}" "${cache_files[$index]}"
+    done
+    caddy validate --config /etc/caddy/Caddyfile >/dev/null && systemctl reload "$service" || true
+  }
+  shopt -s nullglob
+  for cache_file in "$root"/site-*.caddy; do
+    [[ -f $cache_file && ! -L $cache_file ]] || continue
+    staged=$(mktemp "$root/.stepanel-cache.XXXXXX")
+    if ! awk -v enabled="$cache_enabled" -v begin='# BEGIN STEPANEL STATIC ASSET CACHE' -v end='# END STEPANEL STATIC ASSET CACHE' '
+      $0 == begin { skip=1; next }
+      $0 == end { skip=0; next }
+      !skip {
+        print
+        if (enabled == 1 && !inserted && $0 ~ /\{$/) {
+          print begin
+          print "\t@stepanel_static_assets {"
+          print "\t\tpath *.css *.js *.mjs *.png *.jpg *.jpeg *.gif *.webp *.avif *.svg *.ico *.woff *.woff2 *.ttf *.otf *.eot"
+          print "\t\tfile {path}"
+          print "\t}"
+          print "\tcache @stepanel_static_assets {"
+          print "\t\tttl 1h"
+          print "\t}"
+          print end
+          inserted=1
+        }
+      }
+      END { if (skip) exit 2 }
+    ' "$cache_file" > "$staged"; then
+      rm -f "$staged"
+      echo "could not update cache policy in $cache_file" >&2
+      rollback_cache_files
+      exit 1
+    fi
+    if cmp -s "$cache_file" "$staged"; then rm -f "$staged"; continue; fi
+    backup=$(mktemp "$root/.stepanel-cache-backup.XXXXXX")
+    cp -p "$cache_file" "$backup"
+    chmod --reference="$cache_file" "$staged"
+    chown --reference="$cache_file" "$staged"
+    cache_files+=("$cache_file")
+    cache_backups+=("$backup")
+    mv -f "$staged" "$cache_file"
+  done
+  if (( ${#cache_files[@]} > 0 )); then
+    if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl reload "$service"; then
+      rollback_cache_files
+      exit 1
+    fi
+  fi
+  for backup in "${cache_backups[@]}"; do rm -f "$backup"; done
+  exit 0
+fi
+
 site=${2:-}
 domain=${3,,}
 [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
@@ -390,6 +464,9 @@ case "$action" in
     if [[ $action == apply-auth ]]; then [[ $auth_user =~ ^[A-Za-z0-9._-]{1,64}$ && $auth_hash =~ $bcrypt_pattern ]] || { echo 'invalid Basic Auth credentials' >&2; exit 1; }; fi
     {
       printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n\troot * %s\n\tencode zstd gzip\n' "$domain" "$document_root"
+      if [[ ! -e /etc/caddy/stepanel-cache-disabled ]]; then
+        write_static_cache_block
+      fi
       cat <<'EOF'
 	@stepanel_sensitive path_regexp stepanel_sensitive (?i)^/(.*/)?(node_modules(/.*)?|\.env(\.[^/]*)?|\.git(/.*)?|\.svn(/.*)?|\.hg(/.*)?|\.ssh(/.*)?|\.aws(/.*)?|\.gnupg(/.*)?|\.htpasswd|\.htaccess|[^/]+\.(sql|sqlite3?|db|dump|log|bak|backup|old|orig|save|tar|tgz|zip|7z|rar|gz|bz2|xz|zst|enc|pem|key|p12|pfx)(\.[^/]*)?)$
 	respond @stepanel_sensitive 404

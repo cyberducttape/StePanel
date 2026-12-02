@@ -982,6 +982,10 @@ func (v *Validator) validateProxyRequest(req *ProxyRequest) error {
 		}
 		return v.validateRouteOwner(req.Site, req.Domain, req.Name, ProxyRouteName(req.WebServer, req.Site, req.Domain))
 	case "reload":
+	case "cache-clear":
+		if req.WebServer != "caddy" {
+			return errors.New("Caddy cache operations require the Caddy web server")
+		}
 	default:
 		return errors.New("unsupported proxy action")
 	}

@@ -296,6 +296,16 @@ before using a host. To explore only the interface without host changes, use
 
 The installer records the selected database engine/version, creates a restricted `stepanel` service account, writes the requested panel hostname into the selected webserver, and binds the control plane to `127.0.0.1:8090`. Caddy provisions HTTPS automatically; Apache installations must complete TLS termination before signing in.
 
+Caddy installs include StePanel's pinned cache-enabled Caddy build. Managed
+file-backed Caddy sites cache existing static assets (CSS, JavaScript, images,
+and fonts) in a bounded in-memory cache for one hour; each object is capped at
+128 KiB and the cache holds at most 1,024 entries. PHP and reverse-proxy app
+responses are not cached.
+Administrators can clear the cache from **Customer & database administration →
+Caddy performance**. Caching is enabled by default. Pass `--no-caddy-cache` to
+`install.sh` or `scripts/install-guided.sh` to turn it off; pass `--caddy-cache`
+to turn it back on during a later upgrade.
+
 Native installation requires a working offsite target. For the guided source
 path above, install rclone before starting setup. After you review the exact
 host and stack support tier, the wizard offers to open `rclone config` if no
