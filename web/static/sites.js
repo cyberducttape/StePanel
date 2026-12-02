@@ -2570,6 +2570,11 @@
       domainProof.replaceChildren(
         el('strong', { id: 'siteDomainProofHeading' }, 'Verify this domain before creating WordPress'),
         el('p', {}, message),
+        el('ol', { className: 'site-domain-proof-steps' }, [
+          el('li', {}, 'Open DNS settings at the company that manages this domain’s nameservers. This is often your domain registrar.'),
+          el('li', {}, 'Add the TXT record StePanel provides below. This proves ownership; it does not change your website, email, or nameservers.'),
+          el('li', {}, 'Return here and choose “Check TXT record”. DNS updates can take a little while to appear.'),
+        ]),
         domainClaimButton,
         domainProofOutput,
       );
@@ -2631,7 +2636,11 @@
           };
           domainProof.replaceChildren(
             el('strong', { id: 'siteDomainProofHeading' }, 'Add this DNS TXT record'),
-            el('p', {}, 'Create one TXT record. If your DNS provider appends the domain automatically, use Host / name; otherwise use Full DNS name. DNS changes can take time to appear.'),
+            el('ol', { className: 'site-domain-proof-steps' }, [
+              el('li', {}, 'Open DNS settings at the company that manages this domain’s nameservers. Keep your existing website and email records.'),
+              el('li', {}, 'Add one TXT record below. Use Host / name if the form asks for a host or name; use Full DNS name if it asks for the complete record name. Leave TTL at its default.'),
+              el('li', {}, 'Return here and choose “Check TXT record”. The update may take a little while to appear.'),
+            ]),
             el('dl', { className: 'site-domain-proof-record' }, [
               el('dt', {}, 'Type'), el('dd', {}, el('code', {}, 'TXT')),
               el('dt', {}, 'Host / name'), el('dd', {}, [el('code', {}, hostLabel), button('Copy host name', () => copyDNSValue(hostLabel, 'Host name'))]),
@@ -2652,7 +2661,12 @@
         'aria-labelledby': 'siteDomainProofHeading',
       }, [
         el('strong', { id: 'siteDomainProofHeading' }, 'Verify this domain before creating WordPress'),
-        el('p', {}, 'Add a DNS TXT record to prove you control this domain. StePanel checks that record before it creates the site.'),
+        el('p', {}, 'You’ll add one DNS TXT verification record to prove you control this domain. This does not change your existing website, email, or nameservers.'),
+        el('ol', { className: 'site-domain-proof-steps' }, [
+          el('li', {}, 'Open DNS settings at the company that manages this domain’s nameservers. This is often your domain registrar.'),
+          el('li', {}, 'Add the TXT record StePanel provides below.'),
+          el('li', {}, 'Return here and choose “Check TXT record”. DNS updates can take a little while to appear.'),
+        ]),
         domainClaimButton,
         domainProofOutput,
       ]);
