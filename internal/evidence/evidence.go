@@ -171,7 +171,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 			return nil
 		}
 		if attempt+1 < maxTransientAttempts && transientGitHubStatus(resp.StatusCode) {
-			if err := waitRetry(ctx, attempt); err != nil {
+			if err := waitRetry(ctx, attempt, resp.Header.Get("Retry-After")); err != nil {
 				return fmt.Errorf("GET %s: retry interrupted: %w", path, err)
 			}
 			continue
@@ -193,8 +193,15 @@ func transientGitHubStatus(status int) bool {
 	}
 }
 
-func waitRetry(ctx context.Context, attempt int) error {
+func waitRetry(ctx context.Context, attempt int, retryAfter string) error {
 	delay := 250 * time.Millisecond * time.Duration(1<<attempt)
+	if retryDelay, err := time.ParseDuration(strings.TrimSpace(retryAfter) + "s"); err == nil && retryDelay > delay {
+		delay = retryDelay
+	} else if retryAt, err := http.ParseTime(retryAfter); err == nil {
+		if retryDelay := time.Until(retryAt); retryDelay > delay {
+			delay = retryDelay
+		}
+	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {

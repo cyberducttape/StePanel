@@ -176,6 +176,30 @@ func TestClientRetriesTransientGitHubErrors(t *testing.T) {
 	}
 }
 
+func TestClientHonorsRetryAfterForRateLimit(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []Run{run(1, shaA, "completed", "success")}})
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, Repo: "owner/repo", HTTP: server.Client()}
+	started := time.Now()
+	_, err := client.Runs(context.Background(), "ci.yml", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || time.Since(started) < 900*time.Millisecond {
+		t.Fatalf("requests=%d elapsed=%s; want one request after Retry-After", requests, time.Since(started))
+	}
+}
+
 func TestClientDoesNotRetryPermanentGitHubErrors(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
