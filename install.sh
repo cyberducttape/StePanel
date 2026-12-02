@@ -4,8 +4,6 @@ set -Eeuo pipefail
 # preflight silently. The rollback trap replaces this once it is armed.
 trap 'printf "install.sh: line %s: command exited with status %s: %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
-if [[ $EUID -ne 0 ]]; then echo "Run as root: sudo ./install.sh" >&2; exit 1; fi
-
 INSTALL_STARTED_SECONDS=$SECONDS
 install_phase() {
   printf 'installer phase [%s +%ss] %s\n' \
@@ -26,14 +24,19 @@ TAKE_OVER_HOST=0
 # by `stepanel setup` (or written by hand in the same KEY="value" format).
 GUIDED=0
 CONFIG_FILE=""
-INSTALL_USAGE="usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]"
+INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
+CADDY_CACHE_OPTION=""
 while (( $# > 0 )); do
   case $1 in
     --unsafe-lab) UNSAFE_LAB=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --take-over-host) TAKE_OVER_HOST=1 ;;
-    --caddy-cache) STEPANEL_CADDY_CACHE=1 ;;
-    --no-caddy-cache) STEPANEL_CADDY_CACHE=0 ;;
+    --caddy-cache)
+      [[ $CADDY_CACHE_OPTION != 0 ]] || { echo "--caddy-cache and --no-caddy-cache cannot be combined ($INSTALL_USAGE)" >&2; exit 64; }
+      CADDY_CACHE_OPTION=1; STEPANEL_CADDY_CACHE=1 ;;
+    --no-caddy-cache)
+      [[ $CADDY_CACHE_OPTION != 1 ]] || { echo "--caddy-cache and --no-caddy-cache cannot be combined ($INSTALL_USAGE)" >&2; exit 64; }
+      CADDY_CACHE_OPTION=0; STEPANEL_CADDY_CACHE=0 ;;
     --guided) GUIDED=1 ;;
     --config)
       [[ $# -ge 2 && -n $2 ]] || { echo "--config requires a file ($INSTALL_USAGE)" >&2; exit 64; }
@@ -44,6 +47,7 @@ while (( $# > 0 )); do
   esac
   shift
 done
+if [[ $EUID -ne 0 ]]; then echo "Run as root: sudo ./install.sh" >&2; exit 1; fi
 SAFETY_BYPASS_VARS=(STEPANEL_SKIP_QUOTA_CHECK STEPANEL_SKIP_STARTUP_DB_RECONCILE STEPANEL_SKIP_STARTUP_HOST_RECONCILE STEPANEL_LAB_HTTP_COOKIES STEPANEL_LAB_DIRECT_ROOT_BROKER)
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_USER="stepanel"; APP_DIR="/opt/stepanel"; DATA_DIR="/var/lib/ste-panel"; ENV_FILE="/etc/ste-panel.env"

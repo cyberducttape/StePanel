@@ -75,6 +75,7 @@ shell-contract-check:
 	bash scripts/test-appctl-unit-ownership.sh
 	bash scripts/test-env-exec.sh
 	bash scripts/test-install-support-tier.sh
+	bash scripts/test-install-cache-flags.sh
 	bash scripts/test-install-guided-preflight-order.sh
 	bash scripts/test-install-doctor.sh
 	bash scripts/test-install-offsite-preflight.sh
@@ -87,7 +88,7 @@ shell-contract-check:
 	bash scripts/test-install-quota-preflight.sh
 	bash scripts/test-install-package-preflight.sh
 	bash scripts/test-install-database-version-preflight.sh
-	bash -n scripts/install-guided.sh scripts/install-host-preflight.sh scripts/test-install-guided-preflight-order.sh scripts/test-install-doctor.sh scripts/test-install-offsite-preflight.sh scripts/test-install-guided.sh scripts/go-toolchain.sh scripts/evaluate-local.sh
+	bash -n scripts/install-guided.sh scripts/install-host-preflight.sh scripts/test-install-guided-preflight-order.sh scripts/test-install-doctor.sh scripts/test-install-offsite-preflight.sh scripts/test-install-guided.sh scripts/test-install-cache-flags.sh scripts/go-toolchain.sh scripts/evaluate-local.sh
 	bash scripts/test-install-guided.sh
 	bash scripts/test-evaluation-bootstrap.sh
 	bash scripts/test-install-env-file.sh
