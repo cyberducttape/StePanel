@@ -311,18 +311,19 @@ records that the disposable container had no project quota enforcement,
 repeated recovery, quota, port-policy, physical-host, or mount gates.
 
 **Current-source Ubuntu installed-host and Caddy cache smoke (2026-12-02):**
-The exact-source snapshot archive from `74a99ba3206d71892111f4ff027be80ff96b20e7`
-installed and passed on Ubuntu 24.04 + Caddy + MariaDB in
-[run 46813769246](https://github.com/cyberducttape/StePanel/actions/runs/46813769246).
-It passed one recovery-matrix iteration, the installed WordPress HTTPS/database
-recovery proof (4,659 ms RTO), and identity-collision repair. The installed
-Caddy test confirmed a CSS asset update at the same URL stayed cached, reported
-a hit from the configured bounded Otter storage, and served the updated bytes
-after the privileged cache-clear helper ran. Caddy logged the configured
-Otter cache-pool size of 1,024. The disposable host did not enforce project
-quotas. This is one container run; it does not close repeated recovery,
-real-mount, physical-host, or production capacity gates. Production remains
-**NO-GO**.
+The exact-source snapshot archive from
+`5fc93c09e0ade4acbf6f79313a879a77d3a6ecc5` installed and passed on Ubuntu
+24.04 + Caddy + MariaDB in [run 46820131094](https://github.com/cyberducttape/StePanel/actions/runs/46820131094).
+It passed the installed WordPress HTTPS/database recovery proof (8,088 ms RTO).
+The installed Caddy test confirmed a CSS asset update at the same URL stayed
+cached with a hit from the configured bounded Otter storage. Public GET of the
+cache-management listing and public PURGE of its flush endpoint both returned
+error statuses, and the cached asset stayed unchanged until the privileged
+cache-clear helper ran. Caddy logged the configured Otter cache-pool size of
+1,024. The disposable host did not enforce project quotas. This is one
+container run; it does not close repeated recovery, real-mount, physical-host,
+or production capacity gates. See the [reviewed smoke report](./lab-results/2026-12-02-current-source-caddy-cache-public-api-smoke-5fc93c0.md).
+Production remains **NO-GO**.
 
 **Six-host recovery cohort outcome (2026-12-01):** Run
 [46613945077](https://github.com/cyberducttape/StePanel/actions/runs/46613945077)
