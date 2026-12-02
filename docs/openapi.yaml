@@ -158,6 +158,14 @@ paths:
         '200': {description: Conversion preview}
         '202': {description: Converted rules validated and applied}
         '422': {description: Unsupported or invalid directives require operator review}
+  /api/v1/caddy/cache/clear:
+    post:
+      summary: Clear the Caddy static asset cache
+      description: Administrator-only. Clears cached static assets for managed Caddy sites; cache control uses the private local Caddy admin socket.
+      responses:
+        '200': {description: Caddy response cache cleared}
+        '403': {description: Administrator authentication or CSRF validation required}
+        '503': {description: Caddy cache purge could not be completed}
   /api/v1/apps:
     get:
       summary: List managed Node applications
