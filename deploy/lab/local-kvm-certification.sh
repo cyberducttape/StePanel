@@ -215,8 +215,11 @@ if [[ ${RESUME:-0} != 1 ]]; then
   && go build -trimpath -ldflags='-s -w' -o "$run_dir/stepanel-root" ./cmd/stepanel-root \
   && go build -trimpath -ldflags='-s -w' -o "$run_dir/stepanelctl" ./cmd/stepanelctl \
   && go test -c -trimpath -o "$run_dir/stepanel-enospc.test" .)
+STEPANEL_CADDY_BUILD_DIR="$run_dir/caddy-build" bash "$repo/scripts/build-caddy.sh"
+install -m 0755 "$run_dir/caddy-build/caddy_linux_amd64" "$run_dir/caddy"
+"$run_dir/caddy" list-modules | grep -Fxq http.handlers.cache
 tar -czf "$run_dir/source.tar.gz" --exclude=.git --exclude=node_modules --exclude=test-results -C "$repo" . \
-  -C "$run_dir" stepanel stepanel-root stepanelctl stepanel-enospc.test
+  -C "$run_dir" stepanel stepanel-root stepanelctl stepanel-enospc.test caddy
 
 # --- Boot ------------------------------------------------------------------
 qemu-img create -q -f qcow2 -F qcow2 -b "$(realpath "$image")" "$run_dir/root.qcow2" 20G
