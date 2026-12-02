@@ -675,6 +675,13 @@ else
   command -v caddy >/dev/null 2>&1 || { echo 'Caddy was selected but the caddy executable is unavailable; configure the Caddy repository first.' >&2; exit 1; }
   [[ -x "$ROOT_DIR/caddy" ]] || { echo 'This StePanel release is missing its Caddy cache build.' >&2; exit 1; }
   install -m 0755 -o root -g root "$ROOT_DIR/caddy" "$(command -v caddy)"
+  # Replacing the RPM executable drops its SELinux label. On enforcing EL
+  # hosts that label selects Caddy's httpd_t domain; without it the service
+  # cannot create its private admin socket and the install rolls back.
+  if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+    command -v restorecon >/dev/null 2>&1 || { echo 'restorecon is required to label the custom Caddy binary on SELinux hosts.' >&2; exit 1; }
+    restorecon -F "$(command -v caddy)"
+  fi
   caddy list-modules | grep -Fxq http.handlers.cache || { echo 'The packaged Caddy binary does not contain the StePanel response-cache module.' >&2; exit 1; }
   APACHE_SERVICE=caddy
 fi
