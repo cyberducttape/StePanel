@@ -4,18 +4,30 @@ set -Eeuo pipefail
 # Build StePanel as the checkout owner, then use sudo for the read-only host
 # preflight and privileged install or upgrade. This keeps the Go toolchain and
 # module cache out of the root account while keeping source setup one command.
-if (( EUID == 0 )); then
-  echo 'Run this command as your normal user; it uses sudo for host checks and installation.' >&2
-  exit 1
-fi
-
 install_args=()
 config_seen=0
+caddy_cache_option=""
 invoking_directory=$PWD
 while (($#)); do
   arg=$1
   case "$arg" in
-    --take-over-host|--dry-run|--caddy-cache|--no-caddy-cache) install_args+=("$arg") ;;
+    --take-over-host|--dry-run) install_args+=("$arg") ;;
+    --caddy-cache)
+      [[ $caddy_cache_option != 0 ]] || {
+        echo '--caddy-cache and --no-caddy-cache cannot be combined' >&2
+        exit 64
+      }
+      caddy_cache_option=1
+      install_args+=("$arg")
+      ;;
+    --no-caddy-cache)
+      [[ $caddy_cache_option != 1 ]] || {
+        echo '--caddy-cache and --no-caddy-cache cannot be combined' >&2
+        exit 64
+      }
+      caddy_cache_option=0
+      install_args+=("$arg")
+      ;;
     --config)
       [[ $# -ge 2 && -n $2 && $2 != --* && $config_seen == 0 ]] || {
         echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2
@@ -45,6 +57,11 @@ while (($#)); do
   esac
   shift
 done
+
+if (( EUID == 0 )); then
+  echo 'Run this command as your normal user; it uses sudo for host checks and installation.' >&2
+  exit 1
+fi
 
 if (( config_seen )); then
   [[ -f $config_path && ! -L $config_path ]] || {
