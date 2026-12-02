@@ -1700,7 +1700,7 @@
         el('div', { className: 'section-heading' }, [el('h3', {}, 'Backup status'), ctx.badge(badge[0], badge[1])]),
         el('p', { className: 'panel-intro' }, 'A backup is a saved copy of your website and its database. A restore test checks whether that copy can be used.'),
         el('dl', { className: 'recovery-facts' }, [
-          ['Latest backup', last ? ctx.formatAge(last.verified_at || last.created_at) : 'None', last ? last.verified_at ? 'Integrity check passed.' : 'Integrity check has not been confirmed.' : 'Create a backup to save a copy of this website.'],
+          ['Latest backup', last ? ctx.formatAge(last.created_at || last.verified_at) : 'None', last ? last.verified_at ? `Integrity check passed ${ctx.formatAge(last.verified_at)}.` : 'Integrity check has not been confirmed.' : 'Create a backup to save a copy of this website.'],
           ['Restore test', restoreLabel, restoreDetail],
           ['Copy outside this server', offsiteLabel, offsiteDetail],
         ].map(([label, value, note]) => el('div', {}, [
