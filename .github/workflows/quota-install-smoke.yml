@@ -46,6 +46,10 @@ jobs:
           go build -trimpath -ldflags='-s -w' -o stepanel-root ./cmd/stepanel-root
           go build -trimpath -ldflags='-s -w' -o stepanelctl ./cmd/stepanelctl
           go test -c -trimpath -o stepanel-enospc.test .
+          caddy_build_dir="$RUNNER_TEMP/stepanel-quota-caddy"
+          STEPANEL_CADDY_BUILD_DIR="$caddy_build_dir" bash scripts/build-caddy.sh
+          install -m 0755 "$caddy_build_dir/caddy_linux_amd64" "$RUNNER_TEMP/stepanel-quota-caddy-amd64"
+          "$RUNNER_TEMP/stepanel-quota-caddy-amd64" list-modules | grep -Fxq http.handlers.cache
       - name: Boot quota-enabled disposable Ubuntu guest and install
         run: |
           set -Eeuo pipefail
@@ -206,6 +210,10 @@ jobs:
           timeout --foreground 30s scp -i "$vm_root/id_ed25519" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 \
             "$vm_root/stepanel-source.tar.gz" vmtest@127.0.0.1:/tmp/stepanel-source.tar.gz
           timeout --foreground 30s ssh "${ssh_args[@]}" vmtest@127.0.0.1 'sudo mkdir -p /work && sudo tar -xzf /tmp/stepanel-source.tar.gz -C /work'
+          timeout --foreground 30s scp -i "$vm_root/id_ed25519" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 \
+            "$RUNNER_TEMP/stepanel-quota-caddy-amd64" vmtest@127.0.0.1:/tmp/stepanel-caddy
+          timeout --foreground 20s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
+            'sudo install -o root -g root -m 0755 /tmp/stepanel-caddy /work/caddy'
           timeout --foreground 20s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
             "sudo bash -s -- '$quota_filesystem'" <<'REMOTE'
           set -Eeuxo pipefail
