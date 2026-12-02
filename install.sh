@@ -1362,8 +1362,8 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
         install_journal_record selinux_configuration started manual 'persistent SELinux labels and booleans may remain after rollback'
         SELINUX_CONFIGURATION_STARTED=1
       fi
-      if ! semanage fcontext -a -t httpd_var_run_t '/run/caddy(/.*)?' 2>/dev/null; then
-        semanage fcontext -m -t httpd_var_run_t '/run/caddy(/.*)?'
+      if ! semanage fcontext -a -t httpd_var_run_t '/var/run/caddy(/.*)?' 2>/dev/null; then
+        semanage fcontext -m -t httpd_var_run_t '/var/run/caddy(/.*)?'
       fi
       printf 'ExecStartPre=+%s -RF /run/caddy\n' "$(command -v restorecon)"
     fi
