@@ -399,7 +399,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('.site-domain-proof-record')).toContainText('_stepanel');
   await expect(page.locator('.site-domain-proof-record')).toContainText('_stepanel.newsite.example.org');
   await expect(page.locator('#wordpressCreateFields')).toContainText('e2e-domain-proof-token');
-  await expect(page.locator('#wordpressCreateFields')).toContainText('If your DNS provider appends the domain automatically');
+  await expect(page.locator('#wordpressCreateFields')).toContainText('Use Host / name if the form asks for a host or name');
   await page.getByRole('button', { name: 'Copy host name' }).click();
   await expect(page.locator('#wordpressCreateFields')).toContainText('Host name copied');
   expect(await page.evaluate(() => window.__copiedText)).toBe('_stepanel');
