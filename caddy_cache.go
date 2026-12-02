@@ -2,11 +2,28 @@ package stepanel
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
 )
+
+const caddyCacheDisabledMarker = "/etc/caddy/stepanel-cache-disabled"
+
+// caddyCacheEnabled reflects the installer-managed cache opt-out marker. If
+// its state cannot be read, report caching as off so the UI never promises a
+// cache or offers a purge action that cannot work.
+func (a *App) caddyCacheEnabled() bool {
+	return a.Config.WebServer == "caddy" && caddyCacheEnabledAt(caddyCacheDisabledMarker)
+}
+
+func caddyCacheEnabledAt(disabledMarker string) bool {
+	_, err := os.Lstat(disabledMarker)
+	return errors.Is(err, fs.ErrNotExist)
+}
 
 func (a *App) clearCaddyCache(w http.ResponseWriter, r *http.Request) {
 	if a.Config.WebServer != "caddy" {

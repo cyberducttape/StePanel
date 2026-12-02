@@ -45,8 +45,8 @@ func (a *App) customerPanel(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"Title": "StePanel", "Config": a.Config, "AssetVersion": a.AssetVersion, "CSRF": csrf,
 		"AuthEnabled": a.Auth.Enabled, "Username": username, "Now": time.Now(), "Jobs": jobs,
-		"JobsUnavailable": jobsUnavailable,
-		"Account":         account, "AccountSiteCount": len(sites),
+		"JobsUnavailable": jobsUnavailable, "CaddyCacheEnabled": a.caddyCacheEnabled(),
+		"Account": account, "AccountSiteCount": len(sites),
 		"CanCreateSite":     siteCreationState == "available",
 		"SiteCreationState": siteCreationState, "SiteLimit": siteLimit,
 	}

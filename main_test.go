@@ -76,6 +76,37 @@ func TestEmbeddedDashboardTemplate(t *testing.T) {
 	}
 }
 
+func TestCaddyCacheDashboardMatchesConfiguredSetting(t *testing.T) {
+	view, _, err := loadViews()
+	if err != nil {
+		t.Fatalf("parse embedded views: %v", err)
+	}
+	data := map[string]any{
+		"Title": "StePanel", "Config": Config{WebServer: "caddy"}, "AssetVersion": "test-assets",
+		"Now": time.Now(), "Servers": []ServiceSummary{}, "Healthy": 0, "Alerts": 0,
+		"Security": []SecurityCheck{}, "Jobs": []Job{}, "Capabilities": map[string]bool{},
+		"IsAdministrator": true, "Database": DatabaseAdmin{},
+	}
+	for _, tc := range []struct {
+		name, want, unwanted string
+		enabled              bool
+	}{
+		{name: "enabled", enabled: true, want: "id=\"clearCaddyCache\"", unwanted: "Caching is turned off"},
+		{name: "disabled", want: "Caching is turned off", unwanted: "id=\"clearCaddyCache\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data["CaddyCacheEnabled"] = tc.enabled
+			var rendered bytes.Buffer
+			if err := view.Execute(&rendered, data); err != nil {
+				t.Fatalf("render dashboard: %v", err)
+			}
+			if !strings.Contains(rendered.String(), tc.want) || strings.Contains(rendered.String(), tc.unwanted) {
+				t.Fatalf("cache UI does not match enabled=%t", tc.enabled)
+			}
+		})
+	}
+}
+
 func TestEmbeddedAssetVersion(t *testing.T) {
 	version, err := embeddedAssetVersion()
 	if err != nil {

@@ -75,7 +75,7 @@
       <section class="import-panel panel-view" id="files" aria-labelledby="files-heading" data-view="files" hidden>
         <div class="section-heading"><div><p class="eyebrow">File manager</p><h1 id="files-heading">Files</h1></div></div>
         <p class="import-copy">Choose a website to browse its files. Upload files to publish or update your site, or click a text file to edit it. Saving updates the live file immediately; changes are recorded in your activity.</p>
-        {{ if eq .Config.WebServer "caddy" }}<p class="import-note">Caddy may keep images, stylesheets, scripts, and fonts in its cache for up to one hour. To show an updated file right away, publish it under a new filename and update your page to use that name. If you need to keep the same filename, ask your hosting provider to clear the cache.</p>{{ end }}
+        {{ if .CaddyCacheEnabled }}<p class="import-note">Caddy may keep images, stylesheets, scripts, and fonts in its cache for up to one hour. To show an updated file right away, publish it under a new filename and update your page to use that name. If you need to keep the same filename, ask your hosting provider to clear the cache.</p>{{ end }}
         <div class="file-manager" id="fileManager">
           <div class="file-manager-bar">
             <div class="field"><label for="fileSite">Website</label><select id="fileSite"></select></div>
