@@ -707,6 +707,27 @@ else
     cat "$cache_headers" >&2
     exit 1
   }
+  public_cache_api_status=$(curl --insecure --silent --show-error --output /dev/null --max-time 10 --write-out '%{http_code}' \
+    --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-admin/souin/)
+  [[ $public_cache_api_status =~ ^[0-9]{3}$ && $public_cache_api_status -ge 400 ]] || {
+    echo "Caddy cache management API is publicly readable (HTTP $public_cache_api_status)" >&2
+    exit 1
+  }
+  public_cache_purge_status=$(curl --insecure --silent --show-error --output /dev/null --max-time 10 --write-out '%{http_code}' \
+    --request PURGE --resolve ci-smoke.localhost:443:127.0.0.1 \
+    https://ci-smoke.localhost/stepanel-cache-admin/souin/flush)
+  [[ $public_cache_purge_status =~ ^[0-9]{3}$ && $public_cache_purge_status -ge 400 ]] || {
+    echo "Caddy cache management API accepted a public purge request (HTTP $public_cache_purge_status)" >&2
+    exit 1
+  }
+  cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
+  cache_status=${cache_response##*$'\n'}
+  cache_body=${cache_response%$'\n'*}
+  [[ $cache_status == 200 && $cache_body == cache-version-one ]] || {
+    echo "A public cache API request unexpectedly changed the cached asset (HTTP $cache_status, body: $cache_body)" >&2
+    exit 1
+  }
   /usr/local/sbin/stepanel-proxyctl cache-clear
   cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
     --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
