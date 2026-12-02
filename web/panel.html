@@ -42,12 +42,15 @@
           <div class="panel-onboarding-heading"><div><p class="eyebrow">Getting started</p><h2 id="panelOnboardingHeading">Your next steps</h2><p id="panelOnboardingProgress" role="status" aria-live="polite">Checking your websites and backups…</p></div><button class="quiet-action" id="panelOnboardingRefresh" type="button">Refresh status</button></div>
           <ol class="panel-onboarding-list" id="panelOnboardingList" aria-live="polite"><li class="empty-state">Loading your setup checklist…</li></ol>
         </section>
-        <div class="account-grid panel-account-facts" aria-label="Hosting account">
-          <article class="account-card"><span class="metric-label">Account</span><strong id="panelAccount">—</strong><small>Hosting account name</small></article>
-          <article class="account-card"><span class="metric-label">System user</span><strong class="mono" id="panelUnixUser">—</strong><small>Owns your files and runs your sites</small></article>
-          <article class="account-card"><span class="metric-label">Home directory</span><strong class="mono panel-path" id="panelHome">—</strong><small>Your main website is served from public_html</small></article>
-          <article class="account-card"><span class="metric-label">Plan</span><strong>{{ .Account.Plan }}</strong><small>Limits are on the Account page</small></article>
-        </div>
+        <details class="panel-account-details">
+          <summary>SFTP and account details</summary>
+          <p class="import-copy">Use these details when connecting an SFTP app or asking your hosting operator for account support.</p>
+          <div class="account-grid panel-account-facts" aria-label="Hosting account">
+            <article class="account-card"><span class="metric-label">Account</span><strong id="panelAccount">—</strong><small>Hosting account name</small></article>
+            <article class="account-card"><span class="metric-label">SFTP username</span><strong class="mono" id="panelUnixUser">—</strong><small>Use this username when connecting over SFTP</small></article>
+            <article class="account-card"><span class="metric-label">Home folder</span><strong class="mono panel-path" id="panelHome">—</strong><small>Your main website is stored in this account folder</small></article>
+          </div>
+        </details>
         <div class="section-heading"><div><p class="eyebrow">Websites</p><h2>Your websites</h2></div><a class="quiet-action" href="#websites">Manage websites →</a></div>
         <p class="import-note" id="panelSitesStatus" role="status" aria-live="polite">Loading your websites…</p>
         <ul class="resource-list panel-site-list" id="panelSiteList"></ul>

@@ -46,7 +46,10 @@
 .panel-setup-copy p { margin-top: 3px; color: var(--cp-muted); font-size: 11px; line-height: 1.5; }
 .panel-setup-step a { color: var(--appearance-link, var(--cp-accent)); font-size: 11px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .panel-setup-step a:hover { text-decoration: underline; }
-.panel-account-facts { margin-bottom: 24px; }
+.panel-account-details { margin: 0 0 24px; padding: 14px 16px; border: 1px solid var(--cp-line); border-radius: 12px; background: var(--cp-surface); }
+.panel-account-details > summary { cursor: pointer; color: var(--cp-text); font-size: 13px; font-weight: 650; }
+.panel-account-details > .import-copy { margin: 10px 0; }
+.panel-account-facts { margin-top: 12px; }
 .panel-path { overflow-wrap: anywhere; font-size: 15px; }
 
 /* Account paths are long; they wrap rather than widen the page. */

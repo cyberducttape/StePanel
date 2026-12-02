@@ -331,9 +331,9 @@
 
   const renderSummaries = () => {
     renderWelcome();
-    $('#panelAccount').textContent = hosting.account || '—';
-    $('#panelUnixUser').textContent = hosting.unix_user || 'Not yet created';
-    $('#panelHome').textContent = hosting.home || '—';
+    if ($('#panelAccount')) $('#panelAccount').textContent = hosting.account || '—';
+    if ($('#panelUnixUser')) $('#panelUnixUser').textContent = hosting.unix_user || 'Not yet created';
+    if ($('#panelHome')) $('#panelHome').textContent = hosting.home || '—';
     const siteStatus = $('#panelSitesStatus');
     const issues = [];
     if (hostingError) issues.push(`Website assignments could not be refreshed: ${hostingError}`);
