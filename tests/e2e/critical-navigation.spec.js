@@ -33,6 +33,36 @@ test('login and overview accessibility', async ({ page }) => {
   await checkA11y(page);
 });
 
+test('Caddy cache control reports clear success and failure', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', `
+    <section aria-label="Caddy cache controls">
+      <button id="clearCaddyCache" type="button">Clear Caddy cache</button>
+      <output id="caddyCacheStatus" role="status" aria-live="polite"></output>
+    </section>
+  `));
+  let responseStatus = 200;
+  await page.route('**/api/caddy/cache/clear', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({});
+    if (responseStatus === 200) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"cleared"}' });
+      return;
+    }
+    await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Caddy cache could not be cleared"}' });
+  });
+  await page.addScriptTag({ url: new URL('/static/caddy-cache.js', page.url()).href });
+
+  const button = page.getByRole('button', { name: 'Clear Caddy cache' });
+  const status = page.locator('#caddyCacheStatus');
+  await button.click();
+  await expect(status).toHaveText('Caddy cache cleared.');
+  responseStatus = 503;
+  await button.click();
+  await expect(status).toHaveText('Caddy cache could not be cleared');
+  await expect(status).toHaveClass(/error/);
+});
+
 test('first-run primary action follows the next unresolved setup step', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   let healthResponse = {
