@@ -561,6 +561,7 @@ chmod 0600 "$INSTALL_JOURNAL"
 JOURNAL_FILE=$INSTALL_JOURNAL
 install_journal_init
 INSTALL_JOURNAL_TERMINAL=0
+SELINUX_CONFIGURATION_STARTED=0
 install_journal_record inventory started retained "os=$ID:$VERSION_ID package_manager=$PKG web_server=$WEB_SERVER database=$DB_ENGINE:$DB_VERSION"
 install_journal_package() {
   local package=$1 state
@@ -1357,6 +1358,10 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
       command -v semanage >/dev/null 2>&1 || { echo 'semanage is required to label the private Caddy admin socket on SELinux hosts.' >&2; exit 1; }
       command -v restorecon >/dev/null 2>&1 || { echo 'restorecon is required to label the private Caddy admin socket on SELinux hosts.' >&2; exit 1; }
+      if (( SELINUX_CONFIGURATION_STARTED == 0 )); then
+        install_journal_record selinux_configuration started manual 'persistent SELinux labels and booleans may remain after rollback'
+        SELINUX_CONFIGURATION_STARTED=1
+      fi
       if ! semanage fcontext -a -t httpd_var_run_t '/run/caddy(/.*)?' 2>/dev/null; then
         semanage fcontext -m -t httpd_var_run_t '/run/caddy(/.*)?'
       fi
@@ -1629,7 +1634,10 @@ install -m 0644 "$ROOT_DIR/deploy/stepanel.logrotate" /etc/logrotate.d/stepanel
 rm -f /etc/sudoers.d/stepanel
 if [[ "$INSTALL_SECURITY" == "1" ]]; then install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-malware-guard" /usr/local/sbin/stepanel-malware-guard; install -m 0644 "$ROOT_DIR/deploy/stepanel-malware-guard.service" /etc/systemd/system/stepanel-malware-guard.service; fi
 if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
-  install_journal_record selinux_configuration started manual "restorecon and persistent SELinux boolean changes may remain after rollback"
+  if (( SELINUX_CONFIGURATION_STARTED == 0 )); then
+    install_journal_record selinux_configuration started manual 'restorecon and persistent SELinux boolean changes may remain after rollback'
+    SELINUX_CONFIGURATION_STARTED=1
+  fi
   command -v semanage >/dev/null 2>&1 || { echo 'semanage is required to configure SELinux labels for placed-site document roots' >&2; exit 1; }
   if command -v restorecon >/dev/null 2>&1; then
     restorecon_paths=(/opt/stepanel /var/lib/ste-panel /var/lib/stepanel /var/lib/stepanel/recovery /var/lib/stepanel-privileged /var/backups/stepanel /var/www/sites "$PROXY_ROOT" "$VHOST_ROOT")
