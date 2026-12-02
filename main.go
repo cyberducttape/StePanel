@@ -1094,7 +1094,7 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 	if isAdministrator {
 		security = a.SecurityChecks()
 	}
-	if err := a.View.Execute(w, map[string]any{"Title": "StePanel", "Config": a.Config, "AssetVersion": a.AssetVersion, "CSRF": csrf, "AuthEnabled": a.Auth.Enabled, "Username": a.Auth.UsernameForRequest(r), "Now": time.Now(), "Servers": servers, "Healthy": healthy, "Alerts": alerts, "Security": security, "Jobs": jobs, "JobsUnavailable": jobsUnavailable, "Capabilities": a.Capabilities(), "Database": a.DatabaseAdmin(), "IsAdministrator": isAdministrator, "CanCreateSite": canCreateSite, "Account": account, "AccountSiteCount": accountSiteCount, "CaddyCacheEnabled": a.caddyCacheEnabled()}); err != nil {
+	if err := a.View.Execute(w, map[string]any{"Title": "StePanel", "Config": a.Config, "AssetVersion": a.AssetVersion, "CSRF": csrf, "AuthEnabled": a.Auth.Enabled, "Username": a.Auth.UsernameForRequest(r), "Now": time.Now(), "Servers": servers, "Healthy": healthy, "Alerts": alerts, "Security": security, "Jobs": jobs, "JobsUnavailable": jobsUnavailable, "Capabilities": a.Capabilities(), "Database": a.DatabaseAdmin(), "IsAdministrator": isAdministrator, "CanCreateSite": canCreateSite, "Account": account, "AccountSiteCount": accountSiteCount, "CaddyCacheStatus": a.caddyCacheStatus()}); err != nil {
 		log.Printf("dashboard render failed: %v", err)
 	}
 }

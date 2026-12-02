@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
@@ -13,16 +14,37 @@ import (
 
 const caddyCacheDisabledMarker = "/etc/caddy/stepanel-cache-disabled"
 
-// caddyCacheEnabled reflects the installer-managed cache opt-out marker. If
-// its state cannot be read, report caching as off so the UI never promises a
-// cache or offers a purge action that cannot work.
-func (a *App) caddyCacheEnabled() bool {
-	return a.Config.WebServer == "caddy" && caddyCacheEnabledAt(caddyCacheDisabledMarker)
+const (
+	caddyCacheEnabled  = "enabled"
+	caddyCacheDisabled = "disabled"
+	caddyCacheUnknown  = "unknown"
+	caddyCacheNoServer = "unavailable"
+)
+
+// caddyCacheStatus reflects the installer-managed cache opt-out marker. An
+// unreadable or missing Caddy configuration directory is reported as unknown
+// rather than incorrectly claiming that caching is off.
+func (a *App) caddyCacheStatus() string {
+	return caddyCacheStatusAt(a.Config.WebServer, caddyCacheDisabledMarker)
 }
 
-func caddyCacheEnabledAt(disabledMarker string) bool {
-	_, err := os.Lstat(disabledMarker)
-	return errors.Is(err, fs.ErrNotExist)
+func caddyCacheStatusAt(webServer, disabledMarker string) string {
+	if webServer != "caddy" {
+		return caddyCacheNoServer
+	}
+	dir, err := os.Stat(filepath.Dir(disabledMarker))
+	if err != nil || !dir.IsDir() {
+		return caddyCacheUnknown
+	}
+	_, err = os.Lstat(disabledMarker)
+	switch {
+	case err == nil:
+		return caddyCacheDisabled
+	case errors.Is(err, fs.ErrNotExist):
+		return caddyCacheEnabled
+	default:
+		return caddyCacheUnknown
+	}
 }
 
 func (a *App) clearCaddyCache(w http.ResponseWriter, r *http.Request) {

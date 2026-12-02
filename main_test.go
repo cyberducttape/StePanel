@@ -88,20 +88,20 @@ func TestCaddyCacheDashboardMatchesConfiguredSetting(t *testing.T) {
 		"IsAdministrator": true, "Database": DatabaseAdmin{},
 	}
 	for _, tc := range []struct {
-		name, want, unwanted string
-		enabled              bool
+		name, status, want, unwanted string
 	}{
-		{name: "enabled", enabled: true, want: "id=\"clearCaddyCache\"", unwanted: "Caching is turned off"},
-		{name: "disabled", want: "Caching is turned off", unwanted: "id=\"clearCaddyCache\""},
+		{name: "enabled", status: caddyCacheEnabled, want: "id=\"clearCaddyCache\"", unwanted: "Caching is turned off"},
+		{name: "disabled", status: caddyCacheDisabled, want: "Caching is turned off", unwanted: "id=\"clearCaddyCache\""},
+		{name: "unknown", status: caddyCacheUnknown, want: "Cache status is unavailable", unwanted: "id=\"clearCaddyCache\""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data["CaddyCacheEnabled"] = tc.enabled
+			data["CaddyCacheStatus"] = tc.status
 			var rendered bytes.Buffer
 			if err := view.Execute(&rendered, data); err != nil {
 				t.Fatalf("render dashboard: %v", err)
 			}
 			if !strings.Contains(rendered.String(), tc.want) || strings.Contains(rendered.String(), tc.unwanted) {
-				t.Fatalf("cache UI does not match enabled=%t", tc.enabled)
+				t.Fatalf("cache UI does not match status=%s", tc.status)
 			}
 		})
 	}
