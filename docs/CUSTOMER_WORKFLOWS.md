@@ -111,6 +111,11 @@ folders and return to the root.
 - Click a text file to edit it in the panel. Edits are limited to 2 MiB; choose
   **Save** to update the live file. If someone else changed it while you were
   editing, choose **Reload latest** to review their copy before saving.
+- On Caddy hosting, images, stylesheets, scripts, and fonts may stay cached for
+  up to one hour after an update. To publish a static file change immediately,
+  use a new filename and update your page to use it. If you need to keep the
+  same filename and visitors still see the old version, ask your hosting
+  provider to clear the cache.
 - Choose **Download** to save a file to your device. Use **Rename** to change
   a file or folder name.
 - **Delete** removes the selected item immediately. Deleting a folder also
