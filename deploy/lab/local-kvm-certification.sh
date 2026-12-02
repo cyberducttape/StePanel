@@ -306,6 +306,7 @@ if has_phase install; then
   if guest_job install "$install_timeout_minutes" "env RECOVERY_MATRIX_REPEATS=$matrix_repeats STEPANEL_UNSAFE_LAB=1 STEPANEL_QUOTA_SMOKE=1 STEPANEL_DB_ENGINE=mariadb STEPANEL_WEBSERVER=caddy STEPANEL_RUN_RECOVERY_MATRIX=$matrix STEPANEL_RUN_RECOVERY_MATRIX_FULL=$matrix bash /work/deploy/lab/install-smoke.sh"; then
     record install PASS $((SECONDS - start)) "$(grep -c 'smoke passed\|matrix passed' "$run_dir/install.log") smoke/matrix passes"
   else
+    guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl cat caddy || true; sudo journalctl -u caddy -b --no-pager -n 160 || true' > "$run_dir/install-caddy-diagnostics.log" 2>&1 || true
     record install FAIL $((SECONDS - start)) "$(grep -E 'smoke failed|exited with status|unbound|error' "$run_dir/install.log" | tail -1)"
     exit 1
   fi
