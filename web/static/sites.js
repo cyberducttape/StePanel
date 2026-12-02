@@ -1663,6 +1663,51 @@
       restoreability = 'Newest backup is untested';
       restoreabilityDetail = `The newest backup is ${last?.name || 'unavailable'}; the most recent proven recovery point is ${passed.backup} (${passed.level || 'archive'} level).`;
     }
+    if (!ctx.isAdministrator) {
+      let badge = last ? ['Not tested', 'warn'] : ['No backup yet', 'danger'];
+      if (status.confidence === 'high' || status.confidence === 'verified') badge = ['Backup checked', 'ok'];
+      else if (status.confidence === 'degraded') badge = ['Needs attention', 'warn'];
+      else if (status.confidence === 'unverified') badge = ['Not tested', 'warn'];
+      else if (status.confidence === 'failing') badge = ['Restore test failed', 'danger'];
+      let restoreLabel = 'No backup yet';
+      let restoreDetail = 'Create a backup before you make important changes to your website.';
+      if (last) {
+        restoreLabel = 'Not tested';
+        restoreDetail = 'A backup exists, but no restore test has confirmed it can be used.';
+      }
+      if (passingProofMatchesLatest) {
+        restoreLabel = passed.level === 'application' ? 'Website restore test passed' : 'Backup contents were restored';
+        restoreDetail = passed.level === 'application'
+          ? `The latest backup passed a test of the restored website ${ctx.formatAge(passed.at)}.`
+          : `The latest backup's contents passed a restore test ${ctx.formatAge(passed.at)}. The website itself was not tested.`;
+      } else if (latestAttemptMatchesLatest && latest.outcome === 'failed') {
+        restoreLabel = 'Restore test needs attention';
+        restoreDetail = 'The latest backup did not pass its most recent restore test. Contact your hosting provider before relying on it.';
+      } else if (passed) {
+        restoreLabel = 'Newest backup not tested';
+        restoreDetail = 'An older backup passed a restore test, but the newest backup has not been tested yet.';
+      }
+      const offsiteState = status.offsite?.state;
+      const offsiteLabel = offsiteState === 'verified' ? 'Separate copy confirmed'
+        : offsiteState === 'pending' ? 'Separate copy uploading'
+          : offsiteState === 'not_configured' ? 'No separate copy set up' : 'Separate copy not confirmed';
+      const offsiteDetail = offsiteState === 'verified'
+        ? 'A backup copy was saved outside this server.'
+        : offsiteState === 'pending'
+          ? 'The extra copy has not finished uploading yet.'
+          : 'Ask your hosting provider whether another copy of your backups is configured.';
+      return el('section', { className: 'recovery-status', 'aria-label': 'Backup status' }, [
+        el('div', { className: 'section-heading' }, [el('h3', {}, 'Backup status'), ctx.badge(badge[0], badge[1])]),
+        el('p', { className: 'panel-intro' }, 'A backup is a saved copy of your website and its database. A restore test checks whether that copy can be used.'),
+        el('dl', { className: 'recovery-facts' }, [
+          ['Latest backup', last ? ctx.formatAge(last.verified_at || last.created_at) : 'None', last ? last.verified_at ? 'Integrity check passed.' : 'Integrity check has not been confirmed.' : 'Create a backup to save a copy of this website.'],
+          ['Restore test', restoreLabel, restoreDetail],
+          ['Copy outside this server', offsiteLabel, offsiteDetail],
+        ].map(([label, value, note]) => el('div', {}, [
+          el('dt', {}, label), el('dd', {}, [el('strong', {}, value), el('small', {}, note)]),
+        ]))),
+      ]);
+    }
     const facts = [
       ['Evidence level', evidenceLevelLabels[status.confidence_level] || 'Unknown',
         passed ? `Strongest proof for ${passed.backup}; the offsite restore step is tracked separately.` : 'No successful restore test is recorded.'],
@@ -1874,15 +1919,26 @@
 
     panel.replaceChildren(
       recoveryStatus && recoveryStatus.__error ? errorState('Recovery status', recoveryStatus.__error) : recoveryStatus ? renderRecoveryStatus(recoveryStatus, ctx) : null,
-      el('p', { className: 'panel-intro' }, 'Backups are checksummed and, when a signing key is configured, cryptographically signed and verified before they are trusted for restore.'),
+      el('p', { className: 'panel-intro' }, ctx.isAdministrator
+        ? 'Backups are checksummed and, when a signing key is configured, cryptographically signed and verified before they are trusted for restore.'
+        : 'Create a backup before important changes. You can test a backup on a separate site without changing the live website.'),
       el('div', { className: 'workspace-panel-actions' }, [
-        ctx.can('site:deploy') ? ctx.button('Clone WordPress to staging', cloneToStaging) : null,
-        ctx.can('site:deploy') ? ctx.button('Promote staging to production', promoteFromStaging, { className: 'danger' }) : null,
-        ctx.can('backup:create') ? ctx.button('Create verified backup', async () => {
+        ctx.isAdministrator && ctx.can('site:deploy') ? ctx.button('Clone WordPress to staging', cloneToStaging) : null,
+        ctx.isAdministrator && ctx.can('site:deploy') ? ctx.button('Promote staging to production', promoteFromStaging, { className: 'danger' }) : null,
+        !ctx.isAdministrator && ctx.can('site:deploy') ? el('details', { className: 'recovery-procedure' }, [
+          el('summary', {}, 'Advanced staging tools'),
+          el('div', { className: 'workspace-panel-actions' }, [
+            ctx.button('Clone WordPress to a test site', cloneToStaging),
+            ctx.button('Promote a test site to production', promoteFromStaging, { className: 'danger' }),
+          ]),
+        ]) : null,
+        ctx.can('backup:create') ? ctx.button(ctx.isAdministrator ? 'Create verified backup' : 'Create backup now', async () => {
           output.textContent = 'Creating a verified backup…';
           try {
             const result = await ctx.postJSON('/api/backups', { site, include_databases: true });
-            output.textContent = `Backup queued (job ${result.job_id}). Refresh in a moment to see it listed.`;
+            output.textContent = ctx.isAdministrator
+              ? `Backup queued (job ${result.job_id}). Refresh in a moment to see it listed.`
+              : 'The backup of your website and database has started. Check Activity for progress, then return here to see it in the list.';
           } catch (error) { output.textContent = error.message; }
         }) : null,
       ]),
@@ -1893,19 +1949,21 @@
           el('small', {}, backup.verified_at ? `Verified ${ctx.formatAge(backup.verified_at)}` : 'Not yet verified'),
         ]),
         el('div', { className: 'item-actions' }, [
-          ctx.can('backup:read') ? ctx.button('Verify', async () => {
+          ctx.isAdministrator && ctx.can('backup:read') ? ctx.button('Verify', async () => {
             output.textContent = 'Verifying…';
             try { await ctx.postJSON('/api/backups/verify', { site, backup: backup.name || backup.path }); output.textContent = 'Backup verified.'; } catch (error) { output.textContent = error.message; }
           }) : null,
-          ctx.can('backup:restore') ? ctx.button('Rehearse restore', async () => {
+          ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Rehearse restore' : 'Test this backup', async () => {
             output.textContent = 'Rehearsing restore…';
             try {
               const result = await ctx.postJSON('/api/backups/rehearse', { site, backup: backup.name || backup.path });
-              output.textContent = `Restore rehearsal queued (job ${result.job_id}). The live site was not changed.`;
+              output.textContent = ctx.isAdministrator
+                ? `Restore rehearsal queued (job ${result.job_id}). The live site was not changed.`
+                : 'Restore test started. Your live site was not changed. Check Activity for the result.';
             } catch (error) { output.textContent = error.message; }
           }) : null,
-          ctx.can('backup:restore') ? ctx.button('Restore to staging', () => restoreToStaging(backup, false)) : null,
-          (backup.databases || []).length && ctx.can('backup:restore') ? ctx.button('Restore files + database', () => restoreToStaging(backup, true)) : null,
+          ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Restore to staging' : 'Preview files on a test site', () => restoreToStaging(backup, false)) : null,
+          (backup.databases || []).length && ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Restore files + database' : 'Preview site + database on a test site', () => restoreToStaging(backup, true)) : null,
         ]),
       ])) : [el('li', { className: 'empty-state' }, 'No backups yet. Create one above.')]),
     );
