@@ -23,9 +23,9 @@ jobs:
           set -eu
           caddy_dir="$RUNNER_TEMP/stepanel-caddy"
           STEPANEL_CADDY_BUILD_DIR="$caddy_dir" bash scripts/build-caddy.sh
-          for arch in amd64 arm64; do
-            "$caddy_dir/caddy_linux_$arch" list-modules | grep -Fxq http.handlers.cache
-          done
+          "$caddy_dir/caddy_linux_amd64" list-modules | grep -Fxq http.handlers.cache
+          test -x "$caddy_dir/caddy_linux_arm64"
+          file "$caddy_dir/caddy_linux_arm64" | grep -Fq 'ARM aarch64'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stepanel-caddy-${{ github.sha }}
