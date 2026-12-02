@@ -28,6 +28,22 @@ func TestRunnerArtifactCleanupAcceptsOnlySite(t *testing.T) {
 	}
 }
 
+func TestValidateProxyCacheClearRequiresCaddy(t *testing.T) {
+	v := NewValidator("/var/www")
+	for _, tc := range []struct {
+		webServer string
+		valid     bool
+	}{
+		{webServer: "caddy", valid: true},
+		{webServer: "apache", valid: false},
+	} {
+		req := ProxyRequest{Action: "cache-clear", WebServer: tc.webServer}
+		if err := v.validateProxyRequest(&req); (err == nil) != tc.valid {
+			t.Errorf("cache clear with web server %q: %v", tc.webServer, err)
+		}
+	}
+}
+
 func TestValidateSiteName(t *testing.T) {
 	v := NewValidator("/var/www")
 
