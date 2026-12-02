@@ -7,11 +7,11 @@ This guide describes self-service workflows available to customers in the shared
 Customers sign in at the panel address and land on `/panel`, a page of their
 own (administrators keep the operator dashboard at `/`). Its sections are:
 
-- **Home:** the hosting account, its system user and home directory
-  (`/home/USER`), each website with its document root, and a live checklist
-  for opening/creating a website, connecting missing domain routes, and
-  checking for a recent integrity-verified backup. Domain-route presence does
-  not prove public DNS or HTTPS.
+- **Home:** your plan, websites, and a live checklist for opening or creating
+  a website, connecting a domain, and checking backup status. Unix usernames
+  and folder paths are under **SFTP and account details** when you need them
+  for file-transfer setup. A connected domain does not by itself prove that
+  public DNS or HTTPS is working.
   If inventory or backup status cannot be loaded, Home reports that as an
   unavailable check rather than showing an empty result; use **Refresh status**
   to retry.
@@ -19,8 +19,10 @@ own (administrators keep the operator dashboard at `/`). Its sections are:
   PHP, deployments, databases, backups, logs, workers, scheduled tasks,
   security and settings. The workspace keeps Overview, Guided workflow,
   Domains, and Backups in the main navigation; specialist controls are grouped
-  under **Advanced administration**. Existing links to advanced sections open
-  that group automatically.
+  under **Advanced administration**. Customers see plain-language website,
+  data, domain, and backup checks in **Guided workflow**; administrators also
+  see migration, service, and release diagnostics. Existing links to advanced
+  sections open that group automatically.
 - **Files:** the file manager described below.
 - **Domains & SSL:** every connected domain, with a link to connect more.
 - **Databases & backups** and **PHP, cron & logs:** shortcuts into each
@@ -51,6 +53,18 @@ Creation runs as a durable job. On failure, the worker attempts to remove
 partial resources; if compensation cannot finish, StePanel records a
 recovery-required journal for operator reconciliation. Check **Operations**
 before retrying a failed creation.
+
+For a first WordPress site, open **Websites → Add a website** and enter the
+domain you want to use. The panel guides you through proving domain ownership:
+add the supplied TXT record in the DNS settings for the company managing your
+domain's nameservers, then return and choose **Check TXT record**. This record
+does not change your current website, email, or nameservers. Keep the WordPress
+administrator password in your password manager; it cannot be displayed again
+after the site is created. For visitors to reach the new site, its DNS must
+also point to this host and ports 80/443 must be reachable. HTTPS certificates
+are issued automatically on Caddy after the domain points here. On Apache or
+OpenLiteSpeed, ask your hosting provider how certificates are issued for your
+account.
 
 ```bash
 curl -X POST "https://panel.example.com/api/sites" \
