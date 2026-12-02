@@ -639,8 +639,12 @@
         rows.replaceChildren(...entries.map((entry) => row(entry, context)));
         table.hidden = !entries.length;
         loaded = true;
-        if (!entries.length) setStatus('This folder is empty.');
-        else setStatus(listing.truncated ? `Showing the first ${entries.length} entries; use SFTP for the rest.` : ui.plural(entries.length, 'item'));
+        if (!entries.length) setStatus(writable
+          ? 'This folder is empty. Use Upload files or New file above to add website content.'
+          : 'This folder is empty.');
+        else setStatus(listing.truncated
+          ? 'This folder contains more files than the panel can show. Use SFTP to browse the rest.'
+          : ui.plural(entries.length, 'item'));
       } catch (error) {
         if (!isCurrent(context)) return;
         // Keep the error visible in this view, but let the next visit retry
@@ -672,7 +676,7 @@
         const file = await api.get(`${base(context.site)}/content?path=${encodeURIComponent(target)}`, { errorMessage: 'Could not open this file' });
         if (request !== editorRequest || !isCurrent(context)) return;
         if (!file.text) {
-          ui.setStatus(editorStatus, 'This is a binary file; download it to view it.', 'error');
+          ui.setStatus(editorStatus, 'This file cannot be edited in the panel. Choose Download in the file list to save it.', 'error');
           return;
         }
         editing = { site: context.site, path: target, directory: context.path, generation: context.generation, revision: file.revision || '' };
