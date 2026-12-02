@@ -506,6 +506,83 @@
       return;
     }
 
+    // Customer accounts need an actionable hosting checklist. Keep migration,
+    // service internals, and release diagnostics in the operator workflow.
+    if (!ctx.isAdministrator) {
+      const customerApplicationState = wordpressResult.error
+        ? 'unknown'
+        : wordpress.installed || apps.length ? 'unknown' : 'next';
+      const customerApplicationLabel = wordpressResult.error
+        ? 'Could not check'
+        : wordpress.installed ? 'WordPress installed' : apps.length ? 'Website app found' : 'Add website files';
+      const customerApplicationDetail = wordpressResult.error
+        ? 'We could not identify your website software just now. Your files are still available from the Files page.'
+        : wordpress.installed
+          ? 'WordPress is installed. Open your domain to see the page visitors see, or use the Files page to manage your content.'
+          : apps.length
+            ? 'Your website application is present. Visit your domain to confirm the page looks right.'
+            : 'No website application was detected yet. In Files, select this website from the Website list to upload its files, or ask your hosting provider for help getting started.';
+      const customerTLSLabel = tlsState === 'done'
+        ? 'Certificate looks current'
+        : tlsState === 'attention' ? 'Connection needs attention' : 'Could not confirm connection';
+      const customerTLSDetail = routes.length
+        ? tlsState === 'done'
+          ? `Your domain${routes.length === 1 ? '' : 's'} ${routes.map((route) => route.domain).join(', ')} ${routes.length === 1 ? 'has' : 'have'} a current certificate. Open the domain to confirm the site loads.`
+          : tlsState === 'attention'
+            ? 'Your domain’s secure connection needs attention. Check that it points to this server, then contact your hosting provider if the warning continues.'
+            : 'The secure connection status is not available right now. Refresh later or contact your hosting provider if visitors see a browser warning.'
+        : 'No domain is connected yet. Connect your domain here, then point it to this hosting account.';
+      const customerRecoveryLabel = !recovery
+        ? 'Status unavailable'
+        : recoveryState === 'done' ? 'Recovery checked'
+          : recoveryState === 'attention' ? 'Backup needs review'
+            : recoveryState === 'next' ? 'No backup yet' : 'Status unavailable';
+      const customerRecoveryDetail = recovery
+        ? `${recovery.last_backup ? `The latest backup is ${ctx.formatAge(recovery.last_backup.created_at)} old.` : 'There is no backup yet.'} ${recovery.last_passed_rehearsal ? 'A restore test has passed.' : 'A restore test has not been confirmed.'} Backups help recover your site if something goes wrong.`
+        : 'We could not check your backup status right now. Refresh later or ask your hosting provider to check it.';
+      const customerSteps = [
+        step(1, 'Your website', 'done', 'Ready to manage', wordpress.installed
+          ? 'Your website is set up in this hosting account. Use the steps below to check its domain, content, and backups.'
+          : 'Your hosting account is ready for this website. Add your website files or install an application to publish content.', [
+          link('Open file manager', '/panel#files'),
+        ]),
+        step(2, 'Website files and data', siteDataState,
+          siteDataState === 'done' ? 'Checks passed' : siteDataState === 'attention' ? 'Needs a closer look' : 'Could not confirm',
+          diagnosticResult.error
+            ? 'We could not check your website files and database just now. Refresh this page or ask your hosting provider to check again.'
+            : siteDataState === 'done'
+              ? 'Your website files and database were reachable when checked.'
+              : siteDataState === 'attention'
+                ? 'One or more website data checks need attention. Contact your hosting provider if your website is not working.'
+                : 'We could not confirm all website data checks. This may need a hosting support review.', [
+          link('View website status', nav('overview')),
+        ]),
+        step(3, 'Website software', customerApplicationState, customerApplicationLabel, customerApplicationDetail, [
+          link('Open file manager', '/panel#files'),
+        ]),
+        step(4, 'Domain and secure connection', tlsState, customerTLSLabel, customerTLSDetail, [
+          link('Manage my domains', nav('domains')),
+        ]),
+        step(5, 'Backups and recovery', recovery ? recoveryState : 'unknown', customerRecoveryLabel, customerRecoveryDetail, [
+          link('View my backups', nav('backups')),
+        ]),
+      ];
+
+      panel.replaceChildren(
+        el('p', { className: 'panel-intro' }, 'Use these checks to manage your website and see when your hosting provider may need to help.'),
+        el('div', { className: 'lifecycle-summary' }, [
+          el('div', {}, [el('p', { className: 'eyebrow' }, 'Your website'), el('h2', {}, site), el('p', {}, `${routes.length} ${routes.length === 1 ? 'domain' : 'domains'} connected · ${wordpress.installed ? 'WordPress installed' : 'Website files can be added'}`)]),
+          link('Website status', nav('overview'), 'primary-action'),
+        ]),
+        el('ol', { className: 'lifecycle-steps', 'aria-label': 'Website setup and health checks' }, customerSteps.map((item) => el('li', {}, item))),
+        el('section', { className: 'import-note lifecycle-customer-help' }, [
+          el('strong', {}, 'Need help?'),
+          el('p', {}, 'If a check needs attention or your website does not look right, contact your hosting provider and include this website name and the message shown here. Never send your password.'),
+        ]),
+      );
+      return;
+    }
+
     const steps = [
       step(1, 'Import or create the site', 'done', 'Site registered', wordpress.installed
         ? 'WordPress files are detected. The origin and exact set of imported cPanel components are not inferred from the current site record.'
