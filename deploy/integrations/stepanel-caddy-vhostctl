@@ -373,7 +373,8 @@ if [[ $action == cache-sync ]]; then
       rollback_cache_files
       exit 1
     fi
-    if cmp -s "$cache_file" "$staged"; then rm -f "$staged"; continue; fi
+    read -r original_hash staged_hash < <(sha256sum "$cache_file" "$staged" | awk '{ print $1 }')
+    if [[ $original_hash == "$staged_hash" ]]; then rm -f "$staged"; continue; fi
     backup=$(mktemp "$root/.stepanel-cache-backup.XXXXXX")
     cp -p "$cache_file" "$backup"
     chmod --reference="$cache_file" "$staged"
