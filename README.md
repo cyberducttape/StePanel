@@ -299,8 +299,8 @@ The installer records the selected database engine/version, creates a restricted
 Caddy installs include StePanel's pinned cache-enabled Caddy build. Managed
 file-backed Caddy sites cache existing static assets (CSS, JavaScript, images,
 and fonts) in a bounded in-memory cache for one hour; each object is capped at
-128 KiB and the cache holds at most 1,024 entries. PHP and reverse-proxy app
-responses are not cached.
+128 KiB and the Otter cache pool is configured with a size of 1,024. PHP and
+reverse-proxy app responses are not cached.
 Administrators can clear the cache from **Customer & database administration →
 Caddy performance**. Caching is enabled by default. Pass `--no-caddy-cache` to
 `install.sh` or `scripts/install-guided.sh` to turn it off; pass `--caddy-cache`

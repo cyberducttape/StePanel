@@ -318,7 +318,7 @@ It passed one recovery-matrix iteration, the installed WordPress HTTPS/database
 recovery proof (4,923 ms RTO), and identity-collision repair. The installed
 Caddy test confirmed that a CSS asset update at the same URL stayed cached
 until the privileged cache-clear helper ran, after which the updated bytes
-were served. Caddy logged the configured Otter storage size of 1,024 entries.
+were served. Caddy logged the configured Otter cache-pool size of 1,024.
 The disposable host did not enforce project quotas. This is one container run;
 it does not close repeated recovery, real-mount, physical-host, or production
 capacity gates. Production remains **NO-GO**.
