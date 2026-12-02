@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -311,17 +311,18 @@ records that the disposable container had no project quota enforcement,
 repeated recovery, quota, port-policy, physical-host, or mount gates.
 
 **Current-source Ubuntu installed-host and Caddy cache smoke (2026-12-02):**
-The exact-source snapshot archive from `f1d7e3fe` installed and passed on
-Ubuntu 24.04 + Caddy + MariaDB in
-[run 46807599751](https://github.com/cyberducttape/StePanel/actions/runs/46807599751).
+The exact-source snapshot archive from `74a99ba3206d71892111f4ff027be80ff96b20e7`
+installed and passed on Ubuntu 24.04 + Caddy + MariaDB in
+[run 46813769246](https://github.com/cyberducttape/StePanel/actions/runs/46813769246).
 It passed one recovery-matrix iteration, the installed WordPress HTTPS/database
-recovery proof (4,923 ms RTO), and identity-collision repair. The installed
-Caddy test confirmed that a CSS asset update at the same URL stayed cached
-until the privileged cache-clear helper ran, after which the updated bytes
-were served. Caddy logged the configured Otter cache-pool size of 1,024.
-The disposable host did not enforce project quotas. This is one container run;
-it does not close repeated recovery, real-mount, physical-host, or production
-capacity gates. Production remains **NO-GO**.
+recovery proof (4,659 ms RTO), and identity-collision repair. The installed
+Caddy test confirmed a CSS asset update at the same URL stayed cached, reported
+a hit from the configured bounded Otter storage, and served the updated bytes
+after the privileged cache-clear helper ran. Caddy logged the configured
+Otter cache-pool size of 1,024. The disposable host did not enforce project
+quotas. This is one container run; it does not close repeated recovery,
+real-mount, physical-host, or production capacity gates. Production remains
+**NO-GO**.
 
 **Six-host recovery cohort outcome (2026-12-01):** Run
 [46613945077](https://github.com/cyberducttape/StePanel/actions/runs/46613945077)
