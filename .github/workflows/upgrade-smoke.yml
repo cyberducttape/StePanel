@@ -9,7 +9,32 @@ permissions:
   contents: read
 
 jobs:
+  build-caddy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: true
+      - name: Build and validate the pinned cache-enabled Caddy binaries
+        run: |
+          set -eu
+          caddy_dir="$RUNNER_TEMP/stepanel-caddy"
+          STEPANEL_CADDY_BUILD_DIR="$caddy_dir" bash scripts/build-caddy.sh
+          for arch in amd64 arm64; do
+            "$caddy_dir/caddy_linux_$arch" list-modules | grep -Fxq http.handlers.cache
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stepanel-caddy-${{ github.sha }}
+          path: ${{ runner.temp }}/stepanel-caddy/caddy_linux_*
+          if-no-files-found: error
+          retention-days: 1
+
   upgrade:
+    needs: build-caddy
     # Every published release that can be upgraded in place, in a systemd
     # container with the container fixture (deploy/lab/upgrade-fixture.sh):
     # v0.6.0 and v0.7.0 cannot complete a fresh install as published, and the
@@ -37,6 +62,10 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: stepanel-caddy-${{ github.sha }}
+          path: ${{ runner.temp }}/stepanel-caddy
       - name: Build previous-release and candidate installer trees
         env:
           PREVIOUS: ${{ matrix.previous }}
@@ -49,6 +78,7 @@ jobs:
           bash deploy/lab/upgrade-fixture.sh /tmp/stepanel-previous "$FIXTURE"
           (cd /tmp/stepanel-previous && go build -trimpath -ldflags='-s -w' -o stepanel .)
           (cd /tmp/stepanel-candidate && go build -trimpath -ldflags='-s -w' -o stepanel ./cmd/stepanel && go build -trimpath -ldflags='-s -w' -o stepanel-root ./cmd/stepanel-root && go build -trimpath -ldflags='-s -w' -o stepanelctl ./cmd/stepanelctl)
+          install -m 0755 "$RUNNER_TEMP/stepanel-caddy/caddy_linux_amd64" /tmp/stepanel-candidate/caddy
           cp -a /tmp/stepanel-candidate/. /tmp/stepanel-broken/
           mv /tmp/stepanel-broken/stepanel /tmp/stepanel-broken/stepanel.real
           install -m 0755 /tmp/stepanel-candidate/deploy/lab/broken-candidate.sh /tmp/stepanel-broken/stepanel
@@ -103,6 +133,7 @@ jobs:
           exit "$smoke_status"
 
   upgrade-vm:
+    needs: build-caddy
     # Previous releases on a real guest kernel and systemd, changed only as
     # far as they need to install at all (the helper fixture drops their
     # sudo-based database helper), so the upgrade migrates their real
@@ -126,6 +157,10 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: stepanel-caddy-${{ github.sha }}
+          path: ${{ runner.temp }}/stepanel-caddy
       - name: Build previous-release and candidate installer trees
         env:
           PREVIOUS: ${{ matrix.previous }}
@@ -137,6 +172,7 @@ jobs:
           bash deploy/lab/upgrade-fixture.sh /tmp/stepanel-previous helper
           (cd /tmp/stepanel-previous && go build -trimpath -ldflags='-s -w' -o stepanel .)
           (cd /tmp/stepanel-candidate && go build -trimpath -ldflags='-s -w' -o stepanel ./cmd/stepanel && go build -trimpath -ldflags='-s -w' -o stepanel-root ./cmd/stepanel-root && go build -trimpath -ldflags='-s -w' -o stepanelctl ./cmd/stepanelctl)
+          install -m 0755 "$RUNNER_TEMP/stepanel-caddy/caddy_linux_amd64" /tmp/stepanel-candidate/caddy
           cp -a /tmp/stepanel-candidate/. /tmp/stepanel-broken/
           mv /tmp/stepanel-broken/stepanel /tmp/stepanel-broken/stepanel.real
           install -m 0755 /tmp/stepanel-candidate/deploy/lab/broken-candidate.sh /tmp/stepanel-broken/stepanel
