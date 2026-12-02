@@ -287,10 +287,15 @@ test('first-run alert warning explains how to configure and verify delivery', as
 
   await page.reload();
   const healthStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Check host and job health' });
-  await expect(healthStep).toContainText('configure one destination in /etc/ste-panel.env');
-  await expect(healthStep).toContainText('STEPANEL_ALERT_EMAIL_TO');
-  await expect(healthStep).toContainText('STEPANEL_ALERT_WEBHOOK_SECRET (32+ characters)');
-  await expect(healthStep).toContainText('Restart stepanel and stepanel-worker');
+  await expect(healthStep).toContainText('Server alerts are not set up yet.');
+  const alertInstructions = healthStep.locator('.setup-step-help');
+  await expect(alertInstructions).toHaveCount(1);
+  await expect(alertInstructions).not.toHaveAttribute('open', '');
+  await alertInstructions.locator('summary').click();
+  await expect(alertInstructions).toHaveAttribute('open', '');
+  await expect(alertInstructions).toContainText('STEPANEL_ALERT_EMAIL_TO');
+  await expect(alertInstructions).toContainText('STEPANEL_ALERT_WEBHOOK_SECRET');
+  await expect(alertInstructions).toContainText('Restart stepanel and stepanel-worker');
 
   alertDetail = '2 alert delivery failure(s) require attention';
   await page.locator('#refreshOnboarding').click();

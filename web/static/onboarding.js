@@ -44,7 +44,7 @@
     const detail = typeof check?.detail === 'string' ? check.detail : '';
     if (name === 'operator_notifications') {
       if (detail.includes('no SMTP or webhook alert destination is configured')) {
-        return 'Operator alerts: configure one destination in /etc/ste-panel.env. SMTP needs STEPANEL_ALERT_EMAIL_TO, STEPANEL_ALERT_EMAIL_FROM, and STEPANEL_ALERT_SMTP_HOST; a webhook needs STEPANEL_ALERT_WEBHOOK_URL and STEPANEL_ALERT_WEBHOOK_SECRET (32+ characters). Restart stepanel and stepanel-worker, then refresh this check.';
+        return 'Server alerts are not set up yet. Configure an email address or webhook so important host problems can reach you.';
       }
       if (detail.includes('delivery failure')) {
         return `Operator alerts: ${detail}. Check the alert destination settings in /etc/ste-panel.env, then refresh this check.`;
@@ -139,6 +139,10 @@
           check?.detail === 'no SMTP or webhook alert destination is configured'
         ));
         const details = failed.slice(0, 2).map(([name, check]) => readinessFailure(name, check));
+        const alertSetupNeeded = failed.some(([name, check]) => (
+          name === 'operator_notifications' &&
+          check?.detail === 'no SMTP or webhook alert destination is configured'
+        ));
         steps.push({
           title: 'Check host and job health',
           detail: ready
@@ -149,6 +153,7 @@
                 ? 'Health check details were not returned, so the host cannot be marked ready. Refresh or inspect the health details.'
                 : 'The readiness endpoint responded, but did not report a ready state.',
           href: '#controlPlaneDetailsToggle', label: ready ? 'Review health checks' : checks.length ? 'Show what needs attention' : 'Show health details', state: ready ? 'done' : checks.length ? 'attention' : 'unknown',
+          help: alertSetupNeeded ? 'SMTP email: set STEPANEL_ALERT_EMAIL_TO, STEPANEL_ALERT_EMAIL_FROM, and STEPANEL_ALERT_SMTP_HOST in /etc/ste-panel.env. Add SMTP username, password, and port if your mail provider requires them. Webhook: set STEPANEL_ALERT_WEBHOOK_URL and a secret with at least 32 characters. Restart stepanel and stepanel-worker, then refresh this check.' : '',
         });
       }
     }
@@ -265,6 +270,12 @@
       const body = document.createElement('div');
       body.className = 'setup-step-copy';
       body.append(text('strong', '', step.title), text('p', '', step.detail));
+      if (step.help) {
+        const help = document.createElement('details');
+        help.className = 'setup-step-help';
+        help.append(text('summary', '', 'Show alert setup instructions'), text('p', '', step.help));
+        body.append(help);
+      }
       const action = document.createElement('a');
       action.className = 'setup-step-action';
       action.href = step.href;

@@ -623,6 +623,9 @@ body { background: var(--panel-bg); color: var(--panel-text); }
 .setup-step-copy { min-width: 0; }
 .setup-step-copy strong { display: block; color: var(--panel-text); font-size: 13px; }
 .setup-step-copy p { margin-top: 4px; color: var(--panel-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.setup-step-help { margin-top: 6px; }
+.setup-step-help summary { color: var(--panel-text); cursor: pointer; font-size: 11px; font-weight: 750; }
+.setup-step-help summary:focus-visible { outline: 3px solid #28718e; outline-offset: 3px; }
 .setup-step-action { grid-column: 2; justify-self: start; margin-top: 2px; color: var(--panel-text); font-size: 11px; font-weight: 750; text-decoration: none; white-space: normal; }
 .setup-step-action:hover { text-decoration: underline; }
 .setup-step-action:focus-visible { outline: 3px solid #28718e; outline-offset: 3px; }
@@ -903,10 +906,12 @@ body[data-theme] .account-panel,
 body[data-theme] .site-card { background: var(--appearance-surface) !important; border-color: var(--appearance-line) !important; box-shadow: var(--appearance-shadow) !important; }
 body[data-theme] .setup-step { background: var(--appearance-raised); border-color: var(--appearance-line); }
 body[data-theme] .setup-step-copy strong,
+body[data-theme] .setup-step-help summary,
 body[data-theme] .setup-step-action { color: var(--appearance-text); }
 body[data-theme] .platform-operations>summary:after,
 body[data-theme] .admin-tools>summary:after { color: var(--appearance-link); }
-body[data-theme] .admin-tools>summary:focus-visible { outline-color: var(--appearance-accent); }
+body[data-theme] .admin-tools>summary:focus-visible,
+body[data-theme] .setup-step-help summary:focus-visible { outline-color: var(--appearance-accent); }
 body[data-theme] .setup-step-copy p { color: var(--appearance-muted); }
 body[data-theme] .site-card button,
 body[data-theme] .site-detail .site-detail-actions button,
