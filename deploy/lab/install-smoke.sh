@@ -612,6 +612,7 @@ else
   site_directory=public
   activation_old_root="$site_home/.stepanel-public-activation-old"
   activation_marker="$public_root/stepanel-activation-marker.txt"
+  cache_asset="$public_root/stepanel-cache-probe.css"
   sensitive_file="$public_root/.env"
   nested_env="$public_root/nested/.env.production"
   nested_git_config="$public_root/nested/.git/config"
@@ -627,7 +628,7 @@ else
   printf '%s\n' 'backup-secret' > "$archived_backup"
   printf '%s\n' 'must-not-be-followed' > "$symlink_target"
   runuser -u "$site_user" -- ln -s ../.stepanel-caddy-outside-secret "$symlink_path"
-  trap 'rm -f "$sensitive_file" "$nested_env" "$nested_git_config" "$database_export" "$archived_backup" "$symlink_target" "$symlink_path"; if [[ -d "$activation_old_root" ]]; then rm -rf "$public_root"; mv "$activation_old_root" "$public_root"; fi; rm -f "$activation_marker"' EXIT
+  trap 'rm -f "$sensitive_file" "$nested_env" "$nested_git_config" "$database_export" "$archived_backup" "$symlink_target" "$symlink_path" "$cache_asset"; if [[ -d "$activation_old_root" ]]; then rm -rf "$public_root"; mv "$activation_old_root" "$public_root"; fi; rm -f "$activation_marker"' EXIT
   caddy_https_status() {
     local request_path=$1 status=000
     for _ in {1..15}; do
@@ -682,6 +683,34 @@ else
     caddy_activation_diagnostics
     exit 1
   }
+  printf '%s' cache-version-one > "$cache_asset"
+  cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
+  cache_status=${cache_response##*$'\n'}
+  cache_body=${cache_response%$'\n'*}
+  [[ $cache_status == 200 && $cache_body == cache-version-one ]] || {
+    echo "Caddy initial static-cache fixture returned HTTP $cache_status with body: $cache_body" >&2
+    exit 1
+  }
+  printf '%s' cache-version-two > "$cache_asset"
+  cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
+  cache_status=${cache_response##*$'\n'}
+  cache_body=${cache_response%$'\n'*}
+  [[ $cache_status == 200 && $cache_body == cache-version-one ]] || {
+    echo "Caddy did not serve the cached static asset (HTTP $cache_status, body: $cache_body)" >&2
+    exit 1
+  }
+  /usr/local/sbin/stepanel-caddy-proxyctl cache-clear
+  cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
+  cache_status=${cache_response##*$'\n'}
+  cache_body=${cache_response%$'\n'*}
+  [[ $cache_status == 200 && $cache_body == cache-version-two ]] || {
+    echo "Caddy cache purge did not reveal the updated static asset (HTTP $cache_status, body: $cache_body)" >&2
+    exit 1
+  }
+  rm -f "$cache_asset"
   [[ ! -e $activation_old_root && ! -L $activation_old_root ]] || { echo 'stale Caddy activation fixture exists' >&2; exit 1; }
   activation_uid=$(stat -c %u "$public_root")
   activation_gid=$(stat -c %g "$public_root")
