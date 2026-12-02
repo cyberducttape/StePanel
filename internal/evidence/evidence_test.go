@@ -154,6 +154,43 @@ func newClient(t *testing.T, api http.Handler) *Client {
 	return &Client{BaseURL: server.URL, Repo: "owner/repo", HTTP: server.Client()}
 }
 
+func TestClientRetriesTransientGitHubErrors(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			http.Error(w, "temporary GitHub failure", http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []Run{run(1, shaA, "completed", "success")}})
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, Repo: "owner/repo", HTTP: server.Client()}
+	runs, err := client.Runs(context.Background(), "ci.yml", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || len(runs) != 1 || runs[0].ID != 1 {
+		t.Fatalf("requests=%d runs=%+v; want one retry and the successful run", requests, runs)
+	}
+}
+
+func TestClientDoesNotRetryPermanentGitHubErrors(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, Repo: "owner/repo", HTTP: server.Client()}
+	_, err := client.Runs(context.Background(), "missing.yml", "", 10)
+	if err == nil || requests != 1 {
+		t.Fatalf("error=%v requests=%d; want one permanent-error request", err, requests)
+	}
+}
+
 // sameAs is a Repository in which each listed commit is equivalent to the
 // reported one.
 type sameAs map[string]bool

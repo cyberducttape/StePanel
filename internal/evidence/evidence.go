@@ -129,6 +129,8 @@ type Client struct {
 	HTTP    *http.Client
 }
 
+const maxTransientAttempts = 4
+
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
@@ -139,35 +141,68 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
 	client := c.HTTP
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("GET %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
-	}
-	if resp.StatusCode != http.StatusOK {
+	for attempt := 0; attempt < maxTransientAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		if c.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.Token)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return fmt.Errorf("GET %s: %w", path, err)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		closeErr := resp.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("read %s: %w", path, readErr)
+		}
+		if resp.StatusCode == http.StatusOK {
+			if err := json.Unmarshal(body, out); err != nil {
+				return fmt.Errorf("decode %s: %w", path, err)
+			}
+			return nil
+		}
+		if attempt+1 < maxTransientAttempts && transientGitHubStatus(resp.StatusCode) {
+			if err := waitRetry(ctx, attempt); err != nil {
+				return fmt.Errorf("GET %s: retry interrupted: %w", path, err)
+			}
+			continue
+		}
+		if closeErr != nil {
+			return fmt.Errorf("GET %s: close response: %w", path, closeErr)
+		}
 		return fmt.Errorf("GET %s: %s: %s", path, resp.Status, strings.TrimSpace(string(body)))
 	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("decode %s: %w", path, err)
+	return fmt.Errorf("GET %s: retry attempts exhausted", path)
+}
+
+func transientGitHubStatus(status int) bool {
+	switch status {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
 	}
-	return nil
+}
+
+func waitRetry(ctx context.Context, attempt int) error {
+	delay := 250 * time.Millisecond * time.Duration(1<<attempt)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // Runs lists a workflow's runs, newest first, optionally only those on sha.
