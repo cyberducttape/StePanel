@@ -1347,17 +1347,27 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
   if [[ ! -d /var/lib/caddy ]]; then
     install -d -m 0700 -o "$caddy_uid" -g "$caddy_gid" /var/lib/caddy
   fi
-  [[ $(stat -c %u /var/lib/caddy) == "$caddy_uid" ]] || { echo '/var/lib/caddy must be owned by the Caddy service account for its private admin socket.' >&2; exit 1; }
+  [[ $(stat -c %u /var/lib/caddy) == "$caddy_uid" ]] || { echo '/var/lib/caddy must be owned by the Caddy service account.' >&2; exit 1; }
   install -d -m 0755 -o root -g root /etc/systemd/system/caddy.service.d
-  cat > /etc/systemd/system/caddy.service.d/stepanel-admin.conf <<'EOF'
-[Service]
-Environment=CADDY_ADMIN=unix//var/lib/caddy/stepanel-admin.sock
-EOF
+  {
+    printf '%s\n' '[Service]' \
+      'Environment=CADDY_ADMIN=unix//run/caddy/stepanel-admin.sock' \
+      'RuntimeDirectory=caddy' \
+      'RuntimeDirectoryMode=0750'
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+      command -v semanage >/dev/null 2>&1 || { echo 'semanage is required to label the private Caddy admin socket on SELinux hosts.' >&2; exit 1; }
+      command -v restorecon >/dev/null 2>&1 || { echo 'restorecon is required to label the private Caddy admin socket on SELinux hosts.' >&2; exit 1; }
+      if ! semanage fcontext -a -t httpd_var_run_t '/run/caddy(/.*)?' 2>/dev/null; then
+        semanage fcontext -m -t httpd_var_run_t '/run/caddy(/.*)?'
+      fi
+      printf 'ExecStartPre=+%s -RF /run/caddy\n' "$(command -v restorecon)"
+    fi
+  } > /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chmod 0644 /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chown root:root /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   cat > /etc/caddy/stepanel-global.caddy <<'EOF'
 {
-  admin unix//var/lib/caddy/stepanel-admin.sock|0600
+  admin unix//run/caddy/stepanel-admin.sock|0600
   order cache before rewrite
   cache {
     otter {

@@ -22,7 +22,7 @@ case "${1:-}" in
 cache-clear)
   (( $# == 1 )) || { echo 'usage: stepanel-caddy-proxyctl cache-clear' >&2; exit 64; }
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to clear the Caddy response cache' >&2; exit 1; }
-  curl --fail --silent --show-error --max-time 10 --unix-socket /var/lib/caddy/stepanel-admin.sock --request PURGE http://localhost/stepanel-cache-admin/souin/flush >/dev/null
+  curl --fail --silent --show-error --max-time 10 --unix-socket /run/caddy/stepanel-admin.sock --request PURGE http://localhost/stepanel-cache-admin/souin/flush >/dev/null
   ;;
 apply)
   (( $# == 4 )) || { echo 'usage: stepanel-caddy-proxyctl apply SITE DOMAIN BACKEND' >&2; exit 64; }
