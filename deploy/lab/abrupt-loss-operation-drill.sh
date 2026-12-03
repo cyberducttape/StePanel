@@ -790,7 +790,16 @@ app_rollback() {
       wait_pause "app-rollback:$point"
       for _ in $(seq 1 30); do listening_on "$previous" && break; sleep 1; done
       listening_on "$previous" || fail "the previous release's port $previous is not served at the pause boundary"
-      probe / | grep -Fq DRILL_APP || fail 'the rollback proxy does not serve the app at the pause boundary'
+      case $point in
+        runtime-applied|manifest-written)
+          # At these journal boundaries the single app unit already serves
+          # the previous port, while Caddy intentionally still targets the
+          # current port. The proxy switch is the next transaction step.
+          ;;
+        proxy-applied|committed)
+          probe / | grep -Fq DRILL_APP || fail 'the rollback proxy does not serve the app at the pause boundary'
+          ;;
+      esac
       echo "app rollback for $site paused at app-rollback:$point with the runtime on port $previous"
       ;;
     verify)
