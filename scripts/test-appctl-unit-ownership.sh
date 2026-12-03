@@ -14,6 +14,26 @@ grep -q '^owned_site_units()' "$work/ownership.sh" || fail 'owned_site_units was
 # shellcheck source=/dev/null
 . "$work/ownership.sh"
 
+awk '/^python_venv_matches_version\(\)/,/^\}/' "$helper" > "$work/python-venv.sh"
+grep -q '^python_venv_matches_version()' "$work/python-venv.sh" || fail 'Python virtualenv version check was not found'
+as_site_user() { "$@"; }
+# shellcheck source=/dev/null
+. "$work/python-venv.sh"
+venv=$work/python-venv
+mkdir -p "$venv/bin"
+touch "$venv/bin/gunicorn"
+chmod +x "$venv/bin/gunicorn"
+printf 'home = /usr/bin\nversion = 3.12.11\n' > "$venv/pyvenv.cfg"
+python_venv_matches_version "$venv" 3.12 || fail 'a Python 3.12 virtualenv was not reusable for Python 3.12'
+! python_venv_matches_version "$venv" 3.13 || fail 'a Python 3.12 virtualenv was reused for Python 3.13'
+printf 'home = /usr/bin\nversion = 3.13.2\n' > "$venv/pyvenv.cfg"
+python_venv_matches_version "$venv" 3.13 || fail 'a Python 3.13 virtualenv was not reusable for Python 3.13'
+mv "$venv/pyvenv.cfg" "$work/python-venv.cfg"
+ln -s "$work/python-venv.cfg" "$venv/pyvenv.cfg"
+! python_venv_matches_version "$venv" 3.13 || fail 'a symlinked Python virtualenv config was accepted'
+grep -qF 'if ! python_venv_matches_version "$venv" "$version"; then' "$helper" || fail 'Python deploy does not rebuild a mismatched virtualenv'
+grep -q 'python_venv_matches_version "$venv_stage" "$version"' "$helper" || fail 'Python deploy does not verify the staged virtualenv version'
+
 dir=$work/system
 mkdir -p "$dir"
 unit() { printf '[Unit]\nDescription=%s\n[Service]\nExecStart=/bin/true\n' "$2" > "$dir/$1"; }

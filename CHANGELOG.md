@@ -152,6 +152,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Changing a Python application's minor runtime version now rebuilds its
+  virtualenv for the selected interpreter. The replacement is staged and
+  verified before the active service stops; a failed update restores the
+  previous environment and unit.
 - A stopped Python application stays stopped after a reboot: Python stop now
   disables its unit and start/restart enable it, as for Node.
 - Resource-profile changes fail if their services do not restart into the new
