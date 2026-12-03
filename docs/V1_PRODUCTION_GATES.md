@@ -348,8 +348,14 @@ passed; CI included the full Go suite, coverage and race checks, recovery and
 ENOSPC drills, database restore checks, static analysis, and container scan.
 The diagnostic-enabled quota rerun
 ([47088072680](https://github.com/cyberducttape/StePanel/actions/runs/47088072680))
-remains in progress. The Python smoke failure remains unresolved, and this
-evidence does not close repeated-recovery, quota, or production gates.
+completed and failed at the same Python response check. The artifact records
+`status=000` with an empty body; Gunicorn remained active and reported that it
+was listening on `127.0.0.1:38126`, but the journal contains no request to that
+port. This narrows the failure to the HTTP connection/probe path, but does not
+establish whether the cause is port routing or host load. The smoke now captures
+the port-routing check, nftables rule, and listener state on failure so the next
+quota run can distinguish those cases. That rerun is pending; quota and
+production gates remain open.
 
 The packaged Ubuntu smoke
 ([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))

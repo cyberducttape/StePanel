@@ -462,6 +462,10 @@ if [[ -n $python_runtime ]]; then
     printf 'Python application final response status=%s body=%q\n' "${response_status:-unavailable}" "${response:-}" >&2
     systemctl status "$python_unit" --no-pager >&2 || true
     journalctl -u "$python_unit" -n 80 --no-pager >&2 || true
+    echo 'Python application port routing diagnostics:' >&2
+    "$appctl" ports-check >&2 || true
+    nft list chain inet stepanel_app_ports input >&2 || true
+    ss -ltnp "sport = :$python_port" >&2 || true
     echo 'Python application did not serve its test response' >&2
     return 1
   }
