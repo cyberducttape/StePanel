@@ -34,7 +34,7 @@ evidence-backed first installation, use **Ubuntu 24.04 + Caddy + MariaDB**:
 | Platform combination | Tier | Evidence / policy |
 | --- | --- | --- |
 | Ubuntu 24.04 + Apache + MariaDB | Beta; repeat acceptance pending | Earlier [six-host run](lab-results/2026-11-20-six-host-install-smoke-059ba72.md), 1 iteration |
-| Ubuntu 24.04 + Caddy + MariaDB | Recommended Beta profile | Latest exact-source snapshot `5fc93c09` passed the disposable install smoke and Caddy cache check, including rejection of public cache listing/purge requests; WordPress recovery measured 8.088 s ([run 46820131094](https://github.com/cyberducttape/StePanel/actions/runs/46820131094)). Host lacked project-quota enforcement; repeated/physical-host certification remains pending. See the [reviewed smoke report](lab-results/2026-12-02-current-source-caddy-cache-public-api-smoke-5fc93c0.md) and earlier nonpublishing versioned `v0.9.0` candidate evidence [here](lab-results/2026-11-24-v0.9.0-ubuntu-install-45365861546.md). |
+| Ubuntu 24.04 + Caddy + MariaDB | Recommended Beta profile | Exact-source `836190dd` passed the packaged install smoke, including Caddy static-cache/public-purge checks and Node/Python lifecycle checks; WordPress recovery measured 4.489 s ([run 47045367814](https://github.com/cyberducttape/StePanel/actions/runs/47045367814)). The disposable container lacked project quotas and nftables, so owner-routing enforcement remains unverified. Repeated and physical-host certification remain pending. Earlier detailed cache behavior is recorded in the [reviewed cache smoke report](lab-results/2026-12-02-current-source-caddy-cache-public-api-smoke-5fc93c0.md). |
 | AlmaLinux 9 + Apache + MariaDB | Beta; repeat acceptance pending | Exact-source `07726007` install smoke; WordPress recovery measured 7.522 s ([report](lab-results/2026-11-23-el9-first-install-phpcurl-fallback-07726007.md)); repeat acceptance pending |
 | AlmaLinux 9 + Caddy + MariaDB | Beta; repeat acceptance pending | Earlier [six-host run](lab-results/2026-11-20-six-host-install-smoke-059ba72.md), 1 iteration |
 | Rocky Linux 9 + Apache + MariaDB | Beta; repeat acceptance pending | Exact-source `07726007` install smoke; WordPress recovery measured 7.576 s ([report](lab-results/2026-11-23-el9-first-install-phpcurl-fallback-07726007.md)); repeat acceptance pending |
@@ -52,6 +52,13 @@ its repository, listener/template, PHP routing, and upgrade paths receive
 equivalent disposable-host coverage. The executable matrix is published in
 `.github/workflows/install-smoke.yml` and
 `.github/workflows/quota-install-smoke.yml`.
+
+Caddy installations enable the bounded static asset cache by default. The
+administrator workspace shows its status and provides **Clear Caddy cache**
+under **Customer & database administration → Caddy performance**. Use
+`--no-caddy-cache` with either installer to opt out; a later upgrade can turn
+it back on with `--caddy-cache`. Dynamic PHP pages and reverse-proxy apps are
+excluded from this cache.
 
 Production installs require user quotas on `/var/www`. Git deployments and
 release pipelines also need project quotas there. The exact mount options
