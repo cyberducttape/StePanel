@@ -201,21 +201,27 @@ published only as a certified envelope, never as targets.
 
 ### P0 — required before 1.0
 
-**Evidence update (2026-11-28):** An internal audit of the units and slices
-`stepanel-appctl` renders found that site names containing `-` make unit and
-slice names ambiguous across tenants, and that hosting-plan account limits
-are not enforced because systemd ignores `Slice=` in a slice unit
+**Evidence update (2026-11-28; status checked 2026-12-03):** An internal
+audit of the units and slices `stepanel-appctl` renders found that site names
+containing `-` make unit and slice names ambiguous across tenants, and that
+hosting-plan account limits are not enforced because systemd ignores `Slice=` in a slice unit
 ([systemd unit and slice naming audit](./lab-results/2026-11-28-systemd-unit-and-slice-naming-audit.md)).
 These are open release blockers for tenant isolation. Two further explicit
 gates: **privileged environment separation** (no unit that runs tenant code
 may pass tenant-controlled environment to a root step; review SEC-01) and
 **application port protection persistence** (routes rebuilt at boot,
 covering stopped applications and every port a manifest names, and failing
-closed without nftables; SEC-02/03/05). Both have fixes in review with
-installed-host checks; neither is closed until those pass on the release
-candidate's exact source. The procedures for the
-physical power-loss and production-mount gates, which need real hardware,
-are in the [physical host test plan](./PHYSICAL_HOST_TEST_PLAN.md); the
+closed without nftables; SEC-02/03/05). The code fixes are on `main` in #125,
+#127, and #128. The Ubuntu 24.04 + Caddy + MariaDB installed-host smoke
+[47021611412](https://github.com/cyberducttape/StePanel/actions/runs/47021611412)
+passed the app lifecycle checks on product code equivalent for those paths;
+it is one disposable-container run and does not prove nftables enforcement on
+a host kernel. The exact-code six-host repeated recovery cohort
+[47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
+is running. These isolation and recovery gates remain open until the required
+host-level and repeated evidence passes on the release candidate. The
+procedures for the physical power-loss and production-mount gates, which need
+real hardware, are in the [physical host test plan](./PHYSICAL_HOST_TEST_PLAN.md); the
 [security review package](./SECURITY_REVIEW_PACKAGE.md) is updated for the
 independent review.
 

@@ -89,9 +89,22 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | BUG-01 | Python deploy replaces the port claim before the new process runs | Open. |
 | BUG-02 | Invalid environment persisted before validation | **Fixed in #125.** |
 | BUG-03 | Python version change keeps the old virtualenv | Open. |
-| BUG-04 | Stopped Python apps restart after reboot | Open; part of a shared Node/Python lifecycle (finding 10 above). |
-| BUG-05 | Resource and environment restarts discard failures | Open. |
+| BUG-04 | Stopped Python apps restart after reboot | **Fixed in #128.** Python stop disables the unit; start and restart enable it. The installed app-lifecycle smoke checks stop/start/restart state. |
+| BUG-05 | Resource and environment restarts discard failures | **Fixed in #128.** Resource changes report restart failures and verify moved services enter the requested slice; environment changes report failed restarts. |
 | BUG-06 | Environment reconcile applies a stale snapshot | **Fixed in #125.** |
 | BUG-07 | Valid-JSON manifests with the wrong site or no port fail open | **Fixed in review.** |
 | PERF-01..05 | Global nftables rebuild; manifest scans; unbounded package output; synchronous support bundles; overview build without a context | Open. |
 | Architecture | Unix domain sockets for backends; package decomposition | Open. Unix sockets would remove the shared TCP port space for apps that support them and are the preferred next step over extending nftables. |
+
+## Status update (2026-12-03)
+
+The fixes for BUG-04 and BUG-05 are on `main` in #128. The Ubuntu 24.04 +
+Caddy + MariaDB installed-host smoke [47021611412](https://github.com/cyberducttape/StePanel/actions/runs/47021611412)
+passed the app-lifecycle smoke, including Python stop/start/restart and
+resource-slice movement. It ran on source `13543824`; the product files for
+these checks are unchanged through `8c04c278` and `671116e6`. This is one
+disposable-container run, not repeated recovery certification or proof of
+host nftables enforcement. The exact-code six-host recovery cohort
+[47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
+is still running. BUG-01, BUG-03, the remaining performance findings, and
+independent review remain open.
