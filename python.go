@@ -20,6 +20,7 @@ import (
 
 var pythonVersionPattern = regexp.MustCompile(`^3\.(12|13)$`)
 var pythonEntryPattern = regexp.MustCompile(`^[A-Za-z0-9_./:-]{1,160}$`)
+var pythonSitePattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 func normalizePythonApp(app PythonApp) (PythonApp, error) {
 	app.Site = safeUser(app.Site)
@@ -93,7 +94,10 @@ type PythonApp struct {
 const pythonManifestDir = "python"
 
 func pythonManifestPath(root, site string) (string, error) {
-	if safeUser(site) != site || site == "" {
+	// Keep request-derived names out of filesystem paths unless they match the
+	// complete site-name allowlist. The same pattern is enforced when decoding
+	// deployment requests, but this boundary also protects recovery callers.
+	if !pythonSitePattern.MatchString(site) {
 		return "", errors.New("invalid Python application site")
 	}
 	return safePath(filepath.Join(root, pythonManifestDir), site+".json")
