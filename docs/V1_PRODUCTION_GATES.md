@@ -292,6 +292,14 @@ overview benchmark passed locally; the benchmark rebuilt the fixture in
 55.98 ms. That benchmark omits the production database helper and host I/O
 variation. Exact-source CI evidence is pending for this change.
 
+**Application owner-port routing (2026-12-03):** The SEC-05 guard is
+implemented in the current source. Production `doctor` checks the routing
+service and nftables owner rules; native production app deploy/start/restart/
+rollback refuses to proceed if routing cannot be verified, while stop remains
+available for recovery. Containers report the evaluation limitation. Focused
+broker and validator tests are being run; exact-source CI and installed-host
+verification are pending, so this does not close a production gate yet.
+
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**
 `bash scripts/production-gate.sh` passed on the corrected tree. `go vet`, the

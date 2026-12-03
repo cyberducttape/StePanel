@@ -43,7 +43,9 @@ publish_slice() {
 }
 
 action=${1:-}; site=${2:-}
-[[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+if [[ $action != ports-check ]]; then
+  [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+fi
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for application lifecycle locking' >&2; exit 1; }
 install -d -o root -g root -m 0755 /run/lock/stepanel/app /run/lock/stepanel/account
 
@@ -59,7 +61,7 @@ case "$action" in
   # These are invoked from the task unit's ExecStartPre/ExecStopPost hooks.
   # They must not wait on the site lock while a task-delete/site-delete helper
   # holds that lock and synchronously asks systemd to stop the task unit.
-  task-start|task-result|task-notify|ports-sync) ;;
+  task-start|task-result|task-notify|ports-sync|ports-check) ;;
   *) exec 9>"/run/lock/stepanel/$lock_scope/$site.lock"; flock -x 9 ;;
 esac
 
@@ -183,19 +185,28 @@ recorded_resource_account() {
 # cgroup each time it starts, so the units' ExecStartPost/ExecStopPost hooks
 # run this again. It is global and takes its own lock, never a site's: the
 # hooks run inside unit start and stop, which site operations wait on.
-if [[ $action == ports-sync ]]; then
-  (( $# == 2 )) || { echo 'usage: stepanel-appctl ports-sync SITE' >&2; exit 64; }
+if [[ $action == ports-sync || $action == ports-check ]]; then
+  if [[ $action == ports-sync ]]; then
+    (( $# == 2 )) || { echo 'usage: stepanel-appctl ports-sync SITE' >&2; exit 64; }
+  else
+    (( $# == 1 )) || { echo 'usage: stepanel-appctl ports-check' >&2; exit 64; }
+  fi
   exec 8>/run/lock/stepanel/ports.lock; flock -x 8
   # Inside a container, nftables counts cgroup levels from the host's root,
   # which the container cannot see, so a rule could never match: containers
   # are an evaluation environment and say so. On a real host a missing
   # nftables is an error, not a quiet success (the installer installs it).
   if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet; then
+    if [[ $action == ports-check ]]; then
+      echo 'application port routing cannot be verified inside a container' >&2
+      exit 1
+    fi
     echo 'running in a container; application ports are not routed by owner (evaluation only)' >&2
     exit 0
   fi
   command -v nft >/dev/null 2>&1 || { echo 'nftables is required to route application ports by owner' >&2; exit 1; }
   declare -A accepts=() protected=()
+  routing_error=
   for unit_path in /etc/systemd/system/stepanel-app-*.service; do
     [[ -f $unit_path && ! -L $unit_path ]] || continue
     unit_name=${unit_path##*/}
@@ -214,6 +225,8 @@ if [[ $action == ports-sync ]]; then
       if [[ $control_group == /?* && $control_group != *..* && $control_group =~ ^/[A-Za-z0-9_./@\\-]+$ && -d /sys/fs/cgroup$control_group ]]; then
         level=${control_group//[^\/]/}
         accepts[$port]+="tcp dport $port socket cgroupv2 level ${#level} \"${control_group#/}\" accept"$'\n'
+      else
+        routing_error="active application unit $unit_name has no verifiable cgroup"
       fi
     fi
   done
@@ -235,6 +248,19 @@ if [[ $action == ports-sync ]]; then
     while IFS= read -r rule; do [[ -z $rule ]] || rules+=("$rule"); done <<< "${accepts[$port]:-}"
     rules+=("tcp dport $port reject with tcp reset")
   done
+  if [[ $action == ports-check ]]; then
+    [[ -z $routing_error ]] || { echo "$routing_error" >&2; exit 1; }
+    systemctl is-active --quiet stepanel-app-ports.service || { echo 'application port routing service is not active' >&2; exit 1; }
+    current_chain=$(nft list chain inet stepanel_app_ports input 2>/dev/null) || { echo 'application port routing chain is not loaded' >&2; exit 1; }
+    grep -Eq 'type filter hook input priority (filter - )?-?10;' <<< "$current_chain" || { echo 'application port routing chain has no input hook at priority -10' >&2; exit 1; }
+    for port in "${!protected[@]}"; do
+      grep -Fq "tcp dport $port reject with tcp reset" <<< "$current_chain" || { echo "application port $port is not protected by nftables" >&2; exit 1; }
+      while IFS= read -r rule; do
+        [[ -z $rule ]] || grep -Fq -- "$rule" <<< "$current_chain" || { echo "active application port $port has no owner route" >&2; exit 1; }
+      done <<< "${accepts[$port]:-}"
+    done
+    exit 0
+  fi
   ruleset=$(mktemp)
   {
     printf 'table inet stepanel_app_ports\ndelete table inet stepanel_app_ports\n'

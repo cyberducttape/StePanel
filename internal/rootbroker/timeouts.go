@@ -37,7 +37,8 @@ var typedTimeouts = map[string]map[string]time.Duration{
 		"access": timeoutConfig, "ftp": timeoutConfig, "resources": timeoutConfig, "quota": timeoutConfig, "quota-clear": timeoutConfig, "php-suspend": timeoutConfig, "php-resume": timeoutConfig, "login-lock": timeoutConfig, "login-unlock": timeoutConfig, "runtime": timeoutConfig, "fpm-status": timeoutConfig, "certificate-status": timeoutConfig,
 	},
 	"app": {
-		"apply": timeoutLifecycle, "delete": timeoutLifecycle, "start": timeoutLifecycle, "stop": timeoutLifecycle,
+		"ports-check": timeoutConfig,
+		"apply":       timeoutLifecycle, "delete": timeoutLifecycle, "start": timeoutLifecycle, "stop": timeoutLifecycle,
 		"restart": timeoutLifecycle, "rollback": timeoutLifecycle,
 		"composer-install": timeoutBuild, "node-tool": timeoutBuild, "python-apply": timeoutBuild,
 		"python-start": timeoutLifecycle, "python-stop": timeoutLifecycle, "python-restart": timeoutLifecycle,

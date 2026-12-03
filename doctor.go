@@ -115,6 +115,7 @@ func (a *App) checkProductionReadiness() ProductionReadinessReport {
 	checks := []ProductionReadinessCheck{
 		checkDeploymentModeReadiness(),
 		a.checkKernelReadiness(),
+		a.checkApplicationPortRoutingReadiness(),
 		a.checkControlPlaneReadiness(),
 		a.checkControlPlaneIntegrityReadiness(),
 		a.checkWorkerReadiness(),
@@ -154,6 +155,24 @@ func (a *App) checkProductionReadiness() ProductionReadinessReport {
 	}
 
 	return report
+}
+
+func (a *App) checkApplicationPortRoutingReadiness() ProductionReadinessCheck {
+	if environment := detectContainerRuntime(); environment != "" {
+		return ProductionReadinessCheck{
+			Name: "Application Port Routing", Status: "warning", Severity: "warning",
+			Message:     "owner-based application port routing is unavailable in " + environment + " evaluation environments",
+			Remediation: "Use the native systemd install on a supported Linux host for tenant application port isolation",
+		}
+	}
+	if err := requireAppPortRouting(context.Background(), a.Config); err != nil {
+		return ProductionReadinessCheck{
+			Name: "Application Port Routing", Status: "fail", Severity: "critical",
+			Message:     "owner-based application port routing is not enforced: " + err.Error(),
+			Remediation: "Start stepanel-app-ports.service and restore its nftables input chain before deploying or starting customer applications",
+		}
+	}
+	return ProductionReadinessCheck{Name: "Application Port Routing", Status: "pass", Severity: "info", Message: "the boot service and owner-matched nftables routes are active"}
 }
 
 // containerMarkers are files container runtimes create in every container

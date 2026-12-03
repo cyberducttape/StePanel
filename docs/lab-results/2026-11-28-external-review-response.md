@@ -85,7 +85,7 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | SEC-02 | Port routes lost after reboot when applications are stopped | **Fixed in review.** `stepanel-app-ports.service` rebuilds them at boot before the web server and when `nftables.service` restarts. |
 | SEC-03 | A port changed by a deployment leaves the old port unprotected | **Fixed in review.** Every port a Node, rollback or Python manifest names stays protected. Ports named only by proxies are not. |
 | SEC-04 | Unit ownership checked before the systemd lock | **Fixed in review.** Rechecked under the lock before publication. Immutable site IDs in unit names remain the long-term fix. |
-| SEC-05 | Missing nftables treated as success | **Partly fixed in review.** A real host without nftables fails; containers are an explicit, logged evaluation bypass. A readiness check in `doctor` and refusal of customer deployments while unenforced remain open. |
+| SEC-05 | Missing nftables treated as success | **Fixed in review.** A real host without nftables fails; containers are an explicit evaluation warning. Production readiness checks the routing service and current owner-matched nftables rules. Native production app deployments and start/restart/rollback operations fail closed while routing cannot be verified; stop remains available for recovery. |
 | BUG-01 | Python deploy replaces the port claim before the new process runs | **Fixed in the current `main` change.** Python manifests retain all ports that may still be live through pending and failed deployments, and release those claims only after the replacement is confirmed running. Regression tests cover failed replacement and retry after an ambiguous pending state. Exact-source CI and installation smoke are pending. |
 | BUG-02 | Invalid environment persisted before validation | **Fixed in #125.** |
 | BUG-03 | Python version change keeps the old virtualenv | **Fixed in `2dbd44ab`.** Deployment verifies the existing venv's `pyvenv.cfg` version, builds and verifies a matching environment before switching, and restores the prior environment and unit if deployment fails. The installed-host app-lifecycle smoke now exercises a real Python runtime switch; exact-source run [47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141) is pending. |
@@ -101,6 +101,13 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | Architecture | Unix domain sockets for backends; package decomposition | Open. Unix sockets would remove the shared TCP port space for apps that support them and are the preferred next step over extending nftables. |
 
 ## Status update (2026-12-03)
+
+SEC-05 now has a read-only `ports-check` through the root broker. `doctor`
+reports missing or stale owner routing, and native production Node/Python
+deploy and start/restart/rollback paths refuse to proceed until the service
+and the rules for every protected/active app port are present. Container
+installs retain their evaluation warning. Automated unit coverage is in the
+current source; exact-source CI and installed-host verification are pending.
 
 The fixes for BUG-04 and BUG-05 are on `main` in #128. The Ubuntu 24.04 +
 Caddy + MariaDB installed-host smoke [47021611412](https://github.com/cyberducttape/StePanel/actions/runs/47021611412)

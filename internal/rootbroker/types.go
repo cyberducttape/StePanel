@@ -20,7 +20,7 @@ type Request struct {
 	// Site operations: create, delete, seal, prepare, access, resources, quota, quota-clear, php-suspend, php-resume, login-lock, login-unlock, runtime, fpm-status, certificate-status
 	Site *SiteRequest `json:"site,omitempty"`
 
-	// App operations: apply, start, stop, restart, rollback
+	// App operations: apply, start, stop, restart, rollback, ports-check
 	App *AppRequest `json:"app,omitempty"`
 
 	// Worker operations: apply, delete, start, stop, restart
@@ -209,7 +209,7 @@ type SiteResponse struct {
 // --- App Operations ---
 
 type AppRequest struct {
-	Action             string `json:"action"` // lifecycle, package, Python, or Node tooling action
+	Action             string `json:"action"` // lifecycle, package, Python, Node tooling, or host port-routing check
 	Site               string `json:"site"`
 	SiteUser           string `json:"site_user,omitempty"`
 	Version            string `json:"version"`

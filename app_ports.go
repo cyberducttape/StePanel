@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cyberducttape/StePanel/internal/rootbroker"
 )
 
 // errAppPortTaken is returned when an application may not use a port.
@@ -22,6 +25,17 @@ var errAppPortOwnershipUnknown = errors.New("application port ownership is unkno
 // appPortListening reports whether something accepts connections on the
 // loopback port. Tests replace it so they do not depend on the host.
 var appPortListening = realAppPortListening
+
+// requireAppPortRouting refuses native production app changes unless the
+// root-owned routing service and its complete current nftables ruleset are
+// active. Containers are evaluation-only and already report that limitation
+// through production readiness.
+func requireAppPortRouting(ctx context.Context, cfg Config) error {
+	if !cfg.Production || detectContainerRuntime() != "" {
+		return nil
+	}
+	return runTypedAppOperation(ctx, cfg, rootbroker.AppRequest{Action: "ports-check"})
+}
 
 func realAppPortListening(port int) bool {
 	for _, host := range []string{"127.0.0.1", "::1"} {

@@ -475,6 +475,7 @@ func TestValidateTypedTaskApplyRequest(t *testing.T) {
 func TestValidateTypedAppRequest(t *testing.T) {
 	v := NewValidator("/var/www")
 	for _, req := range []*AppRequest{
+		{Action: "ports-check"},
 		{Action: "apply", Site: "demo", Version: "18.0.0", Port: 3000, Root: "/var/www/sites/demo/public"},
 		{Action: "apply", Site: "demo", Version: "v18.0.0", Port: 3000, Root: "/var/www/sites/demo/public/"},
 		{Action: "delete", Site: "demo"},
@@ -487,6 +488,8 @@ func TestValidateTypedAppRequest(t *testing.T) {
 		}
 	}
 	for _, req := range []*AppRequest{
+		{Action: "ports-check", Site: "demo"},
+		{Action: "ports-check", Port: 3000},
 		{Action: "shell", Site: "demo"},
 		{Action: "start", Site: "../demo"},
 		{Action: "apply", Site: "demo", Version: "18", Port: 3000, Root: "/var/www/sites/demo/public"},

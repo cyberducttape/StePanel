@@ -122,6 +122,9 @@ func (a *App) applyAppDeployment(operationCtx context.Context, principal siteOpe
 		return AppManifest{}, http.StatusConflict, "application port check is busy", err
 	}
 	defer releasePorts()
+	if err := requireAppPortRouting(operationCtx, a.Config); err != nil {
+		return AppManifest{}, http.StatusServiceUnavailable, "application port routing is unavailable; deployment refused", err
+	}
 	if err := appPortConflict(a.Config, app.Site, appPortKindNode, app.Port); err != nil {
 		if errors.Is(err, errAppPortTaken) {
 			return AppManifest{}, http.StatusConflict, err.Error(), err
@@ -524,6 +527,12 @@ func (a *App) appAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseUnlock()
+	if parts[1] != "stop" {
+		if err := requireAppPortRouting(operationCtx, a.Config); err != nil {
+			http.Error(w, "application port routing is unavailable; app operation refused", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	if parts[1] == "rollback" {
 		backup, hadBackup, err := readAppStateFile(a.Config, parts[0], ".json.bak")
 		if err != nil || !hadBackup {

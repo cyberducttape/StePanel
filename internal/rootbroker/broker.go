@@ -1267,6 +1267,12 @@ func (b *Broker) handleAppRequest(ctx context.Context, req *AppRequest) (*Respon
 	b.logger.Printf("app: action=%s site=%s port=%d", req.Action, req.Site, req.Port)
 
 	switch req.Action {
+	case "ports-check":
+		output, err := b.runAppCtl(ctx, []string{"ports-check"})
+		if err != nil {
+			return &Response{OK: false, Error: fmt.Sprintf("application port-routing check failed: %v: %s", err, strings.TrimSpace(string(output)))}, nil
+		}
+		return &Response{OK: true}, nil
 	case "apply", "delete", "start", "stop", "restart":
 		return b.runAppHelper(ctx, req)
 	case "composer-install", "node-tool", "python-apply", "python-start", "python-stop", "python-restart", "suspend", "resume":

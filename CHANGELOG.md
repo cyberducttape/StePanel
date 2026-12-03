@@ -36,6 +36,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Production readiness now reports whether application owner-port routing is
+  active and matches customer app units. Native production Node/Python deploys
+  and start, restart, or rollback operations fail closed when that check fails;
+  stopping apps remains available for recovery. Container installs identify
+  this control as unavailable in their evaluation warning.
 - Site package and build commands now retain at most 1 MiB of diagnostic
   output in `/run`; excess output is drained and marked as truncated, and the
   package command's exit status is preserved.

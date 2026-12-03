@@ -314,6 +314,9 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 		}
 	}
 	defer unlockPorts()
+	if err := requireAppPortRouting(operationCtx, a.Config); err != nil {
+		return PythonApp{}, &pythonDeploymentFailure{http.StatusServiceUnavailable, "application port routing is unavailable; deployment refused"}
+	}
 	if err := appPortConflict(a.Config, app.Site, appPortKindPython, app.Port); err != nil {
 		if errors.Is(err, errAppPortTaken) {
 			return PythonApp{}, &pythonDeploymentFailure{http.StatusConflict, "the application port is not available"}
@@ -537,6 +540,12 @@ func (a *App) pythonAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseUnlock()
+	if parts[1] != "stop" {
+		if err := requireAppPortRouting(operationCtx, a.Config); err != nil {
+			http.Error(w, "application port routing is unavailable; Python app operation refused", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	var actionErr error
 	if a.Config.Production {
 		actionErr = runTypedAppOperation(operationCtx, a.Config, rootbroker.AppRequest{Action: "python-" + parts[1], Site: parts[0]})

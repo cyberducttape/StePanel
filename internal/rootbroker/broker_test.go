@@ -598,6 +598,36 @@ func TestBrokerAppApply(t *testing.T) {
 	}
 }
 
+func TestBrokerAppPortRoutingCheckUsesFixedHelper(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		script string
+		wantOK bool
+	}{
+		{name: "healthy", script: "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = ports-check ]\n", wantOK: true},
+		{name: "unhealthy", script: "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = ports-check ] || exit 9\necho nftables-missing >&2\nexit 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broker, err := newTestBroker(t, t.TempDir(), log.New(io.Discard, "", 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fakeAppctl := filepath.Join(t.TempDir(), "appctl")
+			if err := os.WriteFile(fakeAppctl, []byte(tc.script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			broker.appctlPath = fakeAppctl
+			resp, err := broker.Execute(context.Background(), &Request{RequestType: "app", App: &AppRequest{Action: "ports-check"}})
+			if err != nil || resp == nil || resp.OK != tc.wantOK {
+				t.Fatalf("ports-check response = %#v, error = %v", resp, err)
+			}
+			if !tc.wantOK && !strings.Contains(resp.Error, "nftables-missing") {
+				t.Fatalf("ports-check error = %q", resp.Error)
+			}
+		})
+	}
+}
+
 func TestBrokerAppLifecycleUsesFixedHelper(t *testing.T) {
 	for _, action := range []string{"delete", "start", "stop", "restart"} {
 		t.Run(action, func(t *testing.T) {

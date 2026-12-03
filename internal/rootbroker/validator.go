@@ -699,6 +699,12 @@ func (v *Validator) validateAppRequest(req *AppRequest) error {
 	if req == nil {
 		return fmt.Errorf("app request is nil")
 	}
+	if req.Action == "ports-check" {
+		if req.Site != "" || req.SiteUser != "" || req.Version != "" || req.Port != 0 || req.Root != "" || req.ToolAction != "" || req.PackageManager != "" || req.Development || req.OptimizeAutoloader || req.EntryPoint != "" || req.Workers != 0 {
+			return errors.New("application port-routing check does not accept parameters")
+		}
+		return nil
+	}
 	switch req.Action {
 	case "apply", "delete", "start", "stop", "restart", "rollback", "composer-install", "node-tool", "python-apply", "python-start", "python-stop", "python-restart", "suspend", "resume":
 	default:

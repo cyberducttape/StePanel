@@ -32,6 +32,7 @@ func TestRequestTimeoutCoversPanelTimeoutClasses(t *testing.T) {
 		want time.Duration
 	}{
 		{"app apply", &Request{RequestType: "app", App: &AppRequest{Action: "apply"}}, 60 * time.Second},
+		{"app port routing check", &Request{RequestType: "app", App: &AppRequest{Action: "ports-check"}}, 30 * time.Second},
 		{"worker restart", &Request{RequestType: "worker", Worker: &WorkerRequest{Action: "restart"}}, 60 * time.Second},
 		{"runner build", &Request{RequestType: "runner", Runner: &RunnerRequest{Action: "build"}}, 30 * time.Minute},
 		{"task apply", &Request{RequestType: "task", Task: &TaskRequest{Action: "apply"}}, 60 * time.Second},
