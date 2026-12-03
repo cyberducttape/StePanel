@@ -451,12 +451,15 @@ if [[ -n $python_runtime ]]; then
   python_venv="$site_private/.venv"
   python_port=$((port + 3))
   wait_python_serving() {
-    local response
+    local response response_status response_file="$work/python-response"
+    response_status=
     for _ in $(seq 1 30); do
-      response=$(curl --fail --silent --max-time 2 "http://127.0.0.1:$python_port/" 2>/dev/null || true)
-      [[ $response == python-runtime-ok ]] && return 0
+      response_status=$(curl --silent --show-error --max-time 2 -o "$response_file" -w '%{http_code}' "http://127.0.0.1:$python_port/" 2>/dev/null || true)
+      response=$(cat "$response_file" 2>/dev/null || true)
+      [[ $response_status == 200 && $response == python-runtime-ok ]] && return 0
       sleep 1
     done
+    printf 'Python application final response status=%s body=%q\n' "${response_status:-unavailable}" "${response:-}" >&2
     systemctl status "$python_unit" --no-pager >&2 || true
     journalctl -u "$python_unit" -n 80 --no-pager >&2 || true
     echo 'Python application did not serve its test response' >&2
