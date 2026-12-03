@@ -354,8 +354,8 @@ was listening on `127.0.0.1:38126`, but the journal contains no request to that
 port. This narrows the failure to the HTTP connection/probe path, but does not
 establish whether the cause is port routing or host load. The smoke now captures
 the port-routing check, nftables rule, and listener state on failure so the next
-quota run can distinguish those cases. That rerun is pending; quota and
-production gates remain open.
+quota run can distinguish those cases. The subsequent result is recorded
+below; quota and production gates remain open.
 
 The subsequent quota-enabled ext4 run
 [47102987761](https://github.com/cyberducttape/StePanel/actions/runs/47102987761)
