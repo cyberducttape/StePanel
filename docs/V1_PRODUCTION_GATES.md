@@ -348,10 +348,16 @@ passed; CI included the full Go suite, coverage and race checks, recovery and
 ENOSPC drills, database restore checks, static analysis, and container scan.
 The diagnostic-enabled quota rerun
 ([47088072680](https://github.com/cyberducttape/StePanel/actions/runs/47088072680))
-and packaged Ubuntu install smoke
-([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))
-are still in progress. The Python smoke failure remains unresolved, and this
+remains in progress. The Python smoke failure remains unresolved, and this
 evidence does not close repeated-recovery, quota, or production gates.
+
+The packaged Ubuntu smoke
+([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))
+has since passed on the same product source (`7090024f`). Its artifact confirms
+the Python 3.12 runtime-change check and one recovery-matrix iteration passed;
+WordPress HTTPS/database recovery measured 6,986 ms. This disposable host did
+not enforce project quotas or nftables, so it does not explain the separate
+quota-run failure or close quota/native-routing gates.
 
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**
