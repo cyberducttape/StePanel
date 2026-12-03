@@ -1795,6 +1795,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "account resource enforcement was interrupted and suspension could not be persisted", http.StatusServiceUnavailable)
 					return
 				}
+				RevocationAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.suspended", username, "resource enforcement interrupted during account update")
 				http.Error(w, "account suspended because resource enforcement was interrupted", http.StatusServiceUnavailable)
 				return
 			}
@@ -1806,6 +1807,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "account resource enforcement failed and suspension could not be persisted", http.StatusServiceUnavailable)
 					return
 				}
+				RevocationAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.suspended", username, "resource reconciliation failed: "+resourceErr.Error())
 				TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, resourceErr.Error())
 				http.Error(w, "account suspended because resource enforcement could not be persisted", http.StatusServiceUnavailable)
 				return
@@ -1947,6 +1949,8 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 				resourceErr = fmt.Errorf("%w; account rollback failed: %v", resourceErr, removeErr)
 				if suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username); suspendErr != nil {
 					resourceErr = fmt.Errorf("%w; account suspension failed: %v", resourceErr, suspendErr)
+				} else {
+					RevocationAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.suspended", account.Username, "resource setup failed and account rollback failed")
 				}
 				intent.Failed("account resource setup failed and rollback was incomplete: " + resourceErr.Error())
 				http.Error(w, "account resource setup failed and account cleanup was incomplete", http.StatusServiceUnavailable)
