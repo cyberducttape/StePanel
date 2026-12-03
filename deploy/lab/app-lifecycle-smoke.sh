@@ -463,6 +463,18 @@ if [[ -n $python_runtime ]]; then
     echo 'Python application connection probe:' >&2
     curl --verbose --max-time 5 -o "$work/python-connection-probe.body" "http://127.0.0.1:$python_port/" >&2 || true
     cat "$work/python-connection-probe.body" >&2 2>/dev/null || true
+    if command -v nft >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+      trace_log="$work/python-nft-trace.log"
+      if nft insert rule inet stepanel_app_ports input iifname lo tcp dport "$python_port" meta nftrace set 1 comment stepanel-python-smoke-trace; then
+        echo 'Python application nftables packet trace:' >&2
+        timeout --foreground 5s nft monitor trace >"$trace_log" 2>&1 &
+        trace_pid=$!
+        sleep 0.2
+        curl --silent --show-error --max-time 2 -o /dev/null "http://127.0.0.1:$python_port/" || true
+        wait "$trace_pid" || true
+        cat "$trace_log" >&2 2>/dev/null || true
+      fi
+    fi
     systemctl status "$python_unit" --no-pager >&2 || true
     systemctl show "$python_unit" --property=ActiveState,SubState,MainPID,ControlGroup,ActiveEnterTimestamp,NRestarts,MemoryCurrent,MemoryPeak --no-pager >&2 || true
     journalctl -u "$python_unit" -n 80 --no-pager >&2 || true
