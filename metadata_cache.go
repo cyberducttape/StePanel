@@ -2,9 +2,12 @@ package stepanel
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
+
+const overviewBuildTimeout = 30 * time.Second
 
 // MetadataCache caches frequently-accessed filesystem metadata with TTL-based invalidation.
 // This prevents expensive directory scans on every HTTP request when scaled to 1000+ sites.
@@ -128,8 +131,8 @@ func (mc *MetadataCache) InvalidateSite(site string) {
 // for, so a reader never sees state from before a change it may have made.
 // A failed build keeps the previous snapshot and is recorded. Authorization
 // must be applied after this method. A caller stops waiting when ctx ends; the
-// build itself keeps running and serves the next caller.
-func (mc *MetadataCache) GetOrBuildSiteOverviews(ctx context.Context, build func() ([]siteOverview, error)) ([]siteOverview, error) {
+// shared build continues independently, but is canceled at its own deadline.
+func (mc *MetadataCache) GetOrBuildSiteOverviews(ctx context.Context, build func(context.Context) ([]siteOverview, error)) ([]siteOverview, error) {
 	for {
 		mc.overviewMu.Lock()
 		current := mc.siteOverviews != nil && mc.overviewsGen == mc.overviewInvalidGen
@@ -175,12 +178,17 @@ func (mc *MetadataCache) GetOrBuildSiteOverviews(ctx context.Context, build func
 
 // startOverviewRefreshLocked starts one background build of the overview for
 // the current invalidation generation. The caller holds overviewMu.
-func (mc *MetadataCache) startOverviewRefreshLocked(build func() ([]siteOverview, error)) {
+func (mc *MetadataCache) startOverviewRefreshLocked(build func(context.Context) ([]siteOverview, error)) {
 	done := make(chan struct{})
 	mc.overviewRefresh = done
 	gen := mc.overviewInvalidGen
 	go func() {
-		items, err := build()
+		buildCtx, cancel := context.WithTimeout(context.Background(), overviewBuildTimeout)
+		defer cancel()
+		items, err := build(buildCtx)
+		if err == nil && errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+			err = context.DeadlineExceeded
+		}
 		mc.overviewMu.Lock()
 		defer mc.overviewMu.Unlock()
 		defer close(done)

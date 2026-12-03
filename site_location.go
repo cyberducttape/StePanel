@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -43,13 +44,17 @@ var siteNamePattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 // placements. Without a registered database (unit tests, tooling) every site
 // is legacy. A placement that cannot be read fails closed.
 func siteLocationFor(cfg Config, site string) (siteLocation, error) {
+	return siteLocationForContext(context.Background(), cfg, site)
+}
+
+func siteLocationForContext(ctx context.Context, cfg Config, site string) (siteLocation, error) {
 	// Every site path is derived here, often from a request; the anchored
 	// pattern keeps separators, "..", spaces and control characters out.
 	if !siteNamePattern.MatchString(site) {
 		return siteLocation{}, fmt.Errorf("invalid site %q", site)
 	}
 	if db := sitePlacementDB.Load(); db != nil && strings.TrimSpace(cfg.HomeRoot) != "" {
-		placement, err := sitelayout.Get(db, site)
+		placement, err := sitelayout.GetContext(ctx, db, site)
 		switch {
 		case err == nil:
 			home, err := safePath(cfg.HomeRoot, placement.UnixUser)

@@ -282,7 +282,11 @@ func labDirectRootBrokerEnabled() bool {
 }
 
 func managedDatabaseInventory(cfg Config) ([]DatabaseResource, error) {
-	output, err := runDatabaseHelper(cfg, 15*time.Second, "", "inventory")
+	return managedDatabaseInventoryContext(context.Background(), cfg)
+}
+
+func managedDatabaseInventoryContext(parent context.Context, cfg Config) ([]DatabaseResource, error) {
+	output, err := runDatabaseHelperContext(parent, cfg, 15*time.Second, "", "inventory")
 	if err != nil {
 		return nil, err
 	}
@@ -388,10 +392,17 @@ const overviewInventoryMaxAge = 5 * time.Second
 // refreshes an expired copy while concurrent callers wait. Failures are not
 // cached. Callers get their own copy and may filter it in place.
 func (a *App) cachedManagedDatabaseInventory() ([]DatabaseResource, error) {
+	return a.cachedManagedDatabaseInventoryContext(context.Background())
+}
+
+func (a *App) cachedManagedDatabaseInventoryContext(ctx context.Context) ([]DatabaseResource, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	a.databaseInventoryMu.Lock()
 	defer a.databaseInventoryMu.Unlock()
 	if a.databaseInventoryCache == nil || time.Since(a.databaseInventoryAt) >= overviewInventoryMaxAge {
-		items, err := managedDatabaseInventory(a.Config)
+		items, err := managedDatabaseInventoryContext(ctx, a.Config)
 		if err != nil {
 			return nil, err
 		}

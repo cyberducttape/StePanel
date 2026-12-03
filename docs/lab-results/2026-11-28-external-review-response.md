@@ -97,7 +97,7 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | PERF-02 | Manifest scans for port allocation | Open. |
 | PERF-03 | Unbounded site package-command output | **Fixed in `3e23e57d`.** Output is drained while retaining no more than 1 MiB in `/run`; the truncation marker fits inside the cap, and the command's failure status is preserved. A behavioral contract covers large output, truncation, small-output fidelity and exit status. CI [47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853) found a separate ShellCheck failure in the installed smoke script, corrected in `8f806992`; exact-source CI [47036784554](https://github.com/cyberducttape/StePanel/actions/runs/47036784554) and installed-host smoke [47036784537](https://github.com/cyberducttape/StePanel/actions/runs/47036784537) are pending. |
 | PERF-04 | Synchronous support bundles | Open. |
-| PERF-05 | Overview build without a context | Open. |
+| PERF-05 | Overview build without a context | **Fixed in review.** Shared refreshes now have an independent 30-second deadline; filesystem scans and placement/database queries observe that context, while callers can cancel their own wait without canceling the shared refresh. |
 | Architecture | Unix domain sockets for backends; package decomposition | Open. Unix sockets would remove the shared TCP port space for apps that support them and are the preferred next step over extending nftables. |
 
 ## Status update (2026-12-03)

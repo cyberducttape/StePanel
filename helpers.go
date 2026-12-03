@@ -98,6 +98,13 @@ func existingManagedSiteRoot(webRoot, site string) (string, error) {
 // existingManagedSiteRoot. The error for an entry that is not a usable site
 // directory is reported per site, so one bad entry does not hide the rest.
 func existingManagedSiteRoots(webRoot string) (map[string]string, map[string]error, error) {
+	return existingManagedSiteRootsContext(context.Background(), webRoot)
+}
+
+func existingManagedSiteRootsContext(ctx context.Context, webRoot string) (map[string]string, map[string]error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	sitesRoot, err := safePath(webRoot, "sites")
 	if err != nil {
 		return nil, nil, err
@@ -109,6 +116,9 @@ func existingManagedSiteRoots(webRoot string) (map[string]string, map[string]err
 	roots := make(map[string]string, len(entries))
 	problems := map[string]error{}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if safeUser(entry.Name()) == "" {
 			continue
 		}

@@ -207,9 +207,11 @@ func (a *App) siteOverviewList(w http.ResponseWriter, r *http.Request) {
 	var result []siteOverview
 	var err error
 	if a.MetadataCache != nil {
-		result, err = a.MetadataCache.GetOrBuildSiteOverviews(r.Context(), a.buildSiteOverviewSnapshot)
+		result, err = a.MetadataCache.GetOrBuildSiteOverviews(r.Context(), a.buildSiteOverviewSnapshotContext)
 	} else {
-		result, err = a.buildSiteOverviewSnapshot()
+		ctx, cancel := context.WithTimeout(r.Context(), overviewBuildTimeout)
+		defer cancel()
+		result, err = a.buildSiteOverviewSnapshotContext(ctx)
 	}
 	if err != nil {
 		http.Error(w, "unable to inspect managed site overview", http.StatusInternalServerError)
@@ -238,6 +240,15 @@ func (a *App) siteOverviewList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), overviewBuildTimeout)
+	defer cancel()
+	return a.buildSiteOverviewSnapshotContext(ctx)
+}
+
+func (a *App) buildSiteOverviewSnapshotContext(ctx context.Context) ([]siteOverview, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	sites := make(map[string]*siteOverview)
 	var siteNames []string
 	if a.MetadataCache != nil {
@@ -245,7 +256,7 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 			siteNames = cached
 		} else {
 			var err error
-			siteNames, err = allManagedSiteNames(a.Config)
+			siteNames, err = allManagedSiteNamesContext(ctx, a.Config)
 			if err != nil {
 				return nil, fmt.Errorf("inspect managed sites: %w", err)
 			}
@@ -253,22 +264,25 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 		}
 	} else {
 		var err error
-		siteNames, err = allManagedSiteNames(a.Config)
+		siteNames, err = allManagedSiteNamesContext(ctx, a.Config)
 		if err != nil {
 			return nil, fmt.Errorf("inspect managed sites: %w", err)
 		}
 	}
 
-	siteRoots, rootProblems, rootsErr := existingManagedSiteRoots(a.Config.WebRoot)
+	siteRoots, rootProblems, rootsErr := existingManagedSiteRootsContext(ctx, a.Config.WebRoot)
 	if rootsErr != nil && !errors.Is(rootsErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("inspect managed sites: %w", rootsErr)
 	}
 	for _, siteName := range siteNames {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		siteRoot, resolveErr := siteRoots[siteName], rootProblems[siteName]
 		if siteRoot == "" && resolveErr == nil {
 			resolveErr = os.ErrNotExist
 		}
-		overview, err := siteOverviewAt(a.Config, siteName, siteRoot, resolveErr)
+		overview, err := siteOverviewAtContext(ctx, a.Config, siteName, siteRoot, resolveErr)
 		if err != nil {
 			return nil, fmt.Errorf("inspect managed site document roots: %w", err)
 		}
@@ -281,7 +295,7 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 			apps = cached
 		} else {
 			var err error
-			apps, err = managedAppsWithError(a.Config.AppRoot)
+			apps, err = managedAppsWithErrorContext(ctx, a.Config.AppRoot)
 			if err != nil {
 				return nil, fmt.Errorf("inspect application manifests: %w", err)
 			}
@@ -289,14 +303,17 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 		}
 	} else {
 		var err error
-		apps, err = managedAppsWithError(a.Config.AppRoot)
+		apps, err = managedAppsWithErrorContext(ctx, a.Config.AppRoot)
 		if err != nil {
 			return nil, fmt.Errorf("inspect application manifests: %w", err)
 		}
 	}
 	for _, app := range apps {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if sites[app.Site] == nil {
-			overview, err := newSiteOverview(a.Config, app.Site)
+			overview, err := newSiteOverviewContext(ctx, a.Config, app.Site)
 			if err != nil {
 				return nil, fmt.Errorf("inspect managed site document roots: %w", err)
 			}
@@ -306,13 +323,16 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 	}
 
 	if strings.TrimSpace(a.Config.DBCtl) != "" {
-		databases, err := a.cachedManagedDatabaseInventory()
+		databases, err := a.cachedManagedDatabaseInventoryContext(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("inspect managed database inventory: %w", err)
 		}
 		for _, database := range databases {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if sites[database.Site] == nil {
-				overview, err := newSiteOverview(a.Config, database.Site)
+				overview, err := newSiteOverviewContext(ctx, a.Config, database.Site)
 				if err != nil {
 					return nil, fmt.Errorf("inspect managed site document roots: %w", err)
 				}
@@ -350,6 +370,9 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 
 	result := make([]siteOverview, 0, len(sites))
 	for _, site := range sites {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if a.MetadataCache != nil {
 			if cached, ok := a.MetadataCache.GetRoutes(site.Site); ok {
 				site.Routes = cached
@@ -393,23 +416,36 @@ func (a *App) buildSiteOverviewSnapshot() ([]siteOverview, error) {
 // allManagedSiteNames lists legacy sites under the web root and sites placed
 // in hosting accounts (ADR-0007), without duplicates.
 func allManagedSiteNames(cfg Config) ([]string, error) {
-	names, err := managedSiteNames(filepath.Join(cfg.WebRoot, "sites"))
+	return allManagedSiteNamesContext(context.Background(), cfg)
+}
+
+func allManagedSiteNamesContext(ctx context.Context, cfg Config) ([]string, error) {
+	names, err := managedSiteNamesContext(ctx, filepath.Join(cfg.WebRoot, "sites"))
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	db := sitePlacementDB.Load()
 	if db == nil {
 		return names, nil
 	}
-	placements, err := sitelayout.AllSites(db)
+	placements, err := sitelayout.AllSitesContext(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		seen[name] = true
 	}
 	for _, placement := range placements {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !seen[placement.Site] {
 			names = append(names, placement.Site)
 			seen[placement.Site] = true
@@ -419,6 +455,13 @@ func allManagedSiteNames(cfg Config) ([]string, error) {
 }
 
 func managedSiteNames(root string) ([]string, error) {
+	return managedSiteNamesContext(context.Background(), root)
+}
+
+func managedSiteNamesContext(ctx context.Context, root string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -428,6 +471,9 @@ func managedSiteNames(root string) ([]string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if entry.IsDir() && safeUser(entry.Name()) != "" {
 			names = append(names, entry.Name())
 		}
@@ -492,15 +538,32 @@ func (a *App) siteOverviewResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func newSiteOverview(cfg Config, site string) (*siteOverview, error) {
+	return newSiteOverviewContext(context.Background(), cfg, site)
+}
+
+func newSiteOverviewContext(ctx context.Context, cfg Config, site string) (*siteOverview, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	siteRoot, err := existingManagedSiteRoot(cfg.WebRoot, site)
-	return siteOverviewAt(cfg, site, siteRoot, err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return siteOverviewAtContext(ctx, cfg, site, siteRoot, err)
 }
 
 // siteOverviewAt builds an overview from an already resolved site root (or
 // the error resolving it), so the list handler can resolve every site from
 // one directory scan instead of rescanning the sites directory per site.
 func siteOverviewAt(cfg Config, site, siteRoot string, err error) (*siteOverview, error) {
-	if location, locationErr := siteLocationFor(cfg, site); locationErr != nil {
+	return siteOverviewAtContext(context.Background(), cfg, site, siteRoot, err)
+}
+
+func siteOverviewAtContext(ctx context.Context, cfg Config, site, siteRoot string, err error) (*siteOverview, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if location, locationErr := siteLocationForContext(ctx, cfg, site); locationErr != nil {
 		return nil, locationErr
 	} else if location.Placed {
 		info, statErr := os.Lstat(location.DocRoot)
@@ -629,6 +692,13 @@ func siteProxiesFromEntries(root string, entries []os.DirEntry, site string) ([]
 }
 
 func managedAppsWithError(root string) ([]AppManifest, error) {
+	return managedAppsWithErrorContext(context.Background(), root)
+}
+
+func managedAppsWithErrorContext(ctx context.Context, root string) ([]AppManifest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -638,6 +708,9 @@ func managedAppsWithError(root string) ([]AppManifest, error) {
 	}
 	apps := []AppManifest{}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		// Only <site>.json is a Node manifest: activation journals are
 		// dotfiles, and a legacy <site>-python.json whose site field is
 		// <site> is a Python manifest.

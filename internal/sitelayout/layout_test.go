@@ -1,6 +1,7 @@
 package sitelayout
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -55,6 +56,18 @@ func TestPlacementPathsFollowTheCPanelLayout(t *testing.T) {
 	}
 	if got := StagingRoot("/home"); got != "/home/.stepanel-manager-staging" {
 		t.Fatalf("staging root = %s", got)
+	}
+}
+
+func TestSiteInventoriesRespectCanceledContexts(t *testing.T) {
+	db := openLayoutDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := AllSitesContext(ctx, db); !errors.Is(err, context.Canceled) {
+		t.Fatalf("AllSitesContext error = %v, want context.Canceled", err)
+	}
+	if _, err := GetContext(ctx, db, "alice"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetContext error = %v, want context.Canceled", err)
 	}
 }
 

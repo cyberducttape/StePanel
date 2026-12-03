@@ -48,6 +48,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   application manifest names (current, rollback, Python) stays protected, so a
   port a deployment moves away from is never left open; and a missing
   `nftables` on a real host is an error rather than a silent success.
+
+### Fixed
+
+- Site overview refreshes now have an independent 30-second deadline, pass
+  cancellation through filesystem scans and database inventory queries, and
+  release the shared refresh slot after a timed-out build.
 - Unit ownership is checked again under the systemd lock just before a unit
   is published, closing a race between two sites whose names collide.
 - A recognised application manifest that names another site or no valid port

@@ -1,6 +1,7 @@
 package sitelayout
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -169,12 +170,17 @@ func describePlacementConflict(tx *sql.Tx, p Placement, cause error) error {
 
 // Get returns the placement of site, or ErrNotPlaced for a legacy site.
 func Get(db *sql.DB, site string) (Placement, error) {
+	return GetContext(context.Background(), db, site)
+}
+
+// GetContext returns the placement of site, or ErrNotPlaced for a legacy site.
+func GetContext(ctx context.Context, db *sql.DB, site string) (Placement, error) {
 	if db == nil {
 		return Placement{}, errors.New("account layout requires the control-plane database")
 	}
 	var p Placement
 	var kind string
-	err := db.QueryRow(`SELECT site, account, unix_user, kind, directory FROM site_placements WHERE site = ?`, site).
+	err := db.QueryRowContext(ctx, `SELECT site, account, unix_user, kind, directory FROM site_placements WHERE site = ?`, site).
 		Scan(&p.Site, &p.Account, &p.UnixUser, &kind, &p.Directory)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Placement{}, ErrNotPlaced
@@ -221,7 +227,13 @@ func Remove(db *sql.DB, site string) error {
 
 // AllSites lists every placed site, ordered by site name.
 func AllSites(db *sql.DB) ([]Placement, error) {
-	rows, err := db.Query(`SELECT site, account, unix_user, kind, directory FROM site_placements ORDER BY site`)
+	return AllSitesContext(context.Background(), db)
+}
+
+// AllSitesContext lists every placed site, ordered by site name, and stops
+// waiting when the caller's inventory deadline expires.
+func AllSitesContext(ctx context.Context, db *sql.DB) ([]Placement, error) {
+	rows, err := db.QueryContext(ctx, `SELECT site, account, unix_user, kind, directory FROM site_placements ORDER BY site`)
 	if err != nil {
 		return nil, fmt.Errorf("list placed sites: %w", err)
 	}

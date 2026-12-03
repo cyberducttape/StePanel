@@ -282,6 +282,16 @@ write rejected with `Disk quota exceeded`. This is a passing ext4 install
 smoke; its app rollback implementation predates the transactional proxy fix.
 Production remains **NO-GO**.
 
+**Overview refresh deadline (2026-12-02):** PERF-05 from the external audit is
+fixed in the current source. Shared site-overview builds now have a 30-second
+deadline independent of any one request; the filesystem loops, database
+inventory helper, and placement queries receive cancellation, so a timed-out
+refresh releases the singleflight slot instead of blocking future refreshes.
+Focused tests, the full Go suite, formatting, vet, and a 500-site synthetic
+overview benchmark passed locally; the benchmark rebuilt the fixture in
+55.98 ms. That benchmark omits the production database helper and host I/O
+variation. Exact-source CI evidence is pending for this change.
+
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**
 `bash scripts/production-gate.sh` passed on the corrected tree. `go vet`, the
