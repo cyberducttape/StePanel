@@ -22,19 +22,19 @@ The installer supports systems with `apt-get` (Debian/Ubuntu) or `dnf` (Fedora, 
 Support tiers are intentionally explicit. The following combinations have
 passed disposable installed-host smoke checks, but StePanel remains Operator
 Beta until the production gates in [V1_PRODUCTION_GATES.md](V1_PRODUCTION_GATES.md)
-are closed. The current-code six-host run completed one recovery-matrix
-iteration per combination on an earlier code snapshot. The latest exact-source
-install smokes cover Ubuntu 24.04 + Caddy, AlmaLinux 9 + Apache, and Rocky
-Linux 9 + Apache; each passed one recovery-matrix iteration. The other three
-table combinations rely on earlier smoke evidence. Historical runs provide
-additional evidence, but do not meet the documented repeated-certification
-requirement. A smoke pass is not production certification. For the most
-evidence-backed first installation, use **Ubuntu 24.04 + Caddy + MariaDB**:
+are closed. The latest packaged Ubuntu 24.04 + Caddy run completed one
+recovery-matrix iteration; the latest Rocky Linux 9 + Caddy KVM run exercised
+native nftables routing and one app rollback guest-loss boundary. AlmaLinux 9
++ Apache and Rocky Linux 9 + Apache have earlier exact-source install evidence;
+the other table combinations rely on earlier six-host smoke evidence. These
+results do not meet the documented repeated-certification requirement. A
+smoke pass is not production certification. For the most evidence-backed
+first installation, use **Ubuntu 24.04 + Caddy + MariaDB**:
 
 | Platform combination | Tier | Evidence / policy |
 | --- | --- | --- |
 | Ubuntu 24.04 + Apache + MariaDB | Beta; repeat acceptance pending | Earlier [six-host run](lab-results/2026-11-20-six-host-install-smoke-059ba72.md), 1 iteration |
-| Ubuntu 24.04 + Caddy + MariaDB | Recommended Beta profile | Exact-source `836190dd` passed the packaged install smoke, including Caddy static-cache/public-purge checks and Node/Python lifecycle checks; WordPress recovery measured 4.489 s ([run 47045367814](https://github.com/cyberducttape/StePanel/actions/runs/47045367814)). The disposable container lacked project quotas and nftables, so owner-routing enforcement remains unverified. Repeated and physical-host certification remain pending. Earlier detailed cache behavior is recorded in the [reviewed cache smoke report](lab-results/2026-12-02-current-source-caddy-cache-public-api-smoke-5fc93c0.md). |
+| Ubuntu 24.04 + Caddy + MariaDB | Recommended Beta profile | Exact-source `93fa5784` passed the packaged install smoke, including Caddy cache/public-purge checks and Node/Python lifecycle checks; WordPress recovery measured 4.639 s ([run 47067249996](https://github.com/cyberducttape/StePanel/actions/runs/47067249996)). Its container lacked project quotas and nftables. Native owner-port routing and app rollback recovery also passed on Rocky Linux 9 KVM ([run 47067259098](https://github.com/cyberducttape/StePanel/actions/runs/47067259098)); that is one guest-loss iteration, not physical-host or repeated certification. Earlier detailed cache behavior is recorded in the [reviewed cache smoke report](lab-results/2026-12-02-current-source-caddy-cache-public-api-smoke-5fc93c0.md). |
 | AlmaLinux 9 + Apache + MariaDB | Beta; repeat acceptance pending | Exact-source `07726007` install smoke; WordPress recovery measured 7.522 s ([report](lab-results/2026-11-23-el9-first-install-phpcurl-fallback-07726007.md)); repeat acceptance pending |
 | AlmaLinux 9 + Caddy + MariaDB | Beta; repeat acceptance pending | Earlier [six-host run](lab-results/2026-11-20-six-host-install-smoke-059ba72.md), 1 iteration |
 | Rocky Linux 9 + Apache + MariaDB | Beta; repeat acceptance pending | Exact-source `07726007` install smoke; WordPress recovery measured 7.576 s ([report](lab-results/2026-11-23-el9-first-install-phpcurl-fallback-07726007.md)); repeat acceptance pending |
