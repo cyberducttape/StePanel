@@ -428,6 +428,7 @@ for candidate in 3.12 3.13; do
   if command -v "python$candidate" >/dev/null 2>&1; then python_runtime=$candidate; break; fi
 done
 if [[ -n $python_runtime ]]; then
+  # shellcheck source=../integrations/stepanel-site-location.sh
   . /usr/local/lib/stepanel/site-location.sh
   stepanel_site_location "$site"
   python_venv="$site_private/.venv"
