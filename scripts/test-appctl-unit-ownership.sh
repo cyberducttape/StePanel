@@ -107,6 +107,9 @@ grep -Eq '^if \[\[ \$action == ports-sync( \|\| \$action == ports-check)? \]\]; 
 grep -qF 'socket cgroupv2 level' "$helper" || fail 'ports-sync does not match the listening socket cgroup'
 grep -qF 'systemctl is-active --quiet stepanel-app-ports.service' "$helper" || fail 'ports-check does not verify the routing service'
 grep -qF 'nft list chain inet stepanel_app_ports input' "$helper" || fail 'ports-check does not verify the loaded nftables chain'
+grep -qF 'iifname \"lo\" tcp dport $port reject with tcp reset' "$helper" || fail 'ports-check does not require the protected loopback-port rule'
+grep -qF 'iifname \"lo\" $rule' "$helper" || fail 'ports-check does not require loopback owner routes'
+grep -qF "ports-check || { echo 'application owner-port readiness check failed on a native host'" deploy/lab/app-lifecycle-smoke.sh || fail 'native installed-host smoke does not exercise ports-check'
 for description in 'StePanel Node app $site' 'StePanel Python app $site'; do
   unit=$(awk -v d="Description=$description" 'index($0, d) == 1 { p = 1 } p && /^EOF/ { exit } p' "$helper")
   grep -qF 'ExecStartPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl ports-sync $site' <<< "$unit" || fail "$description does not refresh port routes when it starts"

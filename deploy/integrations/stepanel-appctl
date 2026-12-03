@@ -254,9 +254,9 @@ if [[ $action == ports-sync || $action == ports-check ]]; then
     current_chain=$(nft list chain inet stepanel_app_ports input 2>/dev/null) || { echo 'application port routing chain is not loaded' >&2; exit 1; }
     grep -Eq 'type filter hook input priority (filter - )?-?10;' <<< "$current_chain" || { echo 'application port routing chain has no input hook at priority -10' >&2; exit 1; }
     for port in "${!protected[@]}"; do
-      grep -Fq "tcp dport $port reject with tcp reset" <<< "$current_chain" || { echo "application port $port is not protected by nftables" >&2; exit 1; }
+      grep -Fq "iifname \"lo\" tcp dport $port reject with tcp reset" <<< "$current_chain" || { echo "application loopback port $port is not protected by nftables" >&2; exit 1; }
       while IFS= read -r rule; do
-        [[ -z $rule ]] || grep -Fq -- "$rule" <<< "$current_chain" || { echo "active application port $port has no owner route" >&2; exit 1; }
+        [[ -z $rule ]] || grep -Fq -- "iifname \"lo\" $rule" <<< "$current_chain" || { echo "active application port $port has no loopback owner route" >&2; exit 1; }
       done <<< "${accepts[$port]:-}"
     done
     exit 0

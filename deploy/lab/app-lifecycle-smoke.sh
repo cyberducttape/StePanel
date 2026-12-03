@@ -233,6 +233,9 @@ PY
 )
 expect_status 202 POST /api/apps/deploy "$deploy_body"
 expect_app active enabled running
+if command -v nft >/dev/null 2>&1 && ! systemd-detect-virt --container --quiet 2>/dev/null; then
+  "$appctl" ports-check || { echo 'application owner-port readiness check failed on a native host' >&2; exit 1; }
+fi
 
 # The site's environment reaches the application process, through
 # stepanel-env-exec as the site user, and never the unit: a unit with
