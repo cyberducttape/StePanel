@@ -1814,6 +1814,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(pendingResources) > 0 {
 				if suspendErr := a.suspendAccountForPendingResources(operationCtx, username); suspendErr != nil {
+					TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, "resource enforcement is pending and account suspension failed: "+suspendErr.Error())
 					http.Error(w, "resource enforcement is pending and account suspension could not be persisted", http.StatusServiceUnavailable)
 					return
 				}
@@ -1963,6 +1964,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 		intent.Completed(account.Plan)
 		if len(pendingResources) > 0 {
 			if suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username); suspendErr != nil {
+				TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", account.Username, "resource enforcement is pending and account suspension failed: "+suspendErr.Error())
 				http.Error(w, "resource enforcement is pending and account suspension could not be persisted", http.StatusServiceUnavailable)
 				return
 			}
