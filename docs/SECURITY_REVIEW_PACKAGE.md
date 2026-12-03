@@ -7,7 +7,7 @@ first, and what automated analysis has already been done, so review time is
 spent on attack paths rather than orientation. It is not a review and makes
 no claim that one has happened.
 
-**Prepared:** 2026-12-03 against `main` at `2a717532`; Python port reservation (BUG-01) and runtime-version reuse (BUG-03) are fixed in that source. The installed-host verification for those changes is pending. Prior review notes are retained below (see [changes since](#changes-since-the-first-preparation)).
+**Prepared:** 2026-12-03 against `main` at `6a3af16a`; Python port reservation (BUG-01) and runtime-version reuse (BUG-03) are fixed in that source. The exact-source Ubuntu installed-host verification is pending in [run 47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141). Prior review notes are retained below (see [changes since](#changes-since-the-first-preparation)).
 
 ## What is promised
 
