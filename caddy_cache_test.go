@@ -24,8 +24,21 @@ func TestCaddyCacheStatusAtReflectsInstallerMarker(t *testing.T) {
 	if err := os.Mkdir(marker, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if got := caddyCacheStatusAt("caddy", marker); got != caddyCacheEnabled {
-		t.Fatalf("cache status with directory marker = %q, want enabled", got)
+	if got := caddyCacheStatusAt("caddy", marker); got != caddyCacheDisabled {
+		t.Fatalf("cache status with directory marker = %q, want disabled", got)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	targetDir := filepath.Join(root, "existing-marker-target")
+	if err := os.Mkdir(targetDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(targetDir, marker); err != nil {
+		t.Fatal(err)
+	}
+	if got := caddyCacheStatusAt("caddy", marker); got != caddyCacheDisabled {
+		t.Fatalf("cache status with symlink to existing directory = %q, want disabled", got)
 	}
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)

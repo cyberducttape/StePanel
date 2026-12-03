@@ -21,9 +21,9 @@ const (
 	caddyCacheNoServer = "unavailable"
 )
 
-// caddyCacheStatus reflects the installer-managed cache opt-out marker. An
-// unreadable or missing Caddy configuration directory is reported as unknown
-// rather than incorrectly claiming that caching is off.
+// caddyCacheStatus reflects the marker used by the Caddy vhost helper. Any
+// existing marker disables per-site caching there; an unreadable or missing
+// Caddy configuration directory is unknown rather than a false status.
 func (a *App) caddyCacheStatus() string {
 	return caddyCacheStatusAt(a.Config.WebServer, caddyCacheDisabledMarker)
 }
@@ -43,9 +43,10 @@ func caddyCacheStatusAt(webServer, disabledMarker string) string {
 	case errors.Is(err, fs.ErrNotExist):
 		return caddyCacheEnabled
 	case err == nil:
-		// The installer only disables caching when the marker is a regular
-		// file (-f); directories and other file types do not opt out.
-		return caddyCacheEnabled
+		// stepanel-caddy-vhostctl tests the marker with -e, so a directory or
+		// symlink to an existing target disables caching just like a regular
+		// opt-out file.
+		return caddyCacheDisabled
 	default:
 		return caddyCacheUnknown
 	}
