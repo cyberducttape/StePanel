@@ -332,8 +332,32 @@
   const renderSummaries = () => {
     renderWelcome();
     if ($('#panelAccount')) $('#panelAccount').textContent = hosting.account || '—';
-    if ($('#panelUnixUser')) $('#panelUnixUser').textContent = hosting.unix_user || 'Not yet created';
-    if ($('#panelHome')) $('#panelHome').textContent = hosting.home || '—';
+    const hasAccountFiles = Boolean(hosting.unix_user && hosting.home);
+    const hasAssignedSites = hosting.sites.length > 0;
+    const accountDetailsUnavailable = !hostingLoaded || Boolean(hostingError);
+    if ($('#panelUnixUser')) {
+      $('#panelUnixUser').textContent = accountDetailsUnavailable
+        ? 'Could not load'
+        : hosting.unix_user || 'Not set up';
+    }
+    if ($('#panelHome')) {
+      $('#panelHome').textContent = accountDetailsUnavailable
+        ? 'Could not load'
+        : hosting.home || 'Not set up';
+    }
+    const accountDetailsHelp = accountDetailsUnavailable
+      ? 'Refresh status to try loading these details again.'
+      : hasAccountFiles
+        ? ''
+        : hasAssignedSites
+          ? 'SFTP file access is not set up for these websites. Contact your hosting provider for help.'
+          : 'Your hosting provider will set these up when your first website is ready.';
+    if ($('#panelUnixUserHelp') && accountDetailsHelp) $('#panelUnixUserHelp').textContent = accountDetailsHelp;
+    if ($('#panelHomeHelp') && accountDetailsHelp) {
+      $('#panelHomeHelp').textContent = hasAccountFiles
+        ? 'Your main website is stored in this account folder'
+        : accountDetailsHelp;
+    }
     const siteStatus = $('#panelSitesStatus');
     const issues = [];
     if (hostingError) issues.push(`Website assignments could not be refreshed: ${hostingError}`);
