@@ -16,12 +16,14 @@
   const DEFAULT_MUTATION_TIMEOUT_MS = 120000;
   const DEFAULT_UPLOAD_TIMEOUT_MS = 55 * 60 * 1000;
   const DEFAULT_UPLOAD_STALL_TIMEOUT_MS = 2 * 60 * 1000;
-  // Service start/stop/restart actions run inside the request. The server
-  // allows them 3 minutes (ServiceOperationPaths in
+  // Service lifecycle and customer account resource setup run inside the
+  // request. The server allows these 3 minutes (ServiceOperationPaths in
   // internal/http/timeouts.go, kept identical by
   // TestServiceOperationPathsMatchClient); wait slightly longer so the
   // server's answer, not a client abort, ends the request.
   const SERVICE_OPERATION_PATHS = [
+    '/api/accounts',
+    '/api/accounts/',
     '/api/python/',
   ];
   const SERVICE_OPERATION_TIMEOUT_MS = 4 * 60 * 1000;

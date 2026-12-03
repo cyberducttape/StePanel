@@ -180,8 +180,16 @@ func (a *App) ensurePlanResourcesContext(ctx context.Context, account HostingAcc
 	pending := make([]string, 0, len(profiles))
 	ctx, cancel := context.WithTimeout(operationCtx, 5*time.Minute)
 	defer cancel()
+	if len(profiles) > 0 {
+		if err := a.applyAccountResourceEnvelopeContext(ctx, account.Username, plan); err != nil {
+			for _, profile := range profiles {
+				pending = append(pending, profile.Site)
+			}
+			return pending, nil
+		}
+	}
 	for _, profile := range profiles {
-		if err := a.applyResourceProfile(ctx, profile, false); err != nil {
+		if err := a.applyResourceProfileSite(ctx, profile, false); err != nil {
 			pending = append(pending, profile.Site)
 			continue
 		}
@@ -370,7 +378,7 @@ func (a *App) reconcileAccountResourcePlan(ctx context.Context, previous, accoun
 		return pending, nil
 	}
 	for _, profile := range changed {
-		if err := a.applyResourceProfile(operationCtx, profile, false); err != nil {
+		if err := a.applyResourceProfileSite(operationCtx, profile, false); err != nil {
 			pending = append(pending, profile.Site)
 			continue
 		}
@@ -546,6 +554,13 @@ func (a *App) applyResourceProfile(ctx context.Context, p ResourceProfile, clear
 			return err
 		}
 	}
+	return a.applyResourceProfileSite(ctx, p, clearFilesystemQuota)
+}
+
+// applyResourceProfileSite applies only the site-scoped portion of a profile.
+// Bulk account reconciliation applies the account envelope once before it
+// calls this helper for each assigned site.
+func (a *App) applyResourceProfileSite(ctx context.Context, p ResourceProfile, clearFilesystemQuota bool) error {
 	var resourceErr error
 	if a.Config.Production {
 		_, resourceErr = runTypedResourceOperation(ctx, a.Config, rootbroker.ResourceRequest{Action: "apply-site", Site: p.Site, Account: p.Account, CPUPercent: p.CPUPercent, CPUWeight: p.CPUWeight, MemoryHighMB: p.MemoryHighMB, MemoryMB: p.MemoryMB, IOWeight: p.IOWeight, TasksMax: p.TasksMax})

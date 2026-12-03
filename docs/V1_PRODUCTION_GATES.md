@@ -459,6 +459,19 @@ records the evidence gap. A correlated helper-error log was added before
 rerunning; the prior two 500-site successes do not override this failure, and
 no 500-site production capacity is certified.
 
+**Capacity account-setup failure (2026-12-03):** Exact source `6c4bcd7`
+([run 47072856153](https://github.com/cyberducttape/StePanel/actions/runs/47072856153))
+passed boot, installation, all 24 smoke/matrix checks, and provisioning of 500
+sites and 2,000 working domains. The first customer account returned HTTP 503
+after the server's 30-second request deadline while resource profiles were
+being applied. The expired request context also prevented the failure path
+from persisting account suspension. The
+[reviewed failure report](./lab-results/2026-12-03-capacity-large-failed-6c4bcd7.md)
+records the correlated logs. Account mutations now have a bounded service
+deadline, cancellation persists suspension through a short cleanup context,
+and bulk resource setup applies the account envelope once. Exact-source
+capacity rerun remains required; production capacity is not certified.
+
 The exact-source quota run above passed on `3787cece`; its application rollback
 code predates this change. Two 500-site, 10-minute Rocky Linux 9 KVM profiles passed on functionally identical code ([46570989998](https://github.com/cyberducttape/StePanel/actions/runs/46570989998), [46591350224](https://github.com/cyberducttape/StePanel/actions/runs/46591350224)): 66,789 and 72,055 PHP page requests with zero errors, 500 sites, 2,000 domains, 100 accounts, two concurrent 512 MiB backups, customer-isolation probes, scheduled backups, and restart under load (readiness returned in 2.1 and 1.6 s). During backups, site p95/p99 were 124/161 ms and 113/159 ms. The [reviewed reports](./lab-results/2026-12-01-capacity-large-f0112223.md) and [repeat report](./lab-results/2026-12-01-capacity-large-repeat-51486512.md) record resource peaks and limitations; both runs used the same four-CPU KVM type, and the repeat recorded a 14.37-second baseline first-byte outlier. The proxy killpoint and six-host matrix also have reviewed passing evidence. The synthetic UI screenshot set was refreshed from `7d32cb0f`, visually reviewed at desktop and mobile sizes, and the README tour GIF regenerated. The tagged-build installed-host capture described in [LIVE_SCREENSHOTS.md](./LIVE_SCREENSHOTS.md) remains open, as do physical-host power-loss and capacity certification. Production remains **NO-GO**.
 

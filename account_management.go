@@ -81,6 +81,21 @@ func (a *App) setAccountSuspended(ctx context.Context, username string, suspende
 	return account, nil
 }
 
+// suspendAccountForPendingResources keeps an account fail-closed if resource
+// enforcement is interrupted by the request deadline or mutation-lease
+// cancellation. The caller holds the account mutation lock until it returns;
+// detach only this bounded account-store write from the canceled operation.
+func (a *App) suspendAccountForPendingResources(ctx context.Context, username string) error {
+	if ctx.Err() == nil {
+		_, err := a.setAccountSuspended(ctx, username, true)
+		return err
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_, err := a.setAccountSuspended(cleanupCtx, username, true)
+	return err
+}
+
 func (a *App) autoSuspendAccount(ctx context.Context, username string) error {
 	operationCtx, release, err := a.acquireSiteMutationLockContext(ctx, "account:"+username)
 	if err != nil {

@@ -1790,12 +1790,15 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			}
 			intent.Completed("plan or site assignments changed")
 			if err := operationCtx.Err(); err != nil {
-				http.Error(w, "account update cancelled because the mutation lock was lost", http.StatusConflict)
+				if suspendErr := a.suspendAccountForPendingResources(operationCtx, username); suspendErr != nil {
+					TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, "account update was interrupted and suspension failed: "+suspendErr.Error())
+				}
+				http.Error(w, "account suspended because resource enforcement was interrupted", http.StatusServiceUnavailable)
 				return
 			}
 			pendingResources, resourceErr := a.reconcileAccountResourcePlan(operationCtx, account, updated)
 			if resourceErr != nil {
-				if _, suspendErr := a.setAccountSuspended(operationCtx, username, true); suspendErr != nil {
+				if suspendErr := a.suspendAccountForPendingResources(operationCtx, username); suspendErr != nil {
 					resourceErr = fmt.Errorf("%w; account suspension failed: %v", resourceErr, suspendErr)
 				}
 				TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, resourceErr.Error())
@@ -1803,7 +1806,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if len(pendingResources) > 0 {
-				if _, suspendErr := a.setAccountSuspended(operationCtx, username, true); suspendErr != nil {
+				if suspendErr := a.suspendAccountForPendingResources(operationCtx, username); suspendErr != nil {
 					http.Error(w, "resource enforcement is pending and account suspension could not be persisted", http.StatusServiceUnavailable)
 					return
 				}
@@ -1921,13 +1924,23 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := operationCtx.Err(); err != nil {
-			http.Error(w, "account creation cancelled because the mutation lock was lost", http.StatusConflict)
+			suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username)
+			if suspendErr != nil {
+				intent.Failed("account creation was interrupted and suspension failed: " + suspendErr.Error())
+			} else {
+				intent.Completed("account created and suspended because resource enforcement was interrupted")
+				RevocationAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.suspended", account.Username, "resource enforcement interrupted during account creation")
+			}
+			http.Error(w, "account suspended because resource enforcement was interrupted", http.StatusServiceUnavailable)
 			return
 		}
 		pendingResources, resourceErr := a.ensurePlanResourcesContext(operationCtx, account)
 		if resourceErr != nil {
 			if removeErr := a.Accounts.RemoveLogin(account.Username); removeErr != nil {
 				resourceErr = fmt.Errorf("%w; account rollback failed: %v", resourceErr, removeErr)
+				if suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username); suspendErr != nil {
+					resourceErr = fmt.Errorf("%w; account suspension failed: %v", resourceErr, suspendErr)
+				}
 			}
 			intent.Failed("rolled back: " + resourceErr.Error())
 			http.Error(w, "account creation rolled back because plan resource profiles could not be persisted", http.StatusServiceUnavailable)
@@ -1935,7 +1948,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 		}
 		intent.Completed(account.Plan)
 		if len(pendingResources) > 0 {
-			if _, suspendErr := a.setAccountSuspended(operationCtx, account.Username, true); suspendErr != nil {
+			if suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username); suspendErr != nil {
 				http.Error(w, "resource enforcement is pending and account suspension could not be persisted", http.StatusServiceUnavailable)
 				return
 			}

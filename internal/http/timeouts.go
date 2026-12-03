@@ -37,15 +37,18 @@ type TimeoutConfiguration struct {
 	ServiceOperation time.Duration
 }
 
-// ServiceOperationPaths are synchronous API routes that start, stop, or
-// restart a site service inside the request, bounded by the helper's 60-second
-// service lifecycle timeout plus the site lock wait. They get ServiceOperation
-// as both the request and response write deadline instead of the 30-second
-// API class. Work that takes minutes (builds, deployments, dependency
-// installs, staging) is a durable job instead and answers in milliseconds.
+// ServiceOperationPaths are synchronous routes that may perform bounded host
+// mutations before replying. Service lifecycle changes use the helper's
+// 60-second timeout plus site-lock wait; account setup can apply resource
+// profiles to several assigned sites. They get ServiceOperation as both the
+// request and response write deadline instead of the ordinary API class. Work
+// that takes minutes (builds, deployments, dependency installs, staging) is a
+// durable job instead and answers in milliseconds.
 // web/static/api.js lists the same paths (TestServiceOperationPathsMatchClient)
 // so the browser does not give up first.
 var ServiceOperationPaths = []string{
+	"/api/accounts",
+	"/api/accounts/",
 	"/api/python/",
 }
 
