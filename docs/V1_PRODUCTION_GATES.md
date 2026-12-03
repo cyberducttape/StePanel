@@ -233,7 +233,12 @@ Full Go tests passed locally on `6a3af16a`; exact-source CI
 and the Ubuntu Caddy/MariaDB installed-host smoke
 [47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141)
 are in progress. These fixes do not close the host-level or repeated recovery
-gates.
+gates. The package-command diagnostic spool is also capped at 1 MiB in
+`3e23e57d`; its behavioral contract passes locally, while the exact-source CI
+[47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853)
+and installed-host smoke
+[47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806)
+are pending.
 
 **Repository audit update (2026-11-30, source
 `320f2305b42e8a8adfb2e895b175cb13bedc997e`):** The current tree implements

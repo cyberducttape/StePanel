@@ -95,7 +95,7 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | BUG-07 | Valid-JSON manifests with the wrong site or no port fail open | **Fixed in review.** |
 | PERF-01 | Global nftables rebuild | Open. |
 | PERF-02 | Manifest scans for port allocation | Open. |
-| PERF-03 | Unbounded site package-command output | **Fixed in the current `main` change.** Output is drained while retaining no more than 1 MiB in `/run`; the truncation marker fits inside the cap, and the command's failure status is preserved. A behavioral contract covers large output, truncation, small-output fidelity and exit status. Exact-source CI and installed-host verification are pending. |
+| PERF-03 | Unbounded site package-command output | **Fixed in `3e23e57d`.** Output is drained while retaining no more than 1 MiB in `/run`; the truncation marker fits inside the cap, and the command's failure status is preserved. A behavioral contract covers large output, truncation, small-output fidelity and exit status. Exact-source CI [47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853) and installed-host smoke [47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806) are pending. |
 | PERF-04 | Synchronous support bundles | Open. |
 | PERF-05 | Overview build without a context | Open. |
 | Architecture | Unix domain sockets for backends; package decomposition | Open. Unix sockets would remove the shared TCP port space for apps that support them and are the preferred next step over extending nftables. |
@@ -110,6 +110,10 @@ these checks are unchanged through `8c04c278` and `671116e6`. This is one
 disposable-container run, not repeated recovery certification or proof of
 host nftables enforcement. The exact-code six-host recovery cohort
 [47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
-is still running. The remaining performance findings and independent review
-remain open. BUG-01 is fixed in `6a3af16a`; exact-source CI and installed-host
-verification are pending in [run 47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141).
+is still running. PERF-01, PERF-02, PERF-04, PERF-05 and independent review
+remain open. BUG-01 is fixed in `6a3af16a`; exact-source CI
+[47032193015](https://github.com/cyberducttape/StePanel/actions/runs/47032193015)
+and installed-host smoke
+[47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141)
+are running or queued. PERF-03 is fixed in `3e23e57d`, with new exact-source
+CI and installed-host runs pending as listed above.
