@@ -1792,6 +1792,8 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			if err := operationCtx.Err(); err != nil {
 				if suspendErr := a.suspendAccountForPendingResources(operationCtx, username); suspendErr != nil {
 					TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, "account update was interrupted and suspension failed: "+suspendErr.Error())
+					http.Error(w, "account resource enforcement was interrupted and suspension could not be persisted", http.StatusServiceUnavailable)
+					return
 				}
 				http.Error(w, "account suspended because resource enforcement was interrupted", http.StatusServiceUnavailable)
 				return
@@ -1927,6 +1929,8 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username)
 			if suspendErr != nil {
 				intent.Failed("account creation was interrupted and suspension failed: " + suspendErr.Error())
+				http.Error(w, "account resource enforcement was interrupted and suspension could not be persisted", http.StatusServiceUnavailable)
+				return
 			} else {
 				intent.Completed("account created and suspended because resource enforcement was interrupted")
 				RevocationAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.suspended", account.Username, "resource enforcement interrupted during account creation")
@@ -1941,6 +1945,9 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 				if suspendErr := a.suspendAccountForPendingResources(operationCtx, account.Username); suspendErr != nil {
 					resourceErr = fmt.Errorf("%w; account suspension failed: %v", resourceErr, suspendErr)
 				}
+				intent.Failed("account resource setup failed and rollback was incomplete: " + resourceErr.Error())
+				http.Error(w, "account resource setup failed and account cleanup was incomplete", http.StatusServiceUnavailable)
+				return
 			}
 			intent.Failed("rolled back: " + resourceErr.Error())
 			http.Error(w, "account creation rolled back because plan resource profiles could not be persisted", http.StatusServiceUnavailable)

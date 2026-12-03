@@ -87,8 +87,9 @@ func (a *App) setAccountSuspended(ctx context.Context, username string, suspende
 // detach only this bounded account-store write from the canceled operation.
 func (a *App) suspendAccountForPendingResources(ctx context.Context, username string) error {
 	if ctx.Err() == nil {
-		_, err := a.setAccountSuspended(ctx, username, true)
-		return err
+		if _, err := a.setAccountSuspended(ctx, username, true); err == nil || ctx.Err() == nil {
+			return err
+		}
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
