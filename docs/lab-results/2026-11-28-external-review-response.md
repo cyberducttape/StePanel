@@ -88,7 +88,7 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | SEC-05 | Missing nftables treated as success | **Partly fixed in review.** A real host without nftables fails; containers are an explicit, logged evaluation bypass. A readiness check in `doctor` and refusal of customer deployments while unenforced remain open. |
 | BUG-01 | Python deploy replaces the port claim before the new process runs | **Fixed in the current `main` change.** Python manifests retain the prior port claim through pending and failed deployments, and release it only after the replacement is confirmed running. A regression test verifies that another app cannot claim the prior listener after a failed replacement. Exact-source CI and installation smoke are pending. |
 | BUG-02 | Invalid environment persisted before validation | **Fixed in #125.** |
-| BUG-03 | Python version change keeps the old virtualenv | **Fixed in `2dbd44ab`.** Deployment verifies the existing venv's `pyvenv.cfg` version, builds and verifies a matching environment before switching, and restores the prior environment and unit if deployment fails. The installed-host runtime-switch smoke is being added to the exact-source app-lifecycle check. |
+| BUG-03 | Python version change keeps the old virtualenv | **Fixed in `2dbd44ab`.** Deployment verifies the existing venv's `pyvenv.cfg` version, builds and verifies a matching environment before switching, and restores the prior environment and unit if deployment fails. The installed-host app-lifecycle smoke now exercises a real Python runtime switch; exact-source run [47031692467](https://github.com/cyberducttape/StePanel/actions/runs/47031692467) is pending. |
 | BUG-04 | Stopped Python apps restart after reboot | **Fixed in #128.** Python stop disables the unit; start and restart enable it. The installed app-lifecycle smoke checks stop/start/restart state. |
 | BUG-05 | Resource and environment restarts discard failures | **Fixed in #128.** Resource changes report restart failures and verify moved services enter the requested slice; environment changes report failed restarts. |
 | BUG-06 | Environment reconcile applies a stale snapshot | **Fixed in #125.** |
@@ -107,5 +107,5 @@ disposable-container run, not repeated recovery certification or proof of
 host nftables enforcement. The exact-code six-host recovery cohort
 [47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
 is still running. The remaining performance findings and independent review
-remain open. BUG-01 is fixed in the current `main` change, pending its
-exact-source CI and installation smoke.
+remain open. BUG-01 is fixed in `2a717532`; exact-source CI and installed-host
+verification are pending.
