@@ -237,7 +237,12 @@ and Ubuntu Caddy/MariaDB installed-host smoke
 [47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806)
 for `3e23e57d` are pending. The package-command diagnostic spool is capped at
 1 MiB in that source, and its local behavioral contract passes. These fixes do
-not close the host-level or repeated recovery gates.
+not close the host-level or repeated recovery gates. A 20-repeat six-host
+recovery cohort [47035875920](https://github.com/cyberducttape/StePanel/actions/runs/47035875920)
+and 500-site KVM capacity profile
+[47035940570](https://github.com/cyberducttape/StePanel/actions/runs/47035940570)
+are queued on `c61b904e`, which contains the same product code as `3e23e57d`.
+Neither counts toward its gate until all required runs complete.
 
 **Repository audit update (2026-11-30, source
 `320f2305b42e8a8adfb2e895b175cb13bedc997e`):** The current tree implements

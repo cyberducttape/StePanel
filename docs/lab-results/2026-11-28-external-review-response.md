@@ -118,4 +118,8 @@ and installed-host verification for both Python fixes are pending on
 `3e23e57d` in [CI run 47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853)
 and [installation run 47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806).
 PERF-03's local behavioral contract passes; those same exact-source runs will
-verify the package-output change.
+verify the package-output change. A 20-repeat six-host recovery cohort
+[47035875920](https://github.com/cyberducttape/StePanel/actions/runs/47035875920)
+and 500-site KVM capacity profile
+[47035940570](https://github.com/cyberducttape/StePanel/actions/runs/47035940570)
+are queued on the same product source; neither is evidence until it completes.
