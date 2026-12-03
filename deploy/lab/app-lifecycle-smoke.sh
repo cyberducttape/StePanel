@@ -419,6 +419,53 @@ rm -f -- "$python_unit_file"
 systemctl daemon-reload
 python_unit_created=0
 
+# A configured Python runtime change must replace the virtualenv instead of
+# silently starting the requested app with the previous interpreter. Use the
+# installed Ubuntu runtime when available; some supported EL hosts provide
+# only their distribution Python and skip this version-switch-specific check.
+python_runtime=
+for candidate in 3.12 3.13; do
+  if command -v "python$candidate" >/dev/null 2>&1; then python_runtime=$candidate; break; fi
+done
+if [[ -n $python_runtime ]]; then
+  . /usr/local/lib/stepanel/site-location.sh
+  stepanel_site_location "$site"
+  python_venv="$site_private/.venv"
+  python_port=$((port + 3))
+  python_wsgi="$public/stepanel_smoke.py"
+  cat > "$python_wsgi" <<'PY'
+def app(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"python-runtime-ok"]
+PY
+  chown "$site_user:$site_user" "$python_wsgi"
+  chmod 0644 "$python_wsgi"
+  "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$python_port" 1
+  [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python application did not start' >&2; exit 1; }
+  [[ $(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$python_port/") == python-runtime-ok ]] || { echo 'Python application did not serve its test response' >&2; exit 1; }
+  python_cfg="$python_venv/pyvenv.cfg"
+  fake_runtime=3.12; [[ $python_runtime == 3.12 ]] && fake_runtime=3.13
+  runuser -u "$site_user" -- python3 - "$python_cfg" "$fake_runtime" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+lines = [f"version = {sys.argv[2]}.0" if line.startswith("version = ") else line for line in text.splitlines()]
+if not any(line.startswith("version = ") for line in text.splitlines()):
+    raise SystemExit("virtualenv configuration has no version field")
+path.write_text("\n".join(lines) + "\n")
+PY
+  "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$python_port" 1
+  python_runtime_pattern=${python_runtime//./\\.}
+  grep -Eq "^version[[:space:]]*=[[:space:]]*${python_runtime_pattern}\\." "$python_cfg" || { echo "Python virtualenv was not rebuilt for $python_runtime" >&2; exit 1; }
+  [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python application did not restart after the runtime change' >&2; exit 1; }
+  [[ $(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$python_port/") == python-runtime-ok ]] || { echo 'Python application did not serve after the runtime change' >&2; exit 1; }
+  echo "Python runtime-change smoke passed for $python_runtime"
+else
+  echo 'Python runtime-change smoke skipped: Python 3.12 and 3.13 are unavailable'
+fi
+
 # Once the unit is gone the helper must refuse lifecycle actions.
 "$appctl" delete "$site" "$site_user"
 [[ ! -e /etc/systemd/system/$unit ]] || { echo "application unit survived delete" >&2; exit 1; }

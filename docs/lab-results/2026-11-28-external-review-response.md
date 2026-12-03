@@ -88,7 +88,7 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | SEC-05 | Missing nftables treated as success | **Partly fixed in review.** A real host without nftables fails; containers are an explicit, logged evaluation bypass. A readiness check in `doctor` and refusal of customer deployments while unenforced remain open. |
 | BUG-01 | Python deploy replaces the port claim before the new process runs | Open. |
 | BUG-02 | Invalid environment persisted before validation | **Fixed in #125.** |
-| BUG-03 | Python version change keeps the old virtualenv | Open. |
+| BUG-03 | Python version change keeps the old virtualenv | **Fixed in `2dbd44ab`.** Deployment verifies the existing venv's `pyvenv.cfg` version, builds and verifies a matching environment before switching, and restores the prior environment and unit if deployment fails. The installed-host runtime-switch smoke is being added to the exact-source app-lifecycle check. |
 | BUG-04 | Stopped Python apps restart after reboot | **Fixed in #128.** Python stop disables the unit; start and restart enable it. The installed app-lifecycle smoke checks stop/start/restart state. |
 | BUG-05 | Resource and environment restarts discard failures | **Fixed in #128.** Resource changes report restart failures and verify moved services enter the requested slice; environment changes report failed restarts. |
 | BUG-06 | Environment reconcile applies a stale snapshot | **Fixed in #125.** |
@@ -106,5 +106,5 @@ these checks are unchanged through `8c04c278` and `671116e6`. This is one
 disposable-container run, not repeated recovery certification or proof of
 host nftables enforcement. The exact-code six-host recovery cohort
 [47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
-is still running. BUG-01, BUG-03, the remaining performance findings, and
+is still running. BUG-01, the remaining performance findings, and
 independent review remain open.

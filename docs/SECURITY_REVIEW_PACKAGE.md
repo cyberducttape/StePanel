@@ -7,7 +7,7 @@ first, and what automated analysis has already been done, so review time is
 spent on attack paths rather than orientation. It is not a review and makes
 no claim that one has happened.
 
-**Prepared:** 2026-12-03 against `main` at `8c04c278`; prior review notes are retained below (see [changes since](#changes-since-the-first-preparation)).
+**Prepared:** 2026-12-03 against `main` at `2dbd44ab`; the Python runtime-version reuse finding (BUG-03) is fixed in that commit. Prior review notes are retained below (see [changes since](#changes-since-the-first-preparation)).
 
 ## What is promised
 
