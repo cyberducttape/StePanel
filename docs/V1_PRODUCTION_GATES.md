@@ -292,13 +292,24 @@ overview benchmark passed locally; the benchmark rebuilt the fixture in
 55.98 ms. That benchmark omits the production database helper and host I/O
 variation. Exact-source CI evidence is pending for this change.
 
+The exact-source CI for `836190dd`
+([run 47045367863](https://github.com/cyberducttape/StePanel/actions/runs/47045367863))
+passed the full coverage suite, race tests, static analysis, recovery drills,
+database restore checks, and UI E2E. This verifies the overview refresh change
+on current source as well.
+
 **Application owner-port routing (2026-12-03):** The SEC-05 guard is
 implemented in the current source. Production `doctor` checks the routing
 service and nftables owner rules; native production app deploy/start/restart/
 rollback refuses to proceed if routing cannot be verified, while stop remains
-available for recovery. Containers report the evaluation limitation. Focused
-broker and validator tests are being run; exact-source CI and installed-host
-verification are pending, so this does not close a production gate yet.
+available for recovery. Containers report the evaluation limitation. Exact-
+source CI ([47045367863](https://github.com/cyberducttape/StePanel/actions/runs/47045367863))
+and the Ubuntu 24.04/Caddy/MariaDB packaged install smoke
+([47045367814](https://github.com/cyberducttape/StePanel/actions/runs/47045367814))
+passed on `836190dd`. The app lifecycle smoke, including a Python runtime
+change, passed. That disposable host lacks nftables, so it did not verify
+owner-rule enforcement on a native host. SEC-05 software checks pass; native
+nftables enforcement and repeated recovery remain open production gates.
 
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**

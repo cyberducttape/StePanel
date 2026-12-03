@@ -106,8 +106,14 @@ SEC-05 now has a read-only `ports-check` through the root broker. `doctor`
 reports missing or stale owner routing, and native production Node/Python
 deploy and start/restart/rollback paths refuse to proceed until the service
 and the rules for every protected/active app port are present. Container
-installs retain their evaluation warning. Automated unit coverage is in the
-current source; exact-source CI and installed-host verification are pending.
+installs retain their evaluation warning. Exact-source CI
+([47045367863](https://github.com/cyberducttape/StePanel/actions/runs/47045367863))
+and the Ubuntu 24.04/Caddy/MariaDB packaged install smoke
+([47045367814](https://github.com/cyberducttape/StePanel/actions/runs/47045367814))
+passed on `836190dd`; the installed app lifecycle smoke, including Python
+runtime switching, passed. The disposable systemd host lacked nftables, so
+native owner-rule enforcement remains unverified and SEC-05 is not a closed
+production host gate.
 
 The fixes for BUG-04 and BUG-05 are on `main` in #128. The Ubuntu 24.04 +
 Caddy + MariaDB installed-host smoke [47021611412](https://github.com/cyberducttape/StePanel/actions/runs/47021611412)
