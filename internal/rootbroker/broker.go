@@ -409,6 +409,10 @@ func requestRequiresFencing(req *Request) bool {
 	switch req.RequestType {
 	case "health":
 		return false
+	case "app":
+		// ports-check only inspects the root-owned nftables routing state; it
+		// does not mutate a site and has no site lease to bind to.
+		return req.App == nil || req.App.Action != "ports-check"
 	case "site":
 		// PHP-FPM status derives its paths from root-owned configuration and
 		// only reads bounded counters; certificate status reads only public

@@ -628,6 +628,30 @@ func TestBrokerAppPortRoutingCheckUsesFixedHelper(t *testing.T) {
 	}
 }
 
+func TestBrokerAppPortRoutingCheckDoesNotRequireFencing(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "fencing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE resource_locks (resource_key TEXT PRIMARY KEY, owner_id TEXT NOT NULL, lease_until INTEGER NOT NULL, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	broker, err := newBrokerWithFencingDB(t.TempDir(), t.TempDir(), log.New(io.Discard, "", 0), &fakeHost{}, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeAppctl := filepath.Join(t.TempDir(), "appctl")
+	if err := os.WriteFile(fakeAppctl, []byte("#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = ports-check ]\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	broker.appctlPath = fakeAppctl
+	response, err := broker.Execute(context.Background(), &Request{RequestType: "app", App: &AppRequest{Action: "ports-check"}})
+	if err != nil || response == nil || !response.OK {
+		t.Fatalf("unfenced ports-check response = %#v, error = %v", response, err)
+	}
+}
+
 func TestBrokerAppLifecycleUsesFixedHelper(t *testing.T) {
 	for _, action := range []string{"delete", "start", "stop", "restart"} {
 		t.Run(action, func(t *testing.T) {
