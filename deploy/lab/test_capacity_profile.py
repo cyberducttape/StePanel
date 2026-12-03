@@ -310,6 +310,14 @@ class ScheduledAndRestartTests(unittest.TestCase):
         self.assertEqual(count, 4)
         self.assertTrue(any("dup ran 60s" in p for p in problems), problems)
         self.assertTrue(any("cap-002: no scheduled backup ran" in p for p in problems), problems)
+        # A short measurement can finish before the next scheduled tick.
+        count, problems = capacity_profile.scheduled_job_findings(
+            [], ["cap-002"], base, 150, require_run=False)
+        self.assertEqual((count, problems), (0, []))
+        count, problems = capacity_profile.scheduled_job_findings(
+            [job("cap-000", 5)], ["cap-000"], base, 150,
+            require_run=False, until=base + 60)
+        self.assertEqual((count, problems), (0, []))
         _, problems = capacity_profile.scheduled_job_findings([job("cap-000", 5, state="dead-letter")], ["cap-000"], base, 150)
         self.assertTrue(any("ended dead-letter" in p for p in problems), problems)
         # Jobs that started before measurement are not counted.

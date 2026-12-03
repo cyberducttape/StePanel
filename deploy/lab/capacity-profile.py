@@ -103,16 +103,17 @@ def errors_outside_windows(results, windows):
     return sum(1 for (t, status, _) in results if not 200 <= status < 400 and not inside(t))
 
 
-def scheduled_job_findings(jobs, sites, since, min_gap_s):
+def scheduled_job_findings(jobs, sites, since, min_gap_s, require_run=True, until=None):
     """Check scheduled backup jobs for the given sites that started at or
     after since: every site ran, every job completed, and no site ran twice
-    within min_gap_s (a duplicated schedule slot). Returns (count, problems)."""
+    before until: every job completed, and no site ran twice within min_gap_s
+    (a duplicated schedule slot). Returns (count, problems)."""
     by_site = {site: [] for site in sites}
     for job in jobs:
         if job.get("kind") != "site.backup" or job.get("user") not in by_site:
             continue
         started = parse_job_time(job.get("started_at"))
-        if started is None or started < since:
+        if started is None or started < since or (until is not None and started > until):
             continue
         by_site[job["user"]].append((started, job.get("state"), job.get("id")))
     problems = []
@@ -120,7 +121,7 @@ def scheduled_job_findings(jobs, sites, since, min_gap_s):
     for site, runs in sorted(by_site.items()):
         runs.sort()
         count += len(runs)
-        if not runs:
+        if require_run and not runs:
             problems.append(f"{site}: no scheduled backup ran")
         for started, state, job_id in runs:
             if state != "completed":
@@ -945,6 +946,7 @@ def main():
     remaining = DURATION - (time.time() - measurement_started)
     if remaining > 0:
         time.sleep(remaining)
+    measurement_ended = time.time()
     stop.set()
     for thread in threads:
         thread.join(timeout=30)
@@ -972,8 +974,12 @@ def main():
                 scheduled_problems.append(f"{len(pending)} scheduled backup(s) were still queued or running 600s after measurement")
                 break
             time.sleep(2)
-        scheduled_count, findings = scheduled_job_findings(jobs, scheduled_sites, measurement_started,
-                                                           SCHEDULE_MINUTES * 60 * 0.5)
+        # A short diagnostic run may end before the scheduler's next tick.
+        # Still validate any scheduled jobs that did run, but only require
+        # per-site coverage when the measurement spans a full schedule period.
+        scheduled_count, findings = scheduled_job_findings(
+            jobs, scheduled_sites, measurement_started, SCHEDULE_MINUTES * 60 * 0.5,
+            require_run=DURATION >= SCHEDULE_MINUTES * 60, until=measurement_ended)
         scheduled_problems.extend(findings)
 
     lock_errors = subprocess.run(
