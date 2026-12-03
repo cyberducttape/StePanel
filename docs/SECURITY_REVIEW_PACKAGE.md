@@ -7,7 +7,7 @@ first, and what automated analysis has already been done, so review time is
 spent on attack paths rather than orientation. It is not a review and makes
 no claim that one has happened.
 
-**Prepared:** 2026-11-25 against `main` at `defd0db2`; updated 2026-11-26 at `44661a0c` and 2026-11-28 (see [changes since](#changes-since-the-first-preparation)).
+**Prepared:** 2026-12-03 against `main` at `8c04c278`; prior review notes are retained below (see [changes since](#changes-since-the-first-preparation)).
 
 ## What is promised
 
@@ -146,13 +146,21 @@ independent review):
   take other sites' ports, and use an unverified domain; Python deployments
   took any port (all fixed on `main`). A Python deploy could overwrite
   another tenant's Node manifest, port claims raced across sites, and
-  deleted sites kept their manifests (fixed in PR #118, pending merge).
+  deleted sites kept their manifests; these fixes landed on `main` in PR #120,
+  which merged PRs #118 and #119.
 - [systemd unit and slice naming audit](./lab-results/2026-11-28-systemd-unit-and-slice-naming-audit.md):
   unit names did not identify their site, so deploys, suspension, deletion
   and task kill could act on another tenant's units; slices nested by `-`,
   and hosting-plan account limits were never enforced because systemd
   ignores `Slice=` in a slice unit; customer Redis allocation changes no
-  longer failed closed (all fixed in PR #119, pending merge).
+  longer failed closed. These fixes are on `main` in PR #120.
+
+The 2026-11-29 external review and its follow-up fixes are recorded in the
+[review response](./lab-results/2026-11-28-external-review-response.md).
+The changes are present on `main` (including PRs #125 and #127), but the
+review response still lists open lifecycle, readiness, and performance
+findings. This package remains preparation for an independent review; those
+merges and passing automated checks do not constitute one.
 
 ## Evidence a reviewer can rerun
 
