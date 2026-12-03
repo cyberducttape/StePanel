@@ -1802,6 +1802,9 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			if resourceErr != nil {
 				if suspendErr := a.suspendAccountForPendingResources(operationCtx, username); suspendErr != nil {
 					resourceErr = fmt.Errorf("%w; account suspension failed: %v", resourceErr, suspendErr)
+					TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, resourceErr.Error())
+					http.Error(w, "account resource enforcement failed and suspension could not be persisted", http.StatusServiceUnavailable)
+					return
 				}
 				TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.resource-reconciliation-failed", username, resourceErr.Error())
 				http.Error(w, "account suspended because resource enforcement could not be persisted", http.StatusServiceUnavailable)
