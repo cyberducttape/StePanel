@@ -455,7 +455,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   failNextMainList = true;
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Files' }).click();
   await expect(page.locator('#files')).toBeVisible();
-  await expect(page.locator('#fileTransferLimits')).toHaveText('Upload files up to 100 MiB. Edit text files up to 2 MiB. For larger uploads, open the SFTP instructions below.');
+  await expect(page.locator('#fileTransferLimits')).toHaveText('Upload files up to 100 MiB. Edit text files up to 4 MiB. For larger uploads, open the SFTP instructions below.');
   const sftpGuide = page.locator('#fileSftpGuide');
   await expect(sftpGuide).toBeVisible();
   await sftpGuide.locator('summary').click();
