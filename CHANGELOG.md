@@ -56,6 +56,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Caddy cache status now matches the vhost helper when the opt-out marker is
+  any existing filesystem object, including a directory or a symlink to an
+  existing target; the GUI no longer reports caching enabled when site cache
+  directives are disabled.
 - Site overview refreshes now have an independent 30-second deadline, pass
   cancellation through filesystem scans and database inventory queries, and
   release the shared refresh slot after a timed-out build.
