@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -304,24 +305,27 @@ func TestPythonDeploymentRefusesAnotherApplicationsPort(t *testing.T) {
 
 func TestPythonDeploymentKeepsPreviousPortReservedUntilSuccess(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		helper      string
-		wantState   string
-		wantOldHeld bool
+		name       string
+		helper     string
+		wantState  string
+		priorState string
+		priorPorts []int
+		wantHeld   []int
 	}{
-		{name: "failed replacement", helper: "exit 1", wantState: "pending", wantOldHeld: true},
-		{name: "successful replacement", helper: "exit 0", wantState: "running", wantOldHeld: false},
+		{name: "failed replacement", helper: "exit 1", wantState: "pending", priorState: "running", wantHeld: []int{8000}},
+		{name: "retry after ambiguous pending state", helper: "exit 1", wantState: "pending", priorState: "pending", priorPorts: []int{7999}, wantHeld: []int{7999, 8000}},
+		{name: "successful replacement", helper: "exit 0", wantState: "running", priorState: "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, access := newPythonPortLockFixture(t, tc.helper)
-			if err := savePythonApp(app.Config.AppRoot, PythonApp{Site: "shop", Version: "3.12", EntryPoint: "app:app", Port: 8000, Workers: 1, State: "running"}); err != nil {
+			if err := savePythonApp(app.Config.AppRoot, PythonApp{Site: "shop", Version: "3.12", EntryPoint: "app:app", Port: 8000, PreviousPorts: tc.priorPorts, Workers: 1, State: tc.priorState}); err != nil {
 				t.Fatal(err)
 			}
 			_, err := app.applyPythonDeployment(context.Background(), "admin", access, PythonApp{Site: "shop", Version: "3.13", EntryPoint: "app:app", Port: 8001, Workers: 1})
-			if tc.wantOldHeld && err == nil {
+			if tc.wantState == "pending" && err == nil {
 				t.Fatal("failed replacement unexpectedly succeeded")
 			}
-			if !tc.wantOldHeld && err != nil {
+			if tc.wantState == "running" && err != nil {
 				t.Fatalf("successful replacement failed: %v", err)
 			}
 			manifest, exists, err := loadPythonApp(app.Config.AppRoot, "shop")
@@ -331,18 +335,20 @@ func TestPythonDeploymentKeepsPreviousPortReservedUntilSuccess(t *testing.T) {
 			if manifest.State != tc.wantState {
 				t.Fatalf("manifest state = %q, want %q", manifest.State, tc.wantState)
 			}
-			if tc.wantOldHeld && manifest.PreviousPort != 8000 {
-				t.Fatalf("pending replacement previous port = %d, want 8000", manifest.PreviousPort)
+			for _, port := range tc.wantHeld {
+				if !slices.Contains(manifest.PreviousPorts, port) {
+					t.Fatalf("pending replacement ports = %v, want prior port %d retained", manifest.PreviousPorts, port)
+				}
 			}
-			if !tc.wantOldHeld && manifest.PreviousPort != 0 {
-				t.Fatalf("successful replacement retained previous port %d", manifest.PreviousPort)
-			}
-			conflict := appPortConflict(app.Config, "another-site", appPortKindNode, 8000)
-			if tc.wantOldHeld && !errors.Is(conflict, errAppPortTaken) {
-				t.Fatalf("old live port was not reserved after failed replacement: %v", conflict)
-			}
-			if !tc.wantOldHeld && errors.Is(conflict, errAppPortTaken) {
-				t.Fatalf("old port remained reserved after replacement succeeded: %v", conflict)
+			for _, port := range []int{7999, 8000} {
+				conflict := appPortConflict(app.Config, "another-site", appPortKindNode, port)
+				wantHeld := slices.Contains(tc.wantHeld, port)
+				if wantHeld && !errors.Is(conflict, errAppPortTaken) {
+					t.Errorf("prior live port %d was not reserved: %v", port, conflict)
+				}
+				if !wantHeld && errors.Is(conflict, errAppPortTaken) {
+					t.Errorf("released prior port %d remained reserved: %v", port, conflict)
+				}
 			}
 		})
 	}

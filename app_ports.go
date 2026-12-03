@@ -93,16 +93,26 @@ func pythonPortOwners(cfg Config) ([]appPortOwner, error) {
 			return nil, fmt.Errorf("read Python application manifest %s: %w", name, err)
 		}
 		var manifest struct {
-			Site         string `json:"site"`
-			Port         int    `json:"port"`
-			PreviousPort int    `json:"previous_port"`
+			Site          string `json:"site"`
+			Port          int    `json:"port"`
+			PreviousPorts []int  `json:"previous_ports"`
+			PreviousPort  int    `json:"previous_port"`
 		}
 		if err := json.Unmarshal(data, &manifest); err != nil || manifest.Site != site || manifest.Port < 1 || manifest.Port > 65535 || manifest.PreviousPort < 0 || manifest.PreviousPort > 65535 {
 			return nil, fmt.Errorf("%w: Python application manifest %s is unreadable, names another site or has no valid port", errAppPortOwnershipUnknown, name)
 		}
 		owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: manifest.Port})
-		if manifest.PreviousPort != 0 && manifest.PreviousPort != manifest.Port {
-			owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: manifest.PreviousPort})
+		reservations := append(manifest.PreviousPorts, manifest.PreviousPort)
+		for _, port := range reservations {
+			if port == 0 {
+				continue
+			}
+			if port < 1024 || port > 65535 {
+				return nil, fmt.Errorf("%w: Python application manifest %s has invalid previous port ownership", errAppPortOwnershipUnknown, name)
+			}
+			if port != manifest.Port {
+				owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: port})
+			}
 		}
 	}
 	return owners, nil

@@ -29,7 +29,8 @@ func normalizePythonApp(app PythonApp) (PythonApp, error) {
 		return PythonApp{}, errors.New("invalid Python application definition")
 	}
 	// Root and lifecycle status are server-owned values, never caller intent.
-	app.Root, app.State, app.LastError, app.PreviousPort = "", "", "", 0
+	app.Root, app.State, app.LastError = "", "", ""
+	app.PreviousPorts, app.PreviousPort = nil, 0
 	return app, nil
 }
 
@@ -75,14 +76,15 @@ type PythonApp struct {
 	Version    string `json:"version"`
 	EntryPoint string `json:"entrypoint"`
 	Port       int    `json:"port"`
-	// PreviousPort keeps the formerly active listener reserved while a
-	// replacement deployment is pending. It is cleared only after the new
-	// service is confirmed running.
-	PreviousPort int    `json:"previous_port,omitempty"`
-	Workers      int    `json:"workers"`
-	Root         string `json:"root"`
-	State        string `json:"state"`
-	LastError    string `json:"last_error,omitempty"`
+	// PreviousPorts keeps prior listeners reserved while a replacement
+	// deployment is pending. A pending manifest can mean either runtime is
+	// active after an interrupted state save, so retries may retain both.
+	PreviousPorts []int  `json:"previous_ports,omitempty"`
+	PreviousPort  int    `json:"previous_port,omitempty"` // legacy reservation field
+	Workers       int    `json:"workers"`
+	Root          string `json:"root"`
+	State         string `json:"state"`
+	LastError     string `json:"last_error,omitempty"`
 }
 
 // pythonManifestDir holds Python manifests apart from Node manifests. They
@@ -218,6 +220,11 @@ func loadPythonApp(root, site string) (PythonApp, bool, error) {
 	if app.Site != site || app.Port < 1024 || app.Port > 65535 || app.PreviousPort < 0 || app.PreviousPort > 65535 {
 		return PythonApp{}, false, errors.New("Python manifest has invalid site or port ownership")
 	}
+	for _, port := range app.PreviousPorts {
+		if port < 1024 || port > 65535 {
+			return PythonApp{}, false, errors.New("Python manifest has invalid previous port ownership")
+		}
+	}
 	return app, true, nil
 }
 
@@ -318,9 +325,19 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusServiceUnavailable, "could not read the existing Python application state"}
 	}
 	if exists {
-		app.PreviousPort = previous.PreviousPort
-		if app.PreviousPort == 0 && previous.State != "pending" {
-			app.PreviousPort = previous.Port
+		reservations := append([]int(nil), previous.PreviousPorts...)
+		if previous.PreviousPort != 0 {
+			reservations = append(reservations, previous.PreviousPort)
+		}
+		// Pending is ambiguous after a crash: the helper may have switched
+		// the listener before the final state write. Keep both claims.
+		reservations = append(reservations, previous.Port)
+		seen := map[int]bool{app.Port: true}
+		for _, port := range reservations {
+			if port >= 1024 && port <= 65535 && !seen[port] {
+				app.PreviousPorts = append(app.PreviousPorts, port)
+				seen[port] = true
+			}
 		}
 	}
 	intent, err := BeginSecurityAudit(a.Config.AuditLog, actor, "python.deployed", app.Site, app.EntryPoint)
@@ -350,7 +367,7 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusConflict, "Python application is pending reconciliation"}
 	}
 	app.State, app.LastError = "running", ""
-	app.PreviousPort = 0
+	app.PreviousPorts, app.PreviousPort = nil, 0
 	if err := savePythonApp(a.Config.AppRoot, app); err != nil {
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusServiceUnavailable, "Python application applied but state update is pending"}
 	}
@@ -490,7 +507,7 @@ func (a *App) reconcilePythonApp(ctx context.Context, site string) (bool, error)
 		return fail(fmt.Errorf("Python reconciliation cancelled because the mutation lock was lost: %w", err))
 	}
 	app.State, app.LastError = "running", ""
-	app.PreviousPort = 0
+	app.PreviousPorts, app.PreviousPort = nil, 0
 	if err := savePythonApp(a.Config.AppRoot, app); err != nil {
 		return false, err
 	}
