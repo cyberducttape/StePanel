@@ -112,8 +112,8 @@ host nftables enforcement. The exact-code six-host recovery cohort
 [47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
 is still running. PERF-01, PERF-02, PERF-04, PERF-05 and independent review
 remain open. BUG-01 is fixed in `6a3af16a`; exact-source CI
-[47032193015](https://github.com/cyberducttape/StePanel/actions/runs/47032193015)
-and installed-host smoke
-[47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141)
-are running or queued. PERF-03 is fixed in `3e23e57d`, with new exact-source
-CI and installed-host runs pending as listed above.
+and installed-host verification for both Python fixes are pending on
+`3e23e57d` in [CI run 47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853)
+and [installation run 47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806).
+PERF-03's local behavioral contract passes; those same exact-source runs will
+verify the package-output change.

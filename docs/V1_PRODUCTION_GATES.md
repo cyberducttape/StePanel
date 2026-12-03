@@ -228,17 +228,14 @@ defects on `main`: a changed Python minor version now stages and validates a
 matching virtual environment before switching, and pending deployments retain
 every port that may still be live until the replacement is confirmed running
 ([BUG-01/03 review response](./lab-results/2026-11-28-external-review-response.md)).
-Full Go tests passed locally on `6a3af16a`; exact-source CI
-[47032193015](https://github.com/cyberducttape/StePanel/actions/runs/47032193015)
-and the Ubuntu Caddy/MariaDB installed-host smoke
-[47032204141](https://github.com/cyberducttape/StePanel/actions/runs/47032204141)
-are in progress. These fixes do not close the host-level or repeated recovery
-gates. The package-command diagnostic spool is also capped at 1 MiB in
-`3e23e57d`; its behavioral contract passes locally, while the exact-source CI
+Full Go tests passed locally on `6a3af16a`; its hosted race phase was cancelled
+when the newer output-cap change landed. The exact-source CI
 [47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853)
-and installed-host smoke
+and Ubuntu Caddy/MariaDB installed-host smoke
 [47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806)
-are pending.
+for `3e23e57d` are pending. The package-command diagnostic spool is capped at
+1 MiB in that source, and its local behavioral contract passes. These fixes do
+not close the host-level or repeated recovery gates.
 
 **Repository audit update (2026-11-30, source
 `320f2305b42e8a8adfb2e895b175cb13bedc997e`):** The current tree implements
