@@ -230,14 +230,18 @@ defects on `main`: a changed Python minor version now stages and validates a
 matching virtual environment before switching, and pending deployments retain
 every port that may still be live until the replacement is confirmed running
 ([BUG-01/03 review response](./lab-results/2026-11-28-external-review-response.md)).
-Full Go tests passed locally on `6a3af16a`; its hosted race phase was cancelled
-when the newer output-cap change landed. The exact-source CI
+Full Go tests passed locally on `6a3af16a`. On `3e23e57d`, CI
 [47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853)
+passed Go tests, race tests, recovery drills, real tmpfs ENOSPC recovery,
+200-site mixed load, startup and authenticated control-plane checks, and UI
+E2E. It failed only at shell lint because the installed smoke script did not
+declare its sourced site-location helper. `8f806992` adds the ShellCheck source declaration, and exact-source CI
+[47036784554](https://github.com/cyberducttape/StePanel/actions/runs/47036784554)
 and Ubuntu Caddy/MariaDB installed-host smoke
-[47034043806](https://github.com/cyberducttape/StePanel/actions/runs/47034043806)
-for `3e23e57d` are pending. The package-command diagnostic spool is capped at
-1 MiB in that source, and its local behavioral contract passes. These fixes do
-not close the host-level or repeated recovery gates. A 20-repeat six-host
+[47036784537](https://github.com/cyberducttape/StePanel/actions/runs/47036784537)
+are pending. The package-command diagnostic spool is capped at 1 MiB in
+`3e23e57d`, and its local behavioral contract passes. These fixes do not close
+the host-level or repeated recovery gates. A 20-repeat six-host
 recovery cohort [47035875920](https://github.com/cyberducttape/StePanel/actions/runs/47035875920)
 and 500-site KVM capacity profile
 [47035940570](https://github.com/cyberducttape/StePanel/actions/runs/47035940570)
