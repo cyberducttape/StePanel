@@ -285,6 +285,18 @@ class EnvelopeSeedTests(unittest.TestCase):
 
 
 class ScheduledAndRestartTests(unittest.TestCase):
+    def test_heavy_job_measurement_records_running_and_completion(self):
+        job = {"job": "backup-1", "enqueued": 10.0}
+        self.assertFalse(capacity_profile.record_heavy_job_state(
+            job, {"state": "queued"}, 11.0))
+        self.assertNotIn("running_at", job)
+        self.assertFalse(capacity_profile.record_heavy_job_state(
+            job, {"state": "running"}, 12.0))
+        self.assertEqual(job["running_at"], 12.0)
+        self.assertTrue(capacity_profile.record_heavy_job_state(
+            job, {"state": "completed"}, 18.0))
+        self.assertEqual((job["state"], job["finished_at"]), ("completed", 18.0))
+
     def test_parse_job_time_handles_nanoseconds_and_z(self):
         self.assertAlmostEqual(capacity_profile.parse_job_time("2026-11-25T02:40:17.123456789Z"),
                                capacity_profile.parse_job_time("2026-11-25T02:40:17.123456Z"), places=5)

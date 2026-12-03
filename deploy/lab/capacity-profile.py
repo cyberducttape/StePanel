@@ -103,6 +103,18 @@ def errors_outside_windows(results, windows):
     return sum(1 for (t, status, _) in results if not 200 <= status < 400 and not inside(t))
 
 
+def record_heavy_job_state(job, state, observed_at):
+    """Record the first observed running and terminal states for one job."""
+    current = state.get("state")
+    if current != "queued" and "running_at" not in job:
+        job["running_at"] = observed_at
+    if current in ("completed", "failed", "dead-letter", "cancelled"):
+        job["state"] = current
+        job["finished_at"] = observed_at
+        return True
+    return False
+
+
 def scheduled_job_findings(jobs, sites, since, min_gap_s, require_run=True, until=None):
     """Check scheduled backup jobs for the given sites that started at or
     after since: every site ran, every job completed, and no site ran twice
@@ -760,6 +772,7 @@ def main():
     customer_results, customer_failures, isolation_failures = {}, [], []
     latest_runtime_metrics = {"sampled_at": None, "body": None}
     measurement_started = time.time()
+    measurement_deadline = measurement_started + DURATION
     heavy_window = [None, None]
 
     def site_client():
@@ -931,26 +944,41 @@ def main():
             raise SystemExit(f"heavy backup {name}: HTTP {status} {response!r}")
         heavy_jobs.append({"site": name, "job": response["job_id"], "enqueued": enqueued})
     heavy_window[0] = time.time()
-    for job in heavy_jobs:
-        while "running_at" not in job:
+    while time.time() < measurement_deadline:
+        for job in heavy_jobs:
+            if "state" in job:
+                continue
             status, state = panel.call("GET", "/api/jobs/" + job["job"])
-            if status == 200 and state.get("state") != "queued":
-                job["running_at"] = time.time()
-                break
-            time.sleep(0.25)
-    for job in heavy_jobs:
-        final = panel.wait_job(job["job"], limit=DURATION * 4, poll=0.5)
-        job["finished_at"] = time.time()
-        job["state"] = final.get("state")
-    heavy_window[1] = time.time()
-    remaining = DURATION - (time.time() - measurement_started)
-    if remaining > 0:
-        time.sleep(remaining)
+            if status == 200 and isinstance(state, dict):
+                record_heavy_job_state(job, state, time.time())
+        remaining = measurement_deadline - time.time()
+        if remaining > 0:
+            time.sleep(min(0.5, remaining))
     measurement_ended = time.time()
+    if all("finished_at" in job for job in heavy_jobs):
+        heavy_window[1] = min(max(job["finished_at"] for job in heavy_jobs), measurement_ended)
+    else:
+        heavy_window[1] = measurement_ended
     stop.set()
     for thread in threads:
         thread.join(timeout=30)
     sampler.join(timeout=10)
+
+    # Backup completion is recorded outside the fixed traffic window. Long
+    # backups must not silently extend the configured measurement duration.
+    for job in heavy_jobs:
+        job_deadline = time.time() + DURATION * 4
+        while "running_at" not in job:
+            status, state = panel.call("GET", "/api/jobs/" + job["job"])
+            if status == 200 and isinstance(state, dict):
+                record_heavy_job_state(job, state, time.time())
+            if "running_at" not in job:
+                if time.time() >= job_deadline:
+                    raise SystemExit(f"heavy backup {job['site']} did not start within {DURATION * 4}s")
+                time.sleep(0.5)
+        if "state" not in job:
+            final = panel.wait_job(job["job"], limit=max(1, job_deadline - time.time()), poll=0.5)
+            record_heavy_job_state(job, final, time.time())
 
     restart_windows = []
     if restart["started"] is not None:
