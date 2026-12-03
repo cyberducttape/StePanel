@@ -216,9 +216,11 @@ closed without nftables; SEC-02/03/05). The code fixes are on `main` in #125,
 [47021611412](https://github.com/cyberducttape/StePanel/actions/runs/47021611412)
 passed the app lifecycle checks on product code equivalent for those paths;
 it is one disposable-container run and does not prove nftables enforcement on
-a host kernel. The exact-code six-host repeated recovery cohort
+a host kernel. The six-host repeated recovery cohort
 [47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
-is running. These isolation and recovery gates remain open until the required
+on source `8c04c278` was canceled before any host completed an iteration
+because later Python application fixes superseded that source. It does not
+count toward the release gate. These isolation and recovery gates remain open until the required
 host-level and repeated evidence passes on the release candidate. The
 procedures for the physical power-loss and production-mount gates, which need
 real hardware, are in the [physical host test plan](./PHYSICAL_HOST_TEST_PLAN.md); the

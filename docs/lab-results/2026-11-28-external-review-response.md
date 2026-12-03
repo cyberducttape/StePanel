@@ -108,9 +108,11 @@ passed the app-lifecycle smoke, including Python stop/start/restart and
 resource-slice movement. It ran on source `13543824`; the product files for
 these checks are unchanged through `8c04c278` and `671116e6`. This is one
 disposable-container run, not repeated recovery certification or proof of
-host nftables enforcement. The exact-code six-host recovery cohort
+host nftables enforcement. The six-host recovery cohort
 [47022528253](https://github.com/cyberducttape/StePanel/actions/runs/47022528253)
-is still running. PERF-01, PERF-02, PERF-04, PERF-05 and independent review
+on `8c04c278` was canceled before any host completed an iteration because
+later Python fixes superseded the source; it does not count as certification.
+PERF-01, PERF-02, PERF-04, PERF-05 and independent review
 remain open. BUG-01 is fixed in `6a3af16a`; exact-source CI
 and installed-host verification for both Python fixes are pending on
 `3e23e57d` in [CI run 47034043853](https://github.com/cyberducttape/StePanel/actions/runs/47034043853)
