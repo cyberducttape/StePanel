@@ -460,11 +460,27 @@ if [[ -n $python_runtime ]]; then
       sleep 1
     done
     printf 'Python application final response status=%s body=%q\n' "${response_status:-unavailable}" "${response:-}" >&2
+    echo 'Python application connection probe:' >&2
+    curl --verbose --max-time 5 -o "$work/python-connection-probe.body" "http://127.0.0.1:$python_port/" >&2 || true
+    cat "$work/python-connection-probe.body" >&2 2>/dev/null || true
     systemctl status "$python_unit" --no-pager >&2 || true
+    systemctl show "$python_unit" --property=ActiveState,SubState,MainPID,ControlGroup,ActiveEnterTimestamp,NRestarts,MemoryCurrent,MemoryPeak --no-pager >&2 || true
     journalctl -u "$python_unit" -n 80 --no-pager >&2 || true
+    python_cgroup=$(systemctl show "$python_unit" --property=ControlGroup --value 2>/dev/null || true)
+    if [[ $python_cgroup == /* && -d /sys/fs/cgroup$python_cgroup ]]; then
+      echo 'Python application cgroup memory events:' >&2
+      cat "/sys/fs/cgroup$python_cgroup/memory.events" >&2 2>/dev/null || true
+      python_worker=$(systemctl show "$python_unit" --property=MainPID --value 2>/dev/null || true)
+      if [[ $python_worker =~ ^[1-9][0-9]*$ ]]; then
+        python_children=$(pgrep -P "$python_worker" | paste -sd, - || true)
+        if [[ -n $python_children ]]; then
+          ps -o pid,ppid,stat,wchan:32,cmd -p "$python_worker,$python_children" >&2 || true
+        fi
+      fi
+    fi
     echo 'Python application port routing diagnostics:' >&2
     "$appctl" ports-check >&2 || true
-    nft list chain inet stepanel_app_ports input >&2 || true
+    nft -a list chain inet stepanel_app_ports input >&2 || true
     ss -ltnp "sport = :$python_port" >&2 || true
     echo 'Python application did not serve its test response' >&2
     return 1

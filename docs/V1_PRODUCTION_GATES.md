@@ -357,6 +357,18 @@ the port-routing check, nftables rule, and listener state on failure so the next
 quota run can distinguish those cases. That rerun is pending; quota and
 production gates remain open.
 
+The subsequent quota-enabled ext4 run
+[47102987761](https://github.com/cyberducttape/StePanel/actions/runs/47102987761)
+failed at the same Python response check. It confirms quota enforcement and
+contains the missing routing snapshot: `ports-check` succeeded, the nftables
+chain contained an accept rule for the Python unit's cgroup and a reject rule
+for its port, and Gunicorn was listening, but status `000` with an empty body
+was returned with no journaled request. The
+[reviewed failure report](./lab-results/2026-12-03-quota-python-no-response-47102987761.md)
+records the evidence. The cause remains unresolved. The smoke now also records
+curl's connection error and the application cgroup's process and memory state;
+an exact-source quota-enabled rerun is required.
+
 The packaged Ubuntu smoke
 ([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))
 has since passed on the same product source (`7090024f`). Its artifact confirms
