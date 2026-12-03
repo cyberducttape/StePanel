@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,41 @@ const (
 	shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	shaC = "cccccccccccccccccccccccccccccccccccccccc"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+type failedReadBody struct{}
+
+func (failedReadBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (failedReadBody) Close() error             { return nil }
+
+func TestGetRetriesTransientResponseReadFailure(t *testing.T) {
+	attempts := 0
+	client := &Client{
+		BaseURL: "https://api.github.com",
+		Repo:    "owner/repo",
+		HTTP: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			attempts++
+			body := io.ReadCloser(failedReadBody{})
+			if attempts > 1 {
+				body = io.NopCloser(strings.NewReader(`{"workflow_runs":[]}`))
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil
+		})},
+	}
+
+	runs, err := client.Runs(context.Background(), "install-smoke.yml", "", 100)
+	if err != nil {
+		t.Fatalf("Runs after transient response-read error: %v", err)
+	}
+	if attempts != 2 || len(runs) != 0 {
+		t.Fatalf("attempts=%d runs=%v, want two attempts and an empty listing", attempts, runs)
+	}
+}
 
 // fakeAPI serves workflow runs and job listings from maps keyed by workflow
 // file and run ID.

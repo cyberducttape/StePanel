@@ -157,11 +157,23 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 		}
 		resp, err := client.Do(req)
 		if err != nil {
+			if attempt+1 < maxTransientAttempts && ctx.Err() == nil {
+				if retryErr := waitRetry(ctx, attempt, ""); retryErr != nil {
+					return fmt.Errorf("GET %s: retry interrupted: %w", path, retryErr)
+				}
+				continue
+			}
 			return fmt.Errorf("GET %s: %w", path, err)
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		closeErr := resp.Body.Close()
 		if readErr != nil {
+			if attempt+1 < maxTransientAttempts && ctx.Err() == nil {
+				if retryErr := waitRetry(ctx, attempt, ""); retryErr != nil {
+					return fmt.Errorf("read %s: retry interrupted: %w", path, retryErr)
+				}
+				continue
+			}
 			return fmt.Errorf("read %s: %w", path, readErr)
 		}
 		if resp.StatusCode == http.StatusOK {
