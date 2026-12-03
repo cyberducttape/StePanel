@@ -334,6 +334,25 @@ verify nftables owner routing. Production remains **NO-GO** because repeated
 recovery, production mount/quota and capacity certification, physical-host
 power-loss testing, and independent security review remain open.
 
+**Python lifecycle-smoke diagnostics (2026-12-03):** The quota-enabled Ubuntu
+run [47073173229](https://github.com/cyberducttape/StePanel/actions/runs/47073173229)
+completed its quota setup and most lifecycle checks, then failed because the
+Python app did not return the expected test response. Its artifacts confirmed
+Gunicorn was active and listening but did not retain the final HTTP status or
+body, so the cause is not yet established. Smoke commit `7090024f` now records
+that response on failure. Exact-source CI
+([47088061852](https://github.com/cyberducttape/StePanel/actions/runs/47088061852))
+and CodeQL
+([47088061842](https://github.com/cyberducttape/StePanel/actions/runs/47088061842))
+passed; CI included the full Go suite, coverage and race checks, recovery and
+ENOSPC drills, database restore checks, static analysis, and container scan.
+The diagnostic-enabled quota rerun
+([47088072680](https://github.com/cyberducttape/StePanel/actions/runs/47088072680))
+and packaged Ubuntu install smoke
+([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))
+are still in progress. The Python smoke failure remains unresolved, and this
+evidence does not close repeated-recovery, quota, or production gates.
+
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**
 `bash scripts/production-gate.sh` passed on the corrected tree. `go vet`, the
