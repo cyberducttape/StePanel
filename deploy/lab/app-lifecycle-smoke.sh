@@ -433,6 +433,18 @@ if [[ -n $python_runtime ]]; then
   stepanel_site_location "$site"
   python_venv="$site_private/.venv"
   python_port=$((port + 3))
+  wait_python_serving() {
+    local response
+    for _ in $(seq 1 30); do
+      response=$(curl --fail --silent --max-time 2 "http://127.0.0.1:$python_port/" 2>/dev/null || true)
+      [[ $response == python-runtime-ok ]] && return 0
+      sleep 1
+    done
+    systemctl status "$python_unit" --no-pager >&2 || true
+    journalctl -u "$python_unit" -n 80 --no-pager >&2 || true
+    echo 'Python application did not serve its test response' >&2
+    return 1
+  }
   python_wsgi="$public/stepanel_smoke.py"
   cat > "$python_wsgi" <<'PY'
 def app(environ, start_response):
@@ -443,7 +455,7 @@ PY
   chmod 0644 "$python_wsgi"
   "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$python_port" 1
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python application did not start' >&2; exit 1; }
-  [[ $(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$python_port/") == python-runtime-ok ]] || { echo 'Python application did not serve its test response' >&2; exit 1; }
+  wait_python_serving
   python_cfg="$python_venv/pyvenv.cfg"
   fake_runtime=3.12; [[ $python_runtime == 3.12 ]] && fake_runtime=3.13
   runuser -u "$site_user" -- python3 - "$python_cfg" "$fake_runtime" <<'PY'
@@ -461,7 +473,7 @@ PY
   python_runtime_pattern=${python_runtime//./\\.}
   grep -Eq "^version[[:space:]]*=[[:space:]]*${python_runtime_pattern}\\." "$python_cfg" || { echo "Python virtualenv was not rebuilt for $python_runtime" >&2; exit 1; }
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python application did not restart after the runtime change' >&2; exit 1; }
-  [[ $(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$python_port/") == python-runtime-ok ]] || { echo 'Python application did not serve after the runtime change' >&2; exit 1; }
+  wait_python_serving || { echo 'Python application did not serve after the runtime change' >&2; exit 1; }
   echo "Python runtime-change smoke passed for $python_runtime"
 else
   echo 'Python runtime-change smoke skipped: Python 3.12 and 3.13 are unavailable'

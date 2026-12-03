@@ -454,10 +454,6 @@ func allManagedSiteNamesContext(ctx context.Context, cfg Config) ([]string, erro
 	return names, nil
 }
 
-func managedSiteNames(root string) ([]string, error) {
-	return managedSiteNamesContext(context.Background(), root)
-}
-
 func managedSiteNamesContext(ctx context.Context, root string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -552,13 +548,9 @@ func newSiteOverviewContext(ctx context.Context, cfg Config, site string) (*site
 	return siteOverviewAtContext(ctx, cfg, site, siteRoot, err)
 }
 
-// siteOverviewAt builds an overview from an already resolved site root (or
-// the error resolving it), so the list handler can resolve every site from
-// one directory scan instead of rescanning the sites directory per site.
-func siteOverviewAt(cfg Config, site, siteRoot string, err error) (*siteOverview, error) {
-	return siteOverviewAtContext(context.Background(), cfg, site, siteRoot, err)
-}
-
+// siteOverviewAtContext builds an overview from an already resolved site root
+// (or the error resolving it), so the list handler can resolve every site
+// from one directory scan instead of rescanning the sites directory per site.
 func siteOverviewAtContext(ctx context.Context, cfg Config, site, siteRoot string, err error) (*siteOverview, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
