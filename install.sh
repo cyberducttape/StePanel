@@ -241,6 +241,10 @@ WEB_SERVER="${WEB_SERVER:-caddy}"
 WEB_SERVER="${WEB_SERVER,,}"
 if [[ "$WEB_SERVER" != "apache" && "$WEB_SERVER" != "openlitespeed" && "$WEB_SERVER" != "caddy" ]]; then echo "STEPANEL_WEBSERVER must be apache, openlitespeed, or caddy." >&2; exit 1; fi
 if [[ "$WEB_SERVER" == "caddy" ]]; then
+  if [[ -e /etc/caddy/stepanel-cache-disabled && ! -f /etc/caddy/stepanel-cache-disabled ]]; then
+    echo 'The Caddy cache opt-out marker exists but is not a regular file; remove it or replace it with a regular file before upgrading.' >&2
+    exit 1
+  fi
   if [[ -n "${STEPANEL_CADDY_CACHE+x}" ]]; then
     [[ "$STEPANEL_CADDY_CACHE" == "0" || "$STEPANEL_CADDY_CACHE" == "1" ]] || { echo 'STEPANEL_CADDY_CACHE must be 0 or 1.' >&2; exit 1; }
     CADDY_CACHE_ENABLED=$STEPANEL_CADDY_CACHE
