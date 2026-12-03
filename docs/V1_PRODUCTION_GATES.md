@@ -311,6 +311,29 @@ change, passed. That disposable host lacks nftables, so it did not verify
 owner-rule enforcement on a native host. SEC-05 software checks pass; native
 nftables enforcement and repeated recovery remain open production gates.
 
+**Native owner-routing and rollback recovery (2026-12-03; source
+`93fa5784`):** The Rocky Linux 9 KVM run
+[47067259098](https://github.com/cyberducttape/StePanel/actions/runs/47067259098)
+passed boot, installation with 24 smoke/matrix checks, the native application
+port readiness check, app rollback guest-loss recovery at `runtime-applied`,
+backup/file-restore ENOSPC, database ENOSPC, operator alerts, and tenant
+egress. The rollback recovered with the app, manifest, listener, and proxy
+agreeing; a fresh rollback then moved the app and proxy to the other port. The
+smoke was corrected to check proxy serving only after the proxy mutation
+boundary; the runtime-applied boundary is before that step. This is one guest
+loss run, not physical-host power-loss or repeated-recovery certification.
+Exact-source CI
+([47067249745](https://github.com/cyberducttape/StePanel/actions/runs/47067249745)),
+CodeQL
+([47067249510](https://github.com/cyberducttape/StePanel/actions/runs/47067249510)),
+and the packaged Ubuntu 24.04/Caddy/MariaDB smoke
+([47067249996](https://github.com/cyberducttape/StePanel/actions/runs/47067249996))
+also passed. The packaged host passed app lifecycle and one recovery-matrix
+iteration; WordPress HTTPS recovery RTO was 4,639 ms. Its container could not
+verify nftables owner routing. Production remains **NO-GO** because repeated
+recovery, production mount/quota and capacity certification, physical-host
+power-loss testing, and independent security review remain open.
+
 **Repository production gate (2026-11-30, source
 `3787cece32e957f992b2248f01c8cb029f637dcb`):**
 `bash scripts/production-gate.sh` passed on the corrected tree. `go vet`, the
