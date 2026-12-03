@@ -18,6 +18,28 @@ func TestCaddyCacheStatusAtReflectsInstallerMarker(t *testing.T) {
 	if got := caddyCacheStatusAt("caddy", marker); got != caddyCacheDisabled {
 		t.Fatalf("cache status with opt-out marker = %q, want disabled", got)
 	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := caddyCacheStatusAt("caddy", marker); got != caddyCacheEnabled {
+		t.Fatalf("cache status with directory marker = %q, want enabled", got)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(root, "dangling-marker-target")
+	if err := os.Symlink(dangling, marker); err != nil {
+		t.Fatal(err)
+	}
+	if got := caddyCacheStatusAt("caddy", marker); got != caddyCacheEnabled {
+		t.Fatalf("cache status with dangling marker = %q, want enabled", got)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
 	if got := caddyCacheStatusAt("caddy", filepath.Join(root, "missing", "marker")); got != caddyCacheUnknown {
 		t.Fatalf("cache status without Caddy config directory = %q, want unknown", got)
 	}

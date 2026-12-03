@@ -36,11 +36,15 @@ func caddyCacheStatusAt(webServer, disabledMarker string) string {
 	if err != nil || !dir.IsDir() {
 		return caddyCacheUnknown
 	}
-	_, err = os.Lstat(disabledMarker)
+	marker, err := os.Stat(disabledMarker)
 	switch {
-	case err == nil:
+	case err == nil && marker.Mode().IsRegular():
 		return caddyCacheDisabled
 	case errors.Is(err, fs.ErrNotExist):
+		return caddyCacheEnabled
+	case err == nil:
+		// The installer only disables caching when the marker is a regular
+		// file (-f); directories and other file types do not opt out.
 		return caddyCacheEnabled
 	default:
 		return caddyCacheUnknown
