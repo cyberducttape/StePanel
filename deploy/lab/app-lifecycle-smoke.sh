@@ -192,7 +192,11 @@ expect_status() {
   local want=$1 method=$2 path=$3 got
   shift
   got=$(api "$@")
-  [[ $got == "$want" ]] || { echo "$method $path returned HTTP $got, want $want" >&2; exit 1; }
+  [[ $got == "$want" ]] || {
+    echo "$method $path returned HTTP $got, want $want" >&2
+    cat "$work/response" >&2 2>/dev/null || true
+    exit 1
+  }
 }
 manifest_state() {
   expect_status 200 GET /api/apps

@@ -123,6 +123,7 @@ func (a *App) applyAppDeployment(operationCtx context.Context, principal siteOpe
 	}
 	defer releasePorts()
 	if err := requireAppPortRouting(operationCtx, a.Config); err != nil {
+		log.Printf("app deploy %s: application port routing is unavailable: %v", app.Site, err)
 		return AppManifest{}, http.StatusServiceUnavailable, "application port routing is unavailable; deployment refused", err
 	}
 	if err := appPortConflict(a.Config, app.Site, appPortKindNode, app.Port); err != nil {
