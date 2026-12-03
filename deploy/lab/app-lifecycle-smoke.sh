@@ -195,6 +195,9 @@ expect_status() {
   [[ $got == "$want" ]] || {
     echo "$method $path returned HTTP $got, want $want" >&2
     cat "$work/response" >&2 2>/dev/null || true
+    if [[ $got == 503 ]]; then
+      journalctl -u stepanel.service -u stepanel-root-broker.service --no-pager -n 100 >&2 || true
+    fi
     exit 1
   }
 }
@@ -235,6 +238,13 @@ import json, sys
 print(json.dumps({"site": sys.argv[1], "domain": sys.argv[1] + ".example.test", "node_version": sys.argv[2], "port": int(sys.argv[3])}))
 PY
 )
+if command -v nft >/dev/null 2>&1 && ! systemd-detect-virt --container --quiet 2>/dev/null; then
+  "$appctl" ports-check || {
+    systemctl status stepanel-app-ports.service --no-pager >&2 || true
+    nft list chain inet stepanel_app_ports input >&2 || true
+    exit 1
+  }
+fi
 expect_status 202 POST /api/apps/deploy "$deploy_body"
 expect_app active enabled running
 if command -v nft >/dev/null 2>&1 && ! systemd-detect-virt --container --quiet 2>/dev/null; then
