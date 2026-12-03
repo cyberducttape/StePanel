@@ -10,8 +10,10 @@ own (administrators keep the operator dashboard at `/`). Its sections are:
 - **Home:** your plan, websites, and a live checklist for opening or creating
   a website, connecting a domain, and checking backup status. Unix usernames
   and folder paths are under **SFTP and account details** when you need them
-  for file-transfer setup. A connected domain does not by itself prove that
-  public DNS or HTTPS is working.
+  for file-transfer setup. If these details say **Not set up** after a website
+  has been assigned, ask your hosting provider to enable SFTP file access for
+  that website. A connected domain does not by itself prove that public DNS or
+  HTTPS is working.
   If inventory or backup status cannot be loaded, Home reports that as an
   unavailable check rather than showing an empty result; use **Refresh status**
   to retry.
