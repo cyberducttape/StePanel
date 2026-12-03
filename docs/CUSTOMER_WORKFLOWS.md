@@ -110,7 +110,7 @@ folders and return to the root.
 - Choose **Upload files** to publish files from your device. Uploads up to
   100 MiB are supported and can resume if your browser connection is
   interrupted.
-- Click a text file to edit it in the panel. Edits are limited to 2 MiB; choose
+- Click a text file to edit it in the panel. Edits are limited to 4 MiB; choose
   **Save** to update the live file. If someone else changed it while you were
   editing, choose **Reload latest** to review their copy before saving.
 - On Caddy hosting, images, stylesheets, scripts, and fonts may stay cached for

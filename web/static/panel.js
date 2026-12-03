@@ -573,9 +573,16 @@
     const updateSFTPGuide = () => {
       const selected = sites.find((entry) => entry.site === site);
       const username = String(hosting.unix_user || '').trim();
+      const available = Boolean(selected && username);
+      const transferLimits = $('#fileTransferLimits');
+      if (transferLimits) {
+        transferLimits.textContent = available
+          ? 'Upload files up to 100 MiB. Edit text files up to 4 MiB. For larger uploads, open the SFTP instructions below.'
+          : 'Upload files up to 100 MiB. Edit text files up to 4 MiB. For larger uploads, ask your hosting provider to enable SFTP access.';
+      }
       if (!sftpGuide) return;
-      sftpGuide.hidden = !selected || !username;
-      if (!selected || !username) return;
+      sftpGuide.hidden = !available;
+      if (!available) return;
       sftpUsername.textContent = username;
       sftpRoot.textContent = selected.doc_root || '';
       sftpSettings.href = `#site=${encodeURIComponent(selected.site)}&tab=security`;
