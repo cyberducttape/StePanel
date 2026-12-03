@@ -385,6 +385,34 @@ trap 'stop_package_unit_on_signal 129' HUP
 # cancellation and RuntimeMaxSec apply to every descendant, including a
 # child that creates a new session. The site's resource slice supplies the
 # configured CPU/memory ceiling; this unit adds a per-operation task ceiling.
+# Capture command output without allowing a noisy build to exhaust /run.
+# Continue draining after the diagnostic cap so package processes do not block
+# on a full pipe; the systemd-run exit status remains the operation status.
+capture_package_output() {
+  local output=$1 chunk chunk_bytes keep written=0 truncated=0
+  local LC_ALL=C
+  local marker=$'\n[StePanel truncated command output after 1 MiB]\n'
+  local limit=$((1048576 - ${#marker}))
+  : > "$output"
+  while IFS= read -r -N 8192 chunk || [[ -n $chunk ]]; do
+    if (( written < limit )); then
+      chunk_bytes=${#chunk}
+      keep=$chunk_bytes
+      if (( keep > limit - written )); then
+        keep=$((limit - written))
+        truncated=1
+      fi
+      if (( keep > 0 )); then
+        printf '%s' "${chunk:0:keep}" >> "$output"
+        written=$((written + keep))
+      fi
+    else
+      truncated=1
+    fi
+  done
+  (( truncated == 0 )) || printf '%s' "$marker" >> "$output"
+}
+
 run_site_package_command() {
   local working_dir=$1 output unit status supplementary_groups line egress
   local -a sandbox_properties=()
@@ -419,8 +447,7 @@ run_site_package_command() {
   unit="stepanel-package-${site}-${BASHPID}-${RANDOM}.service"
   supplementary_groups=$(id -G "$site_user") || { rm -f -- "$output"; return 1; }
   active_package_unit=$unit
-  if systemd-run --quiet --wait --collect --service-type=exec --unit="$unit" \
-    --property="StandardOutput=append:$output" --property="StandardError=append:$output" \
+  if systemd-run --quiet --wait --collect --pipe --service-type=exec --unit="$unit" \
     --uid="$site_user" --gid="$site_user" --working-directory="$working_dir" \
     --property="SupplementaryGroups=$supplementary_groups" \
     --property="Slice=$site_slice" \
@@ -429,7 +456,7 @@ run_site_package_command() {
     --property=NoNewPrivileges=yes --property=PrivateTmp=yes \
     --property=ProtectSystem=strict --property=ProtectProc=invisible \
     --property="ReadWritePaths=$public_root $site_private" \
-    --property=RestrictSUIDSGID=yes "${sandbox_properties[@]}" -- "$@"; then
+    --property=RestrictSUIDSGID=yes "${sandbox_properties[@]}" -- "$@" 2>&1 | capture_package_output "$output"; then
     status=0
   else
     status=$?

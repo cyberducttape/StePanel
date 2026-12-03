@@ -93,7 +93,11 @@ dedicated PHP and app lifecycle smokes on all six cohort hosts.
 | BUG-05 | Resource and environment restarts discard failures | **Fixed in #128.** Resource changes report restart failures and verify moved services enter the requested slice; environment changes report failed restarts. |
 | BUG-06 | Environment reconcile applies a stale snapshot | **Fixed in #125.** |
 | BUG-07 | Valid-JSON manifests with the wrong site or no port fail open | **Fixed in review.** |
-| PERF-01..05 | Global nftables rebuild; manifest scans; unbounded package output; synchronous support bundles; overview build without a context | Open. |
+| PERF-01 | Global nftables rebuild | Open. |
+| PERF-02 | Manifest scans for port allocation | Open. |
+| PERF-03 | Unbounded site package-command output | **Fixed in the current `main` change.** Output is drained while retaining no more than 1 MiB in `/run`; the truncation marker fits inside the cap, and the command's failure status is preserved. A behavioral contract covers large output, truncation, small-output fidelity and exit status. Exact-source CI and installed-host verification are pending. |
+| PERF-04 | Synchronous support bundles | Open. |
+| PERF-05 | Overview build without a context | Open. |
 | Architecture | Unix domain sockets for backends; package decomposition | Open. Unix sockets would remove the shared TCP port space for apps that support them and are the preferred next step over extending nftables. |
 
 ## Status update (2026-12-03)

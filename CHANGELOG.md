@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Site package and build commands now retain at most 1 MiB of diagnostic
+  output in `/run`; excess output is drained and marked as truncated, and the
+  package command's exit status is preserved.
 - Python app manifests retain every port that may still be live while a
   replacement deploy is pending or failing. Other apps cannot claim those
   listeners until the replacement is confirmed running; success releases them.
