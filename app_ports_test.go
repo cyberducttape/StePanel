@@ -302,6 +302,52 @@ func TestPythonDeploymentRefusesAnotherApplicationsPort(t *testing.T) {
 	}
 }
 
+func TestPythonDeploymentKeepsPreviousPortReservedUntilSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		helper      string
+		wantState   string
+		wantOldHeld bool
+	}{
+		{name: "failed replacement", helper: "exit 1", wantState: "pending", wantOldHeld: true},
+		{name: "successful replacement", helper: "exit 0", wantState: "running", wantOldHeld: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, access := newPythonPortLockFixture(t, tc.helper)
+			if err := savePythonApp(app.Config.AppRoot, PythonApp{Site: "shop", Version: "3.12", EntryPoint: "app:app", Port: 8000, Workers: 1, State: "running"}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := app.applyPythonDeployment(context.Background(), "admin", access, PythonApp{Site: "shop", Version: "3.13", EntryPoint: "app:app", Port: 8001, Workers: 1})
+			if tc.wantOldHeld && err == nil {
+				t.Fatal("failed replacement unexpectedly succeeded")
+			}
+			if !tc.wantOldHeld && err != nil {
+				t.Fatalf("successful replacement failed: %v", err)
+			}
+			manifest, exists, err := loadPythonApp(app.Config.AppRoot, "shop")
+			if err != nil || !exists {
+				t.Fatalf("load deployed manifest = (%v, %v), want present", exists, err)
+			}
+			if manifest.State != tc.wantState {
+				t.Fatalf("manifest state = %q, want %q", manifest.State, tc.wantState)
+			}
+			if tc.wantOldHeld && manifest.PreviousPort != 8000 {
+				t.Fatalf("pending replacement previous port = %d, want 8000", manifest.PreviousPort)
+			}
+			if !tc.wantOldHeld && manifest.PreviousPort != 0 {
+				t.Fatalf("successful replacement retained previous port %d", manifest.PreviousPort)
+			}
+			conflict := appPortConflict(app.Config, "another-site", appPortKindNode, 8000)
+			if tc.wantOldHeld && !errors.Is(conflict, errAppPortTaken) {
+				t.Fatalf("old live port was not reserved after failed replacement: %v", conflict)
+			}
+			if !tc.wantOldHeld && errors.Is(conflict, errAppPortTaken) {
+				t.Fatalf("old port remained reserved after replacement succeeded: %v", conflict)
+			}
+		})
+	}
+}
+
 func newPythonPortLockFixture(t *testing.T, helperScript string) (*App, AuthorizedDurableSite) {
 	t.Helper()
 	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("k", 32))

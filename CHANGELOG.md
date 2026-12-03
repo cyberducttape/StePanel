@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Python app manifests retain the previously active port while a replacement
+  deploy is pending or failing. Other apps cannot claim that listener until
+  the replacement is confirmed running; a successful deploy releases it.
 - Application port routes are rebuilt at boot by `stepanel-app-ports.service`
   (before the web server, and again when `nftables.service` restarts), so a
   stopped application's port stays protected after a reboot; every port an

@@ -29,7 +29,7 @@ func normalizePythonApp(app PythonApp) (PythonApp, error) {
 		return PythonApp{}, errors.New("invalid Python application definition")
 	}
 	// Root and lifecycle status are server-owned values, never caller intent.
-	app.Root, app.State, app.LastError = "", "", ""
+	app.Root, app.State, app.LastError, app.PreviousPort = "", "", "", 0
 	return app, nil
 }
 
@@ -75,10 +75,14 @@ type PythonApp struct {
 	Version    string `json:"version"`
 	EntryPoint string `json:"entrypoint"`
 	Port       int    `json:"port"`
-	Workers    int    `json:"workers"`
-	Root       string `json:"root"`
-	State      string `json:"state"`
-	LastError  string `json:"last_error,omitempty"`
+	// PreviousPort keeps the formerly active listener reserved while a
+	// replacement deployment is pending. It is cleared only after the new
+	// service is confirmed running.
+	PreviousPort int    `json:"previous_port,omitempty"`
+	Workers      int    `json:"workers"`
+	Root         string `json:"root"`
+	State        string `json:"state"`
+	LastError    string `json:"last_error,omitempty"`
 }
 
 // pythonManifestDir holds Python manifests apart from Node manifests. They
@@ -195,6 +199,28 @@ func savePythonApp(root string, app PythonApp) error {
 	return writeAtomic(manifestPath, append(data, '\n'), 0600)
 }
 
+func loadPythonApp(root, site string) (PythonApp, bool, error) {
+	path, err := pythonManifestPath(root, site)
+	if err != nil {
+		return PythonApp{}, false, err
+	}
+	data, err := readStateFile(path, maxAppStateFileBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return PythonApp{}, false, nil
+	}
+	if err != nil {
+		return PythonApp{}, false, err
+	}
+	var app PythonApp
+	if err := json.Unmarshal(data, &app); err != nil {
+		return PythonApp{}, false, err
+	}
+	if app.Site != site || app.Port < 1024 || app.Port > 65535 || app.PreviousPort < 0 || app.PreviousPort > 65535 {
+		return PythonApp{}, false, errors.New("Python manifest has invalid site or port ownership")
+	}
+	return app, true, nil
+}
+
 func (a *App) pythonDeploy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || !a.Auth.CSRF(r) {
 		http.Error(w, "invalid request", 403)
@@ -287,6 +313,16 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 		}
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusInternalServerError, "unable to check the application port"}
 	}
+	previous, exists, err := loadPythonApp(a.Config.AppRoot, app.Site)
+	if err != nil {
+		return PythonApp{}, &pythonDeploymentFailure{http.StatusServiceUnavailable, "could not read the existing Python application state"}
+	}
+	if exists {
+		app.PreviousPort = previous.PreviousPort
+		if app.PreviousPort == 0 && previous.State != "pending" {
+			app.PreviousPort = previous.Port
+		}
+	}
 	intent, err := BeginSecurityAudit(a.Config.AuditLog, actor, "python.deployed", app.Site, app.EntryPoint)
 	if err != nil {
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusServiceUnavailable, "Python deployment refused because the security audit could not be recorded"}
@@ -314,6 +350,7 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusConflict, "Python application is pending reconciliation"}
 	}
 	app.State, app.LastError = "running", ""
+	app.PreviousPort = 0
 	if err := savePythonApp(a.Config.AppRoot, app); err != nil {
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusServiceUnavailable, "Python application applied but state update is pending"}
 	}
@@ -453,6 +490,7 @@ func (a *App) reconcilePythonApp(ctx context.Context, site string) (bool, error)
 		return fail(fmt.Errorf("Python reconciliation cancelled because the mutation lock was lost: %w", err))
 	}
 	app.State, app.LastError = "running", ""
+	app.PreviousPort = 0
 	if err := savePythonApp(a.Config.AppRoot, app); err != nil {
 		return false, err
 	}

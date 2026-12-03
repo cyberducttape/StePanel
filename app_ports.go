@@ -93,13 +93,17 @@ func pythonPortOwners(cfg Config) ([]appPortOwner, error) {
 			return nil, fmt.Errorf("read Python application manifest %s: %w", name, err)
 		}
 		var manifest struct {
-			Site string `json:"site"`
-			Port int    `json:"port"`
+			Site         string `json:"site"`
+			Port         int    `json:"port"`
+			PreviousPort int    `json:"previous_port"`
 		}
-		if err := json.Unmarshal(data, &manifest); err != nil || manifest.Site != site || manifest.Port < 1 || manifest.Port > 65535 {
+		if err := json.Unmarshal(data, &manifest); err != nil || manifest.Site != site || manifest.Port < 1 || manifest.Port > 65535 || manifest.PreviousPort < 0 || manifest.PreviousPort > 65535 {
 			return nil, fmt.Errorf("%w: Python application manifest %s is unreadable, names another site or has no valid port", errAppPortOwnershipUnknown, name)
 		}
 		owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: manifest.Port})
+		if manifest.PreviousPort != 0 && manifest.PreviousPort != manifest.Port {
+			owners = append(owners, appPortOwner{site: site, kind: appPortKindPython, port: manifest.PreviousPort})
+		}
 	}
 	return owners, nil
 }
@@ -179,11 +183,11 @@ func appPortConflict(cfg Config, site, kind string, port int) error {
 	if err != nil {
 		return err
 	}
-	currentPort := 0
+	ownsPort := false
 	for _, owner := range owners {
 		if owner.site == site && owner.kind == kind {
-			if !owner.rollback {
-				currentPort = owner.port
+			if !owner.rollback && owner.port == port {
+				ownsPort = true
 			}
 			continue
 		}
@@ -191,7 +195,7 @@ func appPortConflict(cfg Config, site, kind string, port int) error {
 			return fmt.Errorf("%w: port %d is assigned to another application", errAppPortTaken, port)
 		}
 	}
-	if port != currentPort && appPortListening(port) {
+	if !ownsPort && appPortListening(port) {
 		return fmt.Errorf("%w: port %d is already in use", errAppPortTaken, port)
 	}
 	return nil
