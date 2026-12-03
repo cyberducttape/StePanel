@@ -180,13 +180,16 @@ func (a *App) ensurePlanResourcesContext(ctx context.Context, account HostingAcc
 	pending := make([]string, 0, len(profiles))
 	ctx, cancel := context.WithTimeout(operationCtx, 5*time.Minute)
 	defer cancel()
-	if len(profiles) > 0 {
-		if err := a.applyAccountResourceEnvelopeContext(ctx, account.Username, plan); err != nil {
-			for _, profile := range profiles {
-				pending = append(pending, profile.Site)
-			}
-			return pending, nil
+	if err := a.applyAccountResourceEnvelopeContext(ctx, account.Username, plan); err != nil {
+		if len(profiles) == 0 {
+			return nil, fmt.Errorf("apply account resource envelope: %w", err)
 		}
+		for _, profile := range profiles {
+			pending = append(pending, profile.Site)
+		}
+	}
+	if len(pending) > 0 {
+		return pending, nil
 	}
 	for _, profile := range profiles {
 		if err := a.applyResourceProfileSite(ctx, profile, false); err != nil {
