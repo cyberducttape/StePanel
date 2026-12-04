@@ -246,6 +246,13 @@ if [[ $action == ports-sync || $action == ports-check ]]; then
   rules=()
   for port in $(printf '%s\n' "${!protected[@]}" | sort -n); do
     while IFS= read -r rule; do [[ -z $rule ]] || rules+=("$rule"); done <<< "${accepts[$port]:-}"
+    # The first packet must match the listener's owner cgroup. Once that
+    # connection is tracked, later loopback packets can resolve to the client
+    # socket's cgroup instead, so let conntrack carry the already-authorized
+    # TCP flow through the rest of its handshake and lifetime.
+    if [[ -n ${accepts[$port]:-} ]]; then
+      rules+=("tcp dport $port ct state established accept")
+    fi
     rules+=("tcp dport $port reject with tcp reset")
   done
   if [[ $action == ports-check ]]; then
@@ -258,6 +265,9 @@ if [[ $action == ports-sync || $action == ports-check ]]; then
       while IFS= read -r rule; do
         [[ -z $rule ]] || grep -Fq -- "iifname \"lo\" $rule" <<< "$current_chain" || { echo "active application port $port has no loopback owner route" >&2; exit 1; }
       done <<< "${accepts[$port]:-}"
+      if [[ -n ${accepts[$port]:-} ]]; then
+        grep -Fq "iifname \"lo\" tcp dport $port ct state established accept" <<< "$current_chain" || { echo "active application port $port has no established-connection route" >&2; exit 1; }
+      fi
     done
     exit 0
   fi
