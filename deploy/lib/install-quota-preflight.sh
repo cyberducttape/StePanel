@@ -4,7 +4,7 @@
 # state. The installer repeats this after package installation to catch a
 # concurrent host change before it creates hosted accounts.
 install_preflight_user_quotas() {
-  local web_root=${1:-/var/www} home_path=${2:-/home} home_mount quota_error deferred=0
+  local web_root=${1:-/var/www} home_path=${2:-/home} home_existing home_mount quota_error deferred=0
   if ! command -v findmnt >/dev/null 2>&1; then
     printf '%s' 'findmnt is required to inspect hosting filesystem quotas; install util-linux and rerun preflight.'
     return 1
@@ -18,7 +18,8 @@ install_preflight_user_quotas() {
       return 1
     fi
   fi
-  if ! home_mount=$(findmnt -no TARGET -T "$home_path" 2>/dev/null) || [[ -z $home_mount ]]; then
+  if ! home_existing=$(stepanel_existing_path "$home_path" 2>/dev/null) ||
+     ! home_mount=$(findmnt -no TARGET -T "$home_existing" 2>/dev/null) || [[ -z $home_mount ]]; then
     printf 'cannot determine the filesystem containing %s; create or mount it and rerun preflight.' "$home_path"
     return 1
   fi

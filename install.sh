@@ -23,6 +23,7 @@ TAKE_OVER_HOST=0
 # installs after an explicit confirmation. --config FILE reads settings saved
 # by `stepanel setup` (or written by hand in the same KEY="value" format).
 GUIDED=0
+SETUP_ONLY=0
 CONFIG_FILE=""
 INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
 CADDY_CACHE_OPTION=""
@@ -38,6 +39,7 @@ while (( $# > 0 )); do
       [[ $CADDY_CACHE_OPTION != 1 ]] || { echo "--caddy-cache and --no-caddy-cache cannot be combined ($INSTALL_USAGE)" >&2; exit 64; }
       CADDY_CACHE_OPTION=0; STEPANEL_CADDY_CACHE=0 ;;
     --guided) GUIDED=1 ;;
+    --setup-only) SETUP_ONLY=1 ;;
     --config)
       [[ $# -ge 2 && -n $2 ]] || { echo "--config requires a file ($INSTALL_USAGE)" >&2; exit 64; }
       CONFIG_FILE=$2; shift ;;
@@ -117,6 +119,11 @@ if [[ -n $CONFIG_FILE ]]; then
   # settings, so there is one config admission rule for every install path.
   secure_install_settings_file "$CONFIG_FILE" || exit $?
   load_env_file "$CONFIG_FILE" private
+fi
+if (( SETUP_ONLY )); then
+  (( GUIDED == 1 && DRY_RUN == 0 )) || { echo '--setup-only can only be used with an interactive --guided run.' >&2; exit 64; }
+  echo "Setup settings saved to $CONFIG_FILE. No host configuration was changed."
+  exit 0
 fi
 
 # On upgrades, retain the generated runtime configuration unless the operator
@@ -1128,6 +1135,7 @@ managed_targets=(
   /etc/stepanel-dbctl.conf
   /etc/stepanel-db.password
   /etc/stepanel/rclone.conf
+  "$DATA_DIR/credentials/rclone/rclone.conf"
   "$ENV_FILE"
   /etc/systemd/system/stepanel.service
   /etc/systemd/system/stepanel-worker.service
@@ -1445,18 +1453,38 @@ install -d -m 0700 -o "$APP_USER" -g "$APP_USER" /var/www/sites/.stepanel-recove
 getent group stepanel-users >/dev/null || groupadd --system stepanel-users
 install -d -m 0755 -o root -g root /etc/stepanel /etc/stepanel/sites
 if [[ -n "$RCLONE_CONFIG" ]]; then
-  rclone_config_stage=$(mktemp /etc/stepanel/.rclone.conf.XXXXXX)
+  rclone_config_dir="$DATA_DIR/credentials/rclone"
+  install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "$rclone_config_dir"
+  rclone_config_stage=$(mktemp "$rclone_config_dir/.rclone.conf.XXXXXX")
   TXN_TEMPS+=("$rclone_config_stage")
-  install -o root -g "$APP_USER" -m 0640 -- "$RCLONE_CONFIG" "$rclone_config_stage"
+  install -o "$APP_USER" -g "$APP_USER" -m 0600 -- "$RCLONE_CONFIG" "$rclone_config_stage"
   if ! runuser -u "$APP_USER" -- env RCLONE_CONFIG="$rclone_config_stage" rclone listremotes >/dev/null; then
     echo 'The staged rclone configuration is not usable by the StePanel service account; check its remote credentials and configuration.' >&2
     exit 1
   fi
-  mv -f -- "$rclone_config_stage" /etc/stepanel/rclone.conf
-  RCLONE_CONFIG=/etc/stepanel/rclone.conf
-  install_journal_record configuration complete retained 'rclone configuration staged root-owned and readable by the stepanel service account'
+  mv -f -- "$rclone_config_stage" "$rclone_config_dir/rclone.conf"
+  chown "$APP_USER:$APP_USER" "$rclone_config_dir/rclone.conf"
+  chmod 0600 "$rclone_config_dir/rclone.conf"
+  # Upgrade from the former immutable location after its content is safely
+  # copied into the private, service-writable credential directory.
+  if [[ "$RCLONE_CONFIG" == /etc/stepanel/rclone.conf ]]; then rm -f -- /etc/stepanel/rclone.conf; fi
+  RCLONE_CONFIG="$rclone_config_dir/rclone.conf"
+  install_journal_record configuration complete retained 'rclone configuration staged as a private, service-writable credential file'
 fi
 install -d -m 0755 -o root -g root /home
+if (( UNSAFE_LAB == 0 )); then
+  # The initial preflight inspects the nearest existing ancestor so minimal
+  # images without /var/www can still proceed. Once hosting paths exist,
+  # repeat the mandatory check on the actual filesystems they will use.
+  stepanel_user_quota_active /var/www || {
+    echo 'production requires active, enforced user quotas on the created /var/www hosting filesystem.' >&2
+    exit 1
+  }
+  stepanel_user_quota_active /home || {
+    echo 'production requires active, enforced user quotas on the /home hosting filesystem.' >&2
+    exit 1
+  }
+fi
 install -d -m 0711 -o "$APP_USER" -g "$APP_USER" /home/.stepanel-manager-staging
 install -d -m 0711 -o "$APP_USER" -g "$APP_USER" /home/.stepanel-recovery
 write_env() {
@@ -1895,7 +1923,7 @@ fi
 drift_targets=()
 for managed_target in "${managed_targets[@]}"; do
   case $managed_target in
-    /etc/stepanel/managed-files.manifest|/etc/stepanel/rclone.conf) ;;
+    /etc/stepanel/managed-files.manifest|/etc/stepanel/rclone.conf|"$DATA_DIR/credentials/rclone/rclone.conf") ;;
     *) drift_targets+=("$managed_target") ;;
   esac
 done

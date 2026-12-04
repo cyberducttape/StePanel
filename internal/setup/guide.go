@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
+	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -525,18 +526,14 @@ func (g *Guide) administrator(a *Answers) error {
 	}
 	a.AdminUsername = username
 	for {
-		fmt.Fprint(g.out, "Password (at least 12 characters, 16+ recommended): ")
+		fmt.Fprint(g.out, "Password (at least 12 bytes, 16+ recommended; maximum 72 bytes): ")
 		password, err := g.term.ReadSecret()
 		fmt.Fprintln(g.out)
 		if err != nil {
 			return ErrCancelled
 		}
-		if len(password) < 12 || len(password) > 1024 {
-			g.say("  ✗ The password must be 12 to 1024 characters.")
-			continue
-		}
-		if strings.ContainsAny(password, "\r\n") {
-			g.say("  ✗ The password cannot contain line breaks.")
+		if err := passwordvalidation.Validate(password, 12); err != nil {
+			g.say("  ✗ The password must contain 12 to 72 bytes and cannot contain NUL or line breaks.")
 			continue
 		}
 		fmt.Fprint(g.out, "Repeat the password: ")

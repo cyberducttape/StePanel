@@ -97,7 +97,7 @@ exec 9>"$repo_root/.stepanel-guided.lock"
 flock -x 9
 
 publish_journal="$repo_root/.stepanel-guided-publish"
-publish_binaries=(stepanel stepanel-root stepanelctl caddy)
+publish_binaries=(stepanel stepanel-root stepanelctl)
 restore_journal_binary() {
   local name=$1 target="$repo_root/$1" restore_tmp
   if [[ -f "$publish_journal/$name.existed" ]]; then
@@ -167,13 +167,6 @@ echo 'Building StePanel with the repository-pinned Go toolchain as your user...'
   for binary in stepanel stepanel-root stepanelctl; do
     run_go build -trimpath -o "$build_dir/$binary" "./cmd/$binary"
   done
-  STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
-  case "$(uname -m)" in
-    x86_64|amd64) caddy_arch=amd64 ;;
-    aarch64|arm64) caddy_arch=arm64 ;;
-    *) echo "Caddy build does not support $(uname -m)." >&2; exit 1 ;;
-  esac
-  install -m 0755 "$build_dir/caddy-build/caddy_linux_$caddy_arch" "$build_dir/caddy"
 )
 
 # Prepare a durable rollback journal before any binary is published. If the
@@ -209,15 +202,49 @@ rm -rf -- "$publish_journal"
 sync -f "$repo_root"
 
 cd "$repo_root"
+if (( ! existing_install && ! config_seen )); then
+  # Collect the final web-server choice before compiling optional Caddy. This
+  # setup-only pass performs the same read-only host checks and wizard as the
+  # installer, then exits before changing host configuration.
+  echo 'Core build complete. Collecting setup choices before building the selected web server...'
+  "$sudo_bin" ./install.sh --guided --setup-only "${install_args[@]}"
+  config_path="$repo_root/stepanel-install.env"
+elif (( config_seen )); then
+  config_path=$config_path
+fi
+
+selected_web_server=caddy
+if [[ -n ${config_path:-} ]]; then
+  selected_web_server=$("$sudo_bin" awk -F '"' '$1 == "STEPANEL_WEBSERVER=" { print $2; exit }' "$config_path")
+elif (( existing_install )); then
+  selected_web_server=$("$sudo_bin" awk -F '"' '$1 == "STEPANEL_WEBSERVER=" { print $2; exit }' /etc/ste-panel.env)
+fi
+selected_web_server=${selected_web_server:-caddy}
+if [[ $selected_web_server == caddy ]]; then
+  case "$(uname -m)" in
+    x86_64|amd64) caddy_arch=amd64 ;;
+    aarch64|arm64) caddy_arch=arm64 ;;
+    *) echo "Caddy build does not support $(uname -m)." >&2; exit 1 ;;
+  esac
+  echo "Building only the selected native Caddy cache binary for linux/$caddy_arch..."
+  (
+    cd "$repo_root"
+    STEPANEL_CADDY_TARGETS="$caddy_arch" STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
+  )
+  caddy_tmp=$(mktemp "$repo_root/.caddy.XXXXXX")
+  publish_tmps+=("$caddy_tmp")
+  install -m 0755 "$build_dir/caddy-build/caddy_linux_$caddy_arch" "$caddy_tmp"
+  mv -f -- "$caddy_tmp" "$repo_root/caddy"
+  publish_tmps=()
+fi
+
 if (( existing_install )); then
   echo 'Build complete. Starting the native upgrade.'
   "$sudo_bin" ./install.sh "${install_args[@]}"
+elif (( config_seen )); then
+  echo 'Build complete. Starting the native installer with the saved settings.'
+  "$sudo_bin" ./install.sh "${install_args[@]}"
 else
-  if (( config_seen )); then
-    echo 'Build complete. Starting the native installer with the saved settings.'
-    "$sudo_bin" ./install.sh "${install_args[@]}"
-  else
-    echo 'Build complete. Starting the guided native installer.'
-    "$sudo_bin" ./install.sh --guided "${install_args[@]}"
-  fi
+  echo 'Build complete. Starting the native installer with the collected settings.'
+  "$sudo_bin" ./install.sh --config "$config_path" "${install_args[@]}"
 fi

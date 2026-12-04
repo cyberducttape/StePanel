@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
+	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
 )
 
@@ -352,7 +353,7 @@ func (a *App) createStaging(ctx context.Context, req siteRequester, input Stagin
 	authHash := ""
 	if basicAuth {
 		input.AuthUser = strings.TrimSpace(input.AuthUser)
-		if len(input.AuthUser) < 1 || len(input.AuthUser) > 64 || strings.ContainsAny(input.AuthUser, "\x00\r\n:") || len(input.AuthPassword) < 12 || len(input.AuthPassword) > 256 || strings.ContainsAny(input.AuthPassword, "\x00\r\n") {
+		if len(input.AuthUser) < 1 || len(input.AuthUser) > 64 || strings.ContainsAny(input.AuthUser, "\x00\r\n:") || passwordvalidation.Validate(input.AuthPassword, 12) != nil {
 			return nil, operationFailure(422, "valid Basic Auth username and password are required")
 		}
 		var err error

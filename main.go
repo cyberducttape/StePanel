@@ -30,6 +30,7 @@ import (
 	httputil "github.com/cyberducttape/StePanel/internal/http"
 	"github.com/cyberducttape/StePanel/internal/metadata"
 	"github.com/cyberducttape/StePanel/internal/operations"
+	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/cyberducttape/StePanel/internal/recovery"
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
 	"github.com/cyberducttape/StePanel/internal/safehttp"
@@ -364,8 +365,11 @@ func Main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "hash-password" {
 		password, err := io.ReadAll(io.LimitReader(os.Stdin, 1025))
-		if err != nil || len(password) == 0 || len(password) > 1024 || strings.ContainsAny(string(password), "\r\n") {
-			log.Fatal("password must be 1-1024 bytes and contain no newlines")
+		if err != nil || len(password) == 0 || len(password) > 1024 {
+			log.Fatal("password input must contain 1-1024 bytes")
+		}
+		if err := passwordvalidation.Validate(string(password), 1); err != nil {
+			log.Fatal(err)
 		}
 		hash, err := hashPassword(string(password))
 		if err != nil {

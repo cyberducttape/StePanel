@@ -270,7 +270,7 @@ func (a *App) accountMembers(w http.ResponseWriter, r *http.Request) {
 		req.Username = safeUser(req.Username)
 		req.Role = strings.ToLower(strings.TrimSpace(req.Role))
 		if req.Username == "" || req.Role == "" || len(req.Password) < 20 {
-			http.Error(w, "username, role, and a password of at least 20 characters are required", http.StatusUnprocessableEntity)
+			http.Error(w, "username, role, and a password of 20 to 72 bytes are required", http.StatusUnprocessableEntity)
 			return
 		}
 		if _, err := decodeTOTPSecret(req.TOTPSecret); err != nil {

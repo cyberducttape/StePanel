@@ -70,7 +70,16 @@ for line in ('\t"os"\n', '\t"os/signal"\n', '\t"syscall"\n'):
 path.write_text(source)
 PY
 
-for target_arch in amd64 arm64; do
+read -r -a caddy_targets <<< "${STEPANEL_CADDY_TARGETS:-amd64 arm64}"
+(( ${#caddy_targets[@]} > 0 )) || { echo 'STEPANEL_CADDY_TARGETS must name at least one architecture.' >&2; exit 64; }
+declare -A seen_caddy_targets=()
+for target_arch in "${caddy_targets[@]}"; do
+  [[ $target_arch == amd64 || $target_arch == arm64 ]] || {
+    echo "unsupported Caddy target architecture: $target_arch (expected amd64 or arm64)" >&2
+    exit 64
+  }
+  [[ -z ${seen_caddy_targets[$target_arch]:-} ]] || { echo "duplicate Caddy target architecture: $target_arch" >&2; exit 64; }
+  seen_caddy_targets[$target_arch]=1
   echo "Building Caddy $caddy_version with patched $cache_module for linux/$target_arch"
   env CGO_ENABLED=0 GOOS=linux GOARCH="$target_arch" \
     "$xcaddy_bin" build "$caddy_version" \

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/accounts"
+	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/cyberducttape/StePanel/internal/secretbox"
 	"github.com/skip2/go-qrcode"
 	"golang.org/x/crypto/bcrypt"
@@ -824,8 +825,11 @@ func decodeTOTPSecret(value string) ([]byte, error) { return accounts.DecodeTOTP
 
 func (s *AccountStore) Create(username, password, totpSecret, plan string, sites []string) (HostingAccount, error) {
 	username, plan = safeUser(username), strings.ToLower(strings.TrimSpace(plan))
-	if username == "" || len(password) < 20 {
-		return HostingAccount{}, errors.New("username and a password of at least 20 characters are required")
+	if username == "" {
+		return HostingAccount{}, errors.New("username is required")
+	}
+	if err := passwordvalidation.Validate(password, 20); err != nil {
+		return HostingAccount{}, err
 	}
 	hash, err := hashPassword(password)
 	if err != nil {
@@ -877,8 +881,11 @@ func (s *AccountStore) Create(username, password, totpSecret, plan string, sites
 // constrained by their role at the request authorization boundary.
 func (s *AccountStore) CreateMember(tenantID, username, password, totpSecret, role string) (HostingAccount, error) {
 	tenantID, username, role = safeUser(tenantID), safeUser(username), strings.ToLower(strings.TrimSpace(role))
-	if tenantID == "" || username == "" || len(password) < 20 {
-		return HostingAccount{}, errors.New("tenant, username, and a password of at least 20 characters are required")
+	if tenantID == "" || username == "" {
+		return HostingAccount{}, errors.New("tenant and username are required")
+	}
+	if err := passwordvalidation.Validate(password, 20); err != nil {
+		return HostingAccount{}, err
 	}
 	if role == "owner" || role == "" {
 		return HostingAccount{}, errors.New("member role must be manager, developer, or viewer")
@@ -1159,8 +1166,8 @@ func (s *AccountStore) RecoverCredentials(username string) (HostingAccount, stri
 }
 
 func (s *AccountStore) SetPassword(username, password string) (HostingAccount, error) {
-	if len(password) < 20 || len(password) > 128 {
-		return HostingAccount{}, errors.New("password must be 20-128 characters")
+	if err := passwordvalidation.Validate(password, 20); err != nil {
+		return HostingAccount{}, err
 	}
 	hash, err := hashPassword(password)
 	if err != nil {

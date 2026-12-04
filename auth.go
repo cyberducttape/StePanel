@@ -23,6 +23,7 @@ import (
 	"time"
 
 	authpolicy "github.com/cyberducttape/StePanel/internal/auth"
+	sharedpassword "github.com/cyberducttape/StePanel/internal/password"
 	sessionstate "github.com/cyberducttape/StePanel/internal/session"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -284,6 +285,9 @@ func loginAccountLimiterKey(clientIP, username string) string {
 }
 
 func hashPassword(password string) (string, error) {
+	if err := sharedpassword.Validate(password, 1); err != nil {
+		return "", err
+	}
 	generated, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	return string(generated), err
 }

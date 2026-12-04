@@ -153,13 +153,21 @@ if [[ ${STEPANEL_INSTALLER_PREEXISTING_APACHE_SMOKE:-0} == 1 ]]; then
   takeover_journal=$(grep -l 'taking over pre-existing web service apache2' /var/lib/stepanel/install-journal/*.tsv | tail -n 1)
   [[ -n $takeover_journal ]]
 fi
-managed_rclone_config=/etc/stepanel/rclone.conf
+managed_rclone_config=/var/lib/ste-panel/credentials/rclone/rclone.conf
 if ! runuser -u stepanel -- test -r "$managed_rclone_config"; then
   echo 'StePanel service account cannot read the staged rclone configuration' >&2
   exit 1
 fi
-[[ $(stat -c '%U:%G:%a' "$managed_rclone_config") == 'root:stepanel:640' ]] || {
+[[ $(stat -c '%U:%G:%a' "$managed_rclone_config") == 'stepanel:stepanel:600' ]] || {
   echo 'Staged rclone configuration has unexpected ownership or permissions' >&2
+  exit 1
+}
+[[ $(stat -c '%U:%G:%a' "$(dirname "$managed_rclone_config")") == 'stepanel:stepanel:700' ]] || {
+  echo 'Staged rclone credential directory has unexpected ownership or permissions' >&2
+  exit 1
+}
+runuser -u stepanel -- test -w "$managed_rclone_config" || {
+  echo 'StePanel service account cannot persist refreshed rclone credentials' >&2
   exit 1
 }
 [[ $(stat -c '%U:%G:%a' /root/.config/rclone/rclone.conf) == 'root:root:600' ]] || {
@@ -182,7 +190,7 @@ if [[ -e /etc/sudoers.d/stepanel ]]; then
   echo 'installer left a panel sudoers policy after installing the root broker service' >&2
   exit 1
 fi
-if ! grep -Fxq 'RCLONE_CONFIG="/etc/stepanel/rclone.conf"' /etc/ste-panel.env; then
+if ! grep -Fxq 'RCLONE_CONFIG="/var/lib/ste-panel/credentials/rclone/rclone.conf"' /etc/ste-panel.env; then
   echo 'installer did not preserve the explicit rclone config path for systemd' >&2
   exit 1
 fi

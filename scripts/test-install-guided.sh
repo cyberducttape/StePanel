@@ -10,6 +10,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 export TMPDIR="$tmp"
 fake_repo="$tmp/repo"
 fake_bin="$tmp/bin"
+export FAKE_REPO="$fake_repo"
 mkdir -p "$fake_repo/scripts" "$fake_bin"
 cp "$repo/scripts/install-guided.sh" "$fake_repo/scripts/install-guided.sh"
 cp "$repo/scripts/install-host-preflight.sh" "$fake_repo/scripts/install-host-preflight.sh"
@@ -18,7 +19,7 @@ cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 mkdir -p "$STEPANEL_CADDY_BUILD_DIR"
-for arch in amd64 arm64; do
+for arch in ${STEPANEL_CADDY_TARGETS:-amd64 arm64}; do
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$STEPANEL_CADDY_BUILD_DIR/caddy_linux_$arch"
   chmod 0755 "$STEPANEL_CADDY_BUILD_DIR/caddy_linux_$arch"
 done
@@ -59,6 +60,10 @@ if [[ ${1:-} == test && ${2:-} == -f && ${3:-} == /etc/ste-panel.env ]]; then
 fi
 if [[ ${2:-} == */install-host-preflight.sh && ${PREFLIGHT_FAIL:-0} == 1 ]]; then
   exit 42
+fi
+if [[ " $* " == *' --setup-only '* ]]; then
+  printf 'STEPANEL_WEBSERVER="caddy"\n' > "$FAKE_REPO/stepanel-install.env"
+  chmod 0600 "$FAKE_REPO/stepanel-install.env"
 fi
 SH
 cat > "$fake_bin/curl" <<'SH'
@@ -112,10 +117,10 @@ GO_LOG="$tmp/go.log" SUDO_LOG="$tmp/sudo.log" GO=go SUDO=sudo \
 grep -Fq './cmd/stepanel' "$tmp/go.log"
 grep -Fq './cmd/stepanel-root' "$tmp/go.log"
 grep -Fq './cmd/stepanelctl' "$tmp/go.log"
-[[ $(wc -l < "$tmp/sudo.log") == 3 ]]
+[[ $(wc -l < "$tmp/sudo.log") == 5 ]]
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/sudo.log"
 grep -Fq 'install-host-preflight.sh' "$tmp/sudo.log"
-[[ $(tail -n 1 "$tmp/sudo.log") == './install.sh --guided --take-over-host' ]]
+[[ $(tail -n 1 "$tmp/sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env --take-over-host" ]]
 if grep -Fq sudo "$tmp/go.log"; then
   echo 'Go build unexpectedly ran with sudo' >&2
   exit 1
@@ -145,10 +150,10 @@ for compiler_mode in missing old local; do
   env "${env_args[@]}" bash "$fake_repo/scripts/install-guided.sh"
   [[ -x $fake_repo/stepanel && -x $fake_repo/stepanel-root && -x $fake_repo/stepanelctl ]]
   [[ $(<"$tmp/bootstrap.log") == $'verify:'* && $(tail -n 1 "$tmp/bootstrap.log") == extract ]]
-  [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 3 ]]
+  [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 5 ]]
   grep -Fq 'test -f /etc/ste-panel.env' "$tmp/$compiler_mode-sudo.log"
   grep -Fq 'install-host-preflight.sh' "$tmp/$compiler_mode-sudo.log"
-  [[ $(tail -n 1 "$tmp/$compiler_mode-sudo.log") == './install.sh --guided' ]]
+  [[ $(tail -n 1 "$tmp/$compiler_mode-sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env" ]]
   grep -Fq './cmd/stepanel' "$tmp/$compiler_mode-go.log"
   if [[ $compiler_mode == missing ]]; then
     grep -Fq -- '--progress-bar' "$tmp/download.log"
@@ -160,7 +165,7 @@ env GO=go GO_LOG="$tmp/existing-go.log" SUDO_LOG="$tmp/existing-sudo.log" \
   BOOTSTRAP_LOG="$tmp/existing-bootstrap.log" DOWNLOAD_LOG="$tmp/existing-download.log" \
   GOTOOLCHAIN=auto SUDO=sudo EXISTING_INSTALL=1 PATH="$fake_bin:$PATH" \
   bash "$fake_repo/scripts/install-guided.sh" >"$tmp/existing.out"
-[[ $(wc -l < "$tmp/existing-sudo.log") == 2 ]]
+[[ $(wc -l < "$tmp/existing-sudo.log") == 3 ]]
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/existing-sudo.log"
 ! grep -Fq 'install-host-preflight.sh' "$tmp/existing-sudo.log"
 [[ $(tail -n 1 "$tmp/existing-sudo.log") == './install.sh' ]]

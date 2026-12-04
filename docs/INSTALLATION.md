@@ -188,15 +188,18 @@ The guided path has four steps:
 2. **Build.** The script builds the panel, privileged broker, and automation
    CLI as your normal user. If needed, it downloads the pinned Go toolchain to
    a temporary directory and verifies its checksum; it does not install Go or
-   run Go as root.
+   run Go as root. After setup, it builds only the native Caddy cache binary
+   when Caddy is the selected web server.
 3. **Setup.** The wizard shows the support evidence for the selected host and
    stack before asking for credentials. If no rclone remote is configured, it
    offers to open `rclone config`, then verifies write, read, and delete access
    at the selected destination before setup continues. See
    [Prepare offsite storage](#prepare-offsite-storage) for headless-server
    setup. A private root-user rclone config is copied during installation to
-   `/etc/stepanel/rclone.conf` with service-readable permissions; `/root` is
-   not made readable to StePanel.
+   `/var/lib/ste-panel/credentials/rclone/rclone.conf`, owned by the StePanel
+   service account with mode `0600` so OAuth token refreshes can be persisted.
+   The credential directory is mode `0700`; `/root` is not made readable to
+   StePanel.
 4. **Install.** The native installer repeats the preflight before making host
    changes and shows its change plan. It asks before stopping an existing web
    server. Pass `--take-over-host` only when you intend StePanel to take ports
@@ -230,9 +233,10 @@ sudo rclone listremotes
 In the interactive setup, choose **New remote**, give it a short name such as
 `backups`, and select your storage provider. Follow that provider's prompts
 for its bucket/container, region, and credentials. Keep the configuration
-private; do not paste credentials into a shell command or make `/root` or the
-rclone file readable by the `stepanel` service. The installer stages a
-service-readable copy with restricted permissions.
+private; do not paste credentials into a shell command or make `/root`
+readable by the `stepanel` service. The installer stores a mode `0600` copy
+at `/var/lib/ste-panel/credentials/rclone/rclone.conf` in a mode `0700`
+directory so the service can safely persist OAuth token refreshes.
 
 On a headless server, a provider may ask rclone to open a browser. Use rclone's
 [headless setup instructions](https://rclone.org/remote_setup/) for that

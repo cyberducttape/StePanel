@@ -2,14 +2,25 @@
 # Verify enforced project quotas using the native interface for each
 # supported filesystem. XFS quota state is enabled at mount time and must be
 # queried with xfs_quota; quotaon is used only for ext4.
+stepanel_existing_path() {
+  local path=${1:-}
+  [[ $path == /* ]] || { echo 'quota path must be absolute' >&2; return 1; }
+  while [[ ! -e $path ]]; do
+    [[ $path != / ]] || { echo 'cannot find an existing ancestor for quota path' >&2; return 1; }
+    path=$(dirname -- "$path")
+  done
+  printf '%s\n' "$path"
+}
+
 stepanel_project_quota_active() {
-  local path=${1:-} mount options fstype source status
+  local path=${1:-} inspect_path mount options fstype source status
   [[ $path == /* ]] || { echo 'project quota path must be absolute' >&2; return 1; }
   command -v findmnt >/dev/null 2>&1 || { echo 'findmnt is required to inspect project quotas' >&2; return 1; }
-  mount=$(findmnt -no TARGET -T "$path") || { echo "cannot determine mount for $path" >&2; return 1; }
-  options=$(findmnt -no OPTIONS -T "$path") || { echo "cannot inspect mount options for $path" >&2; return 1; }
-  fstype=$(findmnt -no FSTYPE -T "$path") || { echo "cannot determine filesystem type for $path" >&2; return 1; }
-  source=$(findmnt -no SOURCE -T "$path") || { echo "cannot determine filesystem source for $path" >&2; return 1; }
+  inspect_path=$(stepanel_existing_path "$path") || return 1
+  mount=$(findmnt -no TARGET -T "$inspect_path") || { echo "cannot determine mount for $path (checked $inspect_path)" >&2; return 1; }
+  options=$(findmnt -no OPTIONS -T "$inspect_path") || { echo "cannot inspect mount options for $path" >&2; return 1; }
+  fstype=$(findmnt -no FSTYPE -T "$inspect_path") || { echo "cannot determine filesystem type for $path" >&2; return 1; }
+  source=$(findmnt -no SOURCE -T "$inspect_path") || { echo "cannot determine filesystem source for $path" >&2; return 1; }
   [[ $options =~ (^|,)(prjquota|pquota)(,|$) ]] || { echo "project quotas are not enabled in mount options for $mount" >&2; return 1; }
   case "$fstype" in
     ext4)
@@ -37,13 +48,14 @@ stepanel_project_quota_active() {
 }
 
 stepanel_user_quota_active() {
-  local path=${1:-} mount options fstype source status
+  local path=${1:-} inspect_path mount options fstype source status
   [[ $path == /* ]] || { echo 'user quota path must be absolute' >&2; return 1; }
   command -v findmnt >/dev/null 2>&1 || { echo 'findmnt is required to inspect user quotas' >&2; return 1; }
-  mount=$(findmnt -no TARGET -T "$path") || { echo "cannot determine mount for $path" >&2; return 1; }
-  options=$(findmnt -no OPTIONS -T "$path") || { echo "cannot inspect mount options for $path" >&2; return 1; }
-  fstype=$(findmnt -no FSTYPE -T "$path") || { echo "cannot determine filesystem type for $path" >&2; return 1; }
-  source=$(findmnt -no SOURCE -T "$path") || { echo "cannot determine filesystem source for $path" >&2; return 1; }
+  inspect_path=$(stepanel_existing_path "$path") || return 1
+  mount=$(findmnt -no TARGET -T "$inspect_path") || { echo "cannot determine mount for $path (checked $inspect_path)" >&2; return 1; }
+  options=$(findmnt -no OPTIONS -T "$inspect_path") || { echo "cannot inspect mount options for $path" >&2; return 1; }
+  fstype=$(findmnt -no FSTYPE -T "$inspect_path") || { echo "cannot determine filesystem type for $path" >&2; return 1; }
+  source=$(findmnt -no SOURCE -T "$inspect_path") || { echo "cannot determine filesystem source for $path" >&2; return 1; }
   [[ $options =~ (^|,)(usrquota|uquota)(,|$) ]] || { echo "user quotas are not enabled in mount options for $mount" >&2; return 1; }
   case "$fstype" in
     ext4)

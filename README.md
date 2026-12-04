@@ -311,11 +311,13 @@ path above, install rclone before starting setup. After you review the exact
 host and stack support tier, the wizard offers to open `rclone config` if no
 remote exists. It verifies the selected destination by writing, reading, and
 deleting a probe object.
-The installer safely copies the root configuration to the service-readable
-location, so do not create `/etc/stepanel/rclone.conf` by hand. For unattended
-`--config` installs, `RCLONE_CONFIG` may point to an existing absolute rclone
-configuration file; the installer stages it for the service and verifies the
-destination during post-install readiness.
+The installer safely copies the root configuration to
+`/var/lib/ste-panel/credentials/rclone/rclone.conf`, which is owned by the
+service account so OAuth token refreshes persist. Do not create
+`/etc/stepanel/rclone.conf` by hand. For unattended `--config` installs,
+`RCLONE_CONFIG` may point to an existing absolute rclone configuration file;
+the installer stages it for the service and verifies the destination during
+post-install readiness.
 
 Safety-invariant bypasses (`STEPANEL_SKIP_QUOTA_CHECK`,
 `STEPANEL_SKIP_STARTUP_DB_RECONCILE`, `STEPANEL_SKIP_STARTUP_HOST_RECONCILE`,
