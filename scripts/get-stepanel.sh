@@ -229,7 +229,10 @@ root_handoff() {
   cd "$home"
   local dry_run=0
   [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
-  exec sudo -u "$admin_user" -H -- bash -c "$(declare -f step note fail need_commands fetch_checkout offer_quotas)
+  # Stop at the first failure (for example a failed clone) instead of
+  # running later steps from the wrong directory.
+  exec sudo -u "$admin_user" -H -- bash -c "set -Eeuo pipefail
+$(declare -f step note fail need_commands fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir")
 cd $(printf '%q' "$dir")
 offer_quotas $dry_run

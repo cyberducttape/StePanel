@@ -18,7 +18,9 @@ curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts
 
 [`scripts/get-stepanel.sh`](../scripts/get-stepanel.sh) installs the
 bootstrap and preflight packages (`git curl tar coreutils rclone python3
-util-linux iproute2 sudo`, or the `dnf` equivalents), creates a
+util-linux iproute2 sudo`, or the `dnf` equivalents), offers the guided
+[quota helper](#enable-quotas-on-a-typical-vps) when `/var/www` or `/home`
+lacks enforced user quotas (skipped with `--dry-run`), creates a
 `stepanel-admin` sudo account with
 [`bootstrap-root-user.sh`](../scripts/bootstrap-root-user.sh) when run as root,
 clones or fast-forwards `~/StePanel` (a checkout with local changes is used
@@ -91,6 +93,28 @@ Without project quotas the installer prints a warning and completes, but Git
 deployment and release-pipeline features refuse to run.
 
 ### Prepare filesystem quotas
+
+#### Enable quotas on a typical VPS
+
+Most VPS images use a single ext4 root filesystem without quotas. On those,
+run (the one-command installer offers this for you):
+
+```sh
+sudo bash scripts/enable-quotas.sh          # shows the change, asks first
+sudo bash scripts/enable-quotas.sh --check  # report only, changes nothing
+```
+
+[`scripts/enable-quotas.sh`](../scripts/enable-quotas.sh) installs the
+`quota` tools (and, on Ubuntu kernels that lack the module,
+`linux-modules-extra-$(uname -r)`), adds `usrquota,grpquota` to the matching
+`/etc/fstab` entries after saving a timestamped backup, verifies the edited
+file with `findmnt --verify`, remounts in place, builds the journaled quota
+files with `quotacheck`, and turns quotas on. If the remount fails it restores
+the backup. It does not handle XFS, which can only enable quotas while
+mounting; it prints the manual steps instead. Project quotas for Git
+deployment still need the ext4 `project` feature, which can only be added
+offline, so follow the manual steps below for those.
+
 
 The installer checks that user quotas are actively enforced on the filesystems
 containing both `/var/www` and `/home`. This protects sites and restore staging

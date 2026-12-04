@@ -118,9 +118,11 @@ If setup stops partway, it says what happened and what to do next; see
 
 **What you need ready:** a domain name for the panel, an authenticator app for
 two-factor sign-in, and somewhere for off-site backups (any rclone remote, for
-example S3, Backblaze B2, or SFTP). The installer also requires working disk
-quotas on `/var/www` and `/home`; if the server lacks them, it stops before
-changing anything and tells you how to fix it. See the
+example S3, Backblaze B2, or SFTP). StePanel also needs disk quotas, which
+most fresh servers do not have yet: on the usual ext4 disk the command offers
+to turn them on for you (it shows the one-line `/etc/fstab` change and asks
+first; no reboot). On other filesystems the installer stops before changing
+anything and explains what to do. See the
 [installation guide](docs/INSTALLATION.md) for details, other Linux
 distributions, and recovery steps.
 
