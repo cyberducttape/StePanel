@@ -260,8 +260,29 @@ func TestOperationalHealthReportsMissingRequiredOffsiteBackup(t *testing.T) {
 	app := &App{Config: Config{ImportRoot: filepath.Join(root, "imports"), BackupRoot: filepath.Join(root, "backups"), JobState: filepath.Join(root, "jobs.json"), RecoveryRoot: filepath.Join(root, "sites", ".stepanel-recovery"), MinFreeBytes: 1, RequireOffsiteBackup: true}, Jobs: NewJobs()}
 	response := httptest.NewRecorder()
 	app.operationalHealth(response, httptest.NewRequest(http.MethodGet, "/api/health/operational", nil))
-	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "offsite_backup") || !strings.Contains(response.Body.String(), `"ok":false`) || !strings.Contains(response.Body.String(), `"operational":false`) {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), `"offsite_backup":{"ready":false,"state":"unavailable"`) || !strings.Contains(response.Body.String(), `"ok":false`) || !strings.Contains(response.Body.String(), `"operational":false`) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
+func TestOffsiteBackupReadinessUsesLifecycleStates(t *testing.T) {
+	tests := []struct {
+		name       string
+		capability Capability
+		want       string
+	}{
+		{name: "ready", capability: Capability{Mode: CapabilityRemote}, want: ReadinessReady},
+		{name: "first workload pending", capability: Capability{Mode: CapabilityDegraded, Reason: "remote target verified; no successful backup recorded"}, want: ReadinessPendingFirstWorkload},
+		{name: "restore proof pending", capability: Capability{Mode: CapabilityDegraded, Reason: "no offsite restore recorded"}, want: ReadinessDegraded},
+		{name: "history unavailable", capability: Capability{Mode: CapabilityDegraded, Reason: "backup recoverability history is unavailable"}, want: ReadinessUnavailable},
+		{name: "remote failure", capability: Capability{Mode: CapabilityLocal, Reason: "remote access was not verified: credentials rejected"}, want: ReadinessFailed},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := offsiteBackupReadinessState(test.capability); got != test.want {
+				t.Fatalf("offsiteBackupReadinessState() = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

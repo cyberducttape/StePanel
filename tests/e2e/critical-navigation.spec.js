@@ -127,6 +127,21 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(primary).toHaveAttribute('href', '#controlPlaneDetailsToggle');
 
   healthResponse = {
+    operational: false,
+    checks: {
+      broker: { ready: true, state: 'ready', detail: 'broker is ready' },
+      offsite_backup: { ready: false, state: 'pending_first_workload', detail: 'degraded: remote target verified; no successful backup recorded' },
+    },
+  };
+  await page.locator('#refreshOnboarding').click();
+  const firstRunSteps = page.locator('#onboardingChecklist .setup-step');
+  await expect(firstRunSteps.nth(0)).toContainText('Create your first site');
+  await expect(firstRunSteps.nth(1)).toHaveClass(/setup-step-next/);
+  await expect(firstRunSteps.nth(1)).toContainText('Create your first website, then make and verify a backup');
+  await expect(primary).toHaveAttribute('href', '#sites');
+  await expect(primary).toHaveText('Create WordPress site');
+
+  healthResponse = {
     operational: true,
     checks: { broker: { ready: true, detail: 'broker is ready' } },
   };

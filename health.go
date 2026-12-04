@@ -17,7 +17,53 @@ import (
 
 type ReadinessCheck struct {
 	Ready  bool   `json:"ready"`
+	State  string `json:"state,omitempty"`
 	Detail string `json:"detail,omitempty"`
+}
+
+const (
+	ReadinessReady                = "ready"
+	ReadinessPendingFirstWorkload = "pending_first_workload"
+	ReadinessDegraded             = "degraded"
+	ReadinessFailed               = "failed"
+	ReadinessUnavailable          = "unavailable"
+)
+
+func offsiteBackupReadinessState(capability Capability) string {
+	detail := strings.ToLower(capability.Reason)
+	switch {
+	case capability.Mode == CapabilityRemote:
+		return ReadinessReady
+	case strings.Contains(detail, "no successful backup recorded"):
+		return ReadinessPendingFirstWorkload
+	case strings.Contains(detail, "history is unavailable"), strings.Contains(detail, "history query failed"):
+		return ReadinessUnavailable
+	case strings.Contains(detail, "no offsite restore recorded"), strings.Contains(detail, "unreplicated backups"):
+		return ReadinessDegraded
+	case strings.Contains(detail, "not configured"), strings.Contains(detail, "probe is in progress"):
+		return ReadinessUnavailable
+	case capability.Mode == CapabilityDegraded:
+		return ReadinessDegraded
+	default:
+		return ReadinessFailed
+	}
+}
+
+func addReadinessStates(checks map[string]ReadinessCheck) {
+	for name, check := range checks {
+		if check.State == "" {
+			if check.Ready {
+				check.State = ReadinessReady
+			} else {
+				check.State = ReadinessFailed
+				lowerDetail := strings.ToLower(check.Detail)
+				if strings.Contains(lowerDetail, "unavailable") || strings.Contains(lowerDetail, "could not") || strings.Contains(lowerDetail, "query failed") {
+					check.State = ReadinessUnavailable
+				}
+			}
+		}
+		checks[name] = check
+	}
 }
 
 func (a *App) livez(w http.ResponseWriter, _ *http.Request) {
@@ -95,7 +141,7 @@ func (a *App) operationalHealth(w http.ResponseWriter, r *http.Request) {
 	if a.Config.OffsiteTarget != "" {
 		offsiteCapability = a.checkOffsiteBackupCapability()
 		if a.Config.RequireOffsiteBackup {
-			checks["offsite_backup"] = ReadinessCheck{Ready: offsiteCapability.Mode == CapabilityRemote, Detail: string(offsiteCapability.Mode) + ": " + offsiteCapability.Reason}
+			checks["offsite_backup"] = ReadinessCheck{Ready: offsiteCapability.Mode == CapabilityRemote, State: offsiteBackupReadinessState(offsiteCapability), Detail: string(offsiteCapability.Mode) + ": " + offsiteCapability.Reason}
 		}
 	}
 	startupInProgress, startupError := a.startup.status()
@@ -121,6 +167,7 @@ func (a *App) operationalHealth(w http.ResponseWriter, r *http.Request) {
 	if !operational {
 		status = http.StatusServiceUnavailable
 	}
+	addReadinessStates(checks)
 	response := map[string]any{"ok": operational, "operational": operational, "checks": checks, "time": time.Now().UTC()}
 	if a.Notifications != nil {
 		response["operator_notifications"] = notificationStatus
@@ -286,7 +333,7 @@ func operationalChecks(cfg Config, jobs *Jobs) map[string]ReadinessCheck {
 	}
 	if cfg.RequireOffsiteBackup {
 		capability := (&App{Config: cfg}).checkOffsiteBackupCapability()
-		checks["offsite_backup"] = ReadinessCheck{Ready: capability.Mode == CapabilityRemote, Detail: string(capability.Mode) + ": " + capability.Reason}
+		checks["offsite_backup"] = ReadinessCheck{Ready: capability.Mode == CapabilityRemote, State: offsiteBackupReadinessState(capability), Detail: string(capability.Mode) + ": " + capability.Reason}
 	}
 	names := make([]string, 0, len(roots))
 	for name := range roots {

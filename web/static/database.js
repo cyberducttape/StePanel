@@ -40,7 +40,7 @@
       diagnosticsWarnings.replaceChildren();
       try {
         const data = await api.get('/api/database/diagnostics', {
-          expectedStatus: [200, 503], cache: 'no-store', timeoutMs: 15000,
+          expectedStatus: [200, 503], cache: 'no-store', timeout: 15000,
         });
         diagnosticsLoaded = true;
         if (!data.available) {

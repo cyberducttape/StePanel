@@ -137,26 +137,36 @@
           ? Object.entries(readiness.checks)
           : [];
         const failed = checks.filter(([, check]) => !check || !check.ready);
+        const pendingWorkload = failed.filter(([, check]) => check?.state === 'pending_first_workload' || (
+          !check?.state && /no successful backup recorded/i.test(check?.detail || '')
+        ));
+        const blockingFailures = failed.filter((entry) => !pendingWorkload.includes(entry));
         const ready = readiness.operational === true && checks.length > 0 && failed.length === 0;
-        notificationSetupIsOnlyHealthIssue = failed.length > 0 && failed.every(([name, check]) => (
+        const onlyPendingFirstWorkload = failed.length > 0 && blockingFailures.length === 0 && pendingWorkload.length > 0;
+        notificationSetupIsOnlyHealthIssue = blockingFailures.length > 0 && blockingFailures.every(([name, check]) => (
           name === 'operator_notifications' &&
           check?.detail === 'no SMTP or webhook alert destination is configured'
         ));
-        const details = failed.slice(0, 2).map(([name, check]) => readinessFailure(name, check));
-        const alertSetupNeeded = failed.some(([name, check]) => (
+        const details = (onlyPendingFirstWorkload ? [] : blockingFailures).slice(0, 2).map(([name, check]) => readinessFailure(name, check));
+        const alertSetupNeeded = blockingFailures.some(([name, check]) => (
           name === 'operator_notifications' &&
           check?.detail === 'no SMTP or webhook alert destination is configured'
         ));
+        const healthState = ready ? 'done' : onlyPendingFirstWorkload ? 'next' : failed.length ? 'attention' : checks.length ? 'attention' : 'unknown';
         steps.push({
           title: 'Check host and job health',
           detail: ready
             ? 'The broker, durable queue, storage, audit, and required operational checks are passing.'
+            : onlyPendingFirstWorkload
+              ? sites?.length === 0
+                ? 'The offsite destination is ready. Create your first website, then make and verify a backup and complete an offsite restore rehearsal.'
+                : 'The offsite destination is ready. Create and verify an offsite backup for a website, then complete an offsite restore rehearsal.'
             : details.length
               ? details.join(' · ')
               : checks.length === 0
                 ? 'Health check details were not returned, so the host cannot be marked ready. Refresh or inspect the health details.'
                 : 'The readiness endpoint responded, but did not report a ready state.',
-          href: '#controlPlaneDetailsToggle', label: ready ? 'Review health checks' : checks.length ? 'Show what needs attention' : 'Show health details', state: ready ? 'done' : checks.length ? 'attention' : 'unknown',
+          href: '#controlPlaneDetailsToggle', label: ready ? 'Review health checks' : checks.length ? onlyPendingFirstWorkload ? 'Review recovery setup' : 'Show what needs attention' : 'Show health details', state: healthState,
           help: alertSetupNeeded ? 'SMTP email: set STEPANEL_ALERT_EMAIL_TO, STEPANEL_ALERT_EMAIL_FROM, and STEPANEL_ALERT_SMTP_HOST in /etc/ste-panel.env. Add SMTP username, password, and port if your mail provider requires them. Webhook: set STEPANEL_ALERT_WEBHOOK_URL and STEPANEL_ALERT_WEBHOOK_SECRET to a secret with at least 32 characters. Restart stepanel and stepanel-worker, then refresh this check.' : '',
         });
       }
@@ -262,10 +272,10 @@
       });
     }
 
-    // Alert delivery must be configured before customer-facing production, but
-    // an unconfigured destination does not prevent an operator from creating
-    // and validating their first site. Keep all other health failures first.
-    if (isAdmin && sites?.length === 0 && notificationSetupIsOnlyHealthIssue) {
+    // A first workload is needed to collect backup evidence. Let site creation
+    // proceed when health is otherwise clear (or only alerts need setup), and
+    // keep unrelated host failures ahead of customer-facing work.
+    if (isAdmin && sites?.length === 0 && (notificationSetupIsOnlyHealthIssue || steps.some((step) => step.title === 'Check host and job health' && step.state === 'next'))) {
       const siteStepIndex = steps.findIndex((step) => step.title === 'Create or migrate your first site');
       if (siteStepIndex > 0) steps.unshift(steps.splice(siteStepIndex, 1)[0]);
     }
