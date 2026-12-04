@@ -65,6 +65,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Creating any PHP site on a fresh install failed with "failed to open
+  error_log (/var/log/php8.3-fpm.log): Read-only file system". The shared
+  PHP-FPM pool check ran against the distribution's main config, whose error
+  log the root broker's sandbox keeps read-only. It now uses a temporary main
+  config (error log to syslog) that includes the real pool directory, like the
+  dedicated-master check already did.
+- After a failed site creation, the dashboard's First-run checklist kept
+  listing the rolled-back site and asked for its backup: the site overview
+  cache was invalidated only on success.
+- The setup wizard refuses a backup location that is a folder on the server
+  (an rclone `local` remote, or an alias of a path). It is not off-site, and
+  the sandboxed panel service cannot write there, so the install used to fail
+  its health check minutes later.
+- When an install fails its health check, the installer names each failing
+  readiness check in plain words; for the off-site location it reruns the
+  listing as the service account and shows the error.
+- Every fresh install stopped with "OFFSITE_TARGET: unbound variable" after
+  the wizard: install.sh read an unset variable instead of
+  `STEPANEL_OFFSITE_TARGET`.
+- A rerun after an attempt that only inspected the host (its journal holds
+  only `inventory`/`preflight` records) is no longer refused as "ambiguous".
 - In the local preview, creating a site dead-lettered with "durable job actor
   no longer owns the site": durable jobs did not recognize the development
   administrator's audit actor. `Auth.IsAdministratorActor` now accepts it, but

@@ -774,6 +774,11 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 		if committed {
 			return
 		}
+		// Overviews built while the job ran may list the half-created site;
+		// drop them so the dashboard does not offer a site that was rolled back.
+		if a.MetadataCache != nil {
+			defer a.MetadataCache.InvalidateSite(req.Site)
+		}
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(operationCtx), helperConfigMutationTimeout)
 		var compensationErrors []error
 		if err := txn.cleanupRoutes(cleanupCtx, a.Config); err != nil {

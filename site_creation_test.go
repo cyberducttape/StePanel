@@ -284,6 +284,20 @@ func TestSiteCreationFailureRemovesPreparedSite(t *testing.T) {
 	}
 }
 
+// A dashboard poll during the job caches the half-created site; a rolled-back
+// creation must not keep offering it.
+func TestSiteCreationFailureForgetsCachedSiteList(t *testing.T) {
+	f := newSiteCreationFixture(t, "seal")
+	f.app.MetadataCache = NewMetadataCache(time.Hour)
+	f.app.MetadataCache.SetSites([]string{"fresh-site"})
+	if _, err := f.run(t, "fresh-site"); err == nil {
+		t.Fatal("creation succeeded although sealing failed")
+	}
+	if cached, ok := f.app.MetadataCache.GetSites(); ok {
+		t.Fatalf("rolled-back creation left the cached site list %v", cached)
+	}
+}
+
 func TestTerminalCustomerSiteCreationFailureReleasesAssignment(t *testing.T) {
 	f := newSiteCreationFixture(t, "seal")
 	accounts, err := OpenAccountStore(filepath.Join(f.root, "accounts.json"))
