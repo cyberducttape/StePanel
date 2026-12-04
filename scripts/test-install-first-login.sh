@@ -4,12 +4,20 @@ set -Eeuo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=../deploy/lib/install-first-login.sh
 . "$ROOT_DIR/deploy/lib/install-first-login.sh"
+curl() { return 7; }
+systemctl() { return 3; }
 
 caddy=$(install_print_first_login_steps panel.example.com caddy 0 caddy mariadb)
 grep -Fq 'https://panel.example.com' <<<"$caddy"
 grep -Fq 'Caddy obtains HTTPS automatically' <<<"$caddy"
 grep -Fq 'allow inbound ports 80 and 443' <<<"$caddy"
 grep -Fq 'stepanel-root-broker.service caddy mariadb' <<<"$caddy"
+verification=$(install_print_verification_report panel.example.com caddy 0)
+grep -Fq 'Trusted HTTPS: PENDING' <<<"$verification"
+grep -Fq 'Public DNS: PENDING' <<<"$verification"
+grep -Fq 'External login accessibility: PENDING' <<<"$verification"
+grep -Fq 'public access has not been verified' <<<"$verification"
+! grep -Fq 'external access is verified' <<<"$verification"
 
 apache_tls=$(install_print_first_login_steps panel.example.com apache 1 apache2 mariadb)
 grep -Fq 'sudo stepanel-certbot panel.example.com CERTIFICATE_CONTACT_EMAIL' <<<"$apache_tls"

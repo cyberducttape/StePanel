@@ -130,6 +130,11 @@ command -v -- "$sudo_bin" >/dev/null 2>&1 || {
   exit 1
 }
 
+preflight_failed=0
+if ! bash "$repo_root/scripts/install-build-preflight.sh"; then
+  preflight_failed=1
+fi
+
 existing_install=0
 if "$sudo_bin" test -f /etc/ste-panel.env; then
   existing_install=1
@@ -138,7 +143,13 @@ else
   # Fail before downloading a compiler or building binaries when this host
   # cannot run a fresh native installation. The check is read-only; install.sh
   # repeats it before making any host changes.
-  "$sudo_bin" bash "$repo_root/scripts/install-host-preflight.sh"
+  if ! "$sudo_bin" bash "$repo_root/scripts/install-host-preflight.sh"; then
+    preflight_failed=1
+  fi
+fi
+if (( preflight_failed )); then
+  echo 'Prerequisite checks found blockers. Resolve every item above before downloading Go or building StePanel.' >&2
+  exit 1
 fi
 
 build_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-guided-build.XXXXXX")

@@ -178,7 +178,9 @@ jobs:
           STEPANEL_LOAD_MAX_P95_MS: '500'
         run: bash scripts/e2e-mixed-load-test.sh ./stepanel
       - run: bash -n install.sh deploy/lib/*.sh scripts/test-install-lock-concurrency.sh
-      - run: bash -n scripts/install-guided.sh scripts/install-host-preflight.sh scripts/test-install-guided.sh scripts/test-install-doctor.sh
+      - run: bash -n scripts/install-guided.sh scripts/install-build-preflight.sh scripts/install-host-preflight.sh scripts/test-install-guided.sh scripts/test-install-doctor.sh scripts/test-install-first-login.sh
+      - name: Verify guided preflight ordering and accessibility report
+        run: bash scripts/test-install-guided-preflight-order.sh && bash scripts/test-install-first-login.sh
       - name: Verify early installer locking across independent checkouts
         run: bash scripts/test-install-lock-concurrency.sh
       - name: Verify settings previews are read-only

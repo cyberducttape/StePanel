@@ -50,6 +50,20 @@ while (( $# > 0 )); do
   shift
 done
 if [[ $EUID -ne 0 ]]; then echo "Run as root: sudo ./install.sh" >&2; exit 1; fi
+early_host_requirements=()
+command -v python3 >/dev/null 2>&1 || early_host_requirements+=(python3)
+command -v ss >/dev/null 2>&1 || early_host_requirements+=(ss)
+if ((${#early_host_requirements[@]})); then
+  printf 'Missing host inspection/setup requirements: %s\n' "${early_host_requirements[*]}" >&2
+  if command -v apt-get >/dev/null 2>&1; then
+    echo 'Install them with: apt-get update && apt-get install -y python3 iproute2' >&2
+  elif command -v dnf >/dev/null 2>&1; then
+    echo 'Install them with: dnf install -y python3 iproute' >&2
+  else
+    echo 'Install Python 3 and iproute2 (including ss) using this distribution package manager.' >&2
+  fi
+  exit 1
+fi
 SAFETY_BYPASS_VARS=(STEPANEL_SKIP_QUOTA_CHECK STEPANEL_SKIP_STARTUP_DB_RECONCILE STEPANEL_SKIP_STARTUP_HOST_RECONCILE STEPANEL_LAB_HTTP_COOKIES STEPANEL_LAB_DIRECT_ROOT_BROKER)
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_USER="stepanel"; APP_DIR="/opt/stepanel"; DATA_DIR="/var/lib/ste-panel"; ENV_FILE="/etc/ste-panel.env"
@@ -454,16 +468,33 @@ for web_service in apache2 httpd caddy lsws; do
   install_capture_service_state "$web_service"
   if state=$(web_service_state "$web_service"); then
     echo "  web server $state"
-    [[ "$web_service" == "$SELECTED_WEB_SERVICE" ]] || PREEXISTING_WEB_SERVICES+=("$web_service")
+    managed_web_service=0
+    if [[ -f $ENV_FILE && ! -L $ENV_FILE ]] && grep -Fxq "STEPANEL_WEB_SERVER_MANAGED=\"$web_service\"" "$ENV_FILE"; then
+      managed_web_service=1
+    fi
+    if (( managed_web_service == 0 )) || [[ "$web_service" != "$SELECTED_WEB_SERVICE" ]]; then
+      PREEXISTING_WEB_SERVICES+=("$web_service")
+    fi
   fi
 done
 for host_service in "$MAIL_EXIM_SERVICE" dovecot "$MAIL_SPAM_SERVICE"; do
   install_capture_service_state "$host_service"
 done
 if command -v ss >/dev/null 2>&1; then
-  while read -r listener; do
-    [[ -n $listener ]] && echo "  listener $listener"
-  done < <(ss -H -ltnp '( sport = :80 or sport = :443 )' 2>/dev/null | awk '{print $4, $6}')
+  while IFS= read -r listener; do
+    [[ -n $listener ]] || continue
+    echo "  listener $listener"
+    listener_process=${listener##*$'\t'}
+    case $listener_process in
+      *lshttpd*|*openlitespeed*) listener_service=lsws ;;
+      *apache2*|*httpd*) listener_service=$([[ $PKG == apt ]] && printf apache2 || printf httpd) ;;
+      *caddy*) listener_service=caddy ;;
+      *) preflight_blockers+=("unknown process is listening on a required web port: $listener; stop it and rerun the installer"); continue ;;
+    esac
+    if [[ " ${PREEXISTING_WEB_SERVICES[*]} " != *" $listener_service "* ]] && [[ $listener_service != "$SELECTED_WEB_SERVICE" || ! -f $ENV_FILE ]]; then
+      preflight_blockers+=("port listener $listener is not verified as a StePanel-managed web server; inspect it and rerun with --take-over-host if it is safe to adopt")
+    fi
+  done < <(ss -H -ltnp '( sport = :80 or sport = :443 )' 2>/dev/null | awk '{print $4 "\t" $6}')
 fi
 if [[ -d /var/www ]]; then
   www_entries=$(install_count_directory_entries /var/www)
@@ -521,11 +552,6 @@ install_print_optional_change_plan \
 # any other web server present (for example Apache pulled in as a PHP package
 # dependency on Debian/Ubuntu) cannot be serving, since StePanel's web server
 # owns ports 80 and 443. Do not ask again.
-if (( ${#PREEXISTING_WEB_SERVICES[@]} > 0 && TAKE_OVER_HOST == 0 )) && [[ -f $ENV_FILE && ! -L $ENV_FILE ]] \
-  && grep -Fxq "STEPANEL_WEBSERVER=\"$WEB_SERVER\"" "$ENV_FILE"; then
-  echo "  upgrade of an existing $WEB_SERVER installation: ${PREEXISTING_WEB_SERVICES[*]} will be stopped and disabled as at first install"
-  TAKE_OVER_HOST=1
-fi
 if (( ${#PREEXISTING_WEB_SERVICES[@]} > 0 && TAKE_OVER_HOST == 0 && GUIDED == 1 && DRY_RUN == 0 )); then
   echo "This server already runs: ${PREEXISTING_WEB_SERVICES[*]}."
   echo "StePanel needs ports 80 and 443, so the installer would stop and disable it."
@@ -1570,6 +1596,7 @@ TXN_TEMPS+=("$env_tmp")
 {
   write_env STEPANEL_ENV production
   write_env STEPANEL_WEBSERVER "$WEB_SERVER"
+  write_env STEPANEL_WEB_SERVER_MANAGED "$SELECTED_WEB_SERVICE"
   write_env STEPANEL_WEB_GROUP "$WEB_GROUP"
   write_env STEPANEL_PHP_SOCKET_ROOT "$PHP_SOCKET_ROOT"
   write_env STEPANEL_LISTEN 127.0.0.1:8090
@@ -1970,6 +1997,7 @@ fi
 install_journal_record verification complete partial "core readiness passed; inspect post_install_status for optional integrations" || echo 'Could not append installer verification record.' >&2
 install_journal_record recovery contract manual "automatic rollback covers registered files, control-plane database and core service activation; see docs/INSTALLER_RECOVERY.md" || echo 'Could not append installer recovery-contract record.' >&2
 echo "StePanel installed with $WEB_SERVER and $DB_ENGINE ($DB_VERSION). Verify services with: systemctl status $APACHE_SERVICE $DB_SERVICE"
+install_print_verification_report "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)"
 install_print_first_login_steps "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$APACHE_SERVICE" "$DB_SERVICE" "${STEPANEL_ALERT_EMAIL_TO:-}"
 if [[ "$INSTALL_MAIL" == "1" ]]; then echo "Mail stack installed. Mailbox data is staged under $DATA_DIR/mail; services are active only when STEPANEL_ACTIVATE_MAIL=1."; fi
 if [[ "$INSTALL_FTP" == "1" ]]; then echo "vsftpd installed with local-user chroot and passive ports $FTP_PASSIVE_MIN-$FTP_PASSIVE_MAX; it is active only when STEPANEL_ACTIVATE_FTP=1 with FTPS certificates."; fi

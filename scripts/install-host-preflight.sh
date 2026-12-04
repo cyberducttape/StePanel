@@ -24,6 +24,14 @@ install_doctor_check \
   'Boot the host with systemd and confirm /run/systemd/system is available; native installation cannot safely configure services without systemd.' \
   install_preflight_systemd || true
 install_doctor_check \
+  'Python 3 for setup admission and configuration checks' \
+  'Install python3 (Ubuntu/Debian: sudo apt-get install python3; RHEL/Fedora: sudo dnf install python3), then rerun the preflight.' \
+  command -v python3 || true
+install_doctor_check \
+  'Socket inspection tool for protected web ports' \
+  'Install iproute2 (Ubuntu/Debian: sudo apt-get install iproute2) or iproute (RHEL/Fedora: sudo dnf install iproute), then rerun the preflight.' \
+  command -v ss || true
+install_doctor_check \
   'Enforceable user quotas on hosting filesystems' \
   'Enable and verify user quotas on the filesystems containing /var/www and /home. See docs/INSTALLATION.md#prepare-filesystem-quotas; StePanel will not disable this requirement.' \
   install_preflight_user_quotas /var/www /home || true

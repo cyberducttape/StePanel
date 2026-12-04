@@ -39,3 +39,33 @@ install_print_first_login_steps() {
   [[ -z $database_service ]] || printf ' %s' "$database_service"
   printf '\nKeep /etc/ste-panel.env and your installer settings backed up securely; the backup encryption key is required for recovery.\n'
 }
+
+install_print_verification_report() {
+  local hostname=${1:?panel hostname is required}
+  local web_server=${2:?web server is required}
+  local certbot_available=${3:-0}
+  local route_url route_ok=0 trusted_ok=0
+
+  if [[ $web_server == caddy || ( $web_server == apache && $certbot_available == 1 ) ]]; then
+    route_url="https://$hostname/login"
+    if curl --fail --silent --show-error --max-time 5 --resolve "$hostname:443:127.0.0.1" "$route_url" -o /dev/null 2>/dev/null; then
+      route_ok=1
+      trusted_ok=1
+    elif curl --fail --silent --max-time 5 --insecure --resolve "$hostname:443:127.0.0.1" "$route_url" -o /dev/null 2>/dev/null; then
+      route_ok=1
+    fi
+  else
+    route_url="http://$hostname/login"
+    curl --fail --silent --max-time 5 --resolve "$hostname:80:127.0.0.1" "$route_url" -o /dev/null 2>/dev/null && route_ok=1 || true
+  fi
+
+  printf '\nInstallation verification\n'
+  printf '  Panel readiness endpoint: PASS (/readyz)\n'
+  if systemctl is-active --quiet stepanel-root-broker.service; then printf '  Root broker: PASS\n'; else printf '  Root broker: CHECK (systemctl status stepanel-root-broker.service)\n'; fi
+  if systemctl is-active --quiet stepanel-worker.service; then printf '  Backup worker service: PASS\n'; else printf '  Backup worker service: CHECK (systemctl status stepanel-worker.service)\n'; fi
+  if (( route_ok )); then printf '  Local reverse-proxy route: PASS (%s)\n' "$route_url"; else printf '  Local reverse-proxy route: PENDING (test %s on this host)\n' "$route_url"; fi
+  if (( trusted_ok )); then printf '  Locally trusted HTTPS: PASS (local request; external access is not tested)\n'; else printf '  Trusted HTTPS: PENDING (Caddy needs public DNS; Apache/OpenLiteSpeed needs TLS configured)\n'; fi
+  printf '  Public DNS: PENDING (verify %s resolves to this server)\n' "$hostname"
+  printf '  External login accessibility: PENDING (test https://%s from another network)\n' "$hostname"
+  printf 'Core installed — public access has not been verified.\n'
+}

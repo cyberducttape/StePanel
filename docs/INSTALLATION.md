@@ -162,8 +162,15 @@ command if it is missing. See
 [Prepare offsite storage](#prepare-offsite-storage) for provider and
 headless-server guidance.
 
-The bootstrap needs Git, a POSIX shell, and either Go 1.21 or later or curl/wget,
-tar, and sha256sum. If Go is missing, too old, unrecognized, or forced to local
+The source bootstrap checks its build requirements before downloading a
+compiler: Git, Bash, Python 3, curl or wget, tar, sha256sum, flock, and at least
+2 GiB free in temporary storage plus 512 MiB in the checkout. Install them on
+Ubuntu/Debian with `sudo apt-get install git bash python3 curl tar coreutils
+util-linux`; on RHEL/Fedora use `sudo dnf install git bash python3 curl tar
+coreutils util-linux`. The host preflight separately checks the supported OS,
+systemd, filesystem quotas, rclone, Python 3, and `ss` (package `iproute2` on
+Ubuntu/Debian or `iproute` on RHEL/Fedora). It reports all detected blockers
+and repair commands together. If Go is missing, too old, unrecognized, or forced
 toolchain mode, it downloads the repository-pinned Go 1.26.11 compiler into a
 temporary directory, verifies its published SHA-256, and removes it after the
 build. It does not install Go or modify host packages. Automatic bootstrap
@@ -180,8 +187,9 @@ cd StePanel
 
 The guided path has four steps:
 
-1. **Read-only preflight.** Through `sudo`, it checks the OS support tier,
-   systemd, user quotas on `/var/www` and `/home`, and the `rclone` program.
+1. **Read-only preflight.** It checks build tools first, then through `sudo`
+   checks the OS support tier, systemd, user quotas on `/var/www` and `/home`,
+   `rclone`, Python 3, and the socket inspection tool `ss`.
    It lists all blockers together with a repair and copyable recheck command.
    Missing requirements stop setup before Go downloads or host changes. To
    rerun the check later, use `sudo bash scripts/install-host-preflight.sh`.
@@ -201,8 +209,10 @@ The guided path has four steps:
    The credential directory is mode `0700`; `/root` is not made readable to
    StePanel.
 4. **Install.** The native installer repeats the preflight before making host
-   changes and shows its change plan. It asks before stopping an existing web
-   server. Pass `--take-over-host` only when you intend StePanel to take ports
+   changes and shows its change plan. It asks before adopting or stopping any
+   previously unmanaged web server, including one matching the selected stack.
+   Unknown processes listening on ports 80 or 443 must be inspected and stopped
+   before installation. Pass `--take-over-host` only when you intend StePanel to take ports
    80 and 443 from that service.
 
 **Alternative manual build:** use `make build` followed by
@@ -210,6 +220,11 @@ The guided path has four steps:
 The installer places the API automation client at
 `/usr/local/bin/stepanelctl`; release archives include the same client for
 manual use. See the [API guide](API_GUIDE.md) for token setup and commands.
+
+After core readiness succeeds, the installer prints a separate verification
+report. Its local reverse-proxy and local TLS checks do not prove public DNS or
+external connectivity. DNS resolution and login from another network remain
+pending until you verify them yourself.
 
 If you only want to explore the interface, stop before this step and run
 `bash scripts/evaluate-local.sh` from the checkout. It is a loopback-only demo

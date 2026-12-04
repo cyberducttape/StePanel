@@ -13,6 +13,7 @@ fake_bin="$tmp/bin"
 export FAKE_REPO="$fake_repo"
 mkdir -p "$fake_repo/scripts" "$fake_bin"
 cp "$repo/scripts/install-guided.sh" "$fake_repo/scripts/install-guided.sh"
+cp "$repo/scripts/install-build-preflight.sh" "$fake_repo/scripts/install-build-preflight.sh"
 cp "$repo/scripts/install-host-preflight.sh" "$fake_repo/scripts/install-host-preflight.sh"
 cp "$repo/scripts/go-toolchain.sh" "$fake_repo/scripts/go-toolchain.sh"
 cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
