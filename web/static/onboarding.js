@@ -93,8 +93,8 @@
     let notificationSetupIsOnlyHealthIssue = false;
 
     const [sitesResult, backupsResult, readinessResult] = await Promise.allSettled([
-      StepanelAPI.get('/api/sites/overview', { cache: 'no-store', signal }),
-      StepanelAPI.get('/api/backups?limit=100', { cache: 'no-store', signal }),
+      window.StepanelInventory?.getSites() || StepanelAPI.get('/api/sites/overview', { cache: 'no-store', signal }),
+      window.StepanelInventory?.getBackupSummaries() || StepanelAPI.get('/api/backups/summary', { cache: 'no-store', signal }),
       isAdmin
         ? StepanelAPI.get('/api/health/operational', { expectedStatus: [200, 503], cache: 'no-store', signal })
         : Promise.resolve(null),
@@ -107,15 +107,15 @@
     const wordpressCapability = sitesResult.status === 'fulfilled'
       ? sitesResult.value.wordpress_provisioning
       : null;
-    const backups = backupsResult.status === 'fulfilled' && Array.isArray(backupsResult.value.backups)
-      ? backupsResult.value.backups
+    const backupSummaries = backupsResult.status === 'fulfilled' && Array.isArray(backupsResult.value.summaries)
+      ? backupsResult.value.summaries
       : null;
     let recoverySite = null;
     let recoveryResult = null;
     if (isAdmin && sites && sites.length > 0) {
-      const verifiedSiteNames = new Set((backups || [])
-        .filter((backup) => backup.verified_at && Number.isFinite(Date.parse(backup.verified_at)))
-        .map((backup) => backup.site));
+      const verifiedSiteNames = new Set((backupSummaries || [])
+        .filter((summary) => summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
+        .map((summary) => summary.site));
       recoverySite = sites.find((site) => verifiedSiteNames.has(site.site)) || sites[0];
       [recoveryResult] = await Promise.allSettled([
         StepanelAPI.get(`/api/sites/recovery/${encodeURIComponent(recoverySite.site)}`, { cache: 'no-store', signal }),
@@ -200,7 +200,7 @@
       });
     }
 
-    if (backups === null) {
+    if (backupSummaries === null) {
       steps.push({
         title: 'Create a verified recovery point',
         detail: `Backup status could not be loaded: ${message(backupsResult.reason)}.`,
@@ -209,24 +209,23 @@
     } else {
       const siteNames = sites === null ? null : new Set(sites.map((site) => site.site));
       const verified = siteNames
-        ? backups.filter((backup) => siteNames.has(backup.site) && backup.verified_at && Number.isFinite(Date.parse(backup.verified_at)))
+        ? backupSummaries.filter((summary) => siteNames.has(summary.site) && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
         : [];
-      const latest = verified.sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
-      const verifiedSites = new Set(verified.map((backup) => backup.site));
+      const latest = verified.map((summary) => summary.last_verified_backup)
+        .sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
+      const verifiedSites = new Set(verified.map((summary) => summary.site));
       const missingSites = sites ? sites.filter((site) => !verifiedSites.has(site.site)) : [];
-      const backupHistoryMayBeTruncated = backups.length >= 100;
-      const backupState = sites === null || (missingSites.length > 0 && backupHistoryMayBeTruncated)
-        ? 'unknown'
-        : missingSites.length > 0 || sites.length === 0 ? 'next' : 'done';
+      const summariesBySite = new Map(backupSummaries.map((summary) => [summary.site, summary]));
+      const backupState = sites === null ? 'unknown' : missingSites.length > 0 || sites.length === 0 ? 'next' : 'done';
       const firstMissing = missingSites[0];
       steps.push({
         title: 'Create a verified recovery point',
         detail: sites === null
             ? 'Site inventory is unavailable, so backup status cannot be matched to an active site.'
           : firstMissing
-            ? backupHistoryMayBeTruncated
-              ? `No integrity-verified backup for ${firstMissing.site} appears in the latest 100 results. Check that site's full backup history before treating it as missing.`
-              : `No integrity-verified backup is recorded for ${firstMissing.site}. Create one before making high-risk changes.`
+            ? summariesBySite.get(firstMissing.site)?.backup_count
+              ? `${firstMissing.site} has backups, but none has passed integrity verification. Verify a backup before making high-risk changes.`
+              : `No backup is recorded for ${firstMissing.site}. Create and verify one before making high-risk changes.`
             : latest
               ? `Every active site has an integrity-verified backup. The newest was verified ${new Date(latest.verified_at).toLocaleString()}. Archive integrity does not prove application recovery.`
               : 'After creating a site, make an encrypted backup and confirm its integrity here.',
@@ -325,17 +324,29 @@
 
   let refreshTimer;
   const start = () => {
+    if (document.hidden || (('IntersectionObserver' in window) && !inView)) return;
     load();
     if (refreshTimer) window.clearInterval(refreshTimer);
     refreshTimer = window.setInterval(load, 60000);
   };
+  let inView = !('IntersectionObserver' in window);
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      if (inView) start(); else stop();
+    });
+    observer.observe(list.closest('#start') || list);
+  }
   const stop = () => {
     if (refreshTimer) window.clearInterval(refreshTimer);
     refreshTimer = undefined;
     if (controller) controller.abort();
     requestGeneration++;
   };
-  if (refreshButton) refreshButton.addEventListener('click', load);
+  if (refreshButton) refreshButton.addEventListener('click', () => {
+    window.StepanelInventory?.invalidate('sites', 'backups');
+    load();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stop();
     else start();

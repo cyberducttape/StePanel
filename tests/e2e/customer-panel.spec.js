@@ -86,7 +86,17 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let overviewRequests = 0;
   await page.route('**/api/backups*', (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/summary')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: customerBackups.map((backup) => ({ site: backup.site, backup_count: 1, last_verified_backup: { verified_at: backup.verified_at } })) }) });
+    if (url.pathname.endsWith('/summary')) {
+      backupChecklistRequests += 1;
+      const summaries = new Map();
+      for (const backup of customerBackups) {
+        const summary = summaries.get(backup.site) || { site: backup.site, backup_count: 0, last_verified_backup: null };
+        summary.backup_count += 1;
+        if (!summary.last_verified_backup || Date.parse(backup.verified_at) > Date.parse(summary.last_verified_backup.verified_at)) summary.last_verified_backup = backup;
+        summaries.set(backup.site, summary);
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: [...summaries.values()] }) });
+    }
     if (url.searchParams.has('limit')) backupChecklistRequests += 1;
     else backupInventoryRequests += 1;
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ backups: customerBackups }) });
@@ -298,7 +308,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingProgress')).toContainText('2 of 3 essentials complete');
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
-  expect(backupInventoryRequests).toBe(1);
+  expect(backupInventoryRequests).toBe(0);
   expect(suspensionRequests).toBe(0);
   await expect(page.getByRole('link', { name: 'Customers' })).toHaveCount(0);
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('wordpress');

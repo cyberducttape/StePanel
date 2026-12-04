@@ -11,7 +11,9 @@
       const row = document.createElement('article'); row.className = 'account-inventory-row';
       const info = document.createElement('div');
       const title = document.createElement('strong'); title.textContent = account.username;
-      const usage = account.usage ? ` · ${account.usage.sites_used}/${account.usage.site_limit} sites · ${account.usage.databases_used}/${account.usage.database_limit} databases` : '';
+      const usage = account.usage
+        ? ` · ${account.usage.sites_used}/${account.usage.site_limit} sites · ${account.usage.databases_used}/${account.usage.database_limit} databases`
+        : account.usage_error ? ' · database usage unavailable' : '';
       const membership = account.role && account.role !== 'owner' ? ` · ${account.role} member of ${account.tenant_id || 'tenant'}` : '';
       const detail = document.createElement('small'); detail.textContent = `${account.plan}${usage}${membership} · ${account.mfa_enabled ? 'MFA enabled' : 'MFA required'}`;
       info.append(title, detail);
@@ -54,10 +56,7 @@
   const load = async () => {
     try {
       const data = await request('/api/accounts');
-      const accounts = await Promise.all((data.accounts || []).map(async (account) => {
-        try { account.usage = await request(`/api/admin/plan-status?account=${encodeURIComponent(account.username)}`); } catch (_) { /* inventory remains useful if one usage query fails */ }
-        return account;
-      }));
+      const accounts = data.accounts || [];
       render(accounts);
       if (status) status.textContent = window.StepanelUI.plural(accounts.length, 'customer account');
     }

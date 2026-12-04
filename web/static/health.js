@@ -58,8 +58,9 @@
         const broker = checks.root_broker;
         tones.push(add('Host broker', operationalError ? 'Unavailable' : (broker ? broker.ready : 'Not configured'), operationalError ? operationalError.message : (broker ? broker.detail : 'Root broker health probe is not configured')));
         try {
-          const backups = await read('/api/backups?limit=1');
-          const latest = (backups.backups || [])[0];
+          const backups = await (window.StepanelInventory?.getBackupSummaries() || read('/api/backups/summary'));
+          const latest = (backups.summaries || []).map((summary) => summary.last_verified_backup)
+            .filter(Boolean).sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
           tones.push(add('Backups', latest ? true : 'No verified backups', latest ? `Last verified ${new Date(latest.verified_at).toLocaleString()}` : 'Create and verify a backup'));
         } catch (error) {
           tones.push(add('Backups', 'Unavailable', error.message));

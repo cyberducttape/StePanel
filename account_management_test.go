@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -277,6 +278,47 @@ func TestAdminAccountInventoryDoesNotExposeCredentialMaterial(t *testing.T) {
 	}
 	if !strings.Contains(body, `"mfa_enabled":true`) {
 		t.Fatalf("account inventory omitted MFA status: %s", body)
+	}
+	if !strings.Contains(body, `"databases_used":0`) || !strings.Contains(body, `"sites_used":0`) {
+		t.Fatalf("account inventory omitted batched usage metrics: %s", body)
+	}
+}
+
+func TestAdminAccountInventoryBatchesDatabaseUsageAcrossTenants(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "dbctl")
+	counter := filepath.Join(root, "calls")
+	var output strings.Builder
+	for i := 0; i < 10; i++ {
+		fmt.Fprintf(&output, "db%d\tsite%d\tuser%d\t1024\tutf8mb4\n", i, i, i)
+	}
+	script := "#!/bin/sh\n[ \"$1\" = inventory ] || exit 2\necho call >> '" + counter + "'\nprintf '%b' '" + output.String() + "'\n"
+	if err := os.WriteFile(helper, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	accounts := make(map[string]HostingAccount)
+	for i := 0; i < 10; i++ {
+		username := fmt.Sprintf("tenant%d", i)
+		accounts[username] = HostingAccount{Username: username, Plan: "professional", Sites: []string{fmt.Sprintf("site%d", i)}}
+	}
+	app := &App{Accounts: &AccountStore{accounts: accounts}, Config: Config{DBCtl: helper}}
+	response := app.adminAccountInventory(context.Background(), func() []HostingAccount {
+		result := make([]HostingAccount, 0, len(accounts))
+		for _, account := range accounts {
+			result = append(result, account)
+		}
+		return result
+	}())
+	if len(response) != 10 {
+		t.Fatalf("account inventory returned %d tenants, want 10", len(response))
+	}
+	for _, account := range response {
+		if account.Usage == nil || account.Usage.DatabasesUsed != 1 || account.UsageError != "" {
+			t.Fatalf("usage for %s = %+v, error %q", account.Username, account.Usage, account.UsageError)
+		}
+	}
+	if calls, _ := os.ReadFile(counter); strings.Count(string(calls), "call") != 1 {
+		t.Fatalf("batched account inventory invoked the database helper %d times, want once", strings.Count(string(calls), "call"))
 	}
 }
 

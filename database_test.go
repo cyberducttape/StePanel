@@ -2,12 +2,14 @@ package stepanel
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDatabaseResourceDeniesCrossTenantDatabase(t *testing.T) {
@@ -60,6 +62,82 @@ func TestManagedDatabaseInventory(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].Name != "site_db" || items[0].Bytes != 4096 || items[0].User != "site_user" {
 		t.Fatalf("unexpected inventory: %#v", items)
+	}
+}
+
+func TestCachedManagedDatabaseInventoryCachesEmptySnapshotAndServesStaleOnRefreshFailure(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "dbctl")
+	counter := filepath.Join(root, "calls")
+	script := "#!/bin/sh\nn=0; [ ! -f '" + counter + "' ] || n=$(cat '" + counter + "'); n=$((n+1)); echo $n > '" + counter + "'\n[ \"$1\" = inventory ] || exit 2\n[ $n -eq 1 ] && exit 0\necho 'inventory temporarily unavailable' >&2; exit 1\n"
+	if err := os.WriteFile(helper, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{DBCtl: helper}}
+	first, err := app.cachedManagedDatabaseInventorySnapshotContext(context.Background())
+	if err != nil || first.Stale || len(first.Items) != 0 {
+		t.Fatalf("initial empty snapshot = %+v, %v", first, err)
+	}
+	// Model a helper returning a nil slice for an empty inventory: freshness
+	// is tracked by the timestamp, not by whether the slice is nil.
+	app.databaseInventoryMu.Lock()
+	app.databaseInventoryCache = nil
+	app.databaseInventoryMu.Unlock()
+	second, err := app.cachedManagedDatabaseInventorySnapshotContext(context.Background())
+	if err != nil || second.Stale || len(second.Items) != 0 {
+		t.Fatalf("cached empty snapshot = %+v, %v", second, err)
+	}
+	if got, _ := os.ReadFile(counter); strings.TrimSpace(string(got)) != "1" {
+		t.Fatalf("empty snapshot caused %s inventory calls, want one", strings.TrimSpace(string(got)))
+	}
+	app.databaseInventoryMu.Lock()
+	app.databaseInventoryAt = time.Now().Add(-overviewInventoryMaxAge)
+	app.databaseInventoryMu.Unlock()
+	stale, err := app.cachedManagedDatabaseInventorySnapshotContext(context.Background())
+	if err != nil || !stale.Stale || len(stale.Items) != 0 || stale.RefreshErr == "" {
+		t.Fatalf("failed refresh did not return a marked last-known snapshot: %+v, %v", stale, err)
+	}
+	if got, _ := os.ReadFile(counter); strings.TrimSpace(string(got)) != "2" {
+		t.Fatalf("refresh caused %s inventory calls, want two", strings.TrimSpace(string(got)))
+	}
+}
+
+func TestCachedManagedDatabaseInventoryWaitCanBeCancelled(t *testing.T) {
+	root := t.TempDir()
+	helper := filepath.Join(root, "dbctl")
+	started := filepath.Join(root, "started")
+	script := "#!/bin/sh\n[ \"$1\" = inventory ] || exit 2\necho started > '" + started + "'\nsleep 0.5\nexit 0\n"
+	if err := os.WriteFile(helper, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{DBCtl: helper}}
+	leader := make(chan error, 1)
+	go func() {
+		_, err := app.cachedManagedDatabaseInventorySnapshotContext(context.Background())
+		leader <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("inventory refresh did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := app.cachedManagedDatabaseInventorySnapshotContext(waitCtx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cancelled cache wait error = %v", err)
+	}
+	if time.Since(start) > 250*time.Millisecond {
+		t.Fatalf("cancelled cache wait took %s despite request deadline", time.Since(start))
+	}
+	if err := <-leader; err != nil {
+		t.Fatalf("refresh leader failed: %v", err)
 	}
 }
 

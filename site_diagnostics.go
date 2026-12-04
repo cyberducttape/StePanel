@@ -86,25 +86,36 @@ func (a *App) siteDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.Auth.HasRequiredCustomerScope(r, "database:read") {
 		diagnostics["detail"] = "This identity does not have permission to inspect assigned database names."
-	} else if items, inventoryErr := a.cachedManagedDatabaseInventory(); inventoryErr == nil {
-		names := make([]string, 0, len(items))
-		for _, item := range items {
+	} else if snapshot, inventoryErr := a.cachedManagedDatabaseInventorySnapshotContext(r.Context()); inventoryErr == nil {
+		names := make([]string, 0, len(snapshot.Items))
+		for _, item := range snapshot.Items {
 			if item.Site == site {
 				names = append(names, item.Name)
 			}
 		}
 		diagnostics["available"] = true
 		diagnostics["databases"] = names
-		diagnostics["detail"] = "The database helper completed an inventory query; this confirms engine and metadata access, not an application login using the site's credentials."
+		diagnostics["inventory_stale"] = snapshot.Stale
+		diagnostics["collected_at"] = snapshot.Collected
+		if snapshot.Stale {
+			diagnostics["detail"] = "The inventory refresh failed; these database names are from the last successful snapshot and may be stale."
+		} else {
+			diagnostics["detail"] = "The database helper completed an inventory query; this confirms engine and metadata access, not an application login using the site's credentials."
+		}
 	} else {
 		diagnostics["detail"] = "The managed database inventory helper could not reach or inspect the configured database engine."
 	}
 	result["database"] = diagnostics
-	engineProbe := a.cachedDatabaseDiagnostics(15 * time.Second)
+	engineProbe, _ := a.cachedDatabaseDiagnosticsContext(r.Context(), 15*time.Second)
 	connection := map[string]any{"status": "unavailable", "engine": diagnostics["engine"], "failure_code": engineProbe.FailureCode, "collected_at": engineProbe.Collected, "detail": engineProbe.Detail}
 	if engineProbe.Available {
-		connection["status"] = "connected"
-		connection["detail"] = "The restricted host diagnostic query completed successfully. This verifies host-to-engine connectivity, not the site's application credentials or query behavior."
+		if engineProbe.Stale {
+			connection["status"] = "stale"
+			connection["detail"] = "Showing the last successful database connectivity snapshot; the latest refresh failed. " + engineProbe.RefreshError
+		} else {
+			connection["status"] = "connected"
+			connection["detail"] = "The restricted host diagnostic query completed successfully. This verifies host-to-engine connectivity, not the site's application credentials or query behavior."
+		}
 	}
 	result["database_connectivity"] = connection
 	result["application_database_connectivity"] = a.siteWordPressDatabaseCheck(r.Context(), site)

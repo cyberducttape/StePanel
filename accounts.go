@@ -1879,10 +1879,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unable to inspect account inventory", http.StatusInternalServerError)
 			return
 		}
-		summaries := make([]HostingAccountSummary, 0, len(accounts))
-		for _, account := range accounts {
-			summaries = append(summaries, publicHostingAccount(account))
-		}
+		summaries := a.adminAccountInventory(r.Context(), accounts)
 		writeJSON(w, http.StatusOK, map[string]any{"accounts": summaries, "plans": hostingPlans})
 	case http.MethodPost:
 		if !a.Auth.CSRF(r) {

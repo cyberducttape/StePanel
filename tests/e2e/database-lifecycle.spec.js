@@ -37,7 +37,7 @@ test('administrator and site workspace database lifecycle use preview and safety
     return route.fulfill(json({ sites: [{ site: 'shop', routes: [], applications: [], database_count: databases.length }], wordpress_provisioning: { available: false, reasons: ['The selected database engine is PostgreSQL.'] } }));
   });
   await page.route('**/api/sites/suspensions', (route) => route.fulfill(json({ suspensions: [] })));
-  await page.route('**/api/backups**', (route) => route.fulfill(json({ backups: [] })));
+  await page.route('**/api/backups**', (route) => route.fulfill(json(new URL(route.request().url()).pathname.endsWith('/summary') ? { summaries: [] } : { backups: [] })));
   await page.route('**/api/databases**', async (route) => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;

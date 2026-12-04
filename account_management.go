@@ -25,6 +25,12 @@ type PlanUsageMetrics struct {
 	CriticalThreshold int       `json:"critical_threshold_percent"` // 95
 }
 
+type adminAccountInventoryItem struct {
+	HostingAccountSummary
+	Usage      *PlanUsageMetrics `json:"usage,omitempty"`
+	UsageError string            `json:"usage_error,omitempty"`
+}
+
 // CustomerAccountView is the narrow account representation exposed to a
 // customer. It contains only tenant-owned inventory and plan limits.
 type CustomerAccountView struct {
@@ -150,8 +156,7 @@ func (a *App) accountPlanStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) planUsageMetrics(account HostingAccount) (PlanUsageMetrics, error) {
-	plan, exists := hostingPlans[account.Plan]
-	if !exists {
+	if _, exists := hostingPlans[account.Plan]; !exists {
 		return PlanUsageMetrics{}, errors.New("plan not found")
 	}
 	databasesUsed := 0
@@ -161,6 +166,14 @@ func (a *App) planUsageMetrics(account HostingAccount) (PlanUsageMetrics, error)
 			return PlanUsageMetrics{}, fmt.Errorf("database inventory unavailable for %s: %w", site, err)
 		}
 		databasesUsed += len(databases)
+	}
+	return planUsageMetricsForDatabaseCount(account, databasesUsed)
+}
+
+func planUsageMetricsForDatabaseCount(account HostingAccount, databasesUsed int) (PlanUsageMetrics, error) {
+	plan, exists := hostingPlans[account.Plan]
+	if !exists {
+		return PlanUsageMetrics{}, errors.New("plan not found")
 	}
 	percent := func(used, limit int) int {
 		if limit <= 0 {
@@ -175,6 +188,61 @@ func (a *App) planUsageMetrics(account HostingAccount) (PlanUsageMetrics, error)
 		DatabaseLimit: plan.DatabaseLimit, DatabasesPercent: percent(databasesUsed, plan.DatabaseLimit),
 		WarningThreshold: 80, CriticalThreshold: 95,
 	}, nil
+}
+
+func (a *App) adminAccountInventory(ctx context.Context, accounts []HostingAccount) []adminAccountInventoryItem {
+	owners := make(map[string]HostingAccount, len(accounts))
+	ownersByAccount := make(map[string]string, len(accounts))
+	needsDatabaseInventory := false
+	for _, account := range accounts {
+		ownerName := accountTenantID(account)
+		owner, ok := a.Accounts.Get(ownerName)
+		if !ok {
+			ownerName, owner = account.Username, account
+		}
+		owners[ownerName] = owner
+		ownersByAccount[account.Username] = ownerName
+		needsDatabaseInventory = needsDatabaseInventory || len(owner.Sites) > 0
+	}
+	databaseCounts := make(map[string]int)
+	var inventoryErr error
+	if needsDatabaseInventory {
+		var inventory []DatabaseResource
+		inventory, inventoryErr = managedDatabaseInventoryContext(ctx, a.Config)
+		if inventoryErr == nil {
+			for _, database := range inventory {
+				databaseCounts[database.Site]++
+			}
+		}
+	}
+	usageByOwner := make(map[string]*PlanUsageMetrics, len(owners))
+	errorsByOwner := make(map[string]string, len(owners))
+	for ownerName, owner := range owners {
+		if inventoryErr != nil && len(owner.Sites) > 0 {
+			errorsByOwner[ownerName] = "database inventory unavailable: " + inventoryErr.Error()
+			continue
+		}
+		count := 0
+		for _, site := range owner.Sites {
+			count += databaseCounts[site]
+		}
+		metrics, err := planUsageMetricsForDatabaseCount(owner, count)
+		if err != nil {
+			errorsByOwner[ownerName] = err.Error()
+			continue
+		}
+		usageByOwner[ownerName] = &metrics
+	}
+	result := make([]adminAccountInventoryItem, 0, len(accounts))
+	for _, account := range accounts {
+		ownerName := ownersByAccount[account.Username]
+		result = append(result, adminAccountInventoryItem{
+			HostingAccountSummary: publicHostingAccount(account),
+			Usage:                 usageByOwner[ownerName],
+			UsageError:            errorsByOwner[ownerName],
+		})
+	}
+	return result
 }
 
 // accountMe exposes only the authenticated customer's own tenant boundary.

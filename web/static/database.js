@@ -71,8 +71,10 @@
           diagnosticsWarnings.append(item);
         }
         const collected = data.collected_at ? new Date(data.collected_at) : null;
-        diagnosticsStatus.textContent = `Read-only ${data.engine || 'database'} snapshot${collected && !Number.isNaN(collected.valueOf()) ? ` · checked ${collected.toLocaleString()}` : ''}. This is host-wide evidence, not attribution to a particular site.`;
-        diagnosticsStatus.dataset.state = data.warnings?.length ? 'attention' : 'ready';
+        diagnosticsStatus.textContent = data.stale
+          ? `Showing the last known ${data.engine || 'database'} snapshot${collected && !Number.isNaN(collected.valueOf()) ? ` from ${collected.toLocaleString()}` : ''}. Refresh failed: ${data.refresh_error || 'the latest query did not complete'}.`
+          : `Read-only ${data.engine || 'database'} snapshot${collected && !Number.isNaN(collected.valueOf()) ? ` · checked ${collected.toLocaleString()}` : ''}. This is host-wide evidence, not attribution to a particular site.`;
+        diagnosticsStatus.dataset.state = data.stale || data.warnings?.length ? 'attention' : 'ready';
       } catch (error) {
         diagnosticsStatus.textContent = `Database health check could not be completed: ${error.message}. Retry after checking database service health.`;
         diagnosticsStatus.dataset.state = 'unknown';

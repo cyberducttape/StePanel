@@ -344,7 +344,7 @@ paths:
     get:
       summary: List shared-hosting customer accounts and plan limits (administrator only)
       responses:
-        '200': {description: Customer account metadata without password hashes or TOTP secrets}
+        '200': {description: Customer account metadata and plan usage summarized from one database inventory snapshot; unavailable usage is identified per account without exposing credentials}
         '403': {description: Administrator access required}
     post:
       summary: Create a shared-hosting customer account with explicit site assignments (administrator only)

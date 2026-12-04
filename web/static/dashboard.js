@@ -5,7 +5,10 @@
     if (!element) return;
     try {
       element.classList.add('loading');
-      const value = transform(await StepanelAPI.request(endpoint));
+      const request = endpoint === '/api/backups/summary' && window.StepanelInventory
+        ? window.StepanelInventory.getBackupSummaries()
+        : StepanelAPI.request(endpoint);
+      const value = transform(await request);
       element.textContent = value;
       element.classList.remove('loading', 'unavailable');
     } catch (error) {
@@ -19,7 +22,7 @@
     if (!sites.length) return;
     sites.forEach((element) => element.classList.add('loading'));
     try {
-      const data = await StepanelAPI.request('/api/sites/overview');
+      const data = await (window.StepanelInventory?.getSites() || StepanelAPI.request('/api/sites/overview'));
       const activeSites = (data.sites || []).filter((site) => !site.deleted);
       const values = [activeSites.length, activeSites.reduce((count, site) => count + (site.routes || []).length, 0)];
       sites.forEach((element, index) => {
@@ -51,8 +54,22 @@
     });
   };
   let timer;
-  const start = () => { refresh(); timer = window.setInterval(refresh, 30000); };
+  let inView = !('IntersectionObserver' in window);
+  const start = () => {
+    if (document.hidden || !inView || timer) return;
+    refresh();
+    timer = window.setInterval(refresh, 30000);
+  };
   const stop = () => { if (timer) window.clearInterval(timer); timer = undefined; };
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      if (inView) start(); else stop();
+    });
+    const metrics = document.querySelector('.metrics');
+    if (metrics) observer.observe(metrics);
+    else inView = true;
+  }
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else start(); });
   start();
   window.dashboardUpdater = Object.freeze({ refresh, destroy: stop });

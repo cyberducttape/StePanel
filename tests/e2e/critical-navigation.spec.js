@@ -76,9 +76,16 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await page.route('**/api/sites/overview', (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ sites: currentSites, wordpress_provisioning: { available: true, reasons: [] } }),
   }));
-  await page.route('**/api/backups?limit=100', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ backups: currentBackups }),
-  }));
+  await page.route('**/api/backups/summary', (route) => {
+    const bySite = new Map();
+    for (const backup of currentBackups) {
+      const previous = bySite.get(backup.site) || { site: backup.site, backup_count: 0, last_verified_backup: null };
+      previous.backup_count += 1;
+      if (!previous.last_verified_backup || Date.parse(backup.verified_at) > Date.parse(previous.last_verified_backup.verified_at)) previous.last_verified_backup = backup;
+      bySite.set(backup.site, previous);
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: [...bySite.values()] }) });
+  });
   await page.route('**/api/sites/recovery/**', (route) => route.fulfill({
     status: recoveryUnavailable ? 503 : 200,
     contentType: 'application/json',
@@ -219,8 +226,8 @@ test('first-run primary action follows the next unresolved setup step', async ({
   };
   await page.locator('#refreshOnboarding').click();
   const recoveryStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Create a verified recovery point' });
-  await expect(recoveryStep).toHaveClass(/setup-step-unknown/);
-  await expect(recoveryStep).toContainText('latest 100 results');
+  await expect(recoveryStep).toHaveClass(/setup-step-next/);
+  await expect(recoveryStep).toContainText('No backup is recorded for setup-b');
   await expect(primary).toHaveAttribute('href', '#site=setup-b&tab=backups');
   await expect(restoreStep).toHaveClass(/setup-step-next/);
   await expect(restoreStep).toContainText('database import and application HTTP recovery are not proven');
@@ -272,7 +279,7 @@ test('unsupported WordPress is explained and never selected automatically', asyn
       ] },
     }),
   }));
-  await page.route('**/api/backups?limit=100', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"backups":[]}' }));
+  await page.route('**/api/backups/summary', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"summaries":[]}' }));
   await page.route('**/api/health/operational', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"operational":true,"checks":{"broker":{"ready":true}}}' }));
   await page.reload();
   const template = page.locator('#siteCreateTemplate');
@@ -307,8 +314,8 @@ test('first-run readiness translates storage checks into readable next steps', a
   await page.route('**/api/sites/overview', (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ sites: [] }),
   }));
-  await page.route('**/api/backups?limit=100', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ backups: [] }),
+  await page.route('**/api/backups/summary', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: [] }),
   }));
   await page.route('**/api/health/operational', (route) => route.fulfill({
     status: 503,
@@ -336,8 +343,8 @@ test('first-run alert warning explains how to configure and verify delivery', as
   await page.route('**/api/sites/overview', (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ sites: [] }),
   }));
-  await page.route('**/api/backups?limit=100', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ backups: [] }),
+  await page.route('**/api/backups/summary', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: [] }),
   }));
   await page.route('**/api/health/operational', (route) => route.fulfill({
     status: 503,

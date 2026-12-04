@@ -42,11 +42,12 @@ function loadJobs(respond) {
     createElement: () => new FakeElement(),
     addEventListener() {},
   };
-  const window = { EventSource: FakeEventSource };
+  const window = { EventSource: FakeEventSource, dispatchEvent() {} };
   const context = {
     window,
     document,
     EventSource: FakeEventSource,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); return intervals.length; },
     clearInterval() {},
     setTimeout() { return 1; },

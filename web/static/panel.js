@@ -101,7 +101,10 @@
 
   const retryNotice = (message) => el('span', {}, [
     document.createTextNode(`${message} `),
-    el('button', { type: 'button', className: 'quiet-action', onClick: () => loadHosting() }, 'Retry'),
+    el('button', { type: 'button', className: 'quiet-action', onClick: () => {
+      window.StepanelInventory?.invalidate('sites', 'backups');
+      loadHosting(true);
+    } }, 'Retry'),
   ]);
 
   const selectSetupTemplate = (template) => {
@@ -255,18 +258,18 @@
       const latest = verified.sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
       const verifiedSites = new Set(verified.map((backup) => backup.site));
       const missingSites = hosting.sites.filter((site) => !verifiedSites.has(site.site));
-      const truncated = backups.length >= 100;
       const firstMissing = missingSites[0];
+      const missingSummary = backups.find((backup) => backup.site === firstMissing?.site);
       steps.push({
         title: 'Create a verified backup',
         detail: firstMissing
-          ? truncated
-            ? `No integrity-verified backup for ${firstMissing.site} appears in the latest 100 results. Check that website's full backup history before treating it as missing.`
-            : `No integrity-verified backup is recorded for ${firstMissing.site}. Create one before making high-risk changes.`
+          ? missingSummary?.backup_count
+            ? `${firstMissing.site} has backups, but none passed integrity verification. Verify one before making high-risk changes.`
+            : `No backup is recorded for ${firstMissing.site}. Create and verify one before making high-risk changes.`
           : `Every assigned website has an integrity-verified backup. The newest was verified ${new Date(latest.verified_at).toLocaleString()}. This proves archive integrity, not a complete application restore.`,
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#data',
         label: firstMissing ? `Review ${firstMissing.site} backups` : 'Review backups',
-        state: firstMissing ? truncated ? 'unknown' : 'next' : 'done',
+        state: firstMissing ? 'next' : 'done',
       });
     }
 
@@ -419,15 +422,15 @@
     ])));
   };
 
-  const loadHosting = async () => {
+  const loadHosting = async (refreshInventory = false) => {
     const serverRenderedSiteCount = Number(document.body.dataset.accountSiteCount || 0);
     let [accountResult, overviewResult, backupResult, capabilityResult] = await Promise.allSettled([
       api.get('/api/account/hosting', { errorMessage: 'Your hosting account is unavailable' }),
       serverRenderedSiteCount > 0
-        ? api.get('/api/sites/overview', { errorMessage: 'Website details are unavailable' })
+        ? (window.StepanelInventory?.getSites({ force: refreshInventory }) || api.get('/api/sites/overview', { errorMessage: 'Website details are unavailable' }))
         : Promise.resolve(null),
       serverRenderedSiteCount > 0
-        ? api.get('/api/backups?limit=100', { errorMessage: 'Backup status is unavailable' })
+        ? (window.StepanelInventory?.getBackupSummaries({ force: refreshInventory }) || api.get('/api/backups/summary', { errorMessage: 'Backup status is unavailable' }))
         : Promise.resolve(null),
       api.get('/api/site-capabilities', { errorMessage: 'Site capabilities are unavailable' }),
     ]);
@@ -438,8 +441,8 @@
       fileManager.setSites(hosting.sites.filter((site) => site.placed));
       if (hosting.sites.length > 0 && serverRenderedSiteCount === 0) {
         [overviewResult, backupResult] = await Promise.allSettled([
-          api.get('/api/sites/overview', { errorMessage: 'Website details are unavailable' }),
-          api.get('/api/backups?limit=100', { errorMessage: 'Backup status is unavailable' }),
+          window.StepanelInventory?.getSites({ force: refreshInventory }) || api.get('/api/sites/overview', { errorMessage: 'Website details are unavailable' }),
+          window.StepanelInventory?.getBackupSummaries({ force: refreshInventory }) || api.get('/api/backups/summary', { errorMessage: 'Backup status is unavailable' }),
         ]);
       }
     } else {
@@ -481,7 +484,11 @@
       backupsLoaded = true;
       backupsError = null;
     } else if (backupResult.status === 'fulfilled') {
-      backups = Array.isArray(backupResult.value.backups) ? backupResult.value.backups : [];
+      backups = Array.isArray(backupResult.value.summaries) ? backupResult.value.summaries.map((summary) => ({
+        site: summary.site,
+        backup_count: summary.backup_count,
+        verified_at: summary.last_verified_backup?.verified_at || '',
+      })) : [];
       backupsLoaded = true;
       backupsError = null;
     } else {
@@ -1006,9 +1013,12 @@
   })();
 
   showView(viewForHash(location.hash) || 'home');
-  $('#panelOnboardingRefresh')?.addEventListener('click', loadHosting);
+  $('#panelOnboardingRefresh')?.addEventListener('click', () => {
+    window.StepanelInventory?.invalidate('sites', 'backups');
+    loadHosting(true);
+  });
   window.addEventListener('hashchange', () => {
     if (viewForHash(location.hash) === 'home') loadHosting();
   });
-  loadHosting();
+  if (currentView === 'home') loadHosting();
 })();

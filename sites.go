@@ -182,13 +182,16 @@ func (a *App) routeStateFor(name string) (RouteDesired, bool) {
 // and API clients. It deliberately reports paths and states, never credentials
 // or environment values.
 type siteOverview struct {
-	Site          string        `json:"site"`
-	DocumentRoot  string        `json:"document_root"`
-	Routes        []siteRoute   `json:"routes"`
-	Applications  []AppManifest `json:"applications"`
-	Proxies       []proxyInfo   `json:"proxies"`
-	DatabaseCount int           `json:"database_count"`
-	Exists        bool          `json:"exists"`
+	Site                         string        `json:"site"`
+	DocumentRoot                 string        `json:"document_root"`
+	Routes                       []siteRoute   `json:"routes"`
+	Applications                 []AppManifest `json:"applications"`
+	Proxies                      []proxyInfo   `json:"proxies"`
+	DatabaseCount                int           `json:"database_count"`
+	DatabaseInventoryStale       bool          `json:"database_inventory_stale,omitempty"`
+	DatabaseInventoryCollectedAt *time.Time    `json:"database_inventory_collected_at,omitempty"`
+	DatabaseInventoryDetail      string        `json:"database_inventory_detail,omitempty"`
+	Exists                       bool          `json:"exists"`
 	// Account, Kind and Directory describe a site placed in a hosting
 	// account (ADR-0007): its main public_html or an addon/subdomain root.
 	Account   string `json:"account,omitempty"`
@@ -251,6 +254,7 @@ func (a *App) buildSiteOverviewSnapshotContext(ctx context.Context) ([]siteOverv
 		return nil, err
 	}
 	sites := make(map[string]*siteOverview)
+	databaseSnapshot := databaseInventorySnapshot{}
 	var siteNames []string
 	if a.MetadataCache != nil {
 		if cached, ok := a.MetadataCache.GetSites(); ok {
@@ -324,11 +328,12 @@ func (a *App) buildSiteOverviewSnapshotContext(ctx context.Context) ([]siteOverv
 	}
 
 	if strings.TrimSpace(a.Config.DBCtl) != "" {
-		databases, err := a.cachedManagedDatabaseInventoryContext(ctx)
+		var err error
+		databaseSnapshot, err = a.cachedManagedDatabaseInventorySnapshotContext(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("inspect managed database inventory: %w", err)
 		}
-		for _, database := range databases {
+		for _, database := range databaseSnapshot.Items {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -373,6 +378,12 @@ func (a *App) buildSiteOverviewSnapshotContext(ctx context.Context) ([]siteOverv
 	for _, site := range sites {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if databaseSnapshot.Stale {
+			site.DatabaseInventoryStale = true
+			collected := databaseSnapshot.Collected
+			site.DatabaseInventoryCollectedAt = &collected
+			site.DatabaseInventoryDetail = databaseSnapshot.RefreshErr
 		}
 		if a.MetadataCache != nil {
 			if cached, ok := a.MetadataCache.GetRoutes(site.Site); ok {
@@ -516,12 +527,18 @@ func (a *App) siteOverviewResource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.TrimSpace(a.Config.DBCtl) != "" {
-		databases, err := a.cachedManagedDatabaseInventory()
+		snapshot, err := a.cachedManagedDatabaseInventorySnapshotContext(r.Context())
 		if err != nil {
 			http.Error(w, "unable to inspect managed database inventory", http.StatusInternalServerError)
 			return
 		}
-		for _, database := range databases {
+		overview.DatabaseInventoryStale = snapshot.Stale
+		if snapshot.Stale {
+			collected := snapshot.Collected
+			overview.DatabaseInventoryCollectedAt = &collected
+			overview.DatabaseInventoryDetail = snapshot.RefreshErr
+		}
+		for _, database := range snapshot.Items {
 			if database.Site == site {
 				overview.DatabaseCount++
 			}

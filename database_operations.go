@@ -58,13 +58,15 @@ func makeDatabaseDeletionPreview(item DatabaseResource, engine string) databaseD
 }
 
 type DatabaseDiagnostics struct {
-	Available   bool              `json:"available"`
-	Engine      string            `json:"engine"`
-	Collected   time.Time         `json:"collected_at"`
-	Values      map[string]uint64 `json:"values"`
-	Warnings    []string          `json:"warnings"`
-	FailureCode string            `json:"failure_code,omitempty"`
-	Detail      string            `json:"detail,omitempty"`
+	Available    bool              `json:"available"`
+	Engine       string            `json:"engine"`
+	Collected    time.Time         `json:"collected_at"`
+	Values       map[string]uint64 `json:"values"`
+	Warnings     []string          `json:"warnings"`
+	FailureCode  string            `json:"failure_code,omitempty"`
+	Detail       string            `json:"detail,omitempty"`
+	Stale        bool              `json:"stale,omitempty"`
+	RefreshError string            `json:"refresh_error,omitempty"`
 }
 
 type DatabaseSafetyBackup struct {
@@ -315,16 +317,19 @@ func databaseNameLimit(cfg Config) int {
 	return 64
 }
 
-func collectDatabaseDiagnostics(cfg Config) DatabaseDiagnostics {
+func collectDatabaseDiagnosticsContext(ctx context.Context, cfg Config) (DatabaseDiagnostics, error) {
 	engine := cfg.DBEngine
 	if engine == "" {
 		engine = "mysql"
 	}
 	d := DatabaseDiagnostics{Engine: engine, Collected: time.Now().UTC(), Values: map[string]uint64{}, Warnings: []string{}}
-	output, err := runDatabaseHelper(cfg, 10*time.Second, "", "diagnostics")
+	output, err := runDatabaseHelperContext(ctx, cfg, 10*time.Second, "", "diagnostics")
 	if err != nil {
 		d.FailureCode, d.Detail = classifyDatabaseDiagnosticsFailure(err)
-		return d
+		if ctx.Err() != nil {
+			return DatabaseDiagnostics{}, ctx.Err()
+		}
+		return d, nil
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		fields := strings.Split(line, "\t")
@@ -343,7 +348,7 @@ func collectDatabaseDiagnostics(cfg Config) DatabaseDiagnostics {
 	if d.Values["long_transactions"] > 0 {
 		d.Warnings = append(d.Warnings, "transactions older than five minutes were detected")
 	}
-	return d
+	return d, nil
 }
 
 // classifyDatabaseDiagnosticsFailure turns helper errors into bounded,
@@ -372,13 +377,78 @@ func classifyDatabaseDiagnosticsFailure(err error) (code, detail string) {
 }
 
 func (a *App) cachedDatabaseDiagnostics(maxAge time.Duration) DatabaseDiagnostics {
-	a.databaseDiagnosticsMu.Lock()
-	defer a.databaseDiagnosticsMu.Unlock()
-	if !a.databaseDiagnosticsCache.Collected.IsZero() && time.Since(a.databaseDiagnosticsCache.Collected) < maxAge {
-		return a.databaseDiagnosticsCache
+	diagnostics, err := a.cachedDatabaseDiagnosticsContext(context.Background(), maxAge)
+	if err != nil {
+		return DatabaseDiagnostics{Engine: a.Config.DBEngine, FailureCode: "cancelled", Detail: "The database health query was cancelled."}
 	}
-	a.databaseDiagnosticsCache = collectDatabaseDiagnostics(a.Config)
-	return a.databaseDiagnosticsCache
+	return diagnostics
+}
+
+type databaseDiagnosticsFlight struct{ done chan struct{} }
+
+func (a *App) cachedDatabaseDiagnosticsContext(ctx context.Context, maxAge time.Duration) (DatabaseDiagnostics, error) {
+	for {
+		a.databaseDiagnosticsMu.Lock()
+		now := time.Now()
+		if !a.databaseDiagnosticsCache.Collected.IsZero() {
+			if now.Sub(a.databaseDiagnosticsCache.Collected) < maxAge {
+				diagnostics := a.databaseDiagnosticsCache
+				a.databaseDiagnosticsMu.Unlock()
+				return diagnostics, nil
+			}
+		}
+		if flight := a.databaseDiagnosticsFlight; flight != nil {
+			a.databaseDiagnosticsMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return DatabaseDiagnostics{}, ctx.Err()
+			case <-flight.done:
+				continue
+			}
+		}
+		if !a.databaseDiagnosticsCache.Collected.IsZero() && !a.databaseDiagnosticsAttemptAt.IsZero() && now.Sub(a.databaseDiagnosticsAttemptAt) < maxAge {
+			diagnostics := a.databaseDiagnosticsCache
+			diagnostics.Stale = true
+			if diagnostics.RefreshError == "" {
+				diagnostics.RefreshError = "The latest database diagnostics refresh failed; showing the last successful snapshot."
+			}
+			a.databaseDiagnosticsMu.Unlock()
+			return diagnostics, nil
+		}
+		flight := &databaseDiagnosticsFlight{done: make(chan struct{})}
+		a.databaseDiagnosticsFlight = flight
+		hasPrevious := !a.databaseDiagnosticsCache.Collected.IsZero()
+		previous := a.databaseDiagnosticsCache
+		a.databaseDiagnosticsAttemptAt = now
+		a.databaseDiagnosticsMu.Unlock()
+
+		current, err := collectDatabaseDiagnosticsContext(ctx, a.Config)
+
+		a.databaseDiagnosticsMu.Lock()
+		if err == nil {
+			if !current.Available && previous.Available {
+				previous.Stale = true
+				previous.RefreshError = current.Detail
+				a.databaseDiagnosticsCache = previous
+			} else {
+				a.databaseDiagnosticsCache = current
+			}
+		} else {
+			a.databaseDiagnosticsAttemptAt = time.Time{}
+		}
+		if a.databaseDiagnosticsFlight == flight {
+			a.databaseDiagnosticsFlight = nil
+		}
+		close(flight.done)
+		a.databaseDiagnosticsMu.Unlock()
+		if err != nil {
+			return DatabaseDiagnostics{}, err
+		}
+		if !current.Available && hasPrevious && previous.Available {
+			return previous, nil
+		}
+		return current, nil
+	}
 }
 
 // overviewInventoryMaxAge bounds how stale the database counts on the site
@@ -386,34 +456,118 @@ func (a *App) cachedDatabaseDiagnostics(maxAge time.Duration) DatabaseDiagnostic
 // cache immediately; other paths (restores, terminations) show up within it.
 const overviewInventoryMaxAge = 5 * time.Second
 
+type databaseInventoryFlight struct {
+	done  chan struct{}
+	epoch uint64
+}
+
+type databaseInventorySnapshot struct {
+	Items      []DatabaseResource
+	Stale      bool
+	Collected  time.Time
+	RefreshErr string
+}
+
 // cachedManagedDatabaseInventory serves the read-only site overview pages.
 // Every uncached inventory is a helper call (a root broker round trip in
-// production), and the dashboard requests overviews constantly; one caller
-// refreshes an expired copy while concurrent callers wait. Failures are not
-// cached. Callers get their own copy and may filter it in place.
+// production). Concurrent callers share one cancellable refresh; read-only
+// callers get a marked last-known snapshot if a refresh fails. Callers get
+// their own copy and may filter it in place.
 func (a *App) cachedManagedDatabaseInventory() ([]DatabaseResource, error) {
 	return a.cachedManagedDatabaseInventoryContext(context.Background())
 }
 
 func (a *App) cachedManagedDatabaseInventoryContext(ctx context.Context) ([]DatabaseResource, error) {
+	snapshot, err := a.cachedManagedDatabaseInventorySnapshotContext(ctx)
+	return snapshot.Items, err
+}
+
+func (a *App) cachedManagedDatabaseInventorySnapshotContext(ctx context.Context) (databaseInventorySnapshot, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return databaseInventorySnapshot{}, err
 	}
-	a.databaseInventoryMu.Lock()
-	defer a.databaseInventoryMu.Unlock()
-	if a.databaseInventoryCache == nil || time.Since(a.databaseInventoryAt) >= overviewInventoryMaxAge {
-		items, err := managedDatabaseInventoryContext(ctx, a.Config)
-		if err != nil {
-			return nil, err
+	for {
+		a.databaseInventoryMu.Lock()
+		if flight := a.databaseInventoryFlight; flight != nil {
+			a.databaseInventoryMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return databaseInventorySnapshot{}, ctx.Err()
+			case <-flight.done:
+				continue
+			}
 		}
-		a.databaseInventoryCache, a.databaseInventoryAt = items, time.Now()
+		if !a.databaseInventoryAt.IsZero() && time.Since(a.databaseInventoryAt) < overviewInventoryMaxAge {
+			snapshot := databaseInventorySnapshot{Items: append([]DatabaseResource{}, a.databaseInventoryCache...), Collected: a.databaseInventoryAt}
+			a.databaseInventoryMu.Unlock()
+			return snapshot, nil
+		}
+		if !a.databaseInventoryAttemptAt.IsZero() && time.Since(a.databaseInventoryAttemptAt) < overviewInventoryMaxAge {
+			previous := append([]DatabaseResource(nil), a.databaseInventoryCache...)
+			previousAt := a.databaseInventoryAt
+			refreshErr := a.databaseInventoryRefreshErr
+			a.databaseInventoryMu.Unlock()
+			if !previousAt.IsZero() {
+				return databaseInventorySnapshot{Items: previous, Stale: true, Collected: previousAt, RefreshErr: refreshErr}, nil
+			}
+			return databaseInventorySnapshot{}, errors.New("database inventory refresh is temporarily unavailable")
+		}
+		flight := &databaseInventoryFlight{done: make(chan struct{}), epoch: a.databaseInventoryEpoch}
+		a.databaseInventoryFlight = flight
+		a.databaseInventoryAttemptAt = time.Now()
+		previous := append([]DatabaseResource(nil), a.databaseInventoryCache...)
+		previousAt := a.databaseInventoryAt
+		a.databaseInventoryMu.Unlock()
+
+		items, err := managedDatabaseInventoryContext(ctx, a.Config)
+
+		a.databaseInventoryMu.Lock()
+		invalidated := flight.epoch != a.databaseInventoryEpoch
+		if err == nil && !invalidated {
+			a.databaseInventoryCache = append([]DatabaseResource{}, items...)
+			a.databaseInventoryAt = time.Now()
+			a.databaseInventoryAttemptAt = time.Time{}
+			a.databaseInventoryRefreshErr = ""
+		} else if err != nil && !invalidated {
+			if ctx.Err() != nil {
+				a.databaseInventoryAttemptAt = time.Time{}
+			} else {
+				a.databaseInventoryRefreshErr = "database inventory refresh failed; showing the last successful snapshot"
+			}
+		}
+		if a.databaseInventoryFlight == flight {
+			a.databaseInventoryFlight = nil
+		}
+		close(flight.done)
+		if invalidated {
+			a.databaseInventoryAttemptAt = time.Time{}
+			a.databaseInventoryMu.Unlock()
+			if err != nil && ctx.Err() != nil {
+				return databaseInventorySnapshot{}, ctx.Err()
+			}
+			continue
+		}
+		a.databaseInventoryMu.Unlock()
+		if err != nil {
+			if ctx.Err() != nil {
+				return databaseInventorySnapshot{}, ctx.Err()
+			}
+			if !previousAt.IsZero() {
+				return databaseInventorySnapshot{Items: previous, Stale: true, Collected: previousAt, RefreshErr: "database inventory refresh failed; showing the last successful snapshot"}, nil
+			}
+			return databaseInventorySnapshot{}, err
+		}
+		return databaseInventorySnapshot{Items: append([]DatabaseResource{}, items...), Collected: time.Now()}, nil
 	}
-	return append([]DatabaseResource(nil), a.databaseInventoryCache...), nil
 }
 
 func (a *App) invalidateDatabaseInventory() {
 	a.databaseInventoryMu.Lock()
+	a.databaseInventoryEpoch++
 	a.databaseInventoryCache = nil
+	a.databaseInventoryAt = time.Time{}
+	a.databaseInventoryAttemptAt = time.Time{}
+	a.databaseInventoryRefreshErr = ""
 	a.databaseInventoryMu.Unlock()
 	if a.MetadataCache != nil {
 		a.MetadataCache.invalidateSiteOverviews()
@@ -762,8 +916,12 @@ func (a *App) databaseResource(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) databaseDiagnostics(w http.ResponseWriter, _ *http.Request) {
-	diagnostics := a.cachedDatabaseDiagnostics(5 * time.Second)
+func (a *App) databaseDiagnostics(w http.ResponseWriter, r *http.Request) {
+	diagnostics, err := a.cachedDatabaseDiagnosticsContext(r.Context(), 5*time.Second)
+	if err != nil {
+		http.Error(w, "database diagnostics request was cancelled", http.StatusServiceUnavailable)
+		return
+	}
 	status := http.StatusOK
 	if !diagnostics.Available {
 		status = http.StatusServiceUnavailable

@@ -75,28 +75,34 @@ type App struct {
 	AuditOutbox        *auditOutboxStore
 	BackupIndex        *metadata.BackupIndex
 	// releaseDigests records retired releases' content digests.
-	releaseDigests           *releaseDigestStore
-	Recovery                 *recovery.Store
-	ResourceBudget           *ResourceBudget
-	MetadataCache            *MetadataCache
-	databaseDiagnosticsMu    sync.Mutex
-	databaseDiagnosticsCache DatabaseDiagnostics
-	databaseInventoryMu      sync.Mutex
-	databaseInventoryCache   []DatabaseResource
-	databaseInventoryAt      time.Time
-	wordpressDBProbeMu       sync.Mutex
-	wordpressDBProbeCache    map[string]siteWordPressDBProbe
-	fpmStatusMu              sync.Mutex
-	fpmStatusCache           map[string]fpmStatusCacheEntry
-	gitActivationMu          sync.Mutex
-	capacityInitMu           sync.Mutex
-	fileUploadMu             sync.Mutex
-	fileUploads              *sitefiles.UploadManager
-	fileUploadReservations   map[string]*siteFileUploadReservation
-	webhookReplayCache       *WebhookReplayCache
-	siteOperations           operations.Locks
-	dbLocks                  *operations.DBLocks
-	siteManager              siteauthority.Manager
+	releaseDigests               *releaseDigestStore
+	Recovery                     *recovery.Store
+	ResourceBudget               *ResourceBudget
+	MetadataCache                *MetadataCache
+	databaseDiagnosticsMu        sync.Mutex
+	databaseDiagnosticsCache     DatabaseDiagnostics
+	databaseDiagnosticsFlight    *databaseDiagnosticsFlight
+	databaseDiagnosticsAttemptAt time.Time
+	databaseInventoryMu          sync.Mutex
+	databaseInventoryCache       []DatabaseResource
+	databaseInventoryAt          time.Time
+	databaseInventoryAttemptAt   time.Time
+	databaseInventoryRefreshErr  string
+	databaseInventoryFlight      *databaseInventoryFlight
+	databaseInventoryEpoch       uint64
+	wordpressDBProbeMu           sync.Mutex
+	wordpressDBProbeCache        map[string]siteWordPressDBProbe
+	fpmStatusMu                  sync.Mutex
+	fpmStatusCache               map[string]fpmStatusCacheEntry
+	gitActivationMu              sync.Mutex
+	capacityInitMu               sync.Mutex
+	fileUploadMu                 sync.Mutex
+	fileUploads                  *sitefiles.UploadManager
+	fileUploadReservations       map[string]*siteFileUploadReservation
+	webhookReplayCache           *WebhookReplayCache
+	siteOperations               operations.Locks
+	dbLocks                      *operations.DBLocks
+	siteManager                  siteauthority.Manager
 	// stagingPromotionHost overrides promotion backups and clones in tests.
 	stagingPromotionHost stagingPromotionHost
 	// capacity holds free space promised to in-progress archive uploads.

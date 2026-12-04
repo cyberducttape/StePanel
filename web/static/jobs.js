@@ -44,8 +44,13 @@
     return `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed`;
   };
   const record = (job) => {
+    const previous = jobs.get(job.id);
+    const wasWaiting = waiters.has(job.id);
     jobs.set(job.id, job);
     jobRevisions.set(job.id, ++updateRevision);
+    if (job.state === 'completed' && previous?.state !== 'completed' && (previous || wasWaiting)) {
+      window.dispatchEvent(new CustomEvent('stepanel:job-completed', { detail: { kind: job.kind, resource: job.user } }));
+    }
     const listeners = waiters.get(job.id) || [];
     listeners.forEach(({ resolve }) => { if (terminal(job)) resolve(job); });
     if (terminal(job)) {
