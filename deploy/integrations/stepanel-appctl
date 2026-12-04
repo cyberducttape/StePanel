@@ -1032,6 +1032,11 @@ EOF
     [[ -x $wp_cli && ! -L $root && -d $root ]] || { echo 'wp-cli or the site public directory is unavailable' >&2; exit 1; }
     for arg in "$@"; do
       case "$arg" in
+        --url=https://*)
+          # `wp core install` requires the new site's URL; the broker has
+          # already validated it as https://HOST. Everywhere else --url stays
+          # refused, as it selects another site's context.
+          [[ $# -ge 2 && $1 == core && $2 == install && $arg =~ ^--url=https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?/?$ ]] || { echo 'refusing wp-cli global option --url' >&2; exit 1; } ;;
         --path*|--url*|--exec*|--require*|--ssh*|--http*|--user*|--allow-root*|--context*) echo "refusing wp-cli global option ${arg%%=*}" >&2; exit 1 ;;
       esac
       [[ $arg != *$'\n'* && $arg != *$'\r'* ]] || { echo 'invalid wp-cli argument' >&2; exit 1; }
