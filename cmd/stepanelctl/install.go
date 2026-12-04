@@ -1,0 +1,377 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const installationStatePath = "/var/lib/stepanel/installation-state.json"
+
+var installationPhases = []string{
+	"host_discovery", "installation_profile", "dependency_preflight",
+	"administrator_enrollment", "storage_and_notifications", "change_review",
+	"installation_transaction", "first_login_verification", "first_website",
+	"recovery_verification",
+}
+
+type installationState struct {
+	SchemaVersion     int               `json:"schema_version"`
+	InstallationID    string            `json:"installation_id"`
+	State             string            `json:"state"`
+	CurrentPhase      string            `json:"current_phase"`
+	CompletedPhases   []string          `json:"completed_phases"`
+	PendingPhases     []string          `json:"pending_phases"`
+	NeedsRevalidation []string          `json:"needs_revalidation"`
+	UpdatedAt         time.Time         `json:"updated_at"`
+	Profile           map[string]string `json:"profile"`
+	PanelHostname     string            `json:"panel_hostname"`
+	OffsiteTarget     string            `json:"offsite_target"`
+	SourceJournal     string            `json:"source_journal"`
+}
+
+type installationCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func runInstallDoctor(out io.Writer) error {
+	checks := []installationCheck{}
+	if data, err := os.ReadFile("/etc/os-release"); err != nil {
+		checks = append(checks, installationCheck{Name: "Linux distribution", Status: "PENDING", Detail: err.Error()})
+	} else {
+		id := ""
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "ID=") {
+				id = strings.Trim(strings.TrimPrefix(line, "ID="), "\"'")
+				break
+			}
+		}
+		status := "PASS"
+		if !regexp.MustCompile(`^(ubuntu|debian|rocky|almalinux|fedora|rhel|centos|linuxmint)$`).MatchString(id) {
+			status = "PENDING"
+		}
+		checks = append(checks, installationCheck{Name: "Linux distribution", Status: status, Detail: id})
+	}
+	checks = append(checks, installationCheck{Name: "CPU and architecture", Status: "PASS", Detail: fmt.Sprintf("%d logical CPUs, %s", runtime.NumCPU(), runtime.GOARCH)})
+	if meminfo, err := os.Open("/proc/meminfo"); err == nil {
+		scanner := bufio.NewScanner(meminfo)
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) >= 2 && fields[0] == "MemTotal:" {
+				kib, _ := strconv.ParseUint(fields[1], 10, 64)
+				checks = append(checks, installationCheck{Name: "memory", Status: "REVIEW", Detail: fmt.Sprintf("%d MiB total; workload capacity should be sized for customer sites", kib/1024)})
+				break
+			}
+		}
+		meminfo.Close()
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		checks = append(checks, installationCheck{Name: "systemd", Status: "PENDING", Detail: "native service installation requires a running systemd host"})
+	} else {
+		checks = append(checks, installationCheck{Name: "systemd", Status: "PASS", Detail: "running system manager detected"})
+	}
+	for _, command := range []string{"git", "bash", "python3", "tar", "sha256sum", "flock", "ss"} {
+		_, err := exec.LookPath(command)
+		status, detail := "PASS", "available"
+		if err != nil {
+			status, detail = "PENDING", "install this build/host prerequisite before guided setup"
+		}
+		checks = append(checks, installationCheck{Name: "command " + command, Status: status, Detail: detail})
+	}
+	if _, err := exec.LookPath("curl"); err != nil {
+		if _, wgetErr := exec.LookPath("wget"); wgetErr != nil {
+			checks = append(checks, installationCheck{Name: "downloader", Status: "PENDING", Detail: "install curl or wget"})
+		} else {
+			checks = append(checks, installationCheck{Name: "downloader", Status: "PASS", Detail: "wget available"})
+		}
+	} else {
+		checks = append(checks, installationCheck{Name: "downloader", Status: "PASS", Detail: "curl available"})
+	}
+	for _, path := range []string{"/tmp", "/var"} {
+		var fs syscall.Statfs_t
+		if err := syscall.Statfs(path, &fs); err != nil {
+			checks = append(checks, installationCheck{Name: "free space " + path, Status: "PENDING", Detail: err.Error()})
+			continue
+		}
+		availableMiB := fs.Bavail * uint64(fs.Bsize) / (1024 * 1024)
+		status := "PASS"
+		if availableMiB < 512 {
+			status = "PENDING"
+		}
+		checks = append(checks, installationCheck{Name: "free space " + path, Status: status, Detail: fmt.Sprintf("%d MiB available", availableMiB)})
+	}
+	for _, mount := range []string{"/var/www", "/home"} {
+		output, err := exec.Command("findmnt", "-no", "FSTYPE,OPTIONS", "-T", mount).Output()
+		detail := "enforcement is checked by the native host preflight; this quick check cannot establish quota enforcement"
+		if err != nil {
+			detail = "mount could not be inspected; native preflight resolves the nearest existing filesystem"
+		} else if strings.TrimSpace(string(output)) != "" {
+			detail += "; mount: " + strings.TrimSpace(string(output))
+		}
+		checks = append(checks, installationCheck{Name: "user quotas " + mount, Status: "REVIEW", Detail: detail})
+	}
+	listeners, listenerErr := exec.Command("ss", "-ltnH", "( sport = :80 or sport = :443 )").CombinedOutput()
+	if listenerErr != nil {
+		checks = append(checks, installationCheck{Name: "ports 80/443", Status: "PENDING", Detail: "could not inspect listeners; ensure `ss` is installed"})
+	} else if detail := strings.TrimSpace(string(listeners)); detail != "" {
+		checks = append(checks, installationCheck{Name: "ports 80/443", Status: "REVIEW", Detail: "existing listeners need explicit adoption review: " + detail})
+	} else {
+		checks = append(checks, installationCheck{Name: "ports 80/443", Status: "PASS", Detail: "no current TCP listeners"})
+	}
+	for _, check := range checks {
+		fmt.Fprintf(out, "%-30s %-8s %s\n", check.Name, check.Status, check.Detail)
+	}
+	fmt.Fprintln(out, "Package availability, enforced quotas, rclone access, and public DNS are checked in later guided stages.")
+	for _, check := range checks {
+		if check.Status == "PENDING" {
+			return errors.New("installation doctor found prerequisites to resolve")
+		}
+	}
+	return nil
+}
+
+func runInstallationCommand(args []string, out, errOut io.Writer) error {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report")
+		return nil
+	}
+	if args[0] == "doctor" {
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install doctor")
+		}
+		return runInstallDoctor(out)
+	}
+	state, err := readInstallationState()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "status":
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install status")
+		}
+		return printInstallationStatus(state, out)
+	case "plan":
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install plan")
+		}
+		return printInstallationPlan(state, out)
+	case "verify":
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install verify")
+		}
+		checks := verifyInstallation(state)
+		for _, check := range checks {
+			fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
+		}
+		if failedChecks(checks) {
+			return errors.New("installation verification has pending or failed checks; resolve them and run `stepanelctl install resume`")
+		}
+		return nil
+	case "resume":
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install resume")
+		}
+		checks := verifyInstallation(state)
+		for _, check := range checks {
+			fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
+		}
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, "Verification was retried without replaying package, service, or filesystem changes.")
+		if failedChecks(checks) {
+			fmt.Fprintln(out, "Fix the pending items above, then run `stepanelctl install resume` again.")
+			return errors.New("installation still has pending checks")
+		}
+		return nil
+	case "report":
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install report")
+		}
+		report := struct {
+			Installation installationState   `json:"installation"`
+			Checks       []installationCheck `json:"checks"`
+		}{state, verifyInstallation(state)}
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(report)
+	default:
+		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report")
+		return fmt.Errorf("unknown install command %q", args[0])
+	}
+}
+
+func readInstallationState() (installationState, error) {
+	var state installationState
+	info, err := os.Lstat(installationStatePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			state = installationState{SchemaVersion: 1, CurrentPhase: "host_discovery", PendingPhases: append([]string(nil), installationPhases...)}
+			if _, envErr := os.Stat("/etc/ste-panel.env"); envErr == nil {
+				state.State, state.CurrentPhase = "legacy_untracked", "first_login_verification"
+			} else if _, unitErr := os.Stat("/etc/systemd/system/stepanel.service"); unitErr == nil {
+				state.State = "ambiguous"
+			} else if _, journalErr := os.Stat("/var/lib/stepanel/install-journal"); journalErr == nil {
+				state.State = "ambiguous"
+			} else if _, binaryErr := os.Stat("/opt/stepanel/stepanel"); binaryErr == nil {
+				state.State = "ambiguous"
+			} else {
+				state.State = "not_started"
+			}
+			return state, nil
+		}
+		return state, fmt.Errorf("installation status is unavailable: %w; run the native installer or inspect /var/lib/stepanel/install-journal", err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != 0 || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o022 != 0 || info.Size() > 1<<20 {
+		return state, errors.New("installation status file has unsafe type, permissions, or size")
+	}
+	fd, err := syscall.Open(installationStatePath, syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return state, err
+	}
+	file := os.NewFile(uintptr(fd), installationStatePath)
+	defer file.Close()
+	if err := json.NewDecoder(io.LimitReader(file, (1<<20)+1)).Decode(&state); err != nil {
+		return state, fmt.Errorf("decode installation status: %w", err)
+	}
+	if state.SchemaVersion != 1 || state.InstallationID == "" {
+		return state, errors.New("installation status has an unsupported or incomplete schema")
+	}
+	return state, nil
+}
+
+func printInstallationStatus(state installationState, out io.Writer) error {
+	fmt.Fprintf(out, "Installation: %s\nID: %s\nCurrent phase: %s\nUpdated: %s\n", state.State, state.InstallationID, state.CurrentPhase, state.UpdatedAt.Format(time.RFC3339))
+	if state.PanelHostname != "" {
+		fmt.Fprintf(out, "Panel hostname: %s\n", state.PanelHostname)
+	}
+	fmt.Fprintf(out, "Completed: %s\nPending: %s\nNeeds revalidation: %s\n", strings.Join(state.CompletedPhases, ", "), strings.Join(state.PendingPhases, ", "), strings.Join(state.NeedsRevalidation, ", "))
+	return nil
+}
+
+func printInstallationPlan(state installationState, out io.Writer) error {
+	fmt.Fprintf(out, "Installation %s · state %s\n", state.InstallationID, state.State)
+	if len(state.Profile) != 0 {
+		for _, key := range []string{"os", "package_manager", "web_server", "database"} {
+			if value := state.Profile[key]; value != "" {
+				fmt.Fprintf(out, "  %s: %s\n", strings.ReplaceAll(key, "_", " "), value)
+			}
+		}
+	}
+	completed := make(map[string]bool, len(state.CompletedPhases))
+	for _, phase := range state.CompletedPhases {
+		completed[phase] = true
+	}
+	for i, phase := range installationPhases {
+		status := "PENDING"
+		if completed[phase] {
+			status = "COMPLETE"
+		}
+		fmt.Fprintf(out, "%02d  %-30s %s\n", i+1, phase, status)
+	}
+	return nil
+}
+
+func verifyInstallation(state installationState) []installationCheck {
+	checks := make([]installationCheck, 0, 9)
+	for _, unit := range []string{"stepanel-root-broker.service", "stepanel.service", "stepanel-worker.service"} {
+		output, err := exec.Command("systemctl", "is-active", unit).CombinedOutput()
+		status, detail := "PASS", strings.TrimSpace(string(output))
+		if err != nil {
+			status = "PENDING"
+			if detail == "" {
+				detail = "run systemctl status " + unit
+			}
+		}
+		checks = append(checks, installationCheck{Name: unit, Status: status, Detail: detail})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8090/readyz", nil)
+	response, err := http.DefaultClient.Do(request)
+	if err == nil {
+		response.Body.Close()
+	}
+	readyStatus, readyDetail := "PASS", "local readiness endpoint returned HTTP 200"
+	if err != nil {
+		readyStatus, readyDetail = "PENDING", err.Error()
+	} else if response.StatusCode < 200 || response.StatusCode >= 300 {
+		readyStatus, readyDetail = "PENDING", fmt.Sprintf("/readyz returned HTTP %d", response.StatusCode)
+	}
+	checks = append(checks, installationCheck{Name: "panel readiness", Status: readyStatus, Detail: readyDetail})
+	checks = append(checks, verifyOffsiteStorage(state.OffsiteTarget))
+	checks = append(checks, installationCheck{Name: "notification delivery", Status: "REVIEW", Detail: "use the operator alert test in StePanel to verify SMTP or webhook delivery"})
+	if state.PanelHostname == "" {
+		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "panel hostname is not recorded; inspect the setup configuration"})
+		checks = append(checks, installationCheck{Name: "trusted HTTPS", Status: "PENDING", Detail: "panel hostname is not recorded"})
+		checks = append(checks, installationCheck{Name: "external login", Status: "INFO", Detail: "this command runs on the host; verify login from another network"})
+		return checks
+	}
+	dnsContext, cancelDNS := context.WithTimeout(context.Background(), 5*time.Second)
+	addresses, dnsErr := net.DefaultResolver.LookupHost(dnsContext, state.PanelHostname)
+	cancelDNS()
+	if dnsErr != nil || len(addresses) == 0 {
+		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "hostname did not resolve from this host; verify public A/AAAA records"})
+	} else {
+		checks = append(checks, installationCheck{Name: "public DNS", Status: "PASS", Detail: "resolves from this host; confirm answers point to this server"})
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	client := &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err = client.Get("https://" + state.PanelHostname + "/login")
+	if err != nil {
+		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: "verify DNS, ports 80/443, and certificate issuance; " + err.Error()})
+	} else {
+		response.Body.Close()
+		status := "PASS"
+		detail := fmt.Sprintf("trusted HTTPS login route returned HTTP %d", response.StatusCode)
+		if response.StatusCode < 200 || response.StatusCode >= 400 {
+			status = "PENDING"
+		}
+		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: status, Detail: detail})
+	}
+	checks = append(checks, installationCheck{Name: "external login", Status: "INFO", Detail: "this command runs on the host; verify login from another network"})
+	return checks
+}
+
+func verifyOffsiteStorage(target string) installationCheck {
+	if target == "" {
+		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "no offsite destination is recorded; production installs require a verified remote"}
+	}
+	if _, err := exec.LookPath("rclone"); err != nil {
+		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "rclone is unavailable; reinstall it before retrying"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args := []string{"-n", "-u", "stepanel", "env", "RCLONE_CONFIG=/var/lib/ste-panel/credentials/rclone/rclone.conf", "rclone", "lsf", "--max-depth", "1", "--dirs-only", target}
+	command := exec.CommandContext(ctx, "sudo", args...)
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	if err := command.Run(); err != nil {
+		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "read-only remote check failed; run `sudo -v`, inspect credentials and provider access, then resume"}
+	}
+	return installationCheck{Name: "offsite backup access", Status: "PASS", Detail: "StePanel service-account credentials can access the configured remote; this read-only check does not verify upload permissions"}
+}
+
+func failedChecks(checks []installationCheck) bool {
+	for _, check := range checks {
+		if check.Status == "PENDING" || check.Status == "FAIL" {
+			return true
+		}
+	}
+	return false
+}

@@ -611,6 +611,7 @@ if [[ -L /var/lib/stepanel || -L "$INSTALL_JOURNAL_DIR" ]]; then
 fi
 # shellcheck source=deploy/lib/install-journal.sh
 . "$ROOT_DIR/deploy/lib/install-journal.sh"
+INSTALL_STATE_UPDATER="$ROOT_DIR/deploy/lib/update-install-state.py"
 install_journal_validate_directory /var 0
 install_journal_validate_directory /var/lib 0
 if [[ -e /var/lib/stepanel ]]; then install_journal_validate_directory /var/lib/stepanel 0; fi
@@ -641,7 +642,7 @@ for web_service in apache2 httpd caddy lsws; do
   fi
 done
 for package in "$WEB_PACKAGE" "$DB_PACKAGE" php-fpm; do install_journal_package "$package"; done
-install_journal_record preflight complete retained "take_over_host=$TAKE_OVER_HOST modsecurity=$INSTALL_MODSEC mail=$INSTALL_MAIL ftp=$INSTALL_FTP"
+install_journal_record preflight complete retained "take_over_host=$TAKE_OVER_HOST modsecurity=$INSTALL_MODSEC mail=$INSTALL_MAIL ftp=$INSTALL_FTP panel_hostname=$PANEL_HOSTNAME offsite_target=$OFFSITE_TARGET"
 install_journal_record dependency_installation started manual "package and repository changes are retained if this run fails"
 install_journal_record configuration started partial "package scripts and subsequent host configuration may change services before the file transaction"
 install_journal_on_exit() {

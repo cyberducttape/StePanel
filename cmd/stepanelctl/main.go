@@ -47,6 +47,7 @@ func usage() {
 Environment: STEPANEL_URL (default http://127.0.0.1:8080), STEPANEL_TOKEN
 
 Commands:
+  install doctor|plan|status|resume|verify|report
   status | doctor [--production] [--json] | capabilities
   sites list | site inspect NAME | site create --site NAME [--template php|wordpress]
   backup list [--site NAME] | backup create --site NAME [--include-databases] [--wait]
@@ -107,6 +108,9 @@ func run(base, token string, args []string, stdin io.Reader, stdout, stderr io.W
 			return errors.New("usage: stepanelctl completion bash|zsh|fish")
 		}
 		return writeCompletion(args[1], stdout)
+	}
+	if args[0] == "install" {
+		return runInstallationCommand(args[1:], stdout, stderr)
 	}
 	c := stepanel.New(base, token)
 	ctx := context.Background()

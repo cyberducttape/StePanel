@@ -21,6 +21,46 @@ mutations.
 The journal describes progress; it is not a snapshot of the whole host and it
 does not make every host change reversible.
 
+## Installation state and resume commands
+
+Each journal append also atomically refreshes the derived, secret-free
+`/var/lib/stepanel/installation-state.json` record (root-owned, mode `0644`).
+It contains an installation ID, selected non-secret profile labels, completed
+and pending phase names, the current phase, selected offsite destination path,
+and checks that still need revalidation. It never contains administrator passwords, encryption keys,
+SMTP credentials, backup credentials, or raw journal detail. The append-only
+journal remains authoritative if the derived file is missing or stale.
+
+Use the local CLI to inspect or continue validation without rerunning package
+installation and the setup questions:
+
+```sh
+stepanelctl install doctor
+stepanelctl install plan
+stepanelctl install status
+stepanelctl install verify
+stepanelctl install resume
+stepanelctl install report
+```
+
+`doctor` checks local bootstrap prerequisites and marks quotas for authoritative
+host-preflight review; it does not claim quota enforcement from mount options.
+`plan`, `status`, and `report` read the state record. Before the first
+installation journal exists, `plan` shows the workflow stages; the installer
+change plan remains authoritative for exact packages, files, and services.
+`verify` checks the broker,
+panel readiness, worker, DNS resolution, and the trusted HTTPS login route from
+the host. It also performs a read-only listing of the configured rclone
+destination as the StePanel service user, which can refresh OAuth credentials
+without writing to backup storage. This confirms read access only; it does not
+retest upload permission. A DNS resolution result does not prove the answer points to this
+server, and local checks cannot prove external login access. `resume` retries
+service, HTTP, DNS, and read-only remote checks and reports what remains. An
+OAuth refresh may update the private rclone credential file. Resume does not
+replay package, service, or filesystem changes; correct the named issue first,
+then run it again. Backup restore rehearsal and external access still require
+separate operator verification.
+
 | Phase | What is recorded | Failure/recovery contract |
 | --- | --- | --- |
 | Inventory / preflight | OS ID/version, selected package manager/web server/database, installed versions of the selected web/database/PHP-FPM packages before and after package installation, detected web-service states, takeover and optional integration choices | Read-only. The journal stores a concise inventory, not a complete package/repository manifest or copies of arbitrary host configuration. |

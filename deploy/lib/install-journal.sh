@@ -52,4 +52,7 @@ install_journal_record() {
   printf '%s\t%s\t%s\t%s\t%s\n' "$timestamp" "$phase" "$status" "$recovery" "$detail" >> "$JOURNAL_FILE"
   chmod 0600 "$JOURNAL_FILE"
   sync -f "$JOURNAL_FILE"
+  if [[ -n ${INSTALL_STATE_UPDATER:-} ]]; then
+    python3 "$INSTALL_STATE_UPDATER" "$JOURNAL_FILE" || echo 'warning: could not update secret-free installation status; the durable journal remains authoritative.' >&2
+  fi
 }
