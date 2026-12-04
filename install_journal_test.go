@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -231,5 +232,39 @@ func TestInstallerAcquiresHostMutationLockBeforePackageChanges(t *testing.T) {
 	}
 	if strings.Contains(text[acquire:], "flock -u 8") {
 		t.Fatal("installer must retain its host-wide lock through the complete install")
+	}
+}
+
+// install.sh runs under set -u, so a journal record that expands a variable
+// the script never assigns aborts every fresh install right after the change
+// plan (offsite_target=$OFFSITE_TARGET did, on a fresh Ubuntu 24.04 VM).
+func TestInstallerJournalRecordsExpandOnlyAssignedVariables(t *testing.T) {
+	data, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	expansion := regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}?`)
+	// Fields the script sets by sourcing /etc/os-release.
+	osRelease := map[string]bool{"ID": true, "ID_LIKE": true, "VERSION_ID": true, "PRETTY_NAME": true, "NAME": true}
+	checked := 0
+	for number, line := range strings.Split(script, "\n") {
+		if !strings.Contains(line, "install_journal_record ") || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, match := range expansion.FindAllStringSubmatch(line, -1) {
+			name, hasDefault := match[1], match[2] != ""
+			checked++
+			if hasDefault || osRelease[name] && (strings.Contains(script, "source /etc/os-release") || strings.Contains(script, ". /etc/os-release")) {
+				continue
+			}
+			assigned := regexp.MustCompile(`(?m)(^|[\s;(])(export |local |readonly |declare [-a-zA-Z]+ )?` + name + `(\+)?=|read [^\n]*\b` + name + `\b|for ` + name + ` in |\(\(\s*` + name + `\s*[+-]`)
+			if !assigned.MatchString(script) {
+				t.Errorf("install.sh:%d journal record expands $%s, which install.sh never assigns", number+1, name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("found no journal record expansions to check")
 	}
 }
