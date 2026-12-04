@@ -8,6 +8,7 @@
   if (!list || !progress || !window.StepanelAPI) return;
 
   const isAdmin = document.body.dataset.isAdministrator === 'true';
+  const canCreateSite = Boolean(document.querySelector('#siteCreateForm'));
   let requestGeneration = 0;
   let controller;
 
@@ -103,6 +104,9 @@
     const sites = sitesResult.status === 'fulfilled' && Array.isArray(sitesResult.value.sites)
       ? sitesResult.value.sites.filter((site) => !site.deleted)
       : null;
+    const wordpressCapability = sitesResult.status === 'fulfilled'
+      ? sitesResult.value.wordpress_provisioning
+      : null;
     const backups = backupsResult.status === 'fulfilled' && Array.isArray(backupsResult.value.backups)
       ? backupsResult.value.backups
       : null;
@@ -165,13 +169,18 @@
         href: '#sites', label: 'View site status', state: 'unknown',
       });
     } else if (sites.length === 0) {
+      const wordpressAvailable = wordpressCapability?.available === true;
+      const wordpressReasons = Array.isArray(wordpressCapability?.reasons) ? wordpressCapability.reasons : [];
       steps.push({
-        title: isAdmin ? 'Create or migrate your first site' : 'Open your assigned site',
-        detail: isAdmin
-          ? 'Create a WordPress site or inspect a cPanel archive before importing it.'
+        title: canCreateSite ? 'Create your first site' : isAdmin ? 'Create or migrate your first site' : 'Open your assigned site',
+        detail: canCreateSite
+          ? wordpressAvailable
+            ? 'Create a WordPress site or inspect a cPanel archive before importing it.'
+            : `WordPress setup is unavailable on this server. Create a blank PHP site instead.${wordpressReasons.length ? ` ${wordpressReasons.join(' ')}` : ''}`
           : 'No sites are assigned to this account yet. Ask your hosting operator to assign one.',
-        href: isAdmin ? '#sites' : '#jobs', label: isAdmin ? 'Create WordPress site' : 'View activity', state: 'next',
-        template: isAdmin ? 'wordpress' : undefined,
+        href: canCreateSite ? '#sites' : '#jobs',
+        label: canCreateSite ? (wordpressAvailable ? 'Create WordPress site' : 'Create blank PHP site') : 'View activity', state: 'next',
+        template: wordpressAvailable ? 'wordpress' : undefined,
       });
     } else {
       steps.push({

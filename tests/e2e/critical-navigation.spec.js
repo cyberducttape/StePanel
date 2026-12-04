@@ -74,7 +74,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   let currentRecovery = {};
   let recoveryUnavailable = false;
   await page.route('**/api/sites/overview', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ sites: currentSites }),
+    status: 200, contentType: 'application/json', body: JSON.stringify({ sites: currentSites, wordpress_provisioning: { available: true, reasons: [] } }),
   }));
   await page.route('**/api/backups?limit=100', (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ backups: currentBackups }),
@@ -133,7 +133,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await page.locator('#refreshOnboarding').click();
   await expect(primary).toHaveAttribute('href', '#sites');
   await expect(primary).toHaveText('Create WordPress site');
-  await expect(page.locator('#onboardingChecklist')).toContainText('Create or migrate your first site');
+  await expect(page.locator('#onboardingChecklist')).toContainText('Create your first site');
   await expect(page.locator('#site-create-heading')).toHaveText('Create your first website');
   await expect(page.locator('#sites-heading')).toHaveText('Your websites');
   await expect(page.locator('#siteCreateForm > .field input').nth(0)).toHaveAttribute('name', 'domain');
@@ -159,7 +159,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   };
   await page.locator('#refreshOnboarding').click();
   const setupSteps = page.locator('#onboardingChecklist .setup-step');
-  await expect(setupSteps.nth(0)).toContainText('Create or migrate your first site');
+  await expect(setupSteps.nth(0)).toContainText('Create your first site');
   await expect(setupSteps.nth(1)).toContainText('Check host and job health');
   await expect(setupSteps.nth(1)).toContainText('Configure an email address or webhook');
   await expect(primary).toHaveAttribute('href', '#sites');
@@ -246,6 +246,26 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(page.locator('#siteCreateTitle')).toHaveValue('My Storefront');
   await page.getByRole('button', { name: 'Generate password' }).click();
   await expect(page.locator('#siteCreateAdminPassword')).toHaveValue(/^[A-Za-z0-9+/]{24}$/);
+});
+
+test('unsupported WordPress is explained and never selected automatically', async ({ page }) => {
+  await page.route('**/api/sites/overview', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({
+      sites: [], wordpress_provisioning: { available: false, reasons: [
+        'WordPress requires MySQL or MariaDB; the selected database engine is PostgreSQL.',
+        'WP-CLI is unavailable. Install or configure the managed WP-CLI executable.',
+      ] },
+    }),
+  }));
+  await page.route('**/api/backups?limit=100', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"backups":[]}' }));
+  await page.route('**/api/health/operational', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"operational":true,"checks":{"broker":{"ready":true}}}' }));
+  await page.reload();
+  const template = page.locator('#siteCreateTemplate');
+  await expect(template).toHaveValue('php');
+  await expect(template.locator('option[value="wordpress"]')).toBeDisabled();
+  await expect(page.locator('#wordpressCapabilityStatus')).toContainText('selected database engine is PostgreSQL');
+  await expect(page.locator('#onboardingChecklist')).toContainText('Create a blank PHP site instead');
+  await expect(page.locator('#onboardingChecklist')).toContainText('WP-CLI is unavailable');
 });
 
 test('first-run WordPress suggestion preserves a template choice made during inventory loading', async ({ page }) => {

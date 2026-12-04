@@ -110,7 +110,7 @@ func TestSiteOverviewGroupsManagedResources(t *testing.T) {
 	app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, AppRoot: appRoot}}
 	response := httptest.NewRecorder()
 	app.siteOverviewList(response, httptest.NewRequest(http.MethodGet, "/api/sites/overview", nil))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"site":"account"`) || !strings.Contains(response.Body.String(), "example.com") || !strings.Contains(response.Body.String(), "caddy.example.com") {
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"site":"account"`) || !strings.Contains(response.Body.String(), "example.com") || !strings.Contains(response.Body.String(), "caddy.example.com") || !strings.Contains(response.Body.String(), `"wordpress_provisioning":{"available":false,"reasons":[`) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
 }

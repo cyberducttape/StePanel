@@ -7,6 +7,7 @@ export const contractOperations: readonly ContractOperation[] = [
   { id: "collectSupportBundle", method: "GET", path: "/api/v1/admin/support-bundle", cliCommand: "diagnostics collect" },
   { id: "createSite", method: "POST", path: "/api/v1/sites", cliCommand: "site create" },
   { id: "listSites", method: "GET", path: "/api/v1/sites/overview", cliCommand: "sites list" },
+  { id: "getSiteCapabilities", method: "GET", path: "/api/v1/site-capabilities", cliCommand: "" },
   { id: "inspectSite", method: "GET", path: "/api/v1/sites/overview/", cliCommand: "site inspect" },
   { id: "startSiteFileUpload", method: "POST", path: "/api/v1/sites/files/{site}/uploads", cliCommand: "" },
   { id: "getSiteFileUpload", method: "GET", path: "/api/v1/sites/files/{site}/uploads/{uploadID}", cliCommand: "" },

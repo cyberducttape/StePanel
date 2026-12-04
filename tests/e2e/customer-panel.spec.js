@@ -99,7 +99,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       ? { site: site.site, routes: [{ site: site.site, domain: 'main.example.org' }], database_count: 1, kind: 'main' }
       : { site: site.site, routes: shopRouteConfigured ? [{ site: site.site, domain: 'shop.example.org' }] : [], database_count: 0, kind: 'addon' }),
     ...(createdSite ? [{ site: createdSite.site, routes: [{ site: createdSite.site, domain: createdSite.domain }], database_count: 1, kind: 'addon' }] : []),
-    ] }) });
+    ], wordpress_provisioning: { available: true, reasons: [] } }) });
   });
   await page.route('**/api/sites/suspensions', (route) => {
     suspensionRequests += 1;
@@ -274,7 +274,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     body: JSON.stringify({ sites: [
       { site: 'e2e-main', routes: [{ site: 'e2e-main', domain: 'main.example.org' }], database_count: 1, kind: 'main' },
       { site: 'e2e-shop', routes: shopRouteConfigured ? [{ site: 'e2e-shop', domain: 'shop.example.org' }] : [], database_count: 0, kind: 'addon' },
-    ] }),
+    ], wordpress_provisioning: { available: true, reasons: [] } }),
   }));
   await page.locator('#panelSitesStatus').getByRole('button', { name: 'Retry' }).click();
   await expect(page.locator('#panelSitesStatus')).toBeHidden();
@@ -559,7 +559,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#home'; });
   await expect(page.locator('#home')).toBeVisible();
   await page.locator('#panelOnboardingRefresh').click();
-  await expect(page.locator('#panelOnboardingList')).toContainText('Create your first WordPress site');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Create your first website');
   await expect(page.locator('#panelPrimaryAction')).toHaveText('Create WordPress site');
   await page.locator('#panelPrimaryAction').click();
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('wordpress');

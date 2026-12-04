@@ -143,12 +143,25 @@
           status.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;
         });
         const drop = inlineForm(field('text', 'confirm', `DROP ${db.name}`), 'Delete', 'quiet-action danger', async (values) => {
-          await api.request(`/api/databases/${encodeURIComponent(db.name)}`, {
-            method: 'DELETE',
-            json: { user: db.user, confirm: values.get('confirm') },
+          const path = `/api/databases/${encodeURIComponent(db.name)}`;
+          const phrase = `DROP ${db.name}`;
+          if (values.get('confirm') !== phrase) throw new Error(`Type ${phrase} to continue.`);
+          status.textContent = `Loading a deletion preview for ${db.name}…`;
+          const preview = await api.get(`${path}/deletion-preview`, { cache: 'no-store' });
+          const confirmed = await window.StepanelUI.confirmDangerous({
+            title: `Delete ${db.name}?`,
+            message: [preview.database_effect, preview.backup_effect, preview.service_effect].join('\n\n'),
+            facts: [['Database', preview.database.name], ['Engine', preview.engine], ['Size', formatBytes(preview.database.bytes)], ['Owning site', preview.database.site], ['Database user', preview.database.user]],
+            confirmText: phrase,
+            actionLabel: 'Create safety backup and delete',
           });
-          status.textContent = `Deleted ${db.name} and its managed user.`;
+          if (!confirmed) { status.textContent = `Deletion of ${db.name} cancelled.`; return; }
+          const deleted = await api.request(path, {
+            method: 'DELETE',
+            json: { user: db.user, confirm: phrase, preview_token: preview.preview_token },
+          });
           await load();
+          status.textContent = `Created and verified safety backup ${deleted.safety_backup?.path || '(path not reported)'}, then deleted ${db.name} and its managed user.`;
         });
         row.append(rotate, drop);
       }
@@ -165,8 +178,8 @@
     try {
       await api.post('/api/databases', Object.fromEntries(new FormData(form)));
       form.reset();
-      status.textContent = 'Database created. Store the credential in the application secret manager.';
       await load();
+      status.textContent = 'Database created. Store the credential in the application secret manager.';
     } catch (error) {
       status.textContent = error.message;
     } finally {

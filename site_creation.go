@@ -46,6 +46,42 @@ var siteTemplates = map[string]siteTemplate{
 	"wordpress": {description: "new WordPress site", populate: populateEmptyWordPressSite},
 }
 
+type wordpressProvisioningCapability struct {
+	Available bool     `json:"available"`
+	Reasons   []string `json:"reasons"`
+}
+
+func (a *App) siteCapabilities(w http.ResponseWriter, r *http.Request) {
+	if !a.requireCustomerScope(w, r, "site:read") {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wordpress_provisioning": a.wordpressProvisioningCapability(),
+	})
+}
+
+// wordpressProvisioningCapability reports exactly the host gates enforced by
+// siteCreate, so onboarding and API clients do not recommend an impossible flow.
+func (a *App) wordpressProvisioningCapability() wordpressProvisioningCapability {
+	capability := wordpressProvisioningCapability{Available: true, Reasons: []string{}}
+	addReason := func(ok bool, reason string) {
+		if !ok {
+			capability.Available = false
+			capability.Reasons = append(capability.Reasons, reason)
+		}
+	}
+	addReason(a.Config.DBEngine != "postgresql", "WordPress requires MySQL or MariaDB; the selected database engine is PostgreSQL.")
+	addReason(a.Config.WebServer == "caddy" || a.Config.WebServer == "apache", "WordPress provisioning requires Caddy or Apache; OpenLiteSpeed is not supported.")
+	addReason(commandAvailable(a.Config.DBCtl), "The managed database helper is unavailable. Install or repair stepanel-dbctl.")
+	addReason(commandAvailable(a.Config.WPCLI), "WP-CLI is unavailable. Install or configure the managed WP-CLI executable.")
+	addReason(a.Config.BackupRoot != "", "The backup root is not configured. Configure verified backup storage before provisioning WordPress.")
+	if a.Config.WebServer == "apache" {
+		addReason(commandAvailable(a.Config.Certbot), "Apache WordPress provisioning requires the managed Certbot helper.")
+	}
+	addReason(a.Routes != nil, "Durable route state is unavailable. Repair the control-plane database before provisioning WordPress.")
+	return capability
+}
+
 var wordpressAdminUserPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,60}$`)
 
 func populateEmptyWordPressSite(_ context.Context, _ *App, _ string, _ string) error { return nil }
@@ -384,16 +420,8 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "WordPress requires a valid domain, title, administrator email and username, and a 20-128 character administrator password", http.StatusUnprocessableEntity)
 			return
 		}
-		if a.Config.DBCtl == "" || a.Config.WPCLI == "" || a.Config.BackupRoot == "" || (a.Config.WebServer != "caddy" && a.Config.WebServer != "apache") || a.Config.DBEngine == "postgresql" {
-			http.Error(w, "WordPress provisioning requires the managed database helper, WP-CLI, and a configured backup root", http.StatusServiceUnavailable)
-			return
-		}
-		if a.Config.WebServer == "apache" && a.Config.Certbot == "" {
-			http.Error(w, "Apache WordPress provisioning requires the managed Certbot helper", http.StatusServiceUnavailable)
-			return
-		}
-		if a.Routes == nil {
-			http.Error(w, "WordPress provisioning requires durable route state", http.StatusServiceUnavailable)
+		if capability := a.wordpressProvisioningCapability(); !capability.Available {
+			http.Error(w, strings.Join(capability.Reasons, " "), http.StatusServiceUnavailable)
 			return
 		}
 		if !admin {

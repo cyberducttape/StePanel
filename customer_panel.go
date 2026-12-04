@@ -49,6 +49,7 @@ func (a *App) customerPanel(w http.ResponseWriter, r *http.Request) {
 		"Account": account, "AccountSiteCount": len(sites),
 		"CanCreateSite":     siteCreationState == "available",
 		"SiteCreationState": siteCreationState, "SiteLimit": siteLimit,
+		"Capabilities": a.Capabilities(),
 	}
 	if err := a.PanelView.Execute(w, data); err != nil {
 		log.Printf("customer panel render failed: %v", err)

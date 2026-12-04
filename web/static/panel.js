@@ -94,6 +94,7 @@
   let hostingLoaded = false;
   let hostingError = null;
   let overviewError = null;
+  let wordpressProvisioning = null;
   let backups = [];
   let backupsLoaded = false;
   let backupsError = null;
@@ -106,7 +107,7 @@
   const selectSetupTemplate = (template) => {
     if (template !== 'wordpress') return;
     const selector = $('#siteCreateTemplate');
-    if (!selector || selector.value === template) return;
+    if (!selector || selector.value === template || wordpressProvisioning?.available !== true) return;
     selector.value = template;
     selector.dispatchEvent(new Event('change', { bubbles: true }));
   };
@@ -154,10 +155,14 @@
         href: '/panel', label: 'Retry status check', state: 'unknown',
       });
     } else if ($('#siteCreateForm')) {
+      const wordpressAvailable = wordpressProvisioning?.available === true;
+      const reasons = wordpressProvisioning?.reasons || [];
       steps.push({
-        title: 'Create your first WordPress site',
-        detail: 'StePanel provisions the database, site-owned PHP-FPM pool, HTTPS route, security defaults, and first recovery point.',
-        href: '#websites', label: 'Create WordPress site', state: 'next', template: 'wordpress',
+        title: 'Create your first website',
+        detail: wordpressAvailable
+          ? 'StePanel provisions the database, site-owned PHP-FPM pool, HTTPS route, security defaults, and first recovery point.'
+          : `WordPress is unavailable on this server. Start with a blank PHP website.${reasons.length ? ` ${reasons.join(' ')}` : ''}`,
+        href: '#websites', label: wordpressAvailable ? 'Create WordPress site' : 'Create blank PHP site', state: 'next', template: wordpressAvailable ? 'wordpress' : undefined,
       });
     } else {
       steps.push({
@@ -416,7 +421,7 @@
 
   const loadHosting = async () => {
     const serverRenderedSiteCount = Number(document.body.dataset.accountSiteCount || 0);
-    let [accountResult, overviewResult, backupResult] = await Promise.allSettled([
+    let [accountResult, overviewResult, backupResult, capabilityResult] = await Promise.allSettled([
       api.get('/api/account/hosting', { errorMessage: 'Your hosting account is unavailable' }),
       serverRenderedSiteCount > 0
         ? api.get('/api/sites/overview', { errorMessage: 'Website details are unavailable' })
@@ -424,6 +429,7 @@
       serverRenderedSiteCount > 0
         ? api.get('/api/backups?limit=100', { errorMessage: 'Backup status is unavailable' })
         : Promise.resolve(null),
+      api.get('/api/site-capabilities', { errorMessage: 'Site capabilities are unavailable' }),
     ]);
     if (accountResult.status === 'fulfilled') {
       hosting = { ...accountResult.value, sites: accountResult.value.sites || [] };
@@ -439,14 +445,36 @@
     } else {
       hostingError = accountResult.reason?.message || 'request failed';
     }
+    wordpressProvisioning = capabilityResult.status === 'fulfilled'
+      ? capabilityResult.value.wordpress_provisioning || null
+      : null;
     if (!overviewResult || overviewResult.value === null) {
       overviews = new Map();
       overviewError = null;
     } else if (overviewResult.status === 'fulfilled') {
       overviews = new Map((overviewResult.value.sites || []).map((site) => [site.site, site]));
+      wordpressProvisioning = overviewResult.value.wordpress_provisioning || wordpressProvisioning;
       overviewError = null;
     } else {
       overviewError = overviewResult.reason?.message || 'request failed';
+    }
+    const templateSelector = $('#siteCreateTemplate');
+    const wordpressOption = templateSelector && [...templateSelector.options].find((option) => option.value === 'wordpress');
+    const capabilityStatus = $('#panelWordPressCapabilityStatus');
+    if (wordpressOption) {
+      wordpressOption.disabled = wordpressProvisioning?.available !== true;
+      wordpressOption.title = wordpressOption.disabled
+        ? (wordpressProvisioning?.reasons || ['Server capability information is unavailable.']).join(' ')
+        : '';
+    }
+    if (capabilityStatus) {
+      capabilityStatus.textContent = wordpressProvisioning?.available === true
+        ? 'WordPress setup is available on this server.'
+        : `WordPress setup is unavailable: ${(wordpressProvisioning?.reasons || ['server capability information is unavailable']).join(' ')}`;
+    }
+    if (wordpressOption && wordpressOption.disabled && templateSelector.value === 'wordpress') {
+      templateSelector.value = 'php';
+      templateSelector.dispatchEvent(new Event('change', { bubbles: true }));
     }
     if (!backupResult || backupResult.value === null) {
       backups = [];

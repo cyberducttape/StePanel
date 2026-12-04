@@ -1,0 +1,125 @@
+// Browser contract for both managed-database interfaces. API responses are
+// mocked so the test verifies the UI sequence and request bodies without
+// changing a real database or creating a real backup.
+const { test, expect } = require('@playwright/test');
+
+const enabled = Boolean(process.env.STEPANEL_E2E_BASE_URL);
+const username = process.env.STEPANEL_E2E_USERNAME || 'admin';
+const password = process.env.STEPANEL_E2E_PASSWORD;
+const totp = process.env.STEPANEL_E2E_TOTP;
+
+const json = (body, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+test('administrator and site workspace database lifecycle use preview and safety backup contracts', async ({ page }) => {
+  test.skip(!enabled || !password, 'Set STEPANEL_E2E_BASE_URL and STEPANEL_E2E_PASSWORD for a disposable seeded instance');
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  if (totp) await page.getByLabel('Authenticator code').fill(totp);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).not.toHaveURL(/\/login$/);
+
+  // Keep the lifecycle form active in this mocked browser contract even when
+  // the test host does not have a local database helper installed.
+  await page.addInitScript(() => {
+    const enableDatabaseForm = () => document.querySelectorAll('#databaseForm button').forEach((button) => { button.disabled = false; });
+    new MutationObserver(enableDatabaseForm).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  });
+
+  const databases = [
+    { name: 'site_db', site: 'shop', user: 'site_user', bytes: 4096, encoding: 'utf8mb4' },
+    { name: 'admin_db', site: 'shop', user: 'admin_user', bytes: 8192, encoding: 'utf8mb4' },
+  ];
+  const requests = [];
+  await page.route('**/api/sites/overview**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('/shop')) return route.fulfill(json({ site: 'shop', routes: [], applications: [], proxies: [], database_count: databases.length }));
+    return route.fulfill(json({ sites: [{ site: 'shop', routes: [], applications: [], database_count: databases.length }], wordpress_provisioning: { available: false, reasons: ['The selected database engine is PostgreSQL.'] } }));
+  });
+  await page.route('**/api/sites/suspensions', (route) => route.fulfill(json({ suspensions: [] })));
+  await page.route('**/api/backups**', (route) => route.fulfill(json({ backups: [] })));
+  await page.route('**/api/databases**', async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    const name = decodeURIComponent(pathname.split('/').filter(Boolean)[2] || '');
+    requests.push({ method: request.method(), path: pathname, body: request.postDataJSON() });
+    if (pathname === '/api/databases' && request.method() === 'GET') return route.fulfill(json({ databases }));
+    if (pathname === '/api/databases' && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      databases.push({ name: body.name, site: body.site, user: body.user, bytes: 0, encoding: 'utf8mb4' });
+      return route.fulfill(json({ created: body.name }, 201));
+    }
+    if (pathname.endsWith('/deletion-preview') && request.method() === 'GET') {
+      return route.fulfill(json({
+        database: databases.find((item) => item.name === name), engine: 'mariadb',
+        database_effect: `Drop database ${name}.`,
+        backup_effect: 'Create and verify a safety backup before deletion.',
+        service_effect: 'The database server remains running.', preview_token: `preview-${name}`,
+      }));
+    }
+    if (pathname.endsWith('/credentials') && request.method() === 'PATCH') return route.fulfill({ status: 204, body: '' });
+    if (request.method() === 'DELETE') {
+      const body = request.postDataJSON();
+      requests[requests.length - 1].body = body;
+      databases.splice(databases.findIndex((item) => item.name === name), 1);
+      return route.fulfill(json({ deleted: name, safety_backup: { path: `/backups/${name}.sql.gz`, sha256: 'abc123' } }));
+    }
+    return route.fulfill(json({ error: 'unexpected database request' }, 500));
+  });
+
+  await page.reload();
+  await page.goto('/#site=shop&tab=databases');
+  const sitePanel = page.locator('#siteDetail');
+  await expect(sitePanel.getByRole('heading', { name: 'Create a database' })).toBeVisible();
+  await sitePanel.getByLabel('Database name').fill('site_new');
+  await sitePanel.getByLabel('Database user').fill('site_new_user');
+  await sitePanel.getByLabel('Password').fill('Long-site-database-password-123');
+  await sitePanel.getByRole('button', { name: 'Create database' }).click();
+  await expect(sitePanel).toContainText('Database site_new created.');
+  expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases')?.body).toMatchObject({ name: 'site_new', user: 'site_new_user', site: 'shop' });
+
+  const sitePassword = sitePanel.getByLabel('New password for site_new');
+  await sitePassword.fill('Rotated-site-database-password-456');
+  await sitePanel.getByRole('button', { name: 'Rotate credentials' }).click();
+  await expect(sitePanel).toContainText('Credentials rotated for site_new');
+  expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/site_new/credentials'))?.body).toMatchObject({ user: 'site_new_user', password: 'Rotated-site-database-password-456' });
+
+  await sitePanel.getByRole('button', { name: 'Delete', exact: true }).last().click();
+  const siteDialog = page.getByRole('dialog');
+  await expect(siteDialog).toContainText('Create and verify a safety backup before deletion.');
+  await siteDialog.getByLabel('Type DROP site_new to confirm').fill('DROP site_new');
+  await siteDialog.getByRole('button', { name: 'Create safety backup and delete' }).click();
+  await expect(sitePanel).toContainText('/backups/site_new.sql.gz');
+  const siteDelete = requests.find((item) => item.method === 'DELETE' && item.path.endsWith('/site_new'));
+  expect(siteDelete?.body).toMatchObject({ user: 'site_new_user', confirm: 'DROP site_new', preview_token: 'preview-site_new' });
+  expect(requests.some((item) => item.method === 'GET' && item.path.endsWith('/site_new/deletion-preview'))).toBe(true);
+
+  await page.goto('/');
+  const adminTools = page.locator('#customer-admin-tools');
+  await adminTools.locator('summary').click();
+  const adminForm = page.locator('#databaseForm');
+  await adminForm.getByLabel('Database name').fill('admin_new');
+  await adminForm.getByLabel('Database user').fill('admin_new_user');
+  await adminForm.getByLabel('Owning site').fill('shop');
+  await adminForm.getByLabel('Password').fill('Long-admin-database-password-123');
+  await adminForm.getByRole('button', { name: 'Create database' }).click();
+  await expect(page.locator('#databaseStatus')).toContainText('Database created.');
+  expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop' });
+
+  const adminRow = page.locator('#databaseInventory .database-record').filter({ hasText: 'admin_new' });
+  await adminRow.getByPlaceholder('New password (20+ characters)').fill('Rotated-admin-database-password-456');
+  await adminRow.getByRole('button', { name: 'Rotate' }).click();
+  await expect(page.locator('#databaseStatus')).toContainText('Credentials rotated for admin_new');
+  expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/admin_new/credentials'))?.body).toMatchObject({ user: 'admin_new_user', password: 'Rotated-admin-database-password-456' });
+
+  await adminRow.getByPlaceholder('DROP admin_new').fill('DROP admin_new');
+  await adminRow.getByRole('button', { name: 'Delete' }).click();
+  const adminDialog = page.getByRole('dialog');
+  await expect(adminDialog).toContainText('Create and verify a safety backup before deletion.');
+  await adminDialog.getByLabel('Type DROP admin_new to confirm').fill('DROP admin_new');
+  await adminDialog.getByRole('button', { name: 'Create safety backup and delete' }).click();
+  await expect(page.locator('#databaseStatus')).toContainText('/backups/admin_new.sql.gz');
+  const adminDelete = requests.find((item) => item.method === 'DELETE' && item.path.endsWith('/admin_new'));
+  expect(adminDelete?.body).toMatchObject({ user: 'admin_new_user', confirm: 'DROP admin_new', preview_token: 'preview-admin_new' });
+  expect(requests.some((item) => item.method === 'GET' && item.path.endsWith('/admin_new/deletion-preview'))).toBe(true);
+});

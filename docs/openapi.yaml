@@ -598,6 +598,13 @@ paths:
       x-stepanel-cli: sites list
       responses:
         '200': {description: Sites with document roots, routes, applications, and managed database counts}
+  /api/v1/site-capabilities:
+    get:
+      summary: Report site provisioning capabilities and blockers
+      operationId: getSiteCapabilities
+      responses:
+        '200': {description: Site provisioning capability flags with actionable unavailability reasons}
+        '403': {description: Site read scope is required}
   /api/v1/sites/overview/:
     get:
       summary: Inspect one site-centric developer workspace

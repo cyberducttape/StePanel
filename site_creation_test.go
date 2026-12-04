@@ -618,3 +618,40 @@ func TestSiteCreateEndpointPlacesSitesInAccounts(t *testing.T) {
 		t.Fatalf("addon site without a domain = %d", rec.Code)
 	}
 }
+
+func TestWordPressProvisioningCapabilityExplainsUnsupportedHost(t *testing.T) {
+	app := &App{Config: Config{DBEngine: "postgresql", WebServer: "openlitespeed"}}
+	capability := app.wordpressProvisioningCapability()
+	if capability.Available || len(capability.Reasons) < 6 {
+		t.Fatalf("unsupported host capability = %+v", capability)
+	}
+	joined := strings.Join(capability.Reasons, "\n")
+	for _, reason := range []string{"MySQL or MariaDB", "OpenLiteSpeed", "managed database helper", "WP-CLI", "backup root", "Durable route state"} {
+		if !strings.Contains(joined, reason) {
+			t.Errorf("capability reasons do not explain %q: %s", reason, joined)
+		}
+	}
+	response := httptest.NewRecorder()
+	app.siteCapabilities(response, httptest.NewRequest(http.MethodGet, "/api/site-capabilities", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"wordpress_provisioning":{"available":false,"reasons":[`) || !strings.Contains(response.Body.String(), "selected database engine is PostgreSQL") {
+		t.Fatalf("site capabilities response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestWordPressProvisioningCapabilityAvailableWithRequiredHostFeatures(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"dbctl", "wp"} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := &App{Config: Config{
+		DBEngine: "mariadb", WebServer: "caddy", DBCtl: filepath.Join(root, "dbctl"),
+		WPCLI: filepath.Join(root, "wp"), BackupRoot: filepath.Join(root, "backups"),
+	}, Routes: &RouteStore{}}
+	capability := app.wordpressProvisioningCapability()
+	if !capability.Available || len(capability.Reasons) != 0 {
+		t.Fatalf("supported host capability = %+v", capability)
+	}
+}

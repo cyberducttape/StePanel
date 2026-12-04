@@ -1495,8 +1495,26 @@
     const all = await ctx.getJSON('/api/databases').catch((error) => ({ __error: error, databases: [] }));
     const owned = (all.databases || []).filter((db) => db.site === site);
     const output = ctx.statusOutput();
+    output.id = 'siteDatabaseStatus';
+    const livePanel = () => document.querySelector('#siteDetail .workspace-tabpanel') || panel;
     const databaseList = all.__error ? errorState('Database inventory', all.__error) : el('ul', { className: 'resource-list' }, owned.length ? owned.map((db) => el('li', { className: 'resource-list-item' }, [
       el('div', { className: 'item-meta' }, [el('strong', {}, db.name), el('small', {}, `${ctx.formatBytes(db.bytes)}${db.user ? ` · user ${db.user}` : ''}`)]),
+      ctx.can('database:write') && db.user ? (() => {
+        const password = field({ label: `New password for ${db.name}`, name: 'password', type: 'password', minlength: 20, required: true, hint: '20+ characters. Update the application secret after rotation.' });
+        const rotationOutput = ctx.statusOutput();
+        return el('form', { className: 'database-inline', onSubmit: async (event) => {
+          event.preventDefault();
+          const buttonNode = event.currentTarget.querySelector('button[type="submit"]');
+          buttonNode.disabled = true;
+          rotationOutput.textContent = 'Rotating credentials…';
+          try {
+            await ctx.patchJSON(`/api/databases/${encodeURIComponent(db.name)}/credentials`, { user: db.user, password: password.querySelector('input').value });
+            event.currentTarget.reset();
+            rotationOutput.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;
+          } catch (error) { rotationOutput.textContent = error.message; }
+          finally { buttonNode.disabled = false; }
+        } }, [password, el('button', { type: 'submit', className: 'quiet-action' }, 'Rotate credentials'), rotationOutput]);
+      })() : null,
       ctx.can('database:write') ? el('div', { className: 'item-actions' }, [
         ctx.button('Delete', async () => {
           output.textContent = 'Loading deletion preview…';
@@ -1512,14 +1530,16 @@
             message: [preview.database_effect, preview.backup_effect, preview.service_effect].join('\n\n'),
             facts: [['Database', preview.database.name], ['Engine', preview.engine], ['Size', ctx.formatBytes(preview.database.bytes)], ['Owning site', preview.database.site], ['Database user', preview.database.user]],
             confirmText: `DROP ${db.name}`,
-            actionLabel: 'Delete database',
+            actionLabel: 'Create safety backup and delete',
           });
           if (!confirmed) return;
           output.textContent = 'Deleting…';
           try {
-            await api.request(`/api/databases/${encodeURIComponent(db.name)}`, { method: 'DELETE', json: { user: db.user, confirm: `DROP ${db.name}`, preview_token: preview.preview_token } });
-            output.textContent = 'Database deleted.';
-            renderDatabasesTab(site, panel, ctx);
+            const deleted = await api.request(`/api/databases/${encodeURIComponent(db.name)}`, { method: 'DELETE', json: { user: db.user, confirm: `DROP ${db.name}`, preview_token: preview.preview_token } });
+            const targetPanel = livePanel();
+            await renderDatabasesTab(site, targetPanel, ctx);
+            const refreshedOutput = targetPanel.querySelector('#siteDatabaseStatus');
+            if (refreshedOutput) refreshedOutput.textContent = `Created and verified safety backup ${deleted.safety_backup?.path || '(path not reported)'}, then deleted ${db.name}.`;
           } catch (error) { output.textContent = error.message; }
         }, { className: 'danger' }),
       ]) : null,
@@ -1546,8 +1566,10 @@
             site,
             password: passwordField.querySelector('input').value,
           });
-          createOutput.textContent = 'Database created.';
-          renderDatabasesTab(site, panel, ctx);
+          const targetPanel = livePanel();
+          await renderDatabasesTab(site, targetPanel, ctx);
+          const refreshedOutput = targetPanel.querySelector('#siteDatabaseStatus');
+          if (refreshedOutput) refreshedOutput.textContent = `Database ${nameField.querySelector('input').value} created.`;
         } catch (error) { createOutput.textContent = error.message; }
       },
     }, [nameField, userField, passwordField, el('button', { type: 'submit', className: 'primary-action' }, 'Create database'), createOutput]);
@@ -2580,7 +2602,26 @@
     }
     const activeSites = (siteData.sites || []).filter((site) => !site.deleted);
     const templateSelect = document.querySelector('#siteCreateTemplate');
-    if (isAdministrator && activeSites.length === 0 && templateSelect &&
+    const wordpressCapability = siteData.wordpress_provisioning;
+    if (templateSelect) {
+      const wordpressOption = Array.from(templateSelect.options).find((option) => option.value === 'wordpress');
+      const capabilityStatus = document.querySelector('#wordpressCapabilityStatus');
+      const wordpressAvailable = wordpressCapability?.available === true;
+      if (wordpressOption) {
+        wordpressOption.disabled = !wordpressAvailable;
+        wordpressOption.title = wordpressAvailable ? '' : (wordpressCapability?.reasons || ['Provisioning requirements could not be checked.']).join(' ');
+      }
+      if (capabilityStatus) {
+        capabilityStatus.textContent = wordpressAvailable
+          ? 'WordPress setup is available on this server.'
+          : `WordPress setup is unavailable: ${(wordpressCapability?.reasons || ['server capability information is unavailable']).join(' ')}`;
+      }
+      if (!wordpressAvailable && templateSelect.value === 'wordpress') {
+        templateSelect.value = 'php';
+        templateSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+    if (activeSites.length === 0 && templateSelect && wordpressCapability?.available === true &&
         templateSelect.dataset.userSelected !== 'true' &&
         templateSelect.value !== 'wordpress') {
       // Make the guided first-site path visible without requiring the

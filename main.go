@@ -1180,14 +1180,15 @@ func (a *App) Capabilities() map[string]bool {
 		}
 	}
 	return map[string]bool{
-		"certificates":       a.Config.WebServer == "apache" && commandAvailable(a.Config.Certbot),
-		"mysql_restores":     mysqlCompatible(a.Config),
-		"database_lifecycle": a.DatabaseAdmin().LifecycleReady,
-		"database_pitr":      false,
-		"database_failover":  false,
-		"node_apps":          hasNode && commandAvailable(a.Config.AppCtl) && commandAvailable(a.Config.ProxyCtl),
-		"wpress":             allReady(WPressPreflight(a.Config)),
-		"htaccess_import":    a.Config.WebServer == "caddy" && commandAvailable(a.Config.VHostCtl),
+		"wordpress_provisioning": a.wordpressProvisioningCapability().Available,
+		"certificates":           a.Config.WebServer == "apache" && commandAvailable(a.Config.Certbot),
+		"mysql_restores":         mysqlCompatible(a.Config),
+		"database_lifecycle":     a.DatabaseAdmin().LifecycleReady,
+		"database_pitr":          false,
+		"database_failover":      false,
+		"node_apps":              hasNode && commandAvailable(a.Config.AppCtl) && commandAvailable(a.Config.ProxyCtl),
+		"wpress":                 allReady(WPressPreflight(a.Config)),
+		"htaccess_import":        a.Config.WebServer == "caddy" && commandAvailable(a.Config.VHostCtl),
 	}
 }
 

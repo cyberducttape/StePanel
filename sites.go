@@ -230,8 +230,9 @@ func (a *App) siteOverviewList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := map[string]any{
-		"sites": authorized,
-		"time":  time.Now().UTC(),
+		"sites":                  authorized,
+		"wordpress_provisioning": a.wordpressProvisioningCapability(),
+		"time":                   time.Now().UTC(),
 	}
 	if a.MetadataCache != nil {
 		response["metadata_age_sec"] = a.MetadataCache.StalenessSeconds() // How many seconds old the cached metadata is
