@@ -95,7 +95,7 @@ shell-contract-check:
 	bash scripts/test-install-guided-settings.sh
 	bash scripts/test-install-first-login.sh
 	bash scripts/test-evaluation-entrypoint.sh
-	bash -n scripts/get-stepanel.sh scripts/enable-quotas.sh
+	bash -n scripts/get-stepanel.sh scripts/enable-quotas.sh deploy/integrations/install-wp-cli.sh
 	bash scripts/test-get-stepanel.sh
 	bash scripts/test-install-leftovers.sh
 

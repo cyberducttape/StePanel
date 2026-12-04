@@ -268,3 +268,28 @@ func TestInstallerJournalRecordsExpandOnlyAssignedVariables(t *testing.T) {
 		t.Fatal("found no journal record expansions to check")
 	}
 }
+
+// The installer must put the WP-CLI release the WordPress lab proof is
+// pinned to, with the same digest, and roll it back with the other files.
+func TestInstallerPinsTheTestedWPCLIRelease(t *testing.T) {
+	installer := string(mustReadTestFile(t, "deploy/integrations/install-wp-cli.sh"))
+	fixtures := string(mustReadTestFile(t, "deploy/lab/fetch-wordpress-smoke-fixtures.sh"))
+	version := regexp.MustCompile(`WP_CLI_VERSION='([0-9.]+)'`).FindStringSubmatch(installer)
+	digest := regexp.MustCompile(`WP_CLI_SHA256='([0-9a-f]{64})'`).FindStringSubmatch(installer)
+	if version == nil || digest == nil {
+		t.Fatal("install-wp-cli.sh does not pin a WP-CLI version and SHA-256")
+	}
+	pinned := regexp.MustCompile(`fetch wp-cli-([0-9.]+)\.phar \\\n\s+\S+ \\\n\s+([0-9a-f]{64})`).FindStringSubmatch(fixtures)
+	if pinned == nil {
+		t.Fatal("the WordPress lab fixtures no longer pin a WP-CLI release")
+	}
+	if version[1] != pinned[1] || digest[1] != pinned[2] {
+		t.Fatalf("installer pins WP-CLI %s (%s), lab proof uses %s (%s)", version[1], digest[1], pinned[1], pinned[2])
+	}
+	script := string(mustReadTestFile(t, "install.sh"))
+	for _, want := range []string{`INSTALL_WPCLI="${STEPANEL_INSTALL_WPCLI:-1}"`, "deploy/integrations/install-wp-cli.sh\" \"$WPCLI\"", "  /usr/local/sbin/stepanel-appctl\n  \"$WPCLI\"\n"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("install.sh lacks %q", want)
+		}
+	}
+}

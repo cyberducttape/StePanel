@@ -667,6 +667,7 @@ In an interactive terminal, the installer asks for the database engine and versi
 | `STEPANEL_FTP_CERT_FILE` / `STEPANEL_FTP_KEY_FILE` | Absolute paths | Required certificate and key when activating FTPS |
 | `STEPANEL_FTP_PASSIVE_MIN` / `STEPANEL_FTP_PASSIVE_MAX` | Port range | Passive FTP port range; defaults to `40100-40200` |
 | `STEPANEL_INSTALL_NODE` | `0` or `1` | Install NVM for the StePanel service account |
+| `STEPANEL_INSTALL_WPCLI` | `1` (default) or `0` | Install the tested WP-CLI release (SHA-256 verified) at `/usr/local/bin/wp`, which WordPress site creation needs. An existing WP-CLI there is kept. A failed download does not fail the install; rerun `deploy/integrations/install-wp-cli.sh` as root |
 | `STEPANEL_NODE_VERSIONS` | Comma-separated versions | Node versions to install through NVM |
 | `STEPANEL_GIT_ALLOWED_HOSTS` | Comma-separated hostnames | Exact public HTTPS/private SSH repository hosts allowed for Git deployment; defaults to GitHub, GitLab, and Bitbucket |
 | `STEPANEL_GIT_WEBHOOK_SECRET` | Legacy shared secret (deprecated) | Retained for configuration compatibility; webhook deployment requires a distinct per-site control-plane secret. |

@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The installer installs the WP-CLI release WordPress provisioning is tested
+  with (2.12.0, SHA-256 pinned) at `/usr/local/bin/wp`, so "Create WordPress
+  site" works on a fresh server. An existing WP-CLI is kept; set
+  `STEPANEL_INSTALL_WPCLI=0` to skip. A failed download leaves the install
+  working with a retry command.
+
 - **One-command setup.** `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash`
   installs the bootstrap packages, creates a sudo account on a root-only VPS,
   clones or fast-forwards `~/StePanel`, and starts the guided installer.
@@ -65,6 +71,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Creating a WordPress site always failed at "install WordPress": the
+  site-user helper refused `wp core install --url=…`, treating its required
+  URL as the global `--url` option. The helper now accepts `--url=https://HOST`
+  for `core install` only; the broker validates that URL first.
 - Creating any PHP site on a fresh install failed with "failed to open
   error_log (/var/log/php8.3-fpm.log): Read-only file system". The shared
   PHP-FPM pool check ran against the distribution's main config, whose error

@@ -217,6 +217,8 @@ FTP_PASSIVE_MIN="${STEPANEL_FTP_PASSIVE_MIN:-40100}"
 FTP_PASSIVE_MAX="${STEPANEL_FTP_PASSIVE_MAX:-40200}"
 FTP_CERT_FILE="${STEPANEL_FTP_CERT_FILE:-}"; FTP_KEY_FILE="${STEPANEL_FTP_KEY_FILE:-}"
 INSTALL_NODE="${STEPANEL_INSTALL_NODE:-0}"; NODE_VERSIONS="${STEPANEL_NODE_VERSIONS:-20.18.0}"
+# WordPress site creation needs WP-CLI; install the tested release by default.
+INSTALL_WPCLI="${STEPANEL_INSTALL_WPCLI:-1}"
 INSTALL_SECURITY="${STEPANEL_INSTALL_SECURITY:-0}"
 INSTALL_TLS="${STEPANEL_INSTALL_TLS:-0}"
 WEB_SERVER="${STEPANEL_WEBSERVER:-}"
@@ -344,6 +346,7 @@ if [[ "$ACTIVATE_FTP" == "1" && ( ! -f "$FTP_CERT_FILE" || ! -r "$FTP_CERT_FILE"
 if [[ "$ACTIVATE_FTP" == "1" && ( "$FTP_CERT_FILE" != /* || "$FTP_KEY_FILE" != /* || "$FTP_CERT_FILE" =~ [[:space:]] || "$FTP_KEY_FILE" =~ [[:space:]] ) ]]; then echo "FTPS certificate and key paths must be absolute and contain no whitespace." >&2; exit 1; fi
 if [[ ! "$FTP_PASSIVE_MIN" =~ ^[0-9]+$ || ! "$FTP_PASSIVE_MAX" =~ ^[0-9]+$ || "$FTP_PASSIVE_MIN" -lt 1024 || "$FTP_PASSIVE_MAX" -gt 65535 || "$FTP_PASSIVE_MIN" -ge "$FTP_PASSIVE_MAX" ]]; then echo "STEPANEL_FTP_PASSIVE_MIN/MAX must define a valid increasing port range." >&2; exit 1; fi
 if [[ "$INSTALL_NODE" != "0" && "$INSTALL_NODE" != "1" ]]; then echo "STEPANEL_INSTALL_NODE must be 0 or 1." >&2; exit 1; fi
+if [[ "$INSTALL_WPCLI" != "0" && "$INSTALL_WPCLI" != "1" ]]; then echo "STEPANEL_INSTALL_WPCLI must be 0 or 1." >&2; exit 1; fi
 if [[ "$INSTALL_SECURITY" != "0" && "$INSTALL_SECURITY" != "1" ]]; then echo "STEPANEL_INSTALL_SECURITY must be 0 or 1." >&2; exit 1; fi
 if [[ "$INSTALL_TLS" != "0" && "$INSTALL_TLS" != "1" ]]; then echo "STEPANEL_INSTALL_TLS must be 0 or 1." >&2; exit 1; fi
 if [[ ! "$STAGE_RETENTION_HOURS" =~ ^[1-9][0-9]*$ ]]; then echo "STEPANEL_STAGE_RETENTION_HOURS must be a positive integer." >&2; exit 1; fi
@@ -1180,6 +1183,7 @@ managed_targets=(
   /usr/local/bin/stepanelctl
   "$APP_DIR/integrations/install-fail2ban.sh"
   /usr/local/sbin/stepanel-appctl
+  "$WPCLI"
   /usr/local/sbin/stepanel-env-exec
   /usr/local/share/stepanel/python/gunicorn-23.0.0.requirements.txt
   /usr/local/sbin/stepanel-gitctl
@@ -1298,6 +1302,17 @@ install -d -m 0750 -o "$APP_USER" -g "$APP_USER" /var/backups/stepanel
 usermod -a -G "$WEB_GROUP" "$APP_USER"
 install_journal_record identity_setup complete manual "stepanel account and web-group membership established; these host account changes are not automatically removed"
 if [[ "$INSTALL_NODE" == "1" ]]; then bash "$ROOT_DIR/deploy/integrations/install-node-nvm.sh" "$APP_USER" "$APP_DIR/.nvm" "$NODE_VERSIONS"; fi
+# A failed WP-CLI download must not roll back an otherwise working panel:
+# blank PHP sites still work, and the summary says how to retry.
+WPCLI_STATUS=skipped
+if [[ "$INSTALL_WPCLI" == "1" ]]; then
+  if bash "$ROOT_DIR/deploy/integrations/install-wp-cli.sh" "$WPCLI"; then
+    WPCLI_STATUS=installed
+  else
+    WPCLI_STATUS=failed
+    echo "WP-CLI could not be installed; WordPress site creation stays unavailable until it is (blank PHP sites work)." >&2
+  fi
+fi
 if [[ "$INSTALL_SECURITY" == "1" ]]; then
   if [[ "$PKG" == "apt" ]]; then apt-get install -y clamav clamav-daemon inotify-tools; else dnf install -y clamav clamav-update inotify-tools; fi
   install -d -m 0700 "$DATA_DIR/quarantine"
@@ -2046,6 +2061,11 @@ echo "StePanel installed with $WEB_SERVER and $DB_ENGINE ($DB_VERSION). Verify s
 install_print_verification_report "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)"
 install_print_first_login_steps "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$APACHE_SERVICE" "$DB_SERVICE" "${STEPANEL_ALERT_EMAIL_TO:-}"
 echo 'Optional integration status (independent of core panel readiness):'
+case $WPCLI_STATUS in
+  installed) echo "  INSTALLED: WP-CLI for WordPress site creation ($WPCLI)" ;;
+  failed) echo "  FAILED: WP-CLI for WordPress site creation; retry with: sudo bash $ROOT_DIR/deploy/integrations/install-wp-cli.sh" ;;
+  *) echo "  NOT SELECTED: WP-CLI for WordPress site creation (STEPANEL_INSTALL_WPCLI=0)" ;;
+esac
 for integration in NODE SECURITY DB_ADMIN MODSEC MAIL FTP; do
   case $integration in
     NODE) selected=$INSTALL_NODE; label='Node.js runtime' ;;
