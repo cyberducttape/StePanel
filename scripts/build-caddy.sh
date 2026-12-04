@@ -20,8 +20,18 @@ go_bin=${GO:-go}
 command -v -- "$go_bin" >/dev/null 2>&1 || { echo 'Go is required to build the release Caddy binary.' >&2; exit 1; }
 go_bin=$(command -v -- "$go_bin")
 export PATH="$(dirname "$go_bin"):$PATH"
-"$go_bin" install "github.com/caddyserver/xcaddy/cmd/xcaddy@$xcaddy_version"
-xcaddy_bin="$("$go_bin" env GOPATH)/bin/xcaddy"
+tool_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-tools.XXXXXX")
+patch_workspace=
+cleanup_build_workspaces() {
+  if [[ -n $patch_workspace ]]; then
+    chmod -R u+w -- "$patch_workspace" 2>/dev/null || true
+    rm -rf -- "$patch_workspace"
+  fi
+  rm -rf -- "$tool_dir"
+}
+trap cleanup_build_workspaces EXIT
+GOBIN="$tool_dir" "$go_bin" install "github.com/caddyserver/xcaddy/cmd/xcaddy@$xcaddy_version"
+xcaddy_bin="$tool_dir/xcaddy"
 [[ -x $xcaddy_bin ]] || { echo 'pinned xcaddy build tool is unavailable' >&2; exit 1; }
 
 # Souin v1.7.9 (used by cache-handler v0.17.0) creates a signal.NotifyContext
@@ -32,11 +42,6 @@ xcaddy_bin="$("$go_bin" env GOPATH)/bin/xcaddy"
 # of the process; give it a process-lifetime context instead of registering one
 # signal watcher per middleware instance.
 patch_workspace=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-cache-patch.XXXXXX")
-cleanup_patch_workspace() {
-  chmod -R u+w -- "$patch_workspace" 2>/dev/null || true
-  rm -rf -- "$patch_workspace"
-}
-trap cleanup_patch_workspace EXIT
 cat > "$patch_workspace/go.mod" <<'EOF'
 module stepanel-caddy-cache-patch
 

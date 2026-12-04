@@ -5,7 +5,8 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 uid=$(id -u)
-source "$repo/deploy/lib/install-env-file.sh"
+helper="$repo/deploy/lib/install-env-file.sh"
+source "$helper"
 
 # Promotion runs for real against files owned by the test user; the target
 # owner is the test user because an unprivileged test cannot chown to root.
@@ -27,6 +28,24 @@ for origin in direct-setup guided-setup; do
   secure "$file"
   [[ $(stat -c '%u %a %h' -- "$file") == "$uid 600 1" ]]
 done
+
+# Reading settings for a dry-run preview must not promote ownership or change
+# mode. A later install may secure them only if the reviewed snapshot remains
+# byte-for-byte identical.
+preview_file="$tmp/preview.env"
+printf 'STEPANEL_PANEL_HOSTNAME="preview.example.test"\n' > "$preview_file"
+chmod 0600 "$preview_file"
+preview_before=$(stat -c '%u %a %h' -- "$preview_file")
+preview_snapshot=$(SUDO_UID=$uid bash -c 'source "$1"; read_settings_snapshot "$2" "$3"' bash "$helper" "$preview_file" "$uid")
+[[ $(stat -c '%u %a %h' -- "$preview_file") == "$preview_before" ]]
+preview_value=$(SUDO_UID=$uid bash -c 'source "$1"; load_env_snapshot "$2" "$3"; printf %s "$STEPANEL_PANEL_HOSTNAME"' bash "$helper" "$preview_snapshot" "$preview_file")
+[[ $preview_value == preview.example.test ]]
+printf 'STEPANEL_PANEL_HOSTNAME="changed.example.test"\n' > "$preview_file"
+if (SUDO_UID=$uid INSTALL_SETTINGS_TARGET_UID=$uid secure_install_settings_file "$preview_file" "$preview_snapshot") 2>/dev/null; then
+  echo 'settings promotion accepted content changed after the preview snapshot' >&2
+  exit 1
+fi
+[[ $(stat -c '%u %a %h' -- "$preview_file") == "$preview_before" ]]
 
 # A symlink is refused and its target's metadata is never changed.
 target="$tmp/symlink-target.env"
@@ -60,18 +79,19 @@ grep -Fq 'os.fchown(fd' "$repo/deploy/lib/install-env-file.sh"
 # Keep the promotion outside the branch that generates new answers, so reuse
 # and freshly generated settings both receive the same treatment.
 reuse_line=$(grep -n 'if \[\[ \$reuse_answers != y \]\]' "$repo/install.sh" | head -1 | cut -d: -f1)
-config_branch_line=$(grep -n 'if \[\[ -n \$CONFIG_FILE \]\]; then' "$repo/install.sh" | head -1 | cut -d: -f1)
-secure_line=$(grep -n 'secure_install_settings_file "\$CONFIG_FILE"' "$repo/install.sh" | head -1 | cut -d: -f1)
-load_line=$(grep -n 'load_env_file "\$CONFIG_FILE" private' "$repo/install.sh" | head -1 | cut -d: -f1)
-[[ -n $reuse_line && -n $config_branch_line && -n $secure_line && -n $load_line && \
-  $reuse_line -lt $config_branch_line && $config_branch_line -lt $secure_line &&
-  $secure_line -lt $load_line ]] || {
-  echo 'every installer settings file must be secured before loading it' >&2
+snapshot_line=$(grep -n 'CONFIG_SNAPSHOT=$(read_settings_snapshot' "$repo/install.sh" | head -1 | cut -d: -f1)
+load_snapshot_line=$(grep -n 'load_env_snapshot "\$CONFIG_SNAPSHOT"' "$repo/install.sh" | head -1 | cut -d: -f1)
+dry_run_line=$(grep -n 'if (( DRY_RUN == 1 )); then' "$repo/install.sh" | head -1 | cut -d: -f1)
+secure_line=$(grep -n 'secure_install_settings_file "\$CONFIG_FILE" "\$CONFIG_SNAPSHOT"' "$repo/install.sh" | head -1 | cut -d: -f1)
+[[ -n $reuse_line && -n $snapshot_line && -n $load_snapshot_line && -n $dry_run_line && -n $secure_line && \
+  $reuse_line -lt $snapshot_line && $snapshot_line -lt $load_snapshot_line &&
+  $load_snapshot_line -lt $dry_run_line && $dry_run_line -lt $secure_line ]] || {
+  echo 'settings must be read-only through preview and secured only after confirmation' >&2
   exit 1
 }
 
-grep -Fq 'No system services were changed. Your saved settings were secured at $CONFIG_FILE and can be reused;' "$repo/install.sh" || {
-  echo 'installer cancellation must distinguish secured setup settings from system-service changes' >&2
+grep -Fq 'No system services were changed. Your saved settings at $CONFIG_FILE can be reused;' "$repo/install.sh" || {
+  echo 'installer cancellation must distinguish saved setup settings from system-service changes' >&2
   exit 1
 }
 grep -Fq 'print_install_settings_reuse_command "$CONFIG_FILE"' "$repo/install.sh" || {

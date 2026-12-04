@@ -71,6 +71,18 @@ done
 . "$ROOT_DIR/deploy/lib/install-quota-preflight.sh"
 # shellcheck source=deploy/lib/install-tenant-egress.sh
 . "$ROOT_DIR/deploy/lib/install-tenant-egress.sh"
+. "$ROOT_DIR/deploy/lib/install-lock.sh"
+
+# Serialize authoritative state discovery and guided secret generation across
+# separate source checkouts. Plain host-plan previews stay read-only; guided
+# previews still lock while their wizard prepares settings.
+if (( DRY_RUN == 0 || GUIDED == 1 )); then
+  command -v flock >/dev/null 2>&1 || { echo 'flock is required for installation locking.' >&2; exit 1; }
+  install_acquire_host_lock /run/stepanel-installer 0 0 || exit $?
+fi
+if (( DRY_RUN == 1 && GUIDED == 1 )); then
+  echo 'Guided dry-run previews host installation changes; setup may save its settings and rclone may save provider credentials.'
+fi
 
 if (( GUIDED == 1 )); then
   [[ -z $CONFIG_FILE ]] || { echo "--guided and --config cannot be combined; --guided writes its own settings file." >&2; exit 64; }
@@ -112,24 +124,23 @@ if (( GUIDED == 1 )); then
   fi
   echo
 fi
+# On upgrades, retain the generated runtime configuration unless the operator
+# explicitly supplied a replacement STEPANEL_* environment variable. Load it
+# first so a saved first-install config cannot replace keys after another
+# checkout completes the installation while this invocation waits for the lock.
+if [[ -f "$ENV_FILE" ]]; then
+  load_env_file "$ENV_FILE"
+fi
+CONFIG_SNAPSHOT=
 if [[ -n $CONFIG_FILE ]]; then
-  # Both `setup --output` and an operator-prepared config normally belong to
-  # the invoking user. Validate its owner, privacy, link count, and file type,
-  # then make it root-owned before parsing secrets. This also handles guided
-  # settings, so there is one config admission rule for every install path.
-  secure_install_settings_file "$CONFIG_FILE" || exit $?
-  load_env_file "$CONFIG_FILE" private
+  validate_settings_file "$CONFIG_FILE" || exit $?
+  CONFIG_SNAPSHOT=$(read_settings_snapshot "$CONFIG_FILE" "${SUDO_UID:-0}") || exit $?
+  load_env_snapshot "$CONFIG_SNAPSHOT" "$CONFIG_FILE"
 fi
 if (( SETUP_ONLY )); then
   (( GUIDED == 1 && DRY_RUN == 0 )) || { echo '--setup-only can only be used with an interactive --guided run.' >&2; exit 64; }
   echo "Setup settings saved to $CONFIG_FILE. No host configuration was changed."
   exit 0
-fi
-
-# On upgrades, retain the generated runtime configuration unless the operator
-# explicitly supplied a replacement STEPANEL_* environment variable.
-if [[ -f "$ENV_FILE" ]]; then
-  load_env_file "$ENV_FILE"
 fi
 
 requested_bypasses=()
@@ -530,23 +541,31 @@ if (( ${#preflight_blockers[@]} > 0 )); then
   exit 1
 fi
 if (( DRY_RUN == 1 )); then
-  echo "Dry run complete; no changes were made."
+  if (( GUIDED )); then
+    echo "Host-plan preview complete. Guided setup settings are saved at $CONFIG_FILE; no host installation changes were made."
+  else
+    echo 'Host-plan preview complete; no host changes were made.'
+  fi
   exit 0
 fi
 if (( GUIDED == 1 )); then
   read -r -p "Install StePanel with the changes above? [y/N]: " install_answer
   if [[ ${install_answer,,} != y && ${install_answer,,} != yes ]]; then
-    echo "No system services were changed. Your saved settings were secured at $CONFIG_FILE and can be reused;"
+    echo "No system services were changed. Your saved settings at $CONFIG_FILE can be reused;"
     print_install_settings_reuse_command "$CONFIG_FILE"
     exit 0
   fi
 fi
 
+# Promote the already-reviewed config only after preview/confirmation and
+# while holding the host lock. The descriptor check verifies it still matches
+# the snapshot used to build this plan.
+if [[ -n $CONFIG_FILE ]]; then
+  secure_install_settings_file "$CONFIG_FILE" "$CONFIG_SNAPSHOT" || exit $?
+fi
+
 # Serialize the entire mutating install, including package installation and
 # optional integrations. Apache helper operations use their own separate lock.
-command -v flock >/dev/null 2>&1 || { echo 'flock is required for installation locking.' >&2; exit 1; }
-. "$ROOT_DIR/deploy/lib/install-lock.sh"
-install_acquire_host_lock /run/stepanel-installer 0 0 || exit $?
 # shellcheck source=deploy/lib/vsftpd-config-validation.sh
 . "$ROOT_DIR/deploy/lib/vsftpd-config-validation.sh"
 

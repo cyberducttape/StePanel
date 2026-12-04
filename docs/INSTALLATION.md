@@ -299,8 +299,9 @@ direct `sudo ./install.sh --config ...` commands when the matching binaries
 are already built in the checkout.
 
 The setup command creates a private file owned by the user who ran it. The
-installer checks that it is a regular, non-symlink file with one link and
-private permissions, then makes it root-owned before reading any secrets.
+installer reads a no-follow snapshot for the host-plan preview without
+changing its owner or mode. After confirmation, it verifies that the file is
+unchanged and makes it root-owned before installation begins.
 The setup command prints the preview and install commands with the output path
 quoted. The integrated `sudo ./install.sh --guided` workflow uses the same
 validation. The guide refuses to run on a server where StePanel is already

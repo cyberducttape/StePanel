@@ -62,6 +62,9 @@ if (( EUID == 0 )); then
   echo 'Run this command as your normal user; it uses sudo for host checks and installation.' >&2
   exit 1
 fi
+if [[ " ${install_args[*]} " == *' --dry-run '* ]]; then
+  echo 'Dry-run previews host installation changes only; this wrapper still builds local binaries, and guided setup may save settings or rclone credentials.'
+fi
 
 if (( config_seen )); then
   [[ -f $config_path && ! -L $config_path ]] || {
@@ -214,10 +217,10 @@ elif (( config_seen )); then
 fi
 
 selected_web_server=caddy
-if [[ -n ${config_path:-} ]]; then
-  selected_web_server=$("$sudo_bin" awk -F '"' '$1 == "STEPANEL_WEBSERVER=" { print $2; exit }' "$config_path")
-elif (( existing_install )); then
+if (( existing_install )); then
   selected_web_server=$("$sudo_bin" awk -F '"' '$1 == "STEPANEL_WEBSERVER=" { print $2; exit }' /etc/ste-panel.env)
+elif [[ -n ${config_path:-} ]]; then
+  selected_web_server=$("$sudo_bin" awk -F '"' '$1 == "STEPANEL_WEBSERVER=" { print $2; exit }' "$config_path")
 fi
 selected_web_server=${selected_web_server:-caddy}
 if [[ $selected_web_server == caddy ]]; then

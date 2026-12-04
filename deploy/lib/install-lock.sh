@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-# Acquire a nonblocking lock for the complete installer mutation phase. Keep
-# the directory private because /run/lock may be world-writable and a root
-# open there must never follow an untrusted symlink.
+# Acquire a nonblocking lock before authoritative setup, host discovery, and
+# installation work. Keep the directory private because /run/lock may be
+# world-writable and a root open there must never follow an untrusted symlink.
 install_acquire_host_lock() {
   local directory=$1 expected_uid=$2 expected_gid=$3 lock_file directory_owner
   lock_file=${directory%/}/installer.lock
