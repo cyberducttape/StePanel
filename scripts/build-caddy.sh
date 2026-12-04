@@ -12,6 +12,7 @@ mkdir -p "$output_dir"
 xcaddy_version=v0.4.7
 caddy_version=v2.11.4
 cache_module=github.com/caddyserver/cache-handler@v0.17.0
+souin_module=github.com/darkweak/souin@v1.7.9
 otter_module=github.com/darkweak/storages/otter/caddy@v0.0.20
 lz4_module=github.com/pierrec/lz4/v4@v4.1.34
 
@@ -23,11 +24,53 @@ export PATH="$(dirname "$go_bin"):$PATH"
 xcaddy_bin="$("$go_bin" env GOPATH)/bin/xcaddy"
 [[ -x $xcaddy_bin ]] || { echo 'pinned xcaddy build tool is unavailable' >&2; exit 1; }
 
+# Souin v1.7.9 (used by cache-handler v0.17.0) creates a signal.NotifyContext
+# for every cache middleware during provisioning, but discards the cancel
+# function. Caddy reprovisions every middleware on each config reload, so
+# managed host changes accumulate uncancelled signal-watcher goroutines. The
+# mapping-eviction worker is already deduplicated per storage for the lifetime
+# of the process; give it a process-lifetime context instead of registering one
+# signal watcher per middleware instance.
+patch_workspace=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-cache-patch.XXXXXX")
+trap 'rm -rf -- "$patch_workspace"' EXIT
+cat > "$patch_workspace/go.mod" <<'EOF'
+module stepanel-caddy-cache-patch
+
+go 1.26.11
+EOF
+souin_source_dir=$(cd "$patch_workspace" && "$go_bin" mod download -json "$souin_module" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+souin_patch_dir="$patch_workspace/souin"
+install -d -m 0755 "$souin_patch_dir"
+cp -a "$souin_source_dir"/. "$souin_patch_dir"/
+python3 - "$souin_patch_dir/pkg/middleware/middleware.go" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = "\tevictionCtx, _ := signal.NotifyContext(baseCtx.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGINT)\n"
+new = (
+    "\t// Caddy reprovisions handlers on config reload. The eviction registry\n"
+    "\t// starts one worker per storage, so use a process-lifetime context\n"
+    "\t// instead of leaking an uncancelled signal watcher per handler.\n"
+    "\tevictionCtx := baseCtx.Background()\n"
+)
+if source.count(old) != 1:
+    raise SystemExit("pinned Souin source did not match the expected signal-context call")
+source = source.replace(old, new, 1)
+for line in ('\t"os"\n', '\t"os/signal"\n', '\t"syscall"\n'):
+    if source.count(line) != 1:
+        raise SystemExit(f"pinned Souin source did not match expected import: {line.strip()}")
+    source = source.replace(line, "", 1)
+path.write_text(source)
+PY
+
 for target_arch in amd64 arm64; do
-  echo "Building Caddy $caddy_version with $cache_module for linux/$target_arch"
+  echo "Building Caddy $caddy_version with patched $cache_module for linux/$target_arch"
   env CGO_ENABLED=0 GOOS=linux GOARCH="$target_arch" \
     "$xcaddy_bin" build "$caddy_version" \
       --with "$cache_module" \
+      --replace "$souin_module=$souin_patch_dir" \
       --with "$otter_module" \
       --with "$lz4_module" \
       --output "$output_dir/caddy_linux_$target_arch"
