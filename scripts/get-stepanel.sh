@@ -147,10 +147,10 @@ install_packages() {
   local -a run=()
   [[ -z $runner ]] || run=("$runner")
   if [[ $family == apt ]]; then
-    "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update </dev/null
-    "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}" </dev/null
+    "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q update </dev/null
+    "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${packages[@]}" </dev/null
   else
-    "${run[@]}" dnf install -y "${packages[@]}" </dev/null
+    "${run[@]}" dnf -q install -y "${packages[@]}" </dev/null
   fi
 }
 
@@ -184,7 +184,7 @@ root_handoff() {
   local -a passthrough=("$@")
   [[ $admin_user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || fail 'STEPANEL_BOOTSTRAP_USER must be a simple Linux username.'
   install_packages "$family"
-  command -v runuser >/dev/null 2>&1 || fail 'runuser (util-linux) is required to continue as the new account.'
+  command -v sudo >/dev/null 2>&1 || fail 'sudo is required to continue as the new account.'
 
   if getent passwd "$admin_user" >/dev/null && id -nG "$admin_user" | tr ' ' '\n' | grep -Eqx 'sudo|wheel'; then
     step "Using the existing sudo account $admin_user"
@@ -206,7 +206,10 @@ root_handoff() {
   step "Continuing as $admin_user"
   note "sudo will ask for the password you set for $admin_user."
   note "Next time, sign in as $admin_user and rerun this command from there."
-  exec runuser -l "$admin_user" -c "$(declare -f step note fail need_commands fetch_checkout)
+  # sudo keeps this terminal as the controlling terminal, so the installer's
+  # own sudo prompts work; runuser/su -c start a session without one.
+  cd "$home"
+  exec sudo -u "$admin_user" -H -- bash -c "$(declare -f step note fail need_commands fetch_checkout)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir")
 cd $(printf '%q' "$dir")
 step 'Starting the guided installer'

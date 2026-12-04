@@ -58,6 +58,13 @@ printf '%s\n' "$*" >> "$SUDO_LOG"
 if [[ -n ${SUDO_ARGV_LOG:-} ]]; then printf '%s\n' "$@" >> "$SUDO_ARGV_LOG"; fi
 if [[ ${1:-} == test && ${2:-} == -f && ${3:-} == /etc/ste-panel.env ]]; then
   [[ ${EXISTING_INSTALL:-0} == 1 ]]
+  exit
+fi
+# Every other existence probe (leftover journals, unit or binary without the
+# environment file) reports a clean host unless a case asks for leftovers.
+if [[ ${1:-} == test ]]; then
+  [[ -n ${LEFTOVER_PATH:-} && ${3:-} == "$LEFTOVER_PATH" ]]
+  exit
 fi
 if [[ ${2:-} == */install-host-preflight.sh && ${PREFLIGHT_FAIL:-0} == 1 ]]; then
   exit 42
@@ -118,7 +125,7 @@ GO_LOG="$tmp/go.log" SUDO_LOG="$tmp/sudo.log" GO=go SUDO=sudo \
 grep -Fq './cmd/stepanel' "$tmp/go.log"
 grep -Fq './cmd/stepanel-root' "$tmp/go.log"
 grep -Fq './cmd/stepanelctl' "$tmp/go.log"
-[[ $(wc -l < "$tmp/sudo.log") == 5 ]]
+[[ $(wc -l < "$tmp/sudo.log") == 8 ]]
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/sudo.log"
 grep -Fq 'install-host-preflight.sh' "$tmp/sudo.log"
 [[ $(tail -n 1 "$tmp/sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env --take-over-host" ]]
@@ -137,6 +144,20 @@ fi
 grep -Fq 'install-host-preflight.sh' "$tmp/preflight-fail-sudo.log"
 [[ ! -e $tmp/preflight-fail-go.log ]]
 
+# Leftovers of an earlier, interrupted install stop a fresh setup before any
+# build and point at the recovery guide.
+for leftover in /var/lib/stepanel/install-journal /etc/systemd/system/stepanel.service; do
+  if env GO=go GO_LOG="$tmp/leftover-go.log" SUDO_LOG="$tmp/leftover-sudo.log" SUDO=sudo \
+    LEFTOVER_PATH="$leftover" PATH="$fake_bin:$PATH" bash "$fake_repo/scripts/install-guided.sh" \
+    >"$tmp/leftover.out" 2>&1; then
+    echo "fresh setup continued with leftover $leftover" >&2
+    exit 1
+  fi
+  grep -Fq 'Installation state is ambiguous' "$tmp/leftover.out"
+  grep -Fq 'INSTALLER_RECOVERY.md' "$tmp/leftover.out"
+  [[ ! -e $tmp/leftover-go.log ]]
+done
+
 for compiler_mode in missing old local; do
   rm -f -- "$fake_repo/stepanel" "$fake_repo/stepanel-root" "$fake_repo/stepanelctl"
   : > "$tmp/bootstrap.log"
@@ -151,7 +172,7 @@ for compiler_mode in missing old local; do
   env "${env_args[@]}" bash "$fake_repo/scripts/install-guided.sh"
   [[ -x $fake_repo/stepanel && -x $fake_repo/stepanel-root && -x $fake_repo/stepanelctl ]]
   [[ $(<"$tmp/bootstrap.log") == $'verify:'* && $(tail -n 1 "$tmp/bootstrap.log") == extract ]]
-  [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 5 ]]
+  [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 8 ]]
   grep -Fq 'test -f /etc/ste-panel.env' "$tmp/$compiler_mode-sudo.log"
   grep -Fq 'install-host-preflight.sh' "$tmp/$compiler_mode-sudo.log"
   [[ $(tail -n 1 "$tmp/$compiler_mode-sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env" ]]

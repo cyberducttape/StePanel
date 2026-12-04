@@ -77,7 +77,7 @@ mkdir -p "$tmp/home"
 # guided installer with the passed-through option.
 log="$tmp/install.log"
 out=$(run_get "$log" "$ubuntu" --dry-run 2>&1)
-grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl tar coreutils rclone python3 util-linux iproute2 sudo' "$log"
+grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils rclone python3 util-linux iproute2 sudo' "$log"
 grep -Fq "git clone --quiet --depth 1 --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
 grep -Fq 'Starting the guided installer' <<<"$out"
@@ -98,7 +98,7 @@ rm -f "$tmp/home/StePanel/DIRTY"
 
 # RHEL family uses dnf and is told about the recommended host.
 out=$(run_get "$log" "$rocky" --dir "$tmp/rocky-checkout" 2>&1)
-grep -Fq 'sudo dnf install -y git curl tar coreutils rclone python3 util-linux iproute sudo' "$log"
+grep -Fq 'sudo dnf -q install -y git curl tar coreutils rclone python3 util-linux iproute sudo' "$log"
 grep -Fq "$tmp/rocky-checkout" "$log"
 grep -Fq 'recommended, best-tested choice is Ubuntu 24.04' <<<"$out"
 
