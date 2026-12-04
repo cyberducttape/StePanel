@@ -955,14 +955,35 @@ wait_for_pool_sockets() {
   done
 }
 
+# validate_shared_pools VALIDATOR POOL_DIR checks every pool the shared
+# master will load. It uses a throwaway main config, as the dedicated master
+# does, because the distribution's main config sends error_log to a file under
+# /var/log, which php-fpm opens even in test mode and which the root broker's
+# sandbox (ProtectSystem=strict) keeps read-only. StePanel never edits the
+# global section, so only the pools need checking.
+validate_shared_pools() {
+  local validator=$1 pool_root=$2 test_config validator_output status=0
+  test_config=$(mktemp "${TMPDIR:-/tmp}/stepanel-fpm-check.XXXXXX") || return 1
+  validator_output=$(mktemp "${TMPDIR:-/tmp}/stepanel-fpm-check-output.XXXXXX") || { rm -f -- "$test_config"; return 1; }
+  if ! printf '; Temporary StePanel pool check.\n[global]\nerror_log = syslog\nsyslog.ident = stepanel-php-fpm-check\ninclude = %s/*.conf\n' "$pool_root" > "$test_config"; then
+    status=1
+  elif ! "$validator" -tt --fpm-config "$test_config" >"$validator_output" 2>&1; then
+    cat "$validator_output" >&2 || true
+    echo "$validator rejected the managed pool" >&2
+    status=1
+  fi
+  rm -f -- "$test_config" "$validator_output"
+  return "$status"
+}
+
 apply_shared_pools() {
-  local line version socket validator pool_root fpm_all_active=1 unit validator_output
+  local line version socket validator pool_root fpm_all_active=1 unit
   # A dedicated master holds the socket path; stop it before the shared
   # service takes the path over.
   if [[ -n $(dedicated_php_units) ]]; then remove_dedicated_php; pool_changed=1; fi
   for line in "${pool_target_lines[@]}"; do
     read -r version socket validator pool_root <<< "$line"
-    validators+=("$validator")
+    validators+=("$validator $pool_root")
     /usr/local/sbin/stepanel-ensure-php-socket-root "$socket_root"
     write_pool "$pool_root/stepanel-$site.conf" "$socket"
   done
@@ -970,15 +991,9 @@ apply_shared_pools() {
   # unit is running: a reload also starts a stopped PHP-FPM.
   for unit in "${fpm_units[@]}"; do systemctl is-active --quiet "$unit" || fpm_all_active=0; done
   if (( pool_changed == 0 && fpm_all_active == 1 )); then validators=(); fi
-  for validator in "${validators[@]}"; do
-    validator_output=$(mktemp)
-    if ! "$validator" -tt >"$validator_output" 2>&1; then
-      cat "$validator_output" >&2 || true
-      rm -f "$validator_output"
-      echo "$validator rejected the managed pool" >&2
-      false
-    fi
-    rm -f "$validator_output"
+  for line in "${validators[@]}"; do
+    read -r validator pool_root <<< "$line"
+    validate_shared_pools "$validator" "$pool_root" || return 1
   done
   if (( pool_changed == 1 || fpm_all_active == 0 )); then reload_shared_fpm; fi
   wait_for_pool_sockets

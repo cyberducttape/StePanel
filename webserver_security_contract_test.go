@@ -407,3 +407,34 @@ func TestCaddyValidatesBeforeEveryRestart(t *testing.T) {
 		}
 	}
 }
+
+// The root broker runs stepanel-sitectl with ProtectSystem=strict, where the
+// distribution's PHP-FPM error log under /var/log is read-only. php-fpm opens
+// that log even in test mode, so checking the shared pools against the main
+// config failed every site creation; the check must use its own config.
+func TestSharedPHPFPMPoolCheckWorksInTheBrokerSandbox(t *testing.T) {
+	sitectl := string(mustReadTestFile(t, "deploy/integrations/stepanel-sitectl"))
+	start := strings.Index(sitectl, "validate_shared_pools() {")
+	if start < 0 {
+		t.Fatal("stepanel-sitectl has no validate_shared_pools function")
+	}
+	end := strings.Index(sitectl[start:], "\n}\n")
+	check := sitectl[start : start+end]
+	for _, want := range []string{`-tt --fpm-config "$test_config"`, `error_log = syslog`, `include = %s/*.conf`} {
+		if !strings.Contains(check, want) {
+			t.Errorf("shared pool check lacks %q", want)
+		}
+	}
+	if strings.Contains(sitectl, `"$validator" -tt >`) {
+		t.Error("stepanel-sitectl still checks a shared pool against the distribution's main config")
+	}
+	broker := string(mustReadTestFile(t, "deploy/stepanel-root-broker.service"))
+	if !strings.Contains(broker, "ProtectSystem=strict") {
+		t.Skip("the broker is no longer sandboxed; revisit this contract")
+	}
+	for _, line := range strings.Split(broker, "\n") {
+		if strings.HasPrefix(line, "ReadWritePaths=") && strings.Contains(line, " /var/log ") {
+			t.Error("the broker must not get all of /var/log just for the PHP-FPM check")
+		}
+	}
+}
