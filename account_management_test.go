@@ -72,6 +72,20 @@ func TestCustomerPasswordChangeRequiresCurrentCredentials(t *testing.T) {
 	}
 }
 
+func TestPlanUsageMetricsFailsWhenDatabaseInventoryIsUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "dbctl")
+	script := "#!/bin/sh\n[ \"$1\" = list ] || exit 2\n[ \"$2\" = first ] || { echo 'inventory offline' >&2; exit 1; }\nprintf 'first_app\\tcpmove:first\\n'\n"
+	if err := os.WriteFile(helper, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Config: Config{DBCtl: helper}}
+	_, err := a.planUsageMetrics(HostingAccount{Username: "tenant", Plan: "starter", Sites: []string{"first", "second"}})
+	if err == nil || !strings.Contains(err.Error(), "database inventory unavailable for second") {
+		t.Fatalf("planUsageMetrics error = %v, want site-specific unavailable inventory", err)
+	}
+}
+
 func TestCustomerMFAEnrollmentGeneratesQRCodeAndVerifiesBeforeSaving(t *testing.T) {
 	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
 	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
@@ -196,7 +210,11 @@ func TestAccountMeIsTenantScopedAndDoesNotExposeCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth.Accounts = store
-	a := &App{Auth: auth, Accounts: store, Config: Config{WebRoot: t.TempDir()}}
+	dbctl := filepath.Join(t.TempDir(), "dbctl")
+	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = list ] && exit 0\nexit 2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Auth: auth, Accounts: store, Config: Config{WebRoot: t.TempDir(), DBCtl: dbctl}}
 
 	secret, err := decodeTOTPSecret(testTOTPSecret)
 	if err != nil {

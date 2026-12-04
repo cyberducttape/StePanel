@@ -67,7 +67,11 @@ func TestPlanLimitCheckDoesNotSuspendAccountsAtTheirLimit(t *testing.T) {
 	if _, err := store.Create("full", "a sufficiently long customer password", testTOTPSecret, "starter", []string{"site-one"}); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Accounts: store, Config: Config{AuditLog: filepath.Join(root, "audit.jsonl")}}
+	dbctl := filepath.Join(root, "dbctl")
+	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = list ] && exit 0\nexit 2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Accounts: store, Config: Config{AuditLog: filepath.Join(root, "audit.jsonl"), DBCtl: dbctl}}
 	if err := app.checkPlanLimits(); err != nil {
 		t.Fatal(err)
 	}

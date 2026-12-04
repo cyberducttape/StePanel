@@ -100,6 +100,7 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/api/sites/resume", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.siteResume)), http.MethodPost))
 	mux.Handle("/api/sites/suspensions", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.siteSuspensions)), http.MethodGet))
 	mux.Handle("/api/backups", allowMethods(a.Auth.Require(http.HandlerFunc(a.backups)), http.MethodGet, http.MethodHead, http.MethodPost))
+	mux.Handle("/api/backups/summary", allowMethods(a.Auth.Require(http.HandlerFunc(a.backupSummaries)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/backups/rehearse", allowMethods(a.Auth.Require(http.HandlerFunc(a.backupRehearse)), http.MethodPost))
 	mux.Handle("/api/backups/restore-to-staging", allowMethods(a.Auth.Require(a.siteOperation("backup.restore-to-staging")), http.MethodPost))
 	mux.Handle("/api/backups/restore-offsite-to-staging", allowMethods(a.Auth.Require(a.siteOperation("backup.offsite-to-staging")), http.MethodPost))

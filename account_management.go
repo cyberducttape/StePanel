@@ -157,9 +157,10 @@ func (a *App) planUsageMetrics(account HostingAccount) (PlanUsageMetrics, error)
 	databasesUsed := 0
 	for _, site := range account.Sites {
 		databases, err := managedDatabasesForSite(a.Config, site)
-		if err == nil {
-			databasesUsed += len(databases)
+		if err != nil {
+			return PlanUsageMetrics{}, fmt.Errorf("database inventory unavailable for %s: %w", site, err)
 		}
+		databasesUsed += len(databases)
 	}
 	percent := func(used, limit int) int {
 		if limit <= 0 {
@@ -585,9 +586,10 @@ func (a *App) checkPlanLimits() error {
 		databasesUsed := 0
 		for _, site := range account.Sites {
 			databases, err := managedDatabasesForSite(a.Config, site)
-			if err == nil {
-				databasesUsed += len(databases)
+			if err != nil {
+				return fmt.Errorf("database inventory unavailable for account %s site %s: %w", account.Username, site, err)
 			}
+			databasesUsed += len(databases)
 		}
 
 		databasesPercent := 0

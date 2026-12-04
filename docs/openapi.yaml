@@ -1216,6 +1216,13 @@ paths:
                 include_databases: {type: boolean, default: false}
       responses:
         '202': {description: Backup job queued}
+  /api/v1/backups/summary:
+    get:
+      summary: List integrity-verified backup summaries by authorized site
+      description: Returns per-site backup counts and the latest archive that passed integrity verification. Results are not truncated by a host-wide page limit.
+      responses:
+        '200': {description: Per-site counts and latest verified backup timestamps}
+        '500': {description: Backup inventory could not be read}
   /api/v1/backup-schedules:
     get:
       summary: List scheduled site backups

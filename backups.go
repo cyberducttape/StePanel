@@ -30,6 +30,18 @@ type BackupEntry = backup.BackupEntry
 type BackupManifest = backup.BackupManifest
 type BackupResult = backup.BackupResult
 
+type SiteBackupSummary struct {
+	Site               string               `json:"site"`
+	BackupCount        int                  `json:"backup_count"`
+	LastVerifiedBackup *VerifiedBackupBrief `json:"last_verified_backup,omitempty"`
+}
+
+type VerifiedBackupBrief struct {
+	Name       string    `json:"name"`
+	CreatedAt  time.Time `json:"created_at"`
+	VerifiedAt time.Time `json:"verified_at"`
+}
+
 const maxBackupBytes = backup.MaxBackupBytes
 
 // Backup manifests contain one bounded record per archived path. Keep the
@@ -194,6 +206,42 @@ func (a *App) backups(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (a *App) backupSummaries(w http.ResponseWriter, r *http.Request) {
+	if !a.requireCustomerScope(w, r, "backup:read") {
+		return
+	}
+	var sites []SiteCapability
+	if a.Auth.IsAdministrator(r) {
+		names, err := backup.SiteNames(a.Config.BackupRoot)
+		if err != nil {
+			http.Error(w, "unable to inspect backup sites", http.StatusInternalServerError)
+			return
+		}
+		sites = make([]SiteCapability, 0, len(names))
+		for _, name := range names {
+			sites = append(sites, AuthorizedSite{site: name})
+		}
+	} else {
+		names, err := a.Accounts.GetSitesWithError(a.Auth.UsernameForRequest(r))
+		if err != nil {
+			http.Error(w, "unable to inspect site assignments", http.StatusInternalServerError)
+			return
+		}
+		sites = make([]SiteCapability, 0, len(names))
+		for _, name := range names {
+			if access, ok := a.authorizeSite(r, name); ok {
+				sites = append(sites, access)
+			}
+		}
+	}
+	summaries, err := latestBackupSummariesForSites(a.Config.BackupRoot, sites, a.Config.backupVerificationKeys()...)
+	if err != nil {
+		http.Error(w, "unable to inspect backup summaries", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"summaries": summaries})
 }
 
 func CreateSiteBackup(cfg Config, site SiteCapability, includeDatabases bool) (result BackupResult, returnErr error) {
@@ -1520,6 +1568,119 @@ func listBackupsMatching(root string, sites []string, limit int, signingKey ...s
 		backups = append(backups, BackupResult{Site: manifest.Site, Path: item.path, ArchiveSHA256: manifest.ArchiveSHA256, Bytes: manifest.Bytes, Databases: manifest.Databases, CreatedAt: manifest.CreatedAt, VerifiedAt: manifest.VerifiedAt, Consistency: manifest.Consistency, ManifestSigned: manifest.SignatureAlgorithm != "", Encrypted: manifest.Encryption != ""})
 	}
 	return backups, nil
+}
+
+type backupSummaryCandidate struct {
+	path       string
+	site       string
+	createdAt  time.Time
+	verifiedAt time.Time
+}
+
+// latestBackupSummariesForSites scans manifests once and verifies only as
+// many candidate archives as needed to find one integrity-verified backup per
+// authorized site. A busy site's history cannot hide another site's latest
+// recovery point behind a global page limit.
+func latestBackupSummariesForSites(root string, sites []SiteCapability, signingKey ...string) ([]SiteBackupSummary, error) {
+	allowed := make(map[string]bool, len(sites))
+	summariesBySite := make(map[string]*SiteBackupSummary, len(sites))
+	for _, site := range sites {
+		if site == nil || site.Site() == "" {
+			return nil, errors.New("site capability is required to summarize backups")
+		}
+		if !allowed[site.Site()] {
+			allowed[site.Site()] = true
+			summariesBySite[site.Site()] = &SiteBackupSummary{Site: site.Site()}
+		}
+	}
+	if len(allowed) == 0 {
+		return []SiteBackupSummary{}, nil
+	}
+	discovered, err := backup.SiteNames(root)
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]backupSummaryCandidate, 0)
+	for _, site := range discovered {
+		if !allowed[site] {
+			continue
+		}
+		directory := filepath.Join(backup.SitesRoot(root), site)
+		entries, err := os.ReadDir(directory)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			path, err := safePath(directory, entry.Name())
+			if err != nil {
+				continue
+			}
+			manifest, data, err := readBackupManifestData(path)
+			if err != nil || manifest.Site != site {
+				continue
+			}
+			if err := verifyBackupManifestSignature(path, data, manifest, firstOptional(signingKey)); err != nil {
+				continue
+			}
+			summary := summariesBySite[site]
+			summary.BackupCount++
+			if !manifest.VerifiedAt.IsZero() {
+				candidates = append(candidates, backupSummaryCandidate{path: path, site: site, createdAt: manifest.CreatedAt, verifiedAt: manifest.VerifiedAt})
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].verifiedAt.Equal(candidates[j].verifiedAt) {
+			return candidates[i].createdAt.After(candidates[j].createdAt)
+		}
+		return candidates[i].verifiedAt.After(candidates[j].verifiedAt)
+	})
+	for _, candidate := range candidates {
+		summary := summariesBySite[candidate.site]
+		if summary.LastVerifiedBackup != nil {
+			continue
+		}
+		manifest, data, err := readBackupManifestData(candidate.path)
+		if err != nil || manifest.Site != candidate.site || !manifest.CreatedAt.Equal(candidate.createdAt) || !manifest.VerifiedAt.Equal(candidate.verifiedAt) {
+			continue
+		}
+		if err := verifyBackupManifestSignature(candidate.path, data, manifest, firstOptional(signingKey)); err != nil {
+			continue
+		}
+		archivePath, err := safePath(candidate.path, manifest.Archive)
+		if err != nil {
+			continue
+		}
+		if cached, ok := getBackupVerificationFromCache(archivePath); !ok {
+			if err := VerifyBackupArchiveWithKey(archivePath, manifest, backupKeysFromOptional(signingKey)); err != nil {
+				continue
+			}
+			setBackupVerificationCache(archivePath, manifest.Consistency, manifest.ArchiveSHA256)
+		} else {
+			manifest.Consistency = cached.Consistency
+			manifest.ArchiveSHA256 = cached.Checksum
+		}
+		summary.LastVerifiedBackup = &VerifiedBackupBrief{
+			Name: filepath.Base(candidate.path), CreatedAt: manifest.CreatedAt, VerifiedAt: manifest.VerifiedAt,
+		}
+	}
+	result := make([]SiteBackupSummary, 0, len(summariesBySite))
+	seen := make(map[string]bool, len(summariesBySite))
+	for _, site := range sites {
+		if summary := summariesBySite[site.Site()]; summary != nil {
+			if !seen[summary.Site] {
+				seen[summary.Site] = true
+				result = append(result, *summary)
+			}
+		}
+	}
+	return result, nil
 }
 
 // listBackupsPage lists backups for a specific site using a SiteCapability to

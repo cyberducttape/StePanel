@@ -171,11 +171,6 @@
     return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
   };
 
-  const latestBackup = (backups, site) => {
-    const matching = (backups || []).filter((item) => item.verified_at && (!site || item.site === site));
-    return matching.sort((a, b) => new Date(b.verified_at) - new Date(a.verified_at))[0];
-  };
-
   // Shared typed-confirmation dialog for destructive actions (web/static/ui.js).
   const confirmDangerous = window.StepanelUI.confirmDangerous;
 
@@ -2589,7 +2584,7 @@
     try {
       [siteData, backupData, suspensionData] = await Promise.all([
         getJSON('/api/sites/overview'),
-        getJSON('/api/backups').catch((error) => ({ __error: error, backups: [] })),
+        getJSON('/api/backups/summary').catch((error) => ({ __error: error, summaries: [] })),
         // Suspension controls and status are administrator-only. Customer
         // pages should not make a request that can only be denied.
         isAdministrator
@@ -2634,12 +2629,14 @@
       createHeading.textContent = activeSites.length ? 'Create another website' : 'Create your first website';
     }
     const suspended = new Map((suspensionData.suspensions || []).map((item) => [item.site, item.state]));
+    const backupSummaries = new Map((backupData.summaries || []).map((summary) => [summary.site, summary]));
     grid.replaceChildren();
-    let domains = 0;
     for (const site of activeSites) {
-      domains += (site.routes || []).length;
-      const backup = latestBackup(backupData.backups, site.site);
-      const backupLabel = backupData.__error ? 'Backup status unavailable' : backup ? `Last backup ${formatAge(backup.verified_at).toLowerCase()}` : 'No backup yet';
+      const summary = backupSummaries.get(site.site);
+      const backup = summary?.last_verified_backup;
+      const backupLabel = backupData.__error ? 'Backup status unavailable'
+        : backup ? `Last integrity-verified backup ${formatAge(backup.verified_at).toLowerCase()}`
+          : summary?.backup_count ? 'No integrity-verified backup yet' : 'No backups yet';
       const running = (site.applications || []).some((app) => app.state === 'applied' || app.state === 'running');
       const appCount = (site.applications || []).length;
       const extraDomains = Math.max((site.routes || []).length - 1, 0);
@@ -2652,11 +2649,6 @@
       ]);
       grid.append(card);
     }
-    const setCount = (id, value) => { const node = document.querySelector(id); if (node) node.textContent = String(value); };
-    setCount('#siteCount', activeSites.length);
-    setCount('#domainCount', domains);
-    const latest = latestBackup(backupData.backups);
-    setCount('#backupFreshness', backupData.__error ? 'Unavailable' : latest ? formatAge(latest.verified_at) : 'Never');
     gridStatus.textContent = activeSites.length
       ? `${plural(activeSites.length, 'website')}. Select one to manage it.`
       : isAdministrator ? 'No websites yet. Create one above, or import a cPanel backup.' : 'No websites are assigned to this account yet.';

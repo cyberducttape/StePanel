@@ -36,7 +36,7 @@
       <section class="metrics customer-summary" aria-label="Hosting summary">
         <article class="metric"><span class="metric-label">Managed sites</span><strong id="siteCount">—</strong><span class="metric-note">Sites you can manage here</span></article>
         <article class="metric"><span class="metric-label">Domains connected</span><strong id="domainCount">—</strong><span class="metric-note">Managed web routes</span></article>
-        <article class="metric"><span class="metric-label">Latest verified backup</span><strong class="metric-text" id="backupFreshness">—</strong><span class="metric-note">Private recovery point freshness</span></article>
+        <article class="metric"><span class="metric-label">Latest integrity-verified backup</span><strong class="metric-text" id="backupFreshness">—</strong><span class="metric-note">Most recent backup that passed integrity verification</span></article>
         <article class="metric"><span class="metric-label">{{ if .IsAdministrator }}Needs attention{{ else }}Your plan{{ end }}</span><strong{{ if not .IsAdministrator }} class="metric-text"{{ end }}>{{ if .IsAdministrator }}{{ .Alerts }}{{ else }}{{ .Account.Plan }}{{ end }}</strong><span class="metric-note {{ if .IsAdministrator }}warning{{ end }}">{{ if .IsAdministrator }}Platform checks requiring review{{ else }}Site access is limited to your assigned workspace{{ end }}</span></article>
       </section>
       <section class="onboarding" id="start" aria-labelledby="start-heading">

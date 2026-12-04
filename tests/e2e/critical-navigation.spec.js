@@ -548,6 +548,7 @@ test('site overview makes backup failures explicit', async ({ page }) => {
     if (url.pathname === '/api/backups' && url.searchParams.get('site') === 'e2e-site' && url.searchParams.get('limit') === '500') backupInventoryRequests++;
     if (url.pathname === '/api/sites/logs/e2e-site') overviewLogRequests++;
   });
+  await page.route('**/api/backups/summary', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'backup summary unavailable' }) }));
   await page.route('**/api/sites/recovery/e2e-site', async (route) => {
     await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'recovery summary unavailable' }) });
   });

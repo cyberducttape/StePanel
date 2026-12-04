@@ -86,6 +86,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let overviewRequests = 0;
   await page.route('**/api/backups*', (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/summary')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: customerBackups.map((backup) => ({ site: backup.site, backup_count: 1, last_verified_backup: { verified_at: backup.verified_at } })) }) });
     if (url.searchParams.has('limit')) backupChecklistRequests += 1;
     else backupInventoryRequests += 1;
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ backups: customerBackups }) });

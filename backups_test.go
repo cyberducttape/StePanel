@@ -1173,3 +1173,39 @@ func TestListBackupsForSitesIsNewestFirstAcrossSites(t *testing.T) {
 		t.Fatalf("listing for no sites = %v, %v", empty, err)
 	}
 }
+
+func TestBackupSummariesAreNotTruncatedByGlobalBackupPage(t *testing.T) {
+	root := t.TempDir()
+	webRoot := filepath.Join(root, "www")
+	backupRoot := filepath.Join(root, "backups")
+	cfg := Config{WebRoot: webRoot, BackupRoot: backupRoot}
+	for _, site := range []string{"quiet", "busy"} {
+		writeTestFile(t, filepath.Join(webRoot, "sites", site, "public", "index.html"), site)
+	}
+	if _, err := CreateSiteBackup(cfg, AuthorizedSite{site: "quiet"}, false); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 101; i++ {
+		if _, err := CreateSiteBackup(cfg, AuthorizedSite{site: "busy"}, false); err != nil {
+			t.Fatalf("create busy backup %d: %v", i, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	summaries, err := latestBackupSummariesForSites(backupRoot, []SiteCapability{
+		AuthorizedSite{site: "quiet"}, AuthorizedSite{site: "busy"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySite := make(map[string]SiteBackupSummary, len(summaries))
+	for _, summary := range summaries {
+		bySite[summary.Site] = summary
+	}
+	if got := bySite["quiet"]; got.BackupCount != 1 || got.LastVerifiedBackup == nil {
+		t.Fatalf("quiet summary = %+v, want its verified backup despite busy-site history", got)
+	}
+	if got := bySite["busy"]; got.BackupCount != 101 || got.LastVerifiedBackup == nil {
+		t.Fatalf("busy summary = %+v, want 101 backups and a verified latest backup", got)
+	}
+}

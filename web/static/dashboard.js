@@ -14,6 +14,26 @@
       element.classList.add('unavailable');
     }
   };
+  const updateSiteMetrics = async () => {
+    const sites = ['siteCount', 'domainCount'].map((id) => document.getElementById(id)).filter(Boolean);
+    if (!sites.length) return;
+    sites.forEach((element) => element.classList.add('loading'));
+    try {
+      const data = await StepanelAPI.request('/api/sites/overview');
+      const activeSites = (data.sites || []).filter((site) => !site.deleted);
+      const values = [activeSites.length, activeSites.reduce((count, site) => count + (site.routes || []).length, 0)];
+      sites.forEach((element, index) => {
+        element.textContent = String(values[index]);
+        element.classList.remove('loading', 'unavailable');
+      });
+    } catch (error) {
+      sites.forEach((element) => {
+        element.textContent = `Unavailable (${error.message})`;
+        element.classList.remove('loading');
+        element.classList.add('unavailable');
+      });
+    }
+  };
   const age = (date) => {
     const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
     if (seconds < 60) return 'Just now';
@@ -23,8 +43,12 @@
     return date.toLocaleDateString();
   };
   const refresh = () => {
-    updateMetric('siteCount', '/api/sites/overview', (data) => (data.sites || []).filter((site) => !site.deleted).length || '—');
-    updateMetric('backupFreshness', '/api/backups?limit=1', (data) => data.backups?.length ? age(new Date(data.backups[0].created_at)) : 'No backups created yet');
+    updateSiteMetrics();
+    updateMetric('backupFreshness', '/api/backups/summary', (data) => {
+      const latest = (data.summaries || []).map((summary) => summary.last_verified_backup)
+        .filter(Boolean).sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
+      return latest ? age(new Date(latest.verified_at)) : 'No verified backups yet';
+    });
   };
   let timer;
   const start = () => { refresh(); timer = window.setInterval(refresh, 30000); };
