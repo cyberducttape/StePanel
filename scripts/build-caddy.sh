@@ -32,7 +32,11 @@ xcaddy_bin="$("$go_bin" env GOPATH)/bin/xcaddy"
 # of the process; give it a process-lifetime context instead of registering one
 # signal watcher per middleware instance.
 patch_workspace=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-cache-patch.XXXXXX")
-trap 'rm -rf -- "$patch_workspace"' EXIT
+cleanup_patch_workspace() {
+  chmod -R u+w -- "$patch_workspace" 2>/dev/null || true
+  rm -rf -- "$patch_workspace"
+}
+trap cleanup_patch_workspace EXIT
 cat > "$patch_workspace/go.mod" <<'EOF'
 module stepanel-caddy-cache-patch
 
@@ -42,6 +46,7 @@ souin_source_dir=$(cd "$patch_workspace" && "$go_bin" mod download -json "$souin
 souin_patch_dir="$patch_workspace/souin"
 install -d -m 0755 "$souin_patch_dir"
 cp -a "$souin_source_dir"/. "$souin_patch_dir"/
+chmod -R u+w -- "$souin_patch_dir"
 python3 - "$souin_patch_dir/pkg/middleware/middleware.go" <<'PY'
 from pathlib import Path
 import sys
