@@ -1910,7 +1910,11 @@ print(" ".join(sorted(name for name, check in checks.items() if not check.get("r
         echo "What failed: the off-site backup location ${STEPANEL_OFFSITE_TARGET:-(not set)} is not usable by the panel's service account ($APP_USER)." >&2
         if [[ -n "${STEPANEL_OFFSITE_TARGET:-}" ]] && command -v rclone >/dev/null 2>&1; then
           offsite_probe=$(runuser -u "$APP_USER" -- env RCLONE_CONFIG="${RCLONE_CONFIG:-}" timeout 60 rclone lsf --max-depth 1 "$STEPANEL_OFFSITE_TARGET" 2>&1 >/dev/null | tail -n 3) || true
-          [[ -z $offsite_probe ]] || printf '  rclone, run as %s, reported: %s\n' "$APP_USER" "$offsite_probe" >&2
+          if [[ -n $offsite_probe ]]; then
+            printf '  rclone, run as %s, reported: %s\n' "$APP_USER" "$offsite_probe" >&2
+          else
+            printf '  rclone works as %s outside the service, so the service sandbox blocks it: the panel may write only to %s. Use a network remote (S3, B2, SFTP), not a folder on this server.\n' "$APP_USER" "$(systemctl show stepanel.service -p ReadWritePaths --value 2>/dev/null)" >&2
+          fi
         fi
         echo '  The setup wizard tested this location as root. Check that the saved credentials still work and, for a local or SFTP path, that the stepanel account may write there; then run the installer again.' >&2
         ;;

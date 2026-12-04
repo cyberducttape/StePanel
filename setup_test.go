@@ -3,6 +3,7 @@ package stepanel
 import (
 	"bytes"
 	"encoding/base32"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,5 +242,34 @@ func TestSetupHostPreservesSpacesInRcloneConfigPath(t *testing.T) {
 	}
 	if got != configPath {
 		t.Fatalf("RcloneConfigFile() = %q, want %q", got, configPath)
+	}
+}
+
+func TestSetupRefusesLocalFolderBackupRemotes(t *testing.T) {
+	dump := func(config string) func() ([]byte, error) {
+		return func() ([]byte, error) { return []byte(config), nil }
+	}
+	const config = `{
+		"offsite": {"type": "local"},
+		"nas": {"type": "alias", "remote": "/mnt/nas"},
+		"b2-alias": {"type": "alias", "remote": "b2:bucket"},
+		"b2": {"type": "b2", "account": "x"},
+		"sftp": {"type": "sftp", "host": "backup.internal"}
+	}`
+	for target, refused := range map[string]bool{
+		"offsite:/srv/backups": true,
+		"nas:stepanel":         true,
+		"b2-alias:stepanel":    false,
+		"b2:bucket/stepanel":   false,
+		"sftp:stepanel":        false,
+		"unknown:stepanel":     false,
+	} {
+		err := refuseLocalFolderRemote(target, dump(config))
+		if got := err != nil; got != refused {
+			t.Errorf("refuseLocalFolderRemote(%q) = %v, want refused=%v", target, err, refused)
+		}
+	}
+	if err := refuseLocalFolderRemote("offsite:/x", func() ([]byte, error) { return nil, errors.New("no rclone") }); err != nil {
+		t.Errorf("unreadable configuration should defer to the access probe, got %v", err)
 	}
 }

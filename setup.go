@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -260,7 +261,61 @@ func (setupHost) ProbeOffsite(target string) error {
 	if err := validateOffsiteTarget(target); err != nil {
 		return err
 	}
+	if err := refuseLocalFolderRemote(target, rcloneConfigDump); err != nil {
+		return err
+	}
 	return probeOffsiteRemote(target)
+}
+
+// errLocalFolderRemote explains why a folder on this server cannot hold the
+// off-site copy: it is not off-site, and the sandboxed panel service
+// (ProtectSystem=strict) cannot write outside its own directories, so the
+// install would pass this root-run probe and then fail its health check.
+var errLocalFolderRemote = errors.New("this remote is a folder on this server, not off-site storage, and the panel service cannot write there; configure S3, Backblaze B2, SFTP, or another network remote with `sudo rclone config`")
+
+// rcloneConfigDump returns `rclone config dump` output: remote name to its
+// settings, including "type".
+func rcloneConfigDump() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "rclone", "config", "dump").Output()
+}
+
+// refuseLocalFolderRemote rejects a target whose remote is rclone's "local"
+// backend, or an alias of a plain path. An unreadable configuration is left
+// to the access probe that follows.
+func refuseLocalFolderRemote(target string, dump func() ([]byte, error)) error {
+	name, _, ok := strings.Cut(target, ":")
+	if !ok || name == "" {
+		return nil
+	}
+	data, err := dump()
+	if err != nil {
+		return nil
+	}
+	var remotes map[string]map[string]string
+	if json.Unmarshal(data, &remotes) != nil {
+		return nil
+	}
+	for hops := 0; hops < 8; hops++ {
+		remote, found := remotes[name]
+		if !found {
+			return nil
+		}
+		switch remote["type"] {
+		case "local":
+			return errLocalFolderRemote
+		case "alias":
+			next := remote["remote"]
+			if next == "" || strings.HasPrefix(next, "/") || !strings.Contains(next, ":") {
+				return errLocalFolderRemote
+			}
+			name, _, _ = strings.Cut(next, ":")
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 func (setupHost) SSHClientIP() string {
