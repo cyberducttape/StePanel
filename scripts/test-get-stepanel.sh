@@ -34,7 +34,8 @@ if [[ $1 == clone ]]; then
   printf 'module github.com/cyberducttape/StePanel\n' > "$dir/go.mod"
   printf '#!/usr/bin/env bash\nprintf "install-guided %%s\\n" "$*" >> "$GET_TEST_LOG"\n' > "$dir/scripts/install-guided.sh"
   printf '#!/usr/bin/env bash\nprintf "evaluate-local\\n" >> "$GET_TEST_LOG"\n' > "$dir/scripts/evaluate-local.sh"
-  chmod 0755 "$dir/scripts/install-guided.sh" "$dir/scripts/evaluate-local.sh"
+  printf '#!/usr/bin/env bash\nprintf "enable-quotas %%s\\n" "$*" >> "$GET_TEST_LOG"\n[[ ${1:-} != --check || ${QUOTAS_READY:-0} == 1 ]]\n' > "$dir/scripts/enable-quotas.sh"
+  chmod 0755 "$dir/scripts/install-guided.sh" "$dir/scripts/evaluate-local.sh" "$dir/scripts/enable-quotas.sh"
   exit 0
 fi
 if [[ $1 == -C && $3 == status ]]; then
@@ -80,6 +81,9 @@ out=$(run_get "$log" "$ubuntu" --dry-run 2>&1)
 grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils rclone python3 util-linux iproute2 sudo' "$log"
 grep -Fq "git clone --quiet --depth 1 --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
+# --dry-run only checks quotas; it never offers to change the host.
+grep -Fxq 'enable-quotas --check' "$log"
+! grep -Fxq 'enable-quotas ' "$log"
 grep -Fq 'Starting the guided installer' <<<"$out"
 grep -Fq 'Ubuntu 24.04' <<<"$out" && { echo 'recommended host was warned about' >&2; exit 1; }
 
@@ -88,6 +92,13 @@ out=$(run_get "$log" "$ubuntu" 2>&1)
 grep -Fq "git -C $tmp/home/StePanel pull --ff-only --quiet" "$log"
 ! grep -Fq 'git clone' "$log"
 grep -Fxq 'install-guided ' "$log"
+# Missing quotas are offered before the installer starts.
+grep -Fxq 'enable-quotas ' "$log"
+[[ $(grep -n 'enable-quotas \|install-guided' "$log" | head -1) == *enable-quotas* ]]
+# Ready quotas are left alone.
+out=$(QUOTAS_READY=1 run_get "$log" "$ubuntu" 2>&1)
+grep -Fxq 'enable-quotas --check' "$log"
+! grep -Fxq 'enable-quotas ' "$log"
 
 # A checkout with local changes is used untouched.
 touch "$tmp/home/StePanel/DIRTY"

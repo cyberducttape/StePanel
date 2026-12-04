@@ -49,6 +49,8 @@ main() {
     esac
     shift
   done
+  local dry_run=0
+  [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   if [[ $mode == preview && ${#passthrough[@]} -gt 0 ]]; then
     fail '--preview cannot be combined with installer options.'
   fi
@@ -97,6 +99,7 @@ main() {
   step 'Starting the guided installer'
   note 'It checks this host first, shows every change it plans, and asks before making any.'
   cd "$dir"
+  offer_quotas "$dry_run" <"$tty"
   exec ./scripts/install-guided.sh "${passthrough[@]}" <"$tty"
 }
 
@@ -175,6 +178,21 @@ fetch_checkout() {
   git clone --quiet --depth 1 --branch "$branch" "$repo_url" "$dir"
 }
 
+# Most fresh VPS images ship without the disk quotas StePanel requires. Offer
+# the guided helper, which shows its exact change and asks first; a decline
+# or an unsupported filesystem leaves the installer's preflight to explain.
+offer_quotas() {
+  local dry_run=$1
+  sudo bash scripts/enable-quotas.sh --check >/dev/null 2>&1 && return 0
+  if [[ $dry_run == 1 ]]; then
+    note 'Disk quotas are not set up yet; --dry-run leaves them unchanged.'
+    return 0
+  fi
+  step 'Setting up disk quotas'
+  sudo bash scripts/enable-quotas.sh ||
+    note 'Disk quotas are still missing; the installer check below explains what is needed.'
+}
+
 # A fresh VPS often has only root. Install the packages, create a normal sudo
 # account with the existing bootstrap helper, and continue there: the build
 # and installer must not run as root.
@@ -209,9 +227,12 @@ root_handoff() {
   # sudo keeps this terminal as the controlling terminal, so the installer's
   # own sudo prompts work; runuser/su -c start a session without one.
   cd "$home"
-  exec sudo -u "$admin_user" -H -- bash -c "$(declare -f step note fail need_commands fetch_checkout)
+  local dry_run=0
+  [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
+  exec sudo -u "$admin_user" -H -- bash -c "$(declare -f step note fail need_commands fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir")
 cd $(printf '%q' "$dir")
+offer_quotas $dry_run
 step 'Starting the guided installer'
 note 'It checks this host first, shows every change it plans, and asks before making any.'
 exec ./scripts/install-guided.sh$quoted_args" <"$tty"
