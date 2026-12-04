@@ -14,12 +14,12 @@ fi
 . /etc/os-release
 case ${ID:-} in
   ubuntu|debian|linuxmint)
-    apt-get update
-    apt-get install -y sudo git
+    apt-get -q update
+    DEBIAN_FRONTEND=noninteractive apt-get -q install -y sudo git
     sudo_group=sudo
     ;;
   rhel|rocky|almalinux|fedora|centos)
-    dnf install -y sudo git
+    dnf -q install -y sudo git
     sudo_group=wheel
     ;;
   *)

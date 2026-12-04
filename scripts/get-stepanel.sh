@@ -202,7 +202,7 @@ root_handoff() {
   local -a passthrough=("$@")
   [[ $admin_user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || fail 'STEPANEL_BOOTSTRAP_USER must be a simple Linux username.'
   install_packages "$family"
-  command -v sudo >/dev/null 2>&1 || fail 'sudo is required to continue as the new account.'
+  command -v runuser >/dev/null 2>&1 || fail 'runuser (util-linux) is required to continue as the new account.'
 
   if getent passwd "$admin_user" >/dev/null && id -nG "$admin_user" | tr ' ' '\n' | grep -Eqx 'sudo|wheel'; then
     step "Using the existing sudo account $admin_user"
@@ -224,14 +224,17 @@ root_handoff() {
   step "Continuing as $admin_user"
   note "sudo will ask for the password you set for $admin_user."
   note "Next time, sign in as $admin_user and rerun this command from there."
-  # sudo keeps this terminal as the controlling terminal, so the installer's
-  # own sudo prompts work; runuser/su -c start a session without one.
+  # runuser -u runs the command directly in this session, so this terminal
+  # stays the controlling terminal for the installer's own sudo prompts.
+  # Avoid `runuser -c`/`su -c` (a new session without one) and `sudo -u`:
+  # its extra pseudo-terminal under the installer's sudo leaves hidden
+  # password prompts reading one character and echoing the rest.
   cd "$home"
   local dry_run=0
   [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
-  exec sudo -u "$admin_user" -H -- bash -c "set -Eeuo pipefail
+  exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" bash -c "set -Eeuo pipefail
 $(declare -f step note fail need_commands fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir")
 cd $(printf '%q' "$dir")
