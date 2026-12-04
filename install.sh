@@ -1895,6 +1895,28 @@ for _ in {1..120}; do
 done
 if (( health_ready != 1 )); then
   echo 'StePanel failed its post-install health check.' >&2
+  # /readyz hides failure details from the network, so name each failing
+  # check and its likely fix here before the raw diagnostics.
+  readyz_body=$(curl --silent --max-time 2 http://127.0.0.1:8090/readyz 2>/dev/null || true)
+  failing_checks=$(python3 -c 'import json,sys
+try:
+    checks = json.load(sys.stdin).get("checks", {})
+except ValueError:
+    sys.exit(0)
+print(" ".join(sorted(name for name, check in checks.items() if not check.get("ready"))))' <<<"$readyz_body" 2>/dev/null || true)
+  for failing_check in $failing_checks; do
+    case $failing_check in
+      offsite_backup)
+        echo "What failed: the off-site backup location ${STEPANEL_OFFSITE_TARGET:-(not set)} is not usable by the panel's service account ($APP_USER)." >&2
+        if [[ -n "${STEPANEL_OFFSITE_TARGET:-}" ]] && command -v rclone >/dev/null 2>&1; then
+          offsite_probe=$(runuser -u "$APP_USER" -- env RCLONE_CONFIG="${RCLONE_CONFIG:-}" timeout 60 rclone lsf --max-depth 1 "$STEPANEL_OFFSITE_TARGET" 2>&1 >/dev/null | tail -n 3) || true
+          [[ -z $offsite_probe ]] || printf '  rclone, run as %s, reported: %s\n' "$APP_USER" "$offsite_probe" >&2
+        fi
+        echo '  The setup wizard tested this location as root. Check that the saved credentials still work and, for a local or SFTP path, that the stepanel account may write there; then run the installer again.' >&2
+        ;;
+      *) echo "What failed: readiness check $failing_check (details in the log lines below)." >&2 ;;
+    esac
+  done
   echo 'Last /readyz response:' >&2
   curl --silent --show-error --max-time 2 http://127.0.0.1:8090/readyz >&2 || true
   echo >&2
