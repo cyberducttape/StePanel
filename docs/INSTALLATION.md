@@ -11,7 +11,7 @@
 The local preview has no production login and must stay on loopback. The native
 installer changes host services and requires verified offsite backup storage;
 it is not needed just to look around. The source-based Beta installer builds
-the matching binaries before requesting root access, but still requires a
+the matching binaries as a normal sudo user before requesting root access, but still requires a
 checkout and a first-build toolchain download. See the evidence matrix below
 before choosing a host or stack.
 
@@ -185,7 +185,25 @@ cd StePanel
 ./scripts/install-guided.sh
 ```
 
-The guided path has four steps:
+#### VPS providers that initially give you only root
+
+Use the provider's web console for this one-time bootstrap. On Ubuntu/Debian:
+
+```sh
+apt-get update && apt-get install -y git
+git clone --depth 1 --branch main https://github.com/cyberducttape/StePanel.git /opt/StePanel
+bash /opt/StePanel/scripts/bootstrap-root-user.sh
+```
+
+On Rocky/Alma/Fedora, install Git with `dnf install -y git` first. The helper
+installs `sudo`, creates `stepanel-admin`, prompts you to set its password,
+and adds it to the system's sudo group. Connect as that account, clone the
+checkout into its home directory, and run `bash scripts/install-guided.sh`.
+The build runs as the normal user. This does not enable root SSH or password
+SSH login; add SSH keys through the provider console before disconnecting if
+you use key-based access.
+
+The guided path has four phases:
 
 1. **Read-only preflight.** It checks build tools first, then through `sudo`
    checks the OS support tier, systemd, user quotas on `/var/www` and `/home`,
@@ -207,13 +225,26 @@ The guided path has four steps:
    `/var/lib/ste-panel/credentials/rclone/rclone.conf`, owned by the StePanel
    service account with mode `0600` so OAuth token refreshes can be persisted.
    The credential directory is mode `0700`; `/root` is not made readable to
-   StePanel.
+   StePanel. The wizard checks hostname format only, not public DNS or firewall
+   reachability. Verify public A/AAAA records and inbound ports 80/443 before
+   expecting trusted HTTPS. SMTP or HTTPS webhook alerts can be configured in
+   the wizard; if skipped, operational health reports them as pending.
 4. **Install.** The native installer repeats the preflight before making host
    changes and shows its change plan. It asks before adopting or stopping any
    previously unmanaged web server, including one matching the selected stack.
    Unknown processes listening on ports 80 or 443 must be inspected and stopped
    before installation. Pass `--take-over-host` only when you intend StePanel to take ports
    80 and 443 from that service.
+
+This native host path always requires a tested offsite backup destination and
+enforced user quotas. The local evaluation command above is the safe way to
+preview without host changes; it has no production login and must not receive
+customer data or be exposed to a network. If installation stops after host
+changes begin, do not immediately rerun it. The installer names a root-only
+journal under `/var/lib/stepanel/install-journal/`; read its final records and
+follow `docs/INSTALLER_RECOVERY.md`. Package/repository changes and some service
+or filesystem effects need manual review even if StePanel files were rolled
+back.
 
 **Alternative manual build:** use `make build` followed by
 `sudo ./install.sh --guided` from the same checkout.

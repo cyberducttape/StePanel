@@ -215,6 +215,13 @@ func Main() {
 		_, _ = fmt.Fprintf(os.Stdout, "StePanel %s\ncommit: %s\nbuilt: %s\n", Version, Commit, BuildDate)
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "validate-domain" {
+		if err := domainname.Validate(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "task-webhook" {
 		if err := runTaskWebhook(context.Background(), safehttp.Policy{}, os.Args[2:], os.Stdin); err != nil {
 			log.Fatal(err)

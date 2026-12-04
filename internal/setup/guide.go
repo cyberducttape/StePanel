@@ -15,9 +15,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,20 +69,28 @@ type Terminal interface {
 
 // Answers is the complete result of the guide.
 type Answers struct {
-	PanelHostname     string
-	WebServer         string
-	InstallTLS        bool
-	DBEngine          string
-	AdminUsername     string
-	AdminPasswordHash string
-	TOTPSecret        string
-	OffsiteTarget     string
-	RcloneConfig      string
-	Fail2ban          bool
-	Fail2banIgnoreIP  string
-	InstallNode       bool
-	InstallSecurity   bool
-	InstallDBAdmin    bool
+	PanelHostname      string
+	WebServer          string
+	InstallTLS         bool
+	DBEngine           string
+	AdminUsername      string
+	AdminPasswordHash  string
+	TOTPSecret         string
+	OffsiteTarget      string
+	RcloneConfig       string
+	Fail2ban           bool
+	Fail2banIgnoreIP   string
+	InstallNode        bool
+	InstallSecurity    bool
+	InstallDBAdmin     bool
+	AlertEmailTo       string
+	AlertEmailFrom     string
+	AlertSMTPHost      string
+	AlertSMTPPort      string
+	AlertSMTPUser      string
+	AlertSMTPPassword  string
+	AlertWebhookURL    string
+	AlertWebhookSecret string
 	// Keys maps installer variable names to generated key material.
 	Keys map[string]string
 }
@@ -116,6 +126,16 @@ func (a Answers) Env() [][2]string {
 		{"STEPANEL_ADMIN_TOTP_SECRET", a.TOTPSecret},
 		{"STEPANEL_REQUIRE_OFFSITE_BACKUP", "1"},
 		{"STEPANEL_OFFSITE_TARGET", a.OffsiteTarget},
+	}
+	for _, pair := range [][2]string{
+		{"STEPANEL_ALERT_EMAIL_TO", a.AlertEmailTo}, {"STEPANEL_ALERT_EMAIL_FROM", a.AlertEmailFrom},
+		{"STEPANEL_ALERT_SMTP_HOST", a.AlertSMTPHost}, {"STEPANEL_ALERT_SMTP_PORT", a.AlertSMTPPort},
+		{"STEPANEL_ALERT_SMTP_USER", a.AlertSMTPUser}, {"STEPANEL_ALERT_SMTP_PASSWORD", a.AlertSMTPPassword},
+		{"STEPANEL_ALERT_WEBHOOK_URL", a.AlertWebhookURL}, {"STEPANEL_ALERT_WEBHOOK_SECRET", a.AlertWebhookSecret},
+	} {
+		if pair[1] != "" {
+			env = append(env, pair)
+		}
 	}
 	if a.RcloneConfig != "" {
 		env = append(env, [2]string{"RCLONE_CONFIG", a.RcloneConfig})
@@ -270,7 +290,7 @@ func resolveChoice(value string, options []choice) string {
 
 var adminUsernamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 
-const totalSteps = 6
+const totalSteps = 7
 
 // Run walks the operator through setup and returns the answers. Nothing is
 // written; the caller decides where the result goes.
@@ -323,6 +343,9 @@ func (g *Guide) Run() (Answers, error) {
 		return Answers{}, err
 	}
 	if err := g.extras(&answers); err != nil {
+		return Answers{}, err
+	}
+	if err := g.notifications(&answers); err != nil {
 		return Answers{}, err
 	}
 	for _, name := range generatedKeys {
@@ -431,6 +454,7 @@ func (g *Guide) panelAddress(a *Answers) error {
 	g.step(1, totalSteps, "Panel address")
 	g.say("The name you will open in a browser, for example panel.yourcompany.com.")
 	g.say("Its DNS record must point at this server so HTTPS can be set up.")
+	g.say("This checks format only. Before first login, confirm public A/AAAA records point here and ports 80 and 443 are reachable; certificate issuance remains pending until then.")
 	fallback := strings.ToLower(g.host.Hostname())
 	if !domainname.Valid(fallback) {
 		fallback = ""
@@ -619,6 +643,12 @@ func (g *Guide) offsite(a *Answers) error {
 	g.say("StePanel requires a copy of every backup outside this server, so a")
 	g.say("lost disk or server never means lost sites. It uses rclone, which")
 	g.say("supports S3, Backblaze B2, Google Drive, SFTP, and many more.")
+	g.say("Choose the provider you already use, then follow its prompt in rclone:")
+	g.say("  S3: bucket, region, and a dedicated access key limited to that bucket.")
+	g.say("  Backblaze B2: application key restricted to the backup bucket.")
+	g.say("  Google Drive/OneDrive: complete the browser sign-in and allow token refresh.")
+	g.say("  SFTP: use a dedicated account and a verified SSH host key.")
+	g.say("The wizard tests the selected folder by writing, reading, and deleting a small object.")
 	remotes := g.rcloneRemotes
 	if len(remotes) == 0 {
 		g.say("  ✗ No configured rclone remote is available; rerun setup after configuring storage.")
@@ -710,6 +740,95 @@ func (g *Guide) extras(a *Answers) error {
 	return nil
 }
 
+func (g *Guide) notifications(a *Answers) error {
+	g.step(7, totalSteps, "Operator alerts")
+	g.say("Alerts help you respond to backup, storage, and host problems.")
+	options := []choice{{"email", "Email", "SMTP account from your email provider"}, {"webhook", "Webhook", "HTTPS endpoint that accepts StePanel alert JSON"}, {"skip", "Set up later", "operational health will show alerts as pending"}}
+	method, err := g.choose("Alert destination", options, "skip")
+	if err != nil {
+		return err
+	}
+	switch resolveChoice(method, options) {
+	case "email":
+		a.AlertEmailTo, err = g.ask("Alert recipient email", "", validateAlertEmail)
+		if err != nil {
+			return err
+		}
+		a.AlertEmailFrom, err = g.ask("Sender email address", a.AlertEmailTo, validateAlertEmail)
+		if err != nil {
+			return err
+		}
+		a.AlertSMTPHost, err = g.ask("SMTP server hostname", "", func(v string) error {
+			if strings.TrimSpace(v) == "" || strings.ContainsAny(v, " \t\r\n\x00") {
+				return errors.New("enter your provider's SMTP server hostname")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.AlertSMTPPort, err = g.ask("SMTP port", "587", func(v string) error {
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 1 || n > 65535 {
+				return errors.New("enter a port from 1 to 65535")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.AlertSMTPUser, err = g.ask("SMTP username (blank if not required)", "", func(v string) error {
+			if strings.ContainsAny(v, "\r\n\x00") {
+				return errors.New("invalid SMTP username")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if a.AlertSMTPUser != "" {
+			fmt.Fprint(g.out, "SMTP password: ")
+			a.AlertSMTPPassword, err = g.term.ReadSecret()
+			fmt.Fprintln(g.out)
+			if err != nil {
+				return ErrCancelled
+			}
+			if a.AlertSMTPPassword == "" || strings.ContainsAny(a.AlertSMTPPassword, "\r\n\x00") {
+				return errors.New("SMTP password is required and cannot contain line breaks")
+			}
+		}
+	case "webhook":
+		a.AlertWebhookURL, err = g.ask("Webhook URL", "", func(v string) error {
+			u, e := url.ParseRequestURI(v)
+			if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+				return errors.New("enter a complete HTTPS URL")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.AlertWebhookSecret, err = g.ask("Webhook signing secret (at least 32 bytes)", "", func(v string) error {
+			if len([]byte(v)) < 32 || strings.ContainsAny(v, "\r\n\x00") {
+				return errors.New("secret must contain at least 32 bytes and no line breaks")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAlertEmail(value string) error {
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Address != value || len(value) > 254 {
+		return errors.New("enter a valid email address")
+	}
+	return nil
+}
+
 func (g *Guide) review(a Answers) {
 	yes := func(v bool) string {
 		if v {
@@ -728,6 +847,13 @@ func (g *Guide) review(a Answers) {
 	g.say("  Database          %s", a.DBEngine)
 	g.say("  Administrator     %s (password and authenticator confirmed)", a.AdminUsername)
 	g.say("  Offsite backups   %s", a.OffsiteTarget)
+	if a.AlertEmailTo != "" {
+		g.say("  Operator alerts   email to %s via %s:%s", a.AlertEmailTo, a.AlertSMTPHost, a.AlertSMTPPort)
+	} else if a.AlertWebhookURL != "" {
+		g.say("  Operator alerts   webhook %s", a.AlertWebhookURL)
+	} else {
+		g.say("  Operator alerts   set up later; operational health will remain pending")
+	}
 	if a.Fail2ban {
 		g.say("  Fail2ban          yes, trusting %s", a.Fail2banIgnoreIP)
 	} else {

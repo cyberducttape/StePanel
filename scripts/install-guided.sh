@@ -140,6 +140,16 @@ if "$sudo_bin" test -f /etc/ste-panel.env; then
   existing_install=1
   echo 'Existing StePanel installation detected; preparing the standard upgrade path.'
 else
+  if "$sudo_bin" test -d /var/lib/stepanel/install-journal; then
+    echo 'Installation state is ambiguous: installer journals exist but /etc/ste-panel.env is missing.' >&2
+    echo 'This can indicate an interrupted or damaged installation. Review the newest journal under /var/lib/stepanel/install-journal and follow docs/INSTALLER_RECOVERY.md before starting a fresh setup.' >&2
+    exit 1
+  fi
+  if "$sudo_bin" test -e /etc/systemd/system/stepanel.service || "$sudo_bin" test -e /opt/stepanel/stepanel; then
+    echo 'Installation state is ambiguous: StePanel service or application files exist but /etc/ste-panel.env is missing.' >&2
+    echo 'Review docs/INSTALLER_RECOVERY.md before starting a fresh setup.' >&2
+    exit 1
+  fi
   # Fail before downloading a compiler or building binaries when this host
   # cannot run a fresh native installation. The check is read-only; install.sh
   # repeats it before making any host changes.

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
+	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
 )
@@ -416,8 +417,9 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 		input.AdminUser = strings.TrimSpace(input.AdminUser)
 		input.AdminEmail = strings.TrimSpace(input.AdminEmail)
 		address, addressErr := mail.ParseAddress(input.AdminEmail)
-		if !domainname.Valid(input.Domain) || input.Title == "" || len(input.Title) > 150 || strings.ContainsAny(input.Title, "\x00\r\n") || !wordpressAdminUserPattern.MatchString(input.AdminUser) || addressErr != nil || address.Address != input.AdminEmail || len(input.AdminEmail) > 254 || len(input.AdminPassword) < 20 || len(input.AdminPassword) > 128 || strings.ContainsAny(input.AdminPassword, "\x00\r\n") {
-			http.Error(w, "WordPress requires a valid domain, title, administrator email and username, and a 20-128 character administrator password", http.StatusUnprocessableEntity)
+		passwordErr := passwordvalidation.Validate(input.AdminPassword, 20)
+		if !domainname.Valid(input.Domain) || input.Title == "" || len(input.Title) > 150 || strings.ContainsAny(input.Title, "\x00\r\n") || !wordpressAdminUserPattern.MatchString(input.AdminUser) || addressErr != nil || address.Address != input.AdminEmail || len(input.AdminEmail) > 254 || passwordErr != nil {
+			http.Error(w, "WordPress requires a valid domain, title, administrator email and username, and a 20-72 byte administrator password", http.StatusUnprocessableEntity)
 			return
 		}
 		if capability := a.wordpressProvisioningCapability(); !capability.Available {
@@ -645,7 +647,8 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 	lockKeys := []string{req.Site}
 	if req.WordPress != nil {
 		address, addressErr := mail.ParseAddress(req.WordPress.AdminEmail)
-		if req.Template != "wordpress" || !domainname.Valid(req.WordPress.Domain) || strings.TrimSpace(req.WordPress.Title) == "" || len(req.WordPress.Title) > 150 || strings.ContainsAny(req.WordPress.Title, "\x00\r\n") || !wordpressAdminUserPattern.MatchString(req.WordPress.AdminUser) || addressErr != nil || address.Address != req.WordPress.AdminEmail || len(req.WordPress.AdminPassword) < 20 || len(req.WordPress.AdminPassword) > 128 || strings.ContainsAny(req.WordPress.AdminPassword, "\x00\r\n") {
+		passwordErr := passwordvalidation.Validate(req.WordPress.AdminPassword, 20)
+		if req.Template != "wordpress" || !domainname.Valid(req.WordPress.Domain) || strings.TrimSpace(req.WordPress.Title) == "" || len(req.WordPress.Title) > 150 || strings.ContainsAny(req.WordPress.Title, "\x00\r\n") || !wordpressAdminUserPattern.MatchString(req.WordPress.AdminUser) || addressErr != nil || address.Address != req.WordPress.AdminEmail || passwordErr != nil {
 			return nil, errors.New("invalid durable WordPress provisioning request")
 		}
 		if a.Config.WebServer != "caddy" && a.Config.WebServer != "apache" {

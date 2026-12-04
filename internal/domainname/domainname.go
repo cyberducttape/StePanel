@@ -1,8 +1,7 @@
 // Package domainname is StePanel's single validator for host names that reach
 // web server configuration, certificates, or privileged helpers. HTTP
-// handlers, the typed root broker, and the broker's helper schema all call
-// Validate; the shell helpers keep equivalent (lowercase-only) regexes as
-// defence in depth.
+// handlers, the typed root broker, the setup wizard, and the native installer
+// all call Validate so these entry points share one domain policy.
 //
 // Policy:
 //   - ASCII only. Internationalized names must be submitted in their A-label

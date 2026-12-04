@@ -98,6 +98,12 @@ if (( DRY_RUN == 1 && GUIDED == 1 )); then
   echo 'Guided dry-run previews host installation changes; setup may save its settings and rclone may save provider credentials.'
 fi
 
+if [[ ! -f "$ENV_FILE" ]] && { [[ -d /var/lib/stepanel/install-journal ]] || [[ -e /etc/systemd/system/stepanel.service ]] || [[ -e /opt/stepanel/stepanel ]]; }; then
+  echo 'Installation state is ambiguous: host journals or StePanel files exist without /etc/ste-panel.env.' >&2
+  echo 'Review the newest installer journal and docs/INSTALLER_RECOVERY.md before starting a fresh install or upgrade.' >&2
+  exit 1
+fi
+
 if (( GUIDED == 1 )); then
   [[ -z $CONFIG_FILE ]] || { echo "--guided and --config cannot be combined; --guided writes its own settings file." >&2; exit 64; }
   [[ -t 0 && -t 1 ]] || { echo "--guided needs an interactive terminal; use --config FILE for unattended installs." >&2; exit 64; }
@@ -289,7 +295,7 @@ fi
 if [[ "$WEB_SERVER" == "openlitespeed" && "$INSTALL_TLS" == "1" ]]; then echo 'STEPANEL_INSTALL_TLS is not integrated with OpenLiteSpeed; configure TLS separately for this webserver.' >&2; exit 1; fi
 if [[ "$WEB_SERVER" == "openlitespeed" && "$INSTALL_MODSEC" == "1" ]]; then echo 'STEPANEL_INSTALL_MODSEC is currently supported only with Apache.' >&2; exit 1; fi
 if [[ "$WEB_SERVER" == "caddy" && "$INSTALL_MODSEC" == "1" ]]; then echo 'STEPANEL_INSTALL_MODSEC is currently supported only with Apache.' >&2; exit 1; fi
-if [[ ! "$PANEL_HOSTNAME" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then echo "Set STEPANEL_PANEL_HOSTNAME to the panel's fully qualified domain name." >&2; exit 1; fi
+if ! "$ROOT_DIR/stepanel" validate-domain "$PANEL_HOSTNAME"; then echo "Set STEPANEL_PANEL_HOSTNAME to a valid fully qualified domain name (for example panel.example.org). The setup guide and installer use the same validator." >&2; exit 1; fi
 if [[ "$ADMIN_PASSWORD" == *$'\n'* || "$ADMIN_PASSWORD" == *$'\r'* || "$SESSION_SECRET" == *$'\n'* || "$SESSION_SECRET" == *$'\r'* || "$DB_PASSWORD" == *$'\n'* || "$DB_PASSWORD" == *$'\r'* ]]; then echo "Credentials may not contain newlines." >&2; exit 1; fi
 if [[ "$DB_HOST" == *$'\n'* || "$DB_HOST" == *$'\r'* ]]; then echo "STEPANEL_DB_HOST may not contain newlines." >&2; exit 1; fi
 if [[ -n "$DB_USER" && ! "$DB_USER" =~ ^[A-Za-z0-9_]{1,32}$ ]]; then echo "STEPANEL_DB_USER must contain only letters, numbers, and underscores." >&2; exit 1; fi
@@ -655,6 +661,10 @@ install_journal_on_exit() {
     fi
     install_journal_record recovery required manual "$recovery_detail" || true
     echo "Installer stopped before commit; recovery journal: $INSTALL_JOURNAL" >&2
+    echo 'Next steps: keep provider-console access; inspect the final journal records and `systemctl --failed`; follow docs/INSTALLER_RECOVERY.md before retrying.' >&2
+    echo "  tail -n 40 '$INSTALL_JOURNAL'" >&2
+    echo '  sudo systemctl --failed' >&2
+    echo 'Packages, repository changes, database data directories, and some host configuration may remain even when StePanel files were rolled back.' >&2
   fi
   return "$status"
 }
@@ -1999,5 +2009,21 @@ install_journal_record recovery contract manual "automatic rollback covers regis
 echo "StePanel installed with $WEB_SERVER and $DB_ENGINE ($DB_VERSION). Verify services with: systemctl status $APACHE_SERVICE $DB_SERVICE"
 install_print_verification_report "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)"
 install_print_first_login_steps "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$APACHE_SERVICE" "$DB_SERVICE" "${STEPANEL_ALERT_EMAIL_TO:-}"
+echo 'Optional integration status (independent of core panel readiness):'
+for integration in NODE SECURITY DB_ADMIN MODSEC MAIL FTP; do
+  case $integration in
+    NODE) selected=$INSTALL_NODE; label='Node.js runtime' ;;
+    SECURITY) selected=$INSTALL_SECURITY; label='malware scanning' ;;
+    DB_ADMIN) selected=$INSTALL_DB_ADMIN; label='database administration UI' ;;
+    MODSEC) selected=$INSTALL_MODSEC; label='ModSecurity' ;;
+    MAIL) selected=$INSTALL_MAIL; label='mail stack' ;;
+    FTP) selected=$INSTALL_FTP; label='FTP service' ;;
+  esac
+  if [[ $selected == 1 ]]; then
+    printf '  SELECTED: %s (review its service/configuration status before enabling customer use)\n' "$label"
+  else
+    printf '  NOT SELECTED: %s\n' "$label"
+  fi
+done
 if [[ "$INSTALL_MAIL" == "1" ]]; then echo "Mail stack installed. Mailbox data is staged under $DATA_DIR/mail; services are active only when STEPANEL_ACTIVATE_MAIL=1."; fi
 if [[ "$INSTALL_FTP" == "1" ]]; then echo "vsftpd installed with local-user chroot and passive ports $FTP_PASSIVE_MIN-$FTP_PASSIVE_MAX; it is active only when STEPANEL_ACTIVATE_FTP=1 with FTPS certificates."; fi

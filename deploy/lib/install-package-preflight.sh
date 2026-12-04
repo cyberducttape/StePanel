@@ -13,7 +13,7 @@ install_preflight_packages() {
     fi
   done
   if (( ${#missing[@]} )); then
-    printf 'required packages are unavailable in the current repository metadata: %s. Refresh package indexes or enable the repository that provides them, then rerun preflight.' "${missing[*]}"
+    printf 'required packages are unavailable in current repository metadata: %s. The metadata may be stale or the required repository may be disabled. Refresh it, then rerun preflight: Debian/Ubuntu: sudo apt-get update; RHEL/Fedora: sudo dnf makecache --refresh. If packages are still missing, enable the distribution repository that provides them.' "${missing[*]}"
     return 1
   fi
   printf 'all %d required and selected optional packages are available in repository metadata.' "$#"

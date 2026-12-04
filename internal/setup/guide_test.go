@@ -114,7 +114,7 @@ func run(t *testing.T, host *fakeHost, lines []string, secrets []string) (Answer
 func TestGuideAcceptsDefaults(t *testing.T) {
 	host := newHost()
 	answers, out, err := run(t, host,
-		[]string{"", "", "", "", "123456", "", ""},
+		[]string{"", "", "", "", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -181,7 +181,7 @@ func TestGuideRepromptsInvalidAnswers(t *testing.T) {
 			"bad user!", "ops", // username
 			"12345", "000000", "123456", // TOTP: malformed, wrong, right
 			"y", "y", "not-an-ip", "198.51.100.0/24 2001:db8::1", "y", "n", "y", // extras
-			"y", // save
+			"", "y", // skip alert setup, then save
 		},
 		[]string{"short", "short", password, "different password!", password, password})
 	if err != nil {
@@ -252,7 +252,7 @@ func TestGuideShowsExactHostTierAndDeclinesBeforeSecrets(t *testing.T) {
 func TestGuideExplainsClockAfterRepeatedCodeFailures(t *testing.T) {
 	host := newHost()
 	_, out, err := run(t, host,
-		[]string{"", "", "", "", "111111", "222222", "333333", "123456", "", ""},
+		[]string{"", "", "", "", "111111", "222222", "333333", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +290,7 @@ func TestGuideConfiguresRcloneAfterSupportReview(t *testing.T) {
 	host := newHost()
 	host.remotes = nil
 	_, out, err := run(t, host,
-		[]string{"", "", "y", "", "", "123456", "", ""},
+		[]string{"", "", "y", "", "", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -367,7 +367,7 @@ func TestEncodeEnvFileMatchesInstallerFormat(t *testing.T) {
 }
 
 func TestAnswersEnvIncludesEverythingTheInstallerRequires(t *testing.T) {
-	answers, _, err := run(t, newHost(), []string{"", "", "", "", "", "123456", "", ""}, []string{password, password})
+	answers, _, err := run(t, newHost(), []string{"", "", "", "", "", "123456", "", "", ""}, []string{password, password})
 	if err != nil {
 		t.Fatal(err)
 	}
