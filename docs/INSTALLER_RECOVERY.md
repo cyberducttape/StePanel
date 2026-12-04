@@ -21,6 +21,17 @@ mutations.
 The journal describes progress; it is not a snapshot of the whole host and it
 does not make every host change reversible.
 
+## An attempt that only inspected the host
+
+If an earlier run stopped while its journal records only the read-only
+`inventory` and `preflight` phases, nothing on the host was changed. The
+installer and `scripts/install-guided.sh` recognise this
+([`deploy/lib/install-leftovers.sh`](../deploy/lib/install-leftovers.sh)),
+say so, and continue with a fresh installation; the old journal is kept.
+Any record from a later phase, an unexpected file in the journal directory,
+or a StePanel unit or binary without `/etc/ste-panel.env` still stops setup
+until you review it as described below.
+
 ## Installation state and resume commands
 
 Each journal append also atomically refreshes the derived, secret-free

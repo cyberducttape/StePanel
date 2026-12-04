@@ -98,10 +98,19 @@ if (( DRY_RUN == 1 && GUIDED == 1 )); then
   echo 'Guided dry-run previews host installation changes; setup may save its settings and rclone may save provider credentials.'
 fi
 
-if [[ ! -f "$ENV_FILE" ]] && { [[ -d /var/lib/stepanel/install-journal ]] || [[ -e /etc/systemd/system/stepanel.service ]] || [[ -e /opt/stepanel/stepanel ]]; }; then
-  echo 'Installation state is ambiguous: host journals or StePanel files exist without /etc/ste-panel.env.' >&2
-  echo 'Review the newest installer journal and docs/INSTALLER_RECOVERY.md before starting a fresh install or upgrade.' >&2
-  exit 1
+# shellcheck source=deploy/lib/install-leftovers.sh
+. "$ROOT_DIR/deploy/lib/install-leftovers.sh"
+if [[ ! -f "$ENV_FILE" ]]; then
+  case "$(STEPANEL_INSTALL_ENV_FILE=$ENV_FILE stepanel_install_leftovers)" in
+    read-only)
+      echo 'An earlier installation attempt stopped while only inspecting this host (its journal has no changes); continuing with a fresh installation.'
+      ;;
+    ambiguous)
+      echo 'Installation state is ambiguous: host journals or StePanel files exist without /etc/ste-panel.env.' >&2
+      echo 'Review the newest installer journal and docs/INSTALLER_RECOVERY.md before starting a fresh install or upgrade.' >&2
+      exit 1
+      ;;
+  esac
 fi
 
 if (( GUIDED == 1 )); then

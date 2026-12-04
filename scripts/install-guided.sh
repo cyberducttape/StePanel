@@ -140,16 +140,20 @@ if "$sudo_bin" test -f /etc/ste-panel.env; then
   existing_install=1
   echo 'Existing StePanel installation detected; preparing the standard upgrade path.'
 else
-  if "$sudo_bin" test -d /var/lib/stepanel/install-journal; then
-    echo 'Installation state is ambiguous: installer journals exist but /etc/ste-panel.env is missing.' >&2
-    echo 'This can indicate an interrupted or damaged installation. Review the newest journal under /var/lib/stepanel/install-journal and follow docs/INSTALLER_RECOVERY.md before starting a fresh setup.' >&2
-    exit 1
-  fi
-  if "$sudo_bin" test -e /etc/systemd/system/stepanel.service || "$sudo_bin" test -e /opt/stepanel/stepanel; then
-    echo 'Installation state is ambiguous: StePanel service or application files exist but /etc/ste-panel.env is missing.' >&2
-    echo 'Review docs/INSTALLER_RECOVERY.md before starting a fresh setup.' >&2
-    exit 1
-  fi
+  # An attempt that stopped while only inspecting the host leaves read-only
+  # journals; continue. Anything else needs a human to review it first.
+  leftovers=$("$sudo_bin" bash "$repo_root/deploy/lib/install-leftovers.sh") || leftovers=ambiguous
+  case $leftovers in
+    read-only)
+      echo 'An earlier installation attempt stopped while only inspecting this host (no changes were made); continuing.'
+      ;;
+    none|'') ;;
+    *)
+      echo 'Installation state is ambiguous: an earlier installation attempt changed this host but /etc/ste-panel.env is missing.' >&2
+      echo 'This can indicate an interrupted or damaged installation. Review the newest journal under /var/lib/stepanel/install-journal and follow docs/INSTALLER_RECOVERY.md before starting a fresh setup.' >&2
+      exit 1
+      ;;
+  esac
   # Fail before downloading a compiler or building binaries when this host
   # cannot run a fresh native installation. The check is read-only; install.sh
   # repeats it before making any host changes.

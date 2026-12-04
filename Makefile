@@ -97,6 +97,7 @@ shell-contract-check:
 	bash scripts/test-evaluation-entrypoint.sh
 	bash -n scripts/get-stepanel.sh scripts/enable-quotas.sh
 	bash scripts/test-get-stepanel.sh
+	bash scripts/test-install-leftovers.sh
 
 check: fmt-check api-check shell-contract-check vet test
 
