@@ -172,8 +172,14 @@ func (a *App) backups(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if input.IncludeDatabases && a.Config.DBCtl == "" {
-			http.Error(w, "managed database backup requires the local database helper", http.StatusUnprocessableEntity)
-			return
+			if !a.localPreview() {
+				http.Error(w, "managed database backup requires the local database helper", http.StatusUnprocessableEntity)
+				return
+			}
+			// The loopback preview has no database helper, so none of its
+			// sites can have a managed database: record a files-only backup
+			// rather than failing the first backup a new user tries.
+			input.IncludeDatabases = false
 		}
 		publicRoot, pathErr := siteDocRoot(a.Config, input.Site)
 		if pathErr != nil {

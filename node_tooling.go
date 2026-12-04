@@ -165,7 +165,7 @@ func (a *App) durableSiteOperationScopeAllowed(principal siteOperationPrincipal,
 	if principal.Actor == "" {
 		return false
 	}
-	if principal.Actor == a.Auth.Username {
+	if a.Auth.IsAdministratorActor(principal.Actor) {
 		return true
 	}
 	if a.Accounts == nil {

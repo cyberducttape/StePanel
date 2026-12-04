@@ -72,46 +72,63 @@ availability is not on the 1.0 roadmap.
 
 ## Get started
 
-| I want to… | Start here |
-| --- | --- |
-| Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) |
+Pick one. Each is a single command.
 
-### Preview the interface (no host changes)
+| I want to… | Run this | What happens |
+| --- | --- | --- |
+| Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) | Builds and opens the panel on `127.0.0.1` in your browser. No sign-in, no host changes. |
+| Install it on a server | [Install on a server](#install-on-a-server) | Installs packages, downloads StePanel, and starts a guided installer that checks the host and asks before every change. |
 
-This starts StePanel on loopback with disposable local state. It does not
-install services or manage real websites:
+### Preview on your computer (no host changes)
 
-```sh
-git clone --depth 1 --branch main https://github.com/cyberducttape/StePanel.git
-cd StePanel
-bash scripts/evaluate-local.sh
-```
-
-### Try a native install (disposable server only)
-
-The recommended Operator Beta profile is Ubuntu 24.04 + Caddy + MariaDB. Use a
-fresh staging server with working user quotas on `/var/www` and `/home`, `sudo`,
-and console access. This path builds from current source; it is not a certified
-production release. The guided installer checks prerequisites and shows its
-host changes before asking you to confirm:
+On Linux, as your normal user:
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y git curl tar coreutils rclone
-git clone --depth 1 --branch main https://github.com/cyberducttape/StePanel.git
-cd StePanel
-./scripts/install-guided.sh
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --preview
 ```
 
-The setup wizard can configure and verify the off-site backup destination.
-Quota setup may require filesystem-specific host preparation; do not bypass
-the checks. See the [installation guide](docs/INSTALLATION.md) for the exact
-platform evidence, quota instructions, and recovery steps.
+The panel opens in your browser (or go to the address it prints). Press
+Ctrl-C to stop. Warnings about the web server, databases, and WordPress are
+expected in the preview: nothing real is connected.
 
-**Customer production:** not ready. No published stable archive is certified
-for fresh installation; review the [production gates](docs/V1_PRODUCTION_GATES.md).
-For cPanel migration, see the [migration guide](docs/CPMOVE_IMPORTS.md); for
-comparisons, see [StePanel and other panels](docs/COMPARISON.md).
+### Install on a server
+
+Use a **fresh, disposable Ubuntu 24.04 server** that you can reach over SSH or
+the provider's web console. Then run, as root or as a sudo user:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
+```
+
+That one command:
+
+1. installs the few packages it needs (Git, curl, rclone, Python 3);
+2. on a root-only server, creates a `stepanel-admin` sudo account and asks you
+   to set its password (StePanel is never built as root);
+3. downloads StePanel into `~/StePanel`;
+4. starts the guided installer, which checks the host, asks for your panel
+   hostname, admin login, and an off-site backup destination, shows every
+   change it will make, and only then installs.
+
+When it finishes it prints your sign-in address. Point your hostname's DNS at
+the server, open ports 80 and 443, sign in, and follow the **First-run
+checklist** on the overview page. Run the same command again later to upgrade.
+If setup stops partway, it says what happened and what to do next; see
+[installer recovery](docs/INSTALLER_RECOVERY.md).
+
+**What you need ready:** a domain name for the panel, an authenticator app for
+two-factor sign-in, and somewhere for off-site backups (any rclone remote, for
+example S3, Backblaze B2, or SFTP). The installer also requires working disk
+quotas on `/var/www` and `/home`; if the server lacks them, it stops before
+changing anything and tells you how to fix it. See the
+[installation guide](docs/INSTALLATION.md) for details, other Linux
+distributions, and recovery steps.
+
+> **Not for customer production yet.** StePanel is Operator Beta: use a
+> staging server and test restores before trusting it. See the
+> [production gates](docs/V1_PRODUCTION_GATES.md). For cPanel migration, see the
+> [migration guide](docs/CPMOVE_IMPORTS.md); for comparisons, see
+> [StePanel and other panels](docs/COMPARISON.md).
 
 ## Current capabilities
 
@@ -196,8 +213,10 @@ bash scripts/evaluate-local.sh
 
 If GNU Make is installed, `make evaluate` is a shorter equivalent.
 
-This builds with the repository's pinned Go toolchain and opens
-<http://127.0.0.1:8080>. Stop it with Ctrl-C. This is a local UI and workflow
+This builds with the repository's pinned Go toolchain, serves
+<http://127.0.0.1:8080> (or the next free port), and opens it in your browser
+when a desktop session is available. Set `STEPANEL_PREVIEW_PORT` to choose a
+port or `STEPANEL_PREVIEW_NO_BROWSER=1` to skip the browser. Stop it with Ctrl-C. This is a local UI and workflow
 evaluation only: development mode is not production-authenticated, does not
 install the root broker, web server, PHP-FPM, or database service, and does not
 establish backup recoverability. The evaluation launcher opts into a synthetic

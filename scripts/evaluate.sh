@@ -16,6 +16,10 @@ if [[ ! -x $binary ]]; then
   exit 1
 fi
 
+# Preview-only settings are read before the STEPANEL_* environment is cleared.
+preview_port=${STEPANEL_PREVIEW_PORT:-8080}
+preview_no_browser=${STEPANEL_PREVIEW_NO_BROWSER:-0}
+
 # Do not let an operator's installed-production environment redirect this
 # local demo to production paths, enable integrations, or change its listener.
 while IFS= read -r name; do
@@ -62,7 +66,30 @@ audit_key=$(<"$key_file")
 
 export STEPANEL_ENV=development
 export STEPANEL_DEVELOPMENT_ADMIN=1
-export STEPANEL_LISTEN=127.0.0.1:8080
+# Use 8080 when it is free, otherwise the next free loopback port, so a busy
+# development port never blocks a first look.
+port_in_use() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+  else
+    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+  fi
+}
+port=$preview_port
+[[ $port =~ ^[0-9]+$ ]] && (( port >= 1024 && port <= 65535 )) || {
+  echo 'STEPANEL_PREVIEW_PORT must be a port number from 1024 to 65535.' >&2
+  exit 64
+}
+for (( attempt = 0; attempt < 20; attempt++ )); do
+  port_in_use "$port" || break
+  port=$((port + 1))
+done
+if port_in_use "$port"; then
+  echo 'Could not find a free loopback port near 8080; set STEPANEL_PREVIEW_PORT to a free port.' >&2
+  exit 1
+fi
+export STEPANEL_LISTEN=127.0.0.1:$port
+url="http://127.0.0.1:$port"
 export STEPANEL_AUDIT_KEY="$audit_key"
 # Keep every persistence and managed-file root inside the evaluation sandbox.
 # The caller may already have a real data/ tree in this checkout; a local
@@ -86,8 +113,40 @@ export STEPANEL_APP_ROOT="$state_dir/apps"
 export STEPANEL_MALWARE_ROOT="$state_dir/quarantine"
 export STEPANEL_RECOVERY_ROOT="$state_dir/www/sites/.stepanel-recovery"
 
-echo 'Starting local StePanel evaluation at http://127.0.0.1:8080'
-echo 'No login is enabled. Do not expose this listener or use customer data.'
-echo "Press Ctrl-C to stop. Evaluation state is stored in $state_dir/."
+# Open the browser once the panel answers, unless asked not to or there is no
+# desktop session. The preview keeps running in the foreground either way.
+open_browser() {
+  [[ $preview_no_browser != 1 ]] || return 0
+  [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} || $(uname -s) == Darwin ]] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  local opener
+  for opener in xdg-open open; do
+    command -v "$opener" >/dev/null 2>&1 || continue
+    (
+      for (( wait = 0; wait < 60; wait++ )); do
+        if curl --silent --fail --max-time 1 "$url/livez" >/dev/null 2>&1; then
+          "$opener" "$url" >/dev/null 2>&1 || true # best-effort: the URL is printed in the terminal
+          exit 0
+        fi
+        sleep 0.5
+      done
+    ) &
+    return 0
+  done
+}
+open_browser
+
+cat <<BANNER
+
+  StePanel preview is starting at:  $url
+
+  No sign-in is needed. Nothing here touches a real server, so checks for
+  the web server, databases, and WordPress are expected to need attention.
+  Do not expose this listener or use customer data.
+
+  Press Ctrl-C to stop. Preview data lives in $state_dir/
+  (delete that folder to start over).
+
+BANNER
 cd "$ROOT_DIR"
 exec "$binary"

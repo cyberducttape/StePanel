@@ -872,3 +872,27 @@ func TestTOTPReplayConsumptionSurvivesAConcurrentWriter(t *testing.T) {
 		t.Fatal("TOTP consumption did not finish")
 	}
 }
+
+func TestIsAdministratorActorAcceptsDevelopmentPrincipalOnlyInLoopbackPreview(t *testing.T) {
+	preview := Auth{Username: "admin", DevelopmentAdmin: true}
+	for actor, want := range map[string]bool{"admin": true, developmentAdminActor: true, "alice": false, "": false, "auth-disabled": false} {
+		if got := preview.IsAdministratorActor(actor); got != want {
+			t.Errorf("preview IsAdministratorActor(%q) = %v, want %v", actor, got, want)
+		}
+	}
+	for name, auth := range map[string]Auth{
+		"authenticated":         {Username: "admin", Enabled: true, DevelopmentAdmin: true},
+		"no development opt-in": {Username: "admin"},
+	} {
+		if auth.IsAdministratorActor(developmentAdminActor) {
+			t.Errorf("%s panel treats %q as administrator", name, developmentAdminActor)
+		}
+		if !auth.IsAdministratorActor("admin") {
+			t.Errorf("%s panel rejects the configured administrator", name)
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
+	if actor := preview.AuditActor(r); !preview.IsAdministratorActor(actor) {
+		t.Fatalf("preview audit actor %q is not recognized as the administrator", actor)
+	}
+}

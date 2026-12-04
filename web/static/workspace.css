@@ -1954,3 +1954,18 @@ body[data-theme="default"][data-dark-mode="false"] .activity-time { color: #4e63
   .lifecycle-step { grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding: 14px; }
   .lifecycle-step-marker { width: 28px; height: 28px; }
 }
+
+/* Local preview notice: shown only by scripts/evaluate-local.sh, so a first
+   look explains why host integrations report attention instead of alarming. */
+.preview-banner {
+  margin-bottom: 22px;
+  padding: 16px 20px;
+  border: 1px solid rgba(217, 119, 6, .45);
+  border-left-width: 5px;
+  border-radius: 14px;
+  background: rgba(254, 243, 199, .75);
+  color: #5b3a06;
+}
+.preview-banner strong { display: block; margin-bottom: 4px; font-size: 15px; }
+.preview-banner p { margin: 0; font-size: 13px; line-height: 1.55; }
+body[data-theme] .preview-banner { background: var(--appearance-raised); color: var(--appearance-text); border-color: rgba(251, 191, 36, .55); }

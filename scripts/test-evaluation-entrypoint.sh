@@ -63,6 +63,7 @@ env | sort > "$EVALUATION_TEST_REPORT"
 EOF
 chmod 0700 "$binary"
 
+export STEPANEL_PREVIEW_NO_BROWSER=1
 EVALUATION_TEST_REPORT=$report \
 STEPANEL_ENV=production \
 STEPANEL_DEVELOPMENT_ADMIN=0 \
@@ -72,7 +73,7 @@ bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/output"
 
 grep -Fxq 'STEPANEL_ENV=development' "$report"
 grep -Fxq 'STEPANEL_DEVELOPMENT_ADMIN=1' "$report"
-grep -Fxq 'STEPANEL_LISTEN=127.0.0.1:8080' "$report"
+grep -Eq '^STEPANEL_LISTEN=127\.0\.0\.1:[0-9]+$' "$report"
 audit_key=$(sed -n 's/^STEPANEL_AUDIT_KEY=//p' "$report")
 [[ $audit_key =~ ^[[:xdigit:]]{64}$ ]]
 state_dir="$ROOT_DIR/data/.evaluation"
@@ -116,5 +117,37 @@ EVALUATION_TEST_REPORT=$report \
 STEPANEL_AUDIT_KEY=inherited-key \
 bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/restart-output"
 [[ $(sed -n 's/^STEPANEL_AUDIT_KEY=//p' "$report") == "$audit_key" ]]
+
+# A busy preferred port moves the preview to the next free loopback port
+# instead of failing, and the preview-only port setting survives the
+# STEPANEL_* environment reset.
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c '
+import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0)); s.listen(1)
+print(s.getsockname()[1], flush=True)
+time.sleep(60)
+' > "$tmp/busy-port" &
+  busy_pid=$!
+  for _ in $(seq 1 50); do [[ -s $tmp/busy-port ]] && break; sleep 0.1; done
+  busy_port=$(<"$tmp/busy-port")
+  EVALUATION_TEST_REPORT=$report STEPANEL_PREVIEW_PORT=$busy_port \
+    bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/busy-output"
+  kill "$busy_pid" 2>/dev/null || true # best-effort: test listener cleanup
+  wait "$busy_pid" 2>/dev/null || true
+  listen=$(sed -n 's/^STEPANEL_LISTEN=//p' "$report")
+  [[ $listen == 127.0.0.1:* && ${listen#127.0.0.1:} != "$busy_port" ]] || {
+    echo "evaluation did not move off busy port $busy_port (got $listen)" >&2
+    exit 1
+  }
+  grep -Fq "http://$listen" "$tmp/busy-output"
+fi
+if STEPANEL_PREVIEW_PORT=80 bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" >"$tmp/bad-port" 2>&1; then
+  echo 'privileged preview port was accepted' >&2
+  exit 1
+fi
+grep -Fq 'STEPANEL_PREVIEW_PORT must be a port number' "$tmp/bad-port"
 
 echo 'local evaluation entrypoint contract passed'

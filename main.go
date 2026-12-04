@@ -878,7 +878,9 @@ func Main() {
 		}
 		return
 	}
-	if !app.Auth.Enabled {
+	if app.localPreview() {
+		log.Println("local preview: sign-in is off and host integrations (web server, databases, WordPress) are not connected")
+	} else if !app.Auth.Enabled {
 		log.Println("warning: authentication is disabled; set STEPANEL_ADMIN_PASSWORD and STEPANEL_SESSION_SECRET")
 	}
 	if cfg.WorkerMode != "external" {
@@ -1111,7 +1113,7 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 	if isAdministrator {
 		security = a.SecurityChecks()
 	}
-	if err := a.View.Execute(w, map[string]any{"Title": "StePanel", "Config": a.Config, "AssetVersion": a.AssetVersion, "CSRF": csrf, "AuthEnabled": a.Auth.Enabled, "Username": a.Auth.UsernameForRequest(r), "Now": time.Now(), "Servers": servers, "Healthy": healthy, "Alerts": alerts, "Security": security, "Jobs": jobs, "JobsUnavailable": jobsUnavailable, "Capabilities": a.Capabilities(), "Database": a.DatabaseAdmin(), "IsAdministrator": isAdministrator, "CanCreateSite": canCreateSite, "Account": account, "AccountSiteCount": accountSiteCount, "CaddyCacheStatus": a.caddyCacheStatus()}); err != nil {
+	if err := a.View.Execute(w, map[string]any{"Title": "StePanel", "Config": a.Config, "AssetVersion": a.AssetVersion, "CSRF": csrf, "AuthEnabled": a.Auth.Enabled, "Username": a.Auth.UsernameForRequest(r), "Now": time.Now(), "Servers": servers, "Healthy": healthy, "Alerts": alerts, "Security": security, "Jobs": jobs, "JobsUnavailable": jobsUnavailable, "Capabilities": a.Capabilities(), "Database": a.DatabaseAdmin(), "IsAdministrator": isAdministrator, "CanCreateSite": canCreateSite, "Account": account, "AccountSiteCount": accountSiteCount, "CaddyCacheStatus": a.caddyCacheStatus(), "LocalPreview": a.localPreview()}); err != nil {
 		log.Printf("dashboard render failed: %v", err)
 	}
 }
@@ -1183,6 +1185,15 @@ func (a *App) services(w http.ResponseWriter, r *http.Request) {
 func (a *App) securityAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"checks": a.SecurityChecks(), "time": time.Now().UTC()})
 }
+
+// localPreview reports the loopback evaluation started by
+// scripts/evaluate-local.sh: no sign-in and the explicit development
+// principal, which startup accepts only for STEPANEL_ENV=development. The
+// dashboard uses it to explain that missing host integrations are expected.
+func (a *App) localPreview() bool {
+	return !a.Auth.Enabled && a.Auth.DevelopmentAdmin
+}
+
 func (a *App) Capabilities() map[string]bool {
 	nodeVersions, _ := os.ReadDir(filepath.Join(a.Config.NVMDir, "versions", "node"))
 	hasNode := false

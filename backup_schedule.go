@@ -115,8 +115,12 @@ func (a *App) backupSchedules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if in.IncludeDatabases && a.Config.DBCtl == "" {
-			http.Error(w, "managed database backup requires the local database helper", 422)
-			return
+			if !a.localPreview() {
+				http.Error(w, "managed database backup requires the local database helper", 422)
+				return
+			}
+			// Same files-only rule as an on-demand backup in the preview.
+			in.IncludeDatabases = false
 		}
 		if _, err := existingManagedDocRoot(a.Config, in.Site); err != nil {
 			http.Error(w, "site document root does not exist", 422)

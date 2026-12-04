@@ -95,6 +95,8 @@ shell-contract-check:
 	bash scripts/test-install-guided-settings.sh
 	bash scripts/test-install-first-login.sh
 	bash scripts/test-evaluation-entrypoint.sh
+	bash -n scripts/get-stepanel.sh
+	bash scripts/test-get-stepanel.sh
 
 check: fmt-check api-check shell-contract-check vet test
 

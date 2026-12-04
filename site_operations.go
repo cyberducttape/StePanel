@@ -386,7 +386,7 @@ func (a *App) handleSiteOperationJob(ctx context.Context, item Job) ([]byte, err
 	if payload.Webhook && a.Accounts != nil && !payload.TenantBound {
 		return nil, doNotRetry(errors.New("legacy webhook job has no immutable tenant binding; ask the sender to redeliver"))
 	}
-	if !payload.Webhook && !payload.TenantBound && payload.Actor != a.Auth.Username {
+	if !payload.Webhook && !payload.TenantBound && !a.Auth.IsAdministratorActor(payload.Actor) {
 		return nil, doNotRetry(errors.New("legacy customer job has no immutable tenant binding; submit the operation again"))
 	}
 	if payload.TenantBound {

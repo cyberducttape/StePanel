@@ -731,7 +731,7 @@ func (a Auth) AuditActor(r *http.Request) string {
 	}
 	if !a.Enabled {
 		if a.DevelopmentAdmin {
-			return "development-admin"
+			return developmentAdminActor
 		}
 		return "auth-disabled"
 	}
@@ -739,6 +739,24 @@ func (a Auth) AuditActor(r *http.Request) string {
 		return username
 	}
 	return ""
+}
+
+// developmentAdminActor is the audit actor AuditActor records for the
+// explicit loopback development principal.
+const developmentAdminActor = "development-admin"
+
+// IsAdministratorActor reports whether a recorded actor (for example a
+// durable job's AuditActor) is the panel administrator. The development
+// principal counts only while the same unauthenticated loopback development
+// opt-in is active, so it never matches on an authenticated panel.
+func (a Auth) IsAdministratorActor(actor string) bool {
+	if actor == "" {
+		return false
+	}
+	if actor == a.Username {
+		return true
+	}
+	return !a.Enabled && a.DevelopmentAdmin && actor == developmentAdminActor
 }
 
 func (a Auth) IsAPITokenRequest(r *http.Request) bool {

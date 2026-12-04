@@ -8,6 +8,30 @@
 | Try real host integration | Use the [current-source Operator Beta path](#guided-install-from-current-source) on a disposable or staging server. Recommended profile: Ubuntu 24.04 + Caddy + MariaDB. |
 | Install customer production workloads | **Stop here for now.** No published stable archive is certified for a fresh install; production remains NO-GO pending the gates below. |
 
+### Quickest path: one command
+
+On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
+```
+
+[`scripts/get-stepanel.sh`](../scripts/get-stepanel.sh) installs the
+bootstrap and preflight packages (`git curl tar coreutils rclone python3
+util-linux iproute2 sudo`, or the `dnf` equivalents), creates a
+`stepanel-admin` sudo account with
+[`bootstrap-root-user.sh`](../scripts/bootstrap-root-user.sh) when run as root,
+clones or fast-forwards `~/StePanel` (a checkout with local changes is used
+untouched), and runs the [guided installer](#guided-install-from-current-source)
+below. Every host check, the change plan, and each confirmation still come from
+that installer. Options such as `--dry-run`, `--take-over-host`, and
+`--no-caddy-cache` are passed through, and `--dir DIR` chooses the checkout.
+Add `--preview` (`… | bash -s -- --preview`) to run the loopback-only
+[local evaluation](../README.md#local-evaluation) instead. Prefer to read the
+script before running it? Download it with `curl -fsSLO` and read it before running it with `bash`.
+
+The rest of this guide describes each step that command automates.
+
 The local preview has no production login and must stay on loopback. The native
 installer changes host services and requires verified offsite backup storage;
 it is not needed just to look around. The source-based Beta installer builds

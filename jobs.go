@@ -64,7 +64,7 @@ func (a *App) authorizeDurableSiteJobForTenant(site, actor, tenantID string, ten
 		return AuthorizedDurableSite{}, errors.New("durable site job has invalid ownership data")
 	}
 	if a.Accounts == nil {
-		if scheduled || actor == a.Auth.Username {
+		if scheduled || a.Auth.IsAdministratorActor(actor) {
 			if tenantBound {
 				return AuthorizedDurableSite{}, errors.New("durable job tenant ownership is unavailable")
 			}
@@ -83,7 +83,7 @@ func (a *App) authorizeDurableSiteJobForTenant(site, actor, tenantID string, ten
 	if tenantBound && currentTenant != tenantID {
 		return AuthorizedDurableSite{}, errors.New("site tenant ownership changed after the durable job was queued")
 	}
-	if scheduled || actor == a.Auth.Username {
+	if scheduled || a.Auth.IsAdministratorActor(actor) {
 		return AuthorizedDurableSite{site: site, tenantID: currentTenant}, nil
 	}
 	account, ok := a.Accounts.Get(actor)

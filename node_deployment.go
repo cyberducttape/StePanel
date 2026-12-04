@@ -182,7 +182,7 @@ func (a *App) handleNodeDeploymentJob(ctx context.Context, item Job) ([]byte, er
 		}
 	}
 	if input.Stage != "completed" {
-		if !input.TenantBound && input.Actor != a.Auth.Username {
+		if !input.TenantBound && !a.Auth.IsAdministratorActor(input.Actor) {
 			return nil, doNotRetry(errors.New("legacy customer deployment has no immutable tenant binding; submit the deployment again"))
 		}
 		if _, err := a.authorizeDurableSiteJobForTenant(input.Site, input.Actor, input.TenantID, input.TenantBound, false); err != nil {
@@ -193,7 +193,7 @@ func (a *App) handleNodeDeploymentJob(ctx context.Context, item Job) ([]byte, er
 			return nil, err
 		}
 	}
-	if principal.Actor != a.Auth.Username {
+	if !a.Auth.IsAdministratorActor(principal.Actor) {
 		// Re-check what the request checked: the claim may have been removed
 		// or the job queued by an earlier release that did not check.
 		if a.Domains == nil || !a.Domains.verifiedForTenant(input.Site, input.Domain, input.TenantID) {

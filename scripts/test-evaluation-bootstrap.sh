@@ -44,18 +44,18 @@ chmod 0755 "$tmp/bin/make"
 output=$(cd "$repo" && PATH="$tmp/bin:$PATH" \
   EVALUATION_NO_MAKE_MARKER="$tmp/make-invoked" \
   EVALUATION_GO_LOG="$tmp/direct-go.log" TMPDIR="$tmp/build" \
-  GOTOOLCHAIN=auto bash scripts/evaluate-local.sh 2>&1)
+  GOTOOLCHAIN=auto STEPANEL_PREVIEW_NO_BROWSER=1 bash scripts/evaluate-local.sh 2>&1)
 grep -Fq 'evaluation binary started' <<<"$output"
 grep -Fq './cmd/stepanel' "$tmp/direct-go.log"
 [[ ! -e $tmp/make-invoked ]]
 [[ -z $(find "$tmp/build" -mindepth 1 -maxdepth 1 -print -quit) ]]
 
 output=$(cd "$repo" && EVALUATION_GO_LOG="$tmp/go.log" TMPDIR="$tmp/build" \
-  GOTOOLCHAIN=auto \
+  GOTOOLCHAIN=auto STEPANEL_PREVIEW_NO_BROWSER=1 \
   make evaluate GO="$tmp/bin/go" 2>&1)
 grep -Fq 'evaluation binary started' <<<"$output"
 grep -Fq './cmd/stepanel' "$tmp/go.log"
-grep -Fq 'Starting local StePanel evaluation at http://127.0.0.1:8080' <<<"$output"
+grep -Eq 'StePanel preview is starting at: +http://127\.0\.0\.1:[0-9]+$' <<<"$output"
 [[ -z $(find "$tmp/build" -mindepth 1 -maxdepth 1 -print -quit) ]]
 
 echo 'Local evaluation builds through the pinned-toolchain bootstrap and cleans its temporary compiler.'

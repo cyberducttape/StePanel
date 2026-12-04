@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1207,5 +1209,63 @@ func TestBackupSummariesAreNotTruncatedByGlobalBackupPage(t *testing.T) {
 	}
 	if got := bySite["busy"]; got.BackupCount != 101 || got.LastVerifiedBackup == nil {
 		t.Fatalf("busy summary = %+v, want 101 backups and a verified latest backup", got)
+	}
+}
+
+// The loopback preview has no database helper. Its first backup must succeed
+// as a files-only backup; any other panel without the helper still refuses a
+// database-inclusive request instead of silently dropping the databases.
+func TestBackupWithoutDatabaseHelperIsFilesOnlyOnlyInLocalPreview(t *testing.T) {
+	root := t.TempDir()
+	webRoot := filepath.Join(root, "www")
+	writeTestFile(t, filepath.Join(webRoot, "sites", "demo", "public", "index.html"), "demo")
+	post := func(app *App) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/backups", strings.NewReader(`{"site":"demo","include_databases":true}`))
+		r.Header.Set("Content-Type", "application/json")
+		if app.Auth.DevelopmentAdmin {
+			app.backups(w, r)
+		} else {
+			app.backups(w, asCustomer(r, "admin"))
+		}
+		return w
+	}
+	newApp := func(auth Auth) *App {
+		return &App{Auth: auth, Jobs: NewJobs(), Config: Config{WebRoot: webRoot, BackupRoot: filepath.Join(root, "backups")}}
+	}
+
+	refusing := newApp(Auth{Username: "admin"})
+	if w := post(refusing); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "requires the local database helper") {
+		t.Fatalf("panel without database helper = %d %s, want the helper refusal", w.Code, w.Body)
+	}
+
+	preview := newApp(Auth{Username: "admin", DevelopmentAdmin: true})
+	db, err := openControlPlaneDB(filepath.Join(root, "control-plane.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	preview.Jobs = newJobsWithDB(db, 1)
+	w := post(preview)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("preview backup = %d %s, want accepted", w.Code, w.Body)
+	}
+	var accepted struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &accepted); err != nil || accepted.JobID == "" {
+		t.Fatalf("preview backup response = %s (%v)", w.Body, err)
+	}
+	job, ok := preview.Jobs.Get(accepted.JobID)
+	if !ok {
+		t.Fatalf("queued preview backup %s not found", accepted.JobID)
+	}
+	var request durableBackupRequest
+	if err := json.Unmarshal(job.Payload, &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.IncludeDatabases {
+		t.Fatal("preview backup still asks for databases it cannot have")
 	}
 }

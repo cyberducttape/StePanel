@@ -78,7 +78,7 @@ type durableSiteRequester struct {
 func (d durableSiteRequester) actor() string { return d.principal.Actor }
 
 func (d durableSiteRequester) administrator() bool {
-	return d.principal.Actor != "" && d.principal.Actor == d.a.Auth.Username
+	return d.a.Auth.IsAdministratorActor(d.principal.Actor)
 }
 
 func (d durableSiteRequester) siteAccess(site string) (SiteCapability, bool) {

@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **One-command setup.** `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash`
+  installs the bootstrap packages, creates a sudo account on a root-only VPS,
+  clones or fast-forwards `~/StePanel`, and starts the guided installer.
+  `--preview` runs the loopback-only preview instead. The README's
+  "Get started" section now leads with these two commands.
+- The local preview opens the browser when a desktop session is available,
+  moves to the next free port when 8080 is busy (`STEPANEL_PREVIEW_PORT`
+  chooses one), and the dashboard shows a "local preview" notice explaining
+  that host integrations are expected to need attention.
 - App rollback and deploy now have lab crash points (`app-rollback:` and
   `app-deploy:` at `runtime-applied`, `manifest-written` and `committed`),
   as do the later steps of app start, stop and restart. The abrupt-loss drill
@@ -56,6 +65,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- In the local preview, creating a site dead-lettered with "durable job actor
+  no longer owns the site": durable jobs did not recognize the development
+  administrator's audit actor. `Auth.IsAdministratorActor` now accepts it, but
+  only while the unauthenticated loopback development opt-in is active.
+- In the local preview, the first backup failed because no database helper is
+  available there; it now records a files-only backup. Panels outside the
+  preview still refuse a database-inclusive backup without the helper.
 - Caddy cache status now matches the vhost helper when the opt-out marker is
   any existing filesystem object, including a directory or a symlink to an
   existing target; the GUI no longer reports caching enabled when site cache

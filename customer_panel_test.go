@@ -141,3 +141,49 @@ func TestAccountHostingListsPlacedSitesMainFirst(t *testing.T) {
 		t.Fatalf("bob's hosting = %d %s", w.Code, w.Body)
 	}
 }
+
+func TestLocalPreviewDashboardExplainsMissingHostIntegrations(t *testing.T) {
+	a := newCustomerPanelApp(t)
+	render := func() string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.dashboard(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("dashboard = %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	a.Auth = Auth{Username: "admin", DevelopmentAdmin: true}
+	body := render()
+	for _, want := range []string{`data-local-preview="true"`, `id="localPreviewBanner"`, "You are looking at a local preview"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("local preview dashboard is missing %q", want)
+		}
+	}
+	// Without the explicit loopback development principal the notice must
+	// not appear: an unauthenticated dashboard is not a sanctioned preview.
+	a.Auth = Auth{Username: "admin"}
+	if a.localPreview() {
+		t.Error("dashboard without the development principal claims to be a local preview")
+	}
+	a.Auth = Auth{Username: "admin", Enabled: true, DevelopmentAdmin: true}
+	if a.localPreview() {
+		t.Error("an authenticated panel is treated as a local preview")
+	}
+}
+
+// The loopback preview queues jobs under the development audit actor; the
+// worker must accept it as the administrator, or the first site a new user
+// creates in the preview dead-letters.
+func TestDurableSiteJobsAcceptLocalPreviewAdministrator(t *testing.T) {
+	a := newCustomerPanelApp(t)
+	a.Auth = Auth{Username: "admin", DevelopmentAdmin: true}
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
+	if _, err := a.authorizeDurableSiteJobForTenant("demo", a.Auth.AuditActor(r), "", true, false); err != nil {
+		t.Fatalf("preview administrator job rejected: %v", err)
+	}
+	a.Auth.Enabled = true
+	if _, err := a.authorizeDurableSiteJobForTenant("demo", developmentAdminActor, "", true, false); err == nil {
+		t.Fatal("authenticated panel accepted the development actor as administrator")
+	}
+}

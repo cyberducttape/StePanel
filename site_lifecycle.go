@@ -28,7 +28,7 @@ type durableSiteTerminationRequest struct {
 // ownership, then stopped before its termination journal was retired.
 func (a *App) authorizeSiteTermination(request durableSiteTerminationRequest, jobID string) (AuthorizedDurableSite, error) {
 	access, err := a.authorizeBoundDurableSiteJob(request.Site, request.Actor, request.TenantID, request.TenantBound, false)
-	if err == nil || request.Actor != a.Auth.Username || !request.TenantBound {
+	if err == nil || !a.Auth.IsAdministratorActor(request.Actor) || !request.TenantBound {
 		return access, err
 	}
 	if a.Accounts == nil {
