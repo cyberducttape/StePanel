@@ -43,6 +43,7 @@ on:
       - 'deploy/integrations/**'
       - 'deploy/lib/**'
       - 'deploy/lab/**'
+      - 'scripts/build-caddy.sh'
       - 'install.sh'
       - 'auth.go'
       - 'config.go'
