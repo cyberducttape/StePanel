@@ -196,6 +196,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let releaseShopList;
   const shopListPending = new Promise((resolve) => { releaseShopList = resolve; });
   let failNextMainList = false;
+  let truncateMainList = false;
   let failUploadPath = '';
   let resumableUploadOffset = 0;
   let resumableUploadChunks = 0;
@@ -238,7 +239,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       return route.fulfill({ status: 503, contentType: 'text/plain', body: 'temporary listing failure' });
     }
     if (url.searchParams.get('path') === 'wp-content' && !releaseShopList.done) await shopListPending;
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path: url.searchParams.get('path') || '', truncated: false, entries: [
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path: url.searchParams.get('path') || '', truncated: truncateMainList, entries: [
       { name: 'wp-content', type: 'dir', size: 4096, mode: '2750', mod_time: '2026-10-01T12:00:00Z' },
       { name: 'index.php', type: 'file', size: 21, mode: '640', mod_time: '2026-10-01T12:00:00Z' },
     ] }) });
@@ -707,6 +708,20 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#fileUpload').setInputFiles({ name: 'index.php', mimeType: 'application/octet-stream', buffer: Buffer.from('replacement') });
   await page.getByRole('dialog').getByRole('button', { name: 'Replace file' }).click();
   await expect(page.locator('#fileStatus')).toContainText('Uploaded 1 file.');
+
+  // A filename outside a truncated listing still receives a replacement warning.
+  truncateMainList = true;
+  await page.locator('#fileRefresh').click();
+  await expect(page.locator('#fileStatus')).toContainText('more files than the panel can show');
+  const writesBeforeHiddenReplacement = writes.length;
+  await page.locator('#fileUpload').setInputFiles({ name: 'hidden.php', mimeType: 'application/octet-stream', buffer: Buffer.from('replacement') });
+  const truncatedListingDialog = page.getByRole('dialog');
+  await expect(truncatedListingDialog).toContainText('An uploaded file may have the same name as a hidden file');
+  await expect(truncatedListingDialog).toContainText('hidden.php');
+  expect(writes).toHaveLength(writesBeforeHiddenReplacement);
+  await truncatedListingDialog.getByRole('button', { name: 'Continue upload' }).click();
+  await expect(page.locator('#fileStatus')).toContainText('Uploaded 1 file.');
+  truncateMainList = false;
 
   failUploadPath = 'second.txt';
   await page.locator('#fileUpload').setInputFiles([

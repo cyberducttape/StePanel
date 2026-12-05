@@ -629,6 +629,7 @@
     let site = '';
     let path = '';
     let currentEntries = [];
+    let currentListingTruncated = false;
     let editing = null;
     let pendingName = null;
     let loaded = false;
@@ -727,6 +728,7 @@
       const current = ++token;
       const context = { site: targetSite, path: dir, token: current, generation: contextGeneration };
       currentEntries = [];
+      currentListingTruncated = false;
       rows.replaceChildren();
       table.hidden = true;
       toolbar.inert = true;
@@ -737,6 +739,7 @@
         if (!isCurrent(context)) return;
         const entries = listing.entries || [];
         currentEntries = entries;
+        currentListingTruncated = Boolean(listing.truncated);
         rows.replaceChildren(...entries.map((entry) => row(entry, context)));
         table.hidden = !entries.length;
         loaded = true;
@@ -958,17 +961,20 @@
       const replacements = files
         .filter((file) => currentEntries.some((entry) => entry.type === 'file' && entry.name === file.name))
         .map((file) => file.name);
-      if (replacements.length) {
+      if (replacements.length || currentListingTruncated) {
+        const mayReplaceHiddenFiles = currentListingTruncated;
         const confirmed = await ui.confirmDangerous({
-          title: replacements.length === 1 ? `Replace ${replacements[0]}?` : 'Replace existing files?',
-          message: 'Uploading these files will replace the current versions on your live website immediately. Download a copy or make a backup first if you may need the current versions.',
+          title: mayReplaceHiddenFiles ? 'Review upload for replacement?' : replacements.length === 1 ? `Replace ${replacements[0]}?` : 'Replace existing files?',
+          message: mayReplaceHiddenFiles
+            ? `This folder has more files than the panel can show. ${replacements.length ? `The visible file${replacements.length === 1 ? '' : 's'} ${replacements.join(', ')} will be replaced. ` : ''}An uploaded file may also match a hidden file and replace it on your live website immediately. Check the folder with SFTP first if you are unsure.`
+            : 'Uploading these files will replace the current versions on your live website immediately. Download a copy or make a backup first if you may need the current versions.',
           facts: [
             ['Website', uploadContext.site],
             ['Folder', uploadContext.path || 'Website root'],
-            ['Files to replace', replacements.join(', ')],
+            [mayReplaceHiddenFiles ? 'Files being uploaded' : 'Files to replace', (mayReplaceHiddenFiles ? files.map((file) => file.name) : replacements).join(', ')],
           ],
           typedConfirmation: false,
-          actionLabel: replacements.length === 1 ? 'Replace file' : 'Replace files',
+          actionLabel: mayReplaceHiddenFiles ? 'Continue upload' : replacements.length === 1 ? 'Replace file' : 'Replace files',
         });
         if (!confirmed) {
           setStatus('Upload canceled. No files were changed.');
