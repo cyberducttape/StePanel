@@ -38,12 +38,13 @@ func TestCommandPath(t *testing.T) {
 
 func TestSummarizeRecoveryJournal(t *testing.T) {
 	tests := []struct {
-		name         string
-		journal      string
-		mutation     bool
-		committed    bool
-		acknowledged bool
-		wantErr      bool
+		name          string
+		journal       string
+		mutation      bool
+		committed     bool
+		acknowledged  bool
+		panelHostname string
+		wantErr       bool
 	}{
 		{
 			name:    "read-only preflight can be retried",
@@ -55,10 +56,14 @@ func TestSummarizeRecoveryJournal(t *testing.T) {
 			mutation: true,
 		},
 		{
-			name:      "completed transaction is not incomplete",
-			journal:   "2026-12-04T12:00:00Z\tdependency_installation\tstarted\tmanual\tpackages\n2026-12-04T12:01:00Z\tcommit\tcomplete\tmanual\tcommitted\n",
-			mutation:  true,
-			committed: true,
+			name: "completed transaction retains its committed hostname",
+			journal: "2026-12-04T12:00:00Z\tinventory\tstarted\tretained\thost\n" +
+				"2026-12-04T12:00:01Z\tpreflight\tcomplete\tretained\tpanel_hostname=panel.example.test offsite_target=backup:stepanel\n" +
+				"2026-12-04T12:00:02Z\tdependency_installation\tstarted\tmanual\tpackages\n" +
+				"2026-12-04T12:01:00Z\tcommit\tcomplete\tmanual\tcommitted\n",
+			mutation:      true,
+			committed:     true,
+			panelHostname: "panel.example.test",
 		},
 		{
 			name:         "operator acknowledgement resolves review gate",
@@ -78,8 +83,8 @@ func TestSummarizeRecoveryJournal(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if got.Mutation != test.mutation || got.Committed != test.committed || got.Acknowledged != test.acknowledged {
-				t.Fatalf("summary = %+v; want mutation=%v committed=%v acknowledged=%v", got, test.mutation, test.committed, test.acknowledged)
+			if got.Mutation != test.mutation || got.Committed != test.committed || got.Acknowledged != test.acknowledged || got.PanelHostname != test.panelHostname {
+				t.Fatalf("summary = %+v; want mutation=%v committed=%v acknowledged=%v hostname=%q", got, test.mutation, test.committed, test.acknowledged, test.panelHostname)
 			}
 		})
 	}

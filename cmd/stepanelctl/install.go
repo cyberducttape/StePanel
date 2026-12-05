@@ -58,10 +58,11 @@ type installationCheck struct {
 }
 
 type recoveryJournalSummary struct {
-	Mutation     bool
-	Committed    bool
-	Acknowledged bool
-	Tail         []string
+	Mutation      bool
+	Committed     bool
+	Acknowledged  bool
+	PanelHostname string
+	Tail          []string
 }
 
 func runInstallDoctor(out io.Writer) error {
@@ -391,6 +392,9 @@ func confirmExternalLogin(in io.Reader, out io.Writer) error {
 	if !summary.Committed {
 		return errors.New("no committed installation journal is available for the external login confirmation")
 	}
+	if summary.PanelHostname == "" || summary.PanelHostname != state.PanelHostname {
+		return errors.New("the recorded panel hostname differs from the latest committed installation; finish the installation before confirming external access")
+	}
 
 	fmt.Fprintf(out, "From a device on a different network, open https://%s/login and confirm the StePanel sign-in page loads. This confirmation records your check; it cannot independently prove external reachability.\n", state.PanelHostname)
 	fmt.Fprintf(out, "Type EXTERNAL LOGIN VERIFIED %s: ", state.PanelHostname)
@@ -610,6 +614,13 @@ func summarizeRecoveryJournal(input io.Reader) (recoveryJournalSummary, error) {
 				}
 			}
 			phase, status := columns[1], columns[2]
+			if phase == "preflight" && status == "complete" {
+				for _, field := range strings.Fields(columns[4]) {
+					if strings.HasPrefix(field, "panel_hostname=") {
+						summary.PanelHostname = strings.TrimPrefix(field, "panel_hostname=")
+					}
+				}
+			}
 			if phase != "inventory" && phase != "preflight" {
 				summary.Mutation = true
 			}
