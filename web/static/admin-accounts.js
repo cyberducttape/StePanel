@@ -65,6 +65,7 @@
   const form = document.querySelector('#accountCreateForm');
   if (form) {
     const password = form.querySelector('#newAccountPassword');
+    window.StepanelAPI.bindPasswordPolicy(password, 20, 72);
     const totp = form.querySelector('#newAccountTOTP');
     const output = document.querySelector('#accountCreateStatus');
     const credentialsSaved = form.querySelector('#accountCredentialsSaved');

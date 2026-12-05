@@ -20,6 +20,7 @@ function loadAPI(respond, { cookie = 'other=1; stepanel_csrf=tok%20en', XMLHttpR
     window,
     document: { cookie },
     AbortController,
+    TextEncoder,
     FormData,
     Blob,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
@@ -34,6 +35,15 @@ function loadAPI(respond, { cookie = 'other=1; stepanel_csrf=tok%20en', XMLHttpR
   vm.runInNewContext(source, context);
   return { api: window.StepanelAPI, calls, events, timers };
 }
+
+test('bcrypt browser password policy counts UTF-8 bytes', () => {
+  const { api } = loadAPI(() => response(200, {}));
+  assert.equal(api.passwordPolicyError('a'.repeat(20), 20, 72), '');
+  assert.equal(api.passwordPolicyError('😀'.repeat(5), 20, 72), '');
+  assert.match(api.passwordPolicyError(`${'😀'.repeat(4)}abc`, 20, 72), /20–72 UTF-8 bytes/);
+  assert.match(api.passwordPolicyError('a'.repeat(73), 20, 72), /20–72 UTF-8 bytes/);
+  assert.match(api.passwordPolicyError(`valid\npassword${'x'.repeat(12)}`, 12, 72), /NUL or newline/);
+});
 
 function response(status, body, headers = {}) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);

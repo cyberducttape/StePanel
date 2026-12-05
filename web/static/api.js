@@ -240,6 +240,20 @@
   const withMethod = (method) => (url, json, options = {}) =>
     request(url, json === undefined ? { ...options, method } : { ...options, method, json });
 
+  // Keep browser password forms aligned with Go's byte-based bcrypt policy.
+  const passwordPolicyError = (value, minBytes, maxBytes = 72) => {
+    const bytes = new TextEncoder().encode(String(value)).length;
+    if (bytes < minBytes || bytes > maxBytes) return `Password must contain ${minBytes}–${maxBytes} UTF-8 bytes.`;
+    if (/[\x00\r\n]/.test(value)) return 'Password cannot contain NUL or newline characters.';
+    return '';
+  };
+  const bindPasswordPolicy = (input, minBytes, maxBytes = 72) => {
+    if (!input) return;
+    const validate = () => input.setCustomValidity(input.value ? passwordPolicyError(input.value, minBytes, maxBytes) : '');
+    input.addEventListener('input', validate);
+    validate();
+  };
+
   window.StepanelAPI = Object.freeze({
     ApiError,
     csrf,
@@ -249,6 +263,8 @@
     put: withMethod('PUT'),
     patch: withMethod('PATCH'),
     delete: (url, options = {}) => request(url, { ...options, method: 'DELETE' }),
+    passwordPolicyError,
+    bindPasswordPolicy,
     DEFAULT_UPLOAD_TIMEOUT_MS,
     DEFAULT_UPLOAD_STALL_TIMEOUT_MS,
   });

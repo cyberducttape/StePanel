@@ -1820,7 +1820,7 @@
             { name: 'target_user', label: 'New staging database user', placeholder: `${site}_stage` },
             { name: 'target_password', label: 'Staging database password', type: 'password', placeholder: '20+ supported characters' },
             { name: 'auth_user', label: 'Staging Basic Auth username', placeholder: 'reviewer' },
-            { name: 'auth_password', label: 'Staging Basic Auth password', type: 'password', placeholder: '12+ characters' },
+            { name: 'auth_password', label: 'Staging Basic Auth password', type: 'password', placeholder: '12–72 bytes', minBytes: 12, maxBytes: 72 },
           ],
         });
         if (!confirmation.confirmed) return;
@@ -2861,6 +2861,7 @@
       }, 0));
     }
     const adminPassword = createForm.elements.admin_password;
+    window.StepanelAPI.bindPasswordPolicy(adminPassword, 20, 72);
     const generatePasswordButton = createForm.querySelector('#generateWordPressPassword');
     const togglePasswordButton = createForm.querySelector('#toggleWordPressPassword');
     const copyPasswordButton = createForm.querySelector('#copyWordPressPassword');
