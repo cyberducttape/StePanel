@@ -82,6 +82,11 @@ test('administrator and site workspace database lifecycle use preview and safety
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases')?.body).toMatchObject({ name: 'site_new', user: 'site_new_user', site: 'shop' });
 
   const sitePassword = sitePanel.getByLabel('New password for site_new');
+  await sitePassword.fill('😀'.repeat(20));
+  expect(await sitePassword.evaluate((input) => input.checkValidity())).toBe(false);
+  const beforeInvalidSiteRotation = requests.length;
+  await sitePanel.locator('.resource-list-item').filter({ hasText: 'site_new' }).getByRole('button', { name: 'Rotate credentials' }).click();
+  expect(requests).toHaveLength(beforeInvalidSiteRotation);
   await sitePassword.fill('Rotated-site-database-password-456');
   await sitePanel.locator('.resource-list-item').filter({ hasText: 'site_new' }).getByRole('button', { name: 'Rotate credentials' }).click();
   await expect(sitePanel).toContainText('Credentials rotated for site_new');
@@ -122,7 +127,13 @@ test('administrator and site workspace database lifecycle use preview and safety
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop' });
 
   const adminRow = page.locator('#databaseInventory .database-record').filter({ hasText: 'admin_new' });
-  await adminRow.getByPlaceholder('New password (20–128 supported characters)').fill('Rotated-admin-database-password-456');
+  const adminRotatePassword = adminRow.getByPlaceholder('New password (20–128 supported characters)');
+  await adminRotatePassword.fill('😀'.repeat(20));
+  expect(await adminRotatePassword.evaluate((input) => input.checkValidity())).toBe(false);
+  const beforeInvalidAdminRotation = requests.length;
+  await adminRow.getByRole('button', { name: 'Rotate' }).click();
+  expect(requests).toHaveLength(beforeInvalidAdminRotation);
+  await adminRotatePassword.fill('Rotated-admin-database-password-456');
   await adminRow.getByRole('button', { name: 'Rotate' }).click();
   await expect(page.locator('#databaseStatus')).toContainText('Credentials rotated for admin_new');
   expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/admin_new/credentials'))?.body).toMatchObject({ user: 'admin_new_user', password: 'Rotated-admin-database-password-456' });
