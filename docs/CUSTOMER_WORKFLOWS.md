@@ -135,6 +135,26 @@ tenant-scoped Git deployment workflow described in
 the deployment runs as a durable job, and the site must have a configured
 deploy key or use a public repository allowed by the host policy.
 
+## Manage a Database
+
+Open the website workspace and choose **Databases**. To create one, choose
+**Create a database**, enter a name and username, then generate a password or
+enter one that meets the form's rules. Save the password in your password
+manager before leaving the page. StePanel shows the database type, name, user,
+and host with the password; use those values in your application's database
+settings. The password is not shown again after you leave the page.
+
+To change a database password, use **Rotate credentials** next to that
+database. Generate and copy the new password before submitting, then update
+your application's saved database settings right away. Until the application
+uses the new password, it cannot connect to the database. StePanel does not
+change the application's settings for you.
+
+To remove a database, choose **Delete** and review the impact summary. Confirm
+by typing the requested phrase. StePanel creates and verifies a safety backup
+before deleting the database and its managed user. Keep a separate backup if
+you need the data for longer-term storage.
+
 ## Manage Files
 
 Open **Files**, choose the website you want to update, then upload or manage
