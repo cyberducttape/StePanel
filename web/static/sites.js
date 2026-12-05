@@ -3076,10 +3076,10 @@
       domainInput.required = wordpress || placementNeedsDomain;
       if (domainHint) {
         domainHint.textContent = wordpress
-          ? 'WordPress uses this as its public hostname and connects it during setup. Check your domain’s DNS and server ports before creating the site.'
+          ? 'Enter the website address people will use for WordPress. Before creating it, make sure the domain points to this server and web traffic is allowed.'
           : placementNeedsDomain
-            ? 'Required for this addon or subdomain. It names the website folder. After creating the site, open its Domains tab to connect the domain.'
-            : 'For a main PHP website this is optional and does not connect a domain. Addon or subdomain sites need a domain for their folder. Open the website’s Domains tab to connect a domain after creating the site.';
+            ? 'Enter the domain people will use for this additional website. After setup, point the domain to your hosting server.'
+            : 'A domain is optional for a blank primary website. You can connect it from the Domains tab after creation.';
       }
       const collectWordPressCredentials = wordpress && (isAdministrator || verifiedDomainKey === domainIdentity());
       wordpressInputs.forEach((input) => {
