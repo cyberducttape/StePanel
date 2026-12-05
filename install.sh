@@ -616,7 +616,7 @@ if (( GUIDED == 1 )); then
   read -r -p "Install StePanel with the changes above? [y/N]: " install_answer
   if [[ ${install_answer,,} != y && ${install_answer,,} != yes ]]; then
     echo "No system services were changed. Your saved settings at $CONFIG_FILE can be reused;"
-    print_install_settings_reuse_command "$CONFIG_FILE"
+    print_install_settings_reuse_command "$CONFIG_FILE" "$ROOT_DIR/install.sh"
     exit 0
   fi
 fi
@@ -1952,7 +1952,7 @@ print(" ".join(sorted(name for name, check in checks.items() if not check.get("r
           fi
         fi
         echo '  The setup wizard tested this location as root. Check that the saved credentials still work and, for a local or SFTP path, that the stepanel account may write there.' >&2
-        print_install_failed_attempt_recovery "${CONFIG_FILE:-}"
+        print_install_failed_attempt_recovery "${CONFIG_FILE:-}" "$ROOT_DIR/install.sh"
         ;;
       *) echo "What failed: readiness check $failing_check (details in the log lines below)." >&2 ;;
     esac

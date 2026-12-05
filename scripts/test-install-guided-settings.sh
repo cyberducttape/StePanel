@@ -95,15 +95,16 @@ grep -Fq 'No system services were changed. Your saved settings at $CONFIG_FILE c
   echo 'installer cancellation must distinguish saved setup settings from system-service changes' >&2
   exit 1
 }
-grep -Fq 'print_install_settings_reuse_command "$CONFIG_FILE"' "$repo/install.sh" || {
+grep -Fq 'print_install_settings_reuse_command "$CONFIG_FILE" "$ROOT_DIR/install.sh"' "$repo/install.sh" || {
   echo 'installer cancellation must print a shell-safe saved-settings command' >&2
   exit 1
 }
 reuse_config="$tmp/StePanel settings with 'quotes.env"
-reuse_command=$(print_install_settings_reuse_command "$reuse_config")
-expected_command=$(printf 'install later with: sudo ./install.sh --config %q' "$reuse_config")
+reuse_installer="$tmp/StePanel installer's checkout/install.sh"
+reuse_command=$(print_install_settings_reuse_command "$reuse_config" "$reuse_installer")
+expected_command=$(printf 'install later with: sudo %q --config %q' "$reuse_installer" "$reuse_config")
 [[ $reuse_command == "$expected_command" ]] || {
-  echo 'saved-settings reuse command did not quote a path containing spaces and quotes' >&2
+  echo 'saved-settings reuse command did not quote both paths containing spaces and quotes' >&2
   exit 1
 }
 quoted_config=${reuse_command#*--config }
@@ -112,10 +113,17 @@ round_trip_config=$(bash -c "printf '%s' $quoted_config")
   echo 'saved-settings reuse command does not preserve the original path when copied' >&2
   exit 1
 }
+quoted_installer=${reuse_command#install later with: sudo }
+quoted_installer=${quoted_installer% --config *}
+round_trip_installer=$(bash -c "printf '%s' $quoted_installer")
+[[ $round_trip_installer == "$reuse_installer" ]] || {
+  echo 'saved-settings reuse command does not preserve the installer path when copied' >&2
+  exit 1
+}
 recovery_config="$tmp/StePanel failed setup answers.env"
-recovery_output=$(print_install_failed_attempt_recovery "$recovery_config" 2>&1)
+recovery_output=$(print_install_failed_attempt_recovery "$recovery_config" "$reuse_installer" 2>&1)
 recovery_ack_line=$(grep -n -F 'sudo stepanelctl install acknowledge-recovery' <<<"$recovery_output" | cut -d: -f1)
-recovery_retry_line=$(grep -n -F -- "sudo ./install.sh --config $(printf %q "$recovery_config")" <<<"$recovery_output" | cut -d: -f1)
+recovery_retry_line=$(grep -n -F -- "sudo $(printf %q "$reuse_installer") --config $(printf %q "$recovery_config")" <<<"$recovery_output" | cut -d: -f1)
 [[ -n $recovery_ack_line && -n $recovery_retry_line && $recovery_ack_line -lt $recovery_retry_line ]] || {
   echo 'failed-install recovery must acknowledge the journal before retrying with safely quoted saved settings' >&2
   exit 1

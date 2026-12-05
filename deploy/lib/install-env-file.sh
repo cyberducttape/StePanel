@@ -126,20 +126,21 @@ PY
 }
 
 print_install_settings_reuse_command() {
-  printf 'install later with: sudo ./install.sh --config %q\n' "$1"
+  local config_file=$1 installer=${2:-./install.sh}
+  printf 'install later with: sudo %q --config %q\n' "$installer" "$config_file"
 }
 
 print_install_failed_attempt_recovery() {
-  local config_file=${1:-}
+  local config_file=${1:-} installer=${2:-./install.sh}
   printf '  This attempt will stop before commit. Review the recovery journal and repair any host changes as described in docs/INSTALLER_RECOVERY.md.\n' >&2
   printf '  Then acknowledge that review before retrying:\n' >&2
   printf '    sudo stepanelctl install acknowledge-recovery\n' >&2
   if [[ -n $config_file ]]; then
     printf '  Reuse the saved answers to retry without repeating the setup questions:\n' >&2
-    print_install_settings_reuse_command "$config_file" >&2
+    print_install_settings_reuse_command "$config_file" "$installer" >&2
   else
     printf '  Rerun the installer with the corrected settings:\n' >&2
-    printf '    sudo ./install.sh\n' >&2
+    printf '    sudo %q\n' "$installer" >&2
   fi
 }
 
