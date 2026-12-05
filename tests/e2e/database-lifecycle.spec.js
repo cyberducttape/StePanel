@@ -154,11 +154,15 @@ test('administrator and site workspace database lifecycle use preview and safety
   const beforeInvalidAdminCreate = requests.length;
   await adminForm.getByRole('button', { name: 'Create database' }).click();
   expect(requests).toHaveLength(beforeInvalidAdminCreate);
-  await adminCreatePassword.fill('Long-admin-database-password-123');
+  await adminForm.getByRole('button', { name: 'Generate password' }).click();
   expect(await adminCreatePassword.evaluate((input) => input.checkValidity())).toBe(true);
+  expect(await adminCreatePassword.inputValue()).toHaveLength(28);
+  await adminForm.getByRole('button', { name: 'Copy password' }).click();
+  const copiedAdminCreatePassword = await page.evaluate(() => window.__stepanelCopiedText);
+  expect(copiedAdminCreatePassword).toBe(await adminCreatePassword.inputValue());
   await adminForm.getByRole('button', { name: 'Create database' }).click();
   await expect(page.locator('#databaseStatus')).toContainText('Database created.');
-  expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop' });
+  expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop', password: copiedAdminCreatePassword });
 
   const adminRow = page.locator('#databaseInventory .database-record').filter({ hasText: 'admin_new' });
   const adminRotatePassword = adminRow.getByPlaceholder('New password (20–128 supported characters)');
@@ -167,10 +171,14 @@ test('administrator and site workspace database lifecycle use preview and safety
   const beforeInvalidAdminRotation = requests.length;
   await adminRow.getByRole('button', { name: 'Rotate' }).click();
   expect(requests).toHaveLength(beforeInvalidAdminRotation);
-  await adminRotatePassword.fill('Rotated-admin-database-password-456');
+  await adminRow.getByRole('button', { name: 'Generate password' }).click();
+  expect(await adminRotatePassword.inputValue()).toHaveLength(28);
+  await adminRow.getByRole('button', { name: 'Copy password' }).click();
+  const copiedAdminRotationPassword = await page.evaluate(() => window.__stepanelCopiedText);
+  expect(copiedAdminRotationPassword).toBe(await adminRotatePassword.inputValue());
   await adminRow.getByRole('button', { name: 'Rotate' }).click();
   await expect(page.locator('#databaseStatus')).toContainText('Credentials rotated for admin_new');
-  expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/admin_new/credentials'))?.body).toMatchObject({ user: 'admin_new_user', password: 'Rotated-admin-database-password-456' });
+  expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/admin_new/credentials'))?.body).toMatchObject({ user: 'admin_new_user', password: copiedAdminRotationPassword });
 
   await adminRow.getByPlaceholder('DROP admin_new').fill('DROP admin_new');
   await adminRow.getByRole('button', { name: 'Delete' }).click();

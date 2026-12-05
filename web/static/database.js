@@ -4,6 +4,94 @@
   const inventory = document.querySelector('#databaseInventory');
   const status = document.querySelector('#databaseStatus');
   const api = window.StepanelAPI;
+  const databasePasswordAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
+  const generateDatabasePassword = () => {
+    if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') {
+      throw new Error('Secure password generation is unavailable in this browser. Enter a password manually.');
+    }
+    const password = [];
+    const limit = Math.floor(256 / databasePasswordAlphabet.length) * databasePasswordAlphabet.length;
+    while (password.length < 28) {
+      const random = new Uint8Array(64);
+      window.crypto.getRandomValues(random);
+      for (const byte of random) {
+        if (byte < limit) password.push(databasePasswordAlphabet[byte % databasePasswordAlphabet.length]);
+        if (password.length === 28) break;
+      }
+    }
+    return password.join('');
+  };
+  const resetPasswordControls = (input) => {
+    if (!input) return;
+    input.type = 'password';
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const actions = input.parentElement?.querySelector('.site-create-password-actions');
+    const toggle = actions?.querySelector('[data-password-toggle]');
+    if (toggle) {
+      toggle.textContent = 'Show';
+      toggle.setAttribute('aria-pressed', 'false');
+    }
+  };
+  const addPasswordControls = (input) => {
+    const actions = document.createElement('div');
+    actions.className = 'site-create-password-actions';
+    const generate = document.createElement('button');
+    generate.type = 'button';
+    generate.className = 'quiet-action';
+    generate.textContent = 'Generate password';
+    generate.disabled = !window.crypto || typeof window.crypto.getRandomValues !== 'function';
+    generate.title = generate.disabled ? 'Secure password generation is unavailable in this browser.' : '';
+    generate.addEventListener('click', () => {
+      try {
+        input.value = generateDatabasePassword();
+        input.type = 'text';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        toggle.textContent = 'Hide';
+        toggle.setAttribute('aria-pressed', 'true');
+      } catch (error) { status.textContent = error.message; }
+    });
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'quiet-action';
+    toggle.textContent = 'Show';
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.dataset.passwordToggle = 'true';
+    toggle.setAttribute('aria-label', 'Show or hide database password');
+    toggle.addEventListener('click', () => {
+      const visible = input.type === 'password';
+      input.type = visible ? 'text' : 'password';
+      toggle.textContent = visible ? 'Hide' : 'Show';
+      toggle.setAttribute('aria-pressed', String(visible));
+    });
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'quiet-action';
+    copy.textContent = 'Copy password';
+    copy.disabled = !input.value;
+    input.addEventListener('input', () => { copy.disabled = !input.value; });
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(input.value);
+        status.textContent = 'Password copied. Save it in your password manager.';
+      } catch (_) {
+        input.type = 'text';
+        toggle.textContent = 'Hide';
+        toggle.setAttribute('aria-pressed', 'true');
+        status.textContent = 'Clipboard access is unavailable. The password is visible; select and copy it manually.';
+      }
+    });
+    actions.append(generate, toggle, copy);
+    const field = input.parentElement?.classList.contains('field') ? input.parentElement : null;
+    if (field) {
+      field.append(actions);
+      return field;
+    }
+    const wrapper = document.createElement('div');
+    wrapper.className = 'database-password-control';
+    wrapper.append(input, actions);
+    return wrapper;
+  };
   const formatBytes = (value) => {
     const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
     let size = Number(value) || 0;
@@ -143,9 +231,12 @@
       summary.append(title, detail);
       row.append(summary);
       if (db.user) {
-        const rotate = inlineForm(field('password', 'password', 'New password (20–128 supported characters)'), 'Rotate', 'quiet-action', async (values) => {
+        const rotatePassword = field('password', 'password', 'New password (20–128 supported characters)');
+        const rotatePasswordControl = addPasswordControls(rotatePassword);
+        const rotate = inlineForm(rotatePasswordControl, 'Rotate', 'quiet-action', async (values) => {
           await api.patch(`/api/databases/${encodeURIComponent(db.name)}/credentials`, { user: db.user, password: values.get('password') });
           rotate.reset();
+          resetPasswordControls(rotate.querySelector('input[name="password"]'));
           status.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;
         });
         const drop = inlineForm(field('text', 'confirm', `DROP ${db.name}`), 'Delete', 'quiet-action danger', async (values) => {
@@ -184,6 +275,7 @@
     try {
       await api.post('/api/databases', Object.fromEntries(new FormData(form)));
       form.reset();
+      resetPasswordControls(form.querySelector('input[name="password"]'));
       await load();
       status.textContent = 'Database created. Store the credential in the application secret manager.';
     } catch (error) {
@@ -192,6 +284,9 @@
       button.disabled = false;
     }
   });
+
+  const createPassword = form.querySelector('input[name="password"]');
+  if (createPassword) addPasswordControls(createPassword);
 
   load().catch((error) => {
     status.textContent = error.message;

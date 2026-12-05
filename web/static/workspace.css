@@ -295,6 +295,8 @@ body {
 .database-record { border-color: #e2ebee; }
 .database-inline input { border-color: #c9dde5; border-radius: 8px; }
 .database-inline button { border-radius: 8px; }
+.database-inline .database-password-control { flex: 1; min-width: 0; }
+.database-inline .database-password-control > input { width: 100%; }
 
 .security-card {
   margin-bottom: 42px;
