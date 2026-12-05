@@ -216,7 +216,9 @@
   const tokenDetails = document.querySelector('.account-tokens');
   if (tokenDetails) tokenDetails.addEventListener('toggle', () => { if (tokenDetails.open) loadTokens(); });
   const memberForm = document.querySelector('#accountMemberForm');
-  if (memberForm) memberForm.addEventListener('submit', async (event) => {
+  if (memberForm) {
+    api.bindPasswordPolicy(memberForm.querySelector('#accountMemberPassword'), 20, 72);
+    memberForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = memberForm.querySelector('button[type="submit"]'); button.disabled = true;
     if (memberStatus) memberStatus.textContent = 'Adding team member…';
@@ -228,9 +230,12 @@
       await loadMembers();
     } catch (error) { if (memberStatus) memberStatus.textContent = error.message; }
     finally { button.disabled = false; }
-  });
+    });
+  }
   const passwordForm = document.querySelector('#accountPasswordForm');
-  if (passwordForm) passwordForm.addEventListener('submit', async (event) => {
+  if (passwordForm) {
+    api.bindPasswordPolicy(passwordForm.querySelector('#accountPassword'), 20, 72);
+    passwordForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = passwordForm.querySelector('button[type="submit"]');
     const output = document.querySelector('#accountPasswordStatus');
@@ -243,7 +248,8 @@
       if (output) output.textContent = 'Password changed. Sign in again with the new password.';
     } catch (error) { if (output) output.textContent = error.message; }
     finally { button.disabled = false; }
-  });
+    });
+  }
   const mfaSetupButton = document.querySelector('#beginMFASetup');
   const mfaEnrollment = document.querySelector('#accountMFAEnrollment');
   const mfaSecretInput = document.querySelector('#accountTOTPSecret');

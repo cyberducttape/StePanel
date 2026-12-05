@@ -257,6 +257,7 @@
       input.setCustomValidity(input.value ? passwordPolicyError(input.value, minBytes, maxBytes) : '');
     };
     input.addEventListener('input', validate);
+    input.addEventListener('change', validate);
     validate();
     return validate;
   };
