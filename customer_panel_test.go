@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,6 +53,28 @@ func TestCustomerPanelExplainsSitePlanLimit(t *testing.T) {
 	}
 	if strings.Contains(body, `id="siteCreateForm"`) {
 		t.Fatal("site creation form is shown after the account reached its site limit")
+	}
+}
+
+func TestCustomerActivityShowsJobReferenceForSupport(t *testing.T) {
+	a := newCustomerPanelApp(t)
+	db, err := openControlPlaneDB(filepath.Join(t.TempDir(), "control-plane.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a.Jobs = newJobsWithDB(db, 8)
+	job, err := a.Jobs.Enqueue("site.create", "alice", "", nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	a.customerPanel(w, asCustomer(httptest.NewRequest(http.MethodGet, "/panel", nil), "alice"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("customer panel = %d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(w.Body.String(), `Reference: <code>`+job.ID+`</code>`) {
+		t.Fatalf("customer activity does not show job reference %q", job.ID)
 	}
 }
 

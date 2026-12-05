@@ -177,3 +177,4 @@
   .file-manager-bar select { width: 100%; }
   .file-editor textarea { min-height: 300px; }
 }
+.job-reference{display:block;margin-top:5px;color:var(--cp-muted);font-size:10px}.job-reference code{user-select:all}
