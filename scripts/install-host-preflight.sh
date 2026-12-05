@@ -36,8 +36,8 @@ install_doctor_check \
   'Enable and verify user quotas on the filesystems containing /var/www and /home. See docs/INSTALLATION.md#prepare-filesystem-quotas; StePanel will not disable this requirement.' \
   install_preflight_user_quotas /var/www /home || true
 install_doctor_check \
-  'Offsite backup tooling and configuration' \
-  'Install rclone, then configure a remote with sudo rclone config. The setup wizard verifies write/read/delete access to the selected destination.' \
+  'Offsite backup tooling' \
+  'Install rclone (Ubuntu/Debian: sudo apt-get install rclone; RHEL/Fedora: sudo dnf install rclone). The setup wizard configures or reads your administrator account remote and verifies write/read/delete access.' \
   install_preflight_offsite || true
 
 install_doctor_finish "$repo_root"

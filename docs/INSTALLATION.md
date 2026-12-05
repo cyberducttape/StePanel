@@ -269,7 +269,8 @@ The guided path has four phases:
    offers to open `rclone config`, then verifies write, read, and delete access
    at the selected destination before setup continues. See
    [Prepare offsite storage](#prepare-offsite-storage) for headless-server
-   setup. A private root-user rclone config is copied during installation to
+   setup. Your administrator account's private rclone config is copied during
+   installation to
    `/var/lib/ste-panel/credentials/rclone/rclone.conf`, owned by the StePanel
    service account with mode `0600` so OAuth token refreshes can be persisted.
    The credential directory is mode `0700`; `/root` is not made readable to
@@ -332,13 +333,15 @@ verified offsite backup storage.
 
 ### Prepare offsite storage
 
-The native install requires an offsite destination. You may configure it
-beforehand as root, or let the wizard open this configuration step after you
-review the supported host and stack:
+The native install requires an offsite destination. Configure it as the same
+administrator account that runs `scripts/install-guided.sh`, or let the wizard
+open rclone's setup after you review the supported host and stack. Do not run
+`sudo rclone config`: the wizard runs as your administrator account and would
+not see root's private configuration.
 
 ```sh
-sudo rclone config
-sudo rclone listremotes
+rclone config
+rclone listremotes
 ```
 
 In the interactive setup, choose **New remote**, give it a short name such as
