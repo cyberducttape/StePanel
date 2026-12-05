@@ -238,7 +238,80 @@
   if (tokenDetails) tokenDetails.addEventListener('toggle', () => { if (tokenDetails.open) loadTokens(); });
   const memberForm = document.querySelector('#accountMemberForm');
   if (memberForm) {
-    api.bindPasswordPolicy(memberForm.querySelector('#accountMemberPassword'), 20, 72);
+    const memberPassword = memberForm.querySelector('#accountMemberPassword');
+    const memberTOTP = memberForm.querySelector('#accountMemberTOTP');
+    const generatePassword = memberForm.querySelector('#generateMemberPassword');
+    const togglePassword = memberForm.querySelector('#toggleMemberPassword');
+    const copyPassword = memberForm.querySelector('#copyMemberPassword');
+    const generateTOTP = memberForm.querySelector('#generateMemberTOTP');
+    const toggleTOTP = memberForm.querySelector('#toggleMemberTOTP');
+    const copyTOTP = memberForm.querySelector('#copyMemberTOTP');
+    api.bindPasswordPolicy(memberPassword, 20, 72);
+    const setCopyAvailability = () => {
+      if (copyPassword) copyPassword.disabled = !memberPassword.value;
+      if (copyTOTP) copyTOTP.disabled = !memberTOTP.value;
+    };
+    const generateSecret = (input, length, alphabet) => {
+      if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') {
+        throw new Error('Secure random generation is unavailable in this browser. Enter a value from your password manager.');
+      }
+      const bytes = window.crypto.getRandomValues(new Uint8Array(length));
+      if (!alphabet) {
+        input.value = window.btoa(String.fromCharCode(...bytes));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+      let output = '';
+      let buffer = 0;
+      let bits = 0;
+      for (const byte of bytes) {
+        buffer = (buffer << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+          output += alphabet[(buffer >>> (bits - 5)) & 31];
+          bits -= 5;
+        }
+      }
+      if (bits) output += alphabet[(buffer << (5 - bits)) & 31];
+      input.value = output;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    if (generatePassword) generatePassword.addEventListener('click', () => {
+      try {
+        generateSecret(memberPassword, 24);
+        memberPassword.type = 'text';
+        if (togglePassword) {
+          togglePassword.textContent = 'Hide';
+          togglePassword.setAttribute('aria-pressed', 'true');
+        }
+      } catch (error) { if (memberStatus) memberStatus.textContent = error.message; }
+    });
+    if (generateTOTP) generateTOTP.addEventListener('click', () => {
+      try { generateSecret(memberTOTP, 20, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'); }
+      catch (error) { if (memberStatus) memberStatus.textContent = error.message; }
+    });
+    [[togglePassword, memberPassword], [toggleTOTP, memberTOTP]].forEach(([toggle, input]) => {
+      if (!toggle) return;
+      toggle.addEventListener('click', () => {
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        toggle.textContent = reveal ? 'Hide' : 'Show';
+        toggle.setAttribute('aria-pressed', String(reveal));
+      });
+    });
+    [[memberPassword, copyPassword, 'temporary password'], [memberTOTP, copyTOTP, 'authenticator setup key']].forEach(([input, copy, label]) => {
+      if (!copy) return;
+      copy.addEventListener('click', async () => {
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('Clipboard access is unavailable. Show and copy the value manually.');
+          await navigator.clipboard.writeText(input.value);
+          if (memberStatus) memberStatus.textContent = `${label[0].toUpperCase()}${label.slice(1)} copied. Share it with the member using a secure channel.`;
+        } catch (error) { if (memberStatus) memberStatus.textContent = error.message; }
+      });
+    });
+    memberPassword.addEventListener('input', setCopyAvailability);
+    memberTOTP.addEventListener('input', setCopyAvailability);
+    setCopyAvailability();
     memberForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = memberForm.querySelector('button[type="submit"]'); button.disabled = true;
@@ -247,7 +320,18 @@
       const values = Object.fromEntries(new FormData(memberForm));
       const data = await api.request('/api/account/members', { method: 'POST', json: values, errorMessage: 'Could not add team member' });
       memberForm.reset();
-      if (memberStatus) memberStatus.textContent = `${data.username} added as ${data.role}.`;
+      memberPassword.type = 'password';
+      memberTOTP.type = 'password';
+      if (togglePassword) {
+        togglePassword.textContent = 'Show';
+        togglePassword.setAttribute('aria-pressed', 'false');
+      }
+      if (toggleTOTP) {
+        toggleTOTP.textContent = 'Show';
+        toggleTOTP.setAttribute('aria-pressed', 'false');
+      }
+      setCopyAvailability();
+      if (memberStatus) memberStatus.textContent = `${data.username} added as ${data.role}. Sign-in details were cleared; only the copies you saved can be shared with them.`;
       await loadMembers();
     } catch (error) { if (memberStatus) memberStatus.textContent = error.message; }
     finally { button.disabled = false; }
