@@ -347,7 +347,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     { site: 'e2e-shop', verified_at: '2026-11-20T13:00:00Z' },
   ];
   await page.locator('#panelOnboardingRefresh').click();
-  await expect(page.locator('#panelOnboardingList')).toContainText('Every website has a backup that passed its file check');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Every website has a backup that StePanel checked for readability');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('2 of 3 essentials complete');
 
   // Connecting a domain after TXT ownership proof is a reversible routing
@@ -576,7 +576,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Manage domain setup' })).toHaveAttribute('href', '#site=newsite&tab=domains');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Review backups' })).toHaveAttribute('href', '#site=newsite&tab=backups');
   await expect(page.locator('#siteCreateStatus')).toContainText('Secure access is still being set up');
-  await expect(page.locator('#siteCreateStatus')).toContainText('first backup of your website and database passed its file check');
+  await expect(page.locator('#siteCreateStatus')).toContainText('website and database backup is readable');
   await expect(page.locator('#siteCreateStatus')).toContainText('Automatic daily backups are scheduled; the latest 7 are kept');
   expect(claimRequests).toBe(2);
   expect(verificationRequests).toBe(2);

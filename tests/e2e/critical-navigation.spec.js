@@ -249,7 +249,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   };
   await page.locator('#refreshOnboarding').click();
   await expect(recoveryStep).toHaveClass(/setup-step-done/);
-  await expect(recoveryStep).toContainText('Every active site has a backup that passed its file check');
+  await expect(recoveryStep).toContainText('Every active site has a backup that StePanel checked for readability');
   await expect(restoreStep).toHaveClass(/setup-step-done/);
   await expect(restoreStep).toContainText('passed a full restore test in 42 seconds');
   await expect(restoreStep.getByRole('link', { name: 'Review restore test' })).toHaveAttribute('href', '#site=setup-a&tab=backups');

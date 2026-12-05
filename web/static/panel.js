@@ -279,9 +279,9 @@
         title: 'Make sure your website is backed up',
         detail: firstMissing
           ? missingSummary?.backup_count
-            ? `${firstMissing.site} has backups, but none has passed its file check. Check a backup before making important changes.`
+            ? `${firstMissing.site} has backups, but none has been checked for readability. Check a backup before making important changes.`
             : `No backup is recorded for ${firstMissing.site}. Create one before making important changes.`
-          : `Every website has a backup that passed its file check. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This checks the backup file; it does not test restoring the full website.`,
+          : `Every website has a backup that StePanel checked for readability. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This does not test restoring the full website.`,
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#data',
         label: firstMissing ? `Review ${firstMissing.site} backups` : 'Review backups',
         state: firstMissing ? 'next' : 'done',

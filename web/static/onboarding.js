@@ -270,10 +270,10 @@
             ? 'Site inventory is unavailable, so backup status cannot be matched to an active site.'
           : firstMissing
             ? summariesBySite.get(firstMissing.site)?.backup_count
-              ? `${firstMissing.site} has backups, but none has passed its file check. Check a backup before making important changes.`
+              ? `${firstMissing.site} has backups, but none has been checked for readability. Check a backup before making important changes.`
               : `No backup is recorded for ${firstMissing.site}. Make and check one before making important changes.`
             : latest
-              ? `Every active site has a backup that passed its file check. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This check does not test restoring the whole website.`
+              ? `Every active site has a backup that StePanel checked for readability. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This does not test restoring the whole website.`
               : 'After creating a site, make a backup and check that its files can be read.',
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#sites',
         label: firstMissing ? `Review ${firstMissing.site} backups` : latest ? 'Review backups' : 'Review site backups',

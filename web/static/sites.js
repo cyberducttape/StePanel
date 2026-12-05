@@ -2801,8 +2801,8 @@
       const summary = backupSummaries.get(site.site);
       const backup = summary?.last_verified_backup;
       const backupLabel = backupData.__error ? 'Backup status unavailable'
-        : backup ? `Latest backup passed its file check ${formatAge(backup.verified_at).toLowerCase()}`
-          : summary?.backup_count ? 'No backup has passed its file check yet' : 'No backups yet';
+        : backup ? `Latest backup is readable · checked ${formatAge(backup.verified_at).toLowerCase()}`
+          : summary?.backup_count ? 'Backups exist, but none has been checked yet' : 'No backups yet';
       const running = (site.applications || []).some((app) => app.state === 'applied' || app.state === 'running');
       const appCount = (site.applications || []).length;
       const databaseCount = `${plural(site.database_count || 0, 'database')}${site.database_inventory_stale ? ' · last known count (inventory refresh failed)' : ''}`;
@@ -3158,7 +3158,7 @@
               ? 'The HTTPS certificate will be issued after DNS points here and ports 80 and 443 are reachable.'
               : 'Secure access is still being set up. It starts after your domain points to this hosting account and can take a little while. Contact your hosting provider if visitors see a browser warning.';
           const backupStatus = result.recovery_verified_at
-            ? `The first backup of your website and database passed its file check on ${new Date(result.recovery_verified_at).toLocaleString()}. This check does not test restoring the full website.`
+            ? `Your website and database backup is readable. It was checked on ${new Date(result.recovery_verified_at).toLocaleString()}. This check does not test restoring the full website.`
             : 'Check Backups for the status of your first website and database backup.';
           const scheduleStatus = result.backup_schedule
             ? 'Automatic daily backups are scheduled; the latest 7 are kept.'
