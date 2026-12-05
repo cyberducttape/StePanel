@@ -230,16 +230,18 @@
             ? 'Create a WordPress site or inspect a cPanel archive before importing it.'
             : isAdmin
               ? `WordPress setup is unavailable on this server. Create a blank PHP site instead.${wordpressReasons.length ? ` ${wordpressReasons.join(' ')}` : ''}`
-              : 'WordPress is not available for this hosting account right now. You can create a blank PHP site or contact your hosting provider to ask about WordPress.'
+              : 'WordPress is not available for this hosting account right now. You can create a blank website or contact your hosting provider to ask about WordPress.'
           : 'No sites are assigned to this account yet. Ask your hosting operator to assign one.',
         href: canCreateSite ? '#sites' : '#jobs',
-        label: canCreateSite ? (wordpressAvailable ? 'Create WordPress site' : 'Create blank PHP site') : 'View activity', state: 'next',
+        label: canCreateSite ? (wordpressAvailable ? 'Create WordPress site' : isAdmin ? 'Create blank PHP site' : 'Create blank website') : 'View activity', state: 'next',
         template: wordpressAvailable ? 'wordpress' : undefined,
       });
     } else {
       steps.push({
         title: isAdmin ? 'Manage your websites' : 'Open your assigned site',
-        detail: `${sites.length} ${sites.length === 1 ? 'site is' : 'sites are'} available. Open a site workspace to check its domain, runtime, and application health.`,
+        detail: isAdmin
+          ? `${sites.length} ${sites.length === 1 ? 'site is' : 'sites are'} available. Open a site workspace to check its domain, runtime, and application health.`
+          : `${sites.length} ${sites.length === 1 ? 'website is' : 'websites are'} available. Open a website to manage its domain, files, and backups.`,
         href: '#sites', label: 'Open sites', state: 'done',
       });
     }
