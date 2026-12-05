@@ -32,6 +32,12 @@ Any record from a later phase, an unexpected file in the journal directory,
 or a StePanel unit or binary without `/etc/ste-panel.env` still stops setup
 until you review it as described below.
 
+The installer also checks the newest journal when `/etc/ste-panel.env` exists.
+If a journal moved beyond read-only inventory/preflight but has no completed `commit`,
+the environment file may have been staged by an interrupted transaction; the
+installer refuses to treat it as proof of a complete installation. Review the
+journal and host state before retrying an upgrade.
+
 ## Installation state and resume commands
 
 Each journal append also atomically refreshes the derived, secret-free

@@ -36,5 +36,9 @@ expect ambiguous 'service unit without environment file'
 rm "$STEPANEL_INSTALL_UNIT_FILE"
 touch "$STEPANEL_INSTALL_ENV_FILE"
 expect none 'existing installation is handled as an upgrade'
+printf '2026-12-04T12:42:00Z\tdependency_installation\tstarted\tmanual\tpackages\n' > "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
+expect ambiguous 'environment file does not hide an interrupted mutation'
+printf '2026-12-04T12:42:01Z\tcommit\tcomplete\tretained\tinstallation committed\n' >> "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
+expect none 'committed installation remains an upgrade'
 
 echo 'installer leftover classification passed'

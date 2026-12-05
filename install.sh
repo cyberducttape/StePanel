@@ -100,18 +100,20 @@ fi
 
 # shellcheck source=deploy/lib/install-leftovers.sh
 . "$ROOT_DIR/deploy/lib/install-leftovers.sh"
-if [[ ! -f "$ENV_FILE" ]]; then
-  case "$(STEPANEL_INSTALL_ENV_FILE=$ENV_FILE stepanel_install_leftovers)" in
-    read-only)
-      echo 'An earlier installation attempt stopped while only inspecting this host (its journal has no changes); continuing with a fresh installation.'
-      ;;
-    ambiguous)
+case "$(STEPANEL_INSTALL_ENV_FILE=$ENV_FILE stepanel_install_leftovers)" in
+  read-only)
+    echo 'An earlier installation attempt stopped while only inspecting this host (its journal has no changes); continuing with a fresh installation.'
+    ;;
+  ambiguous)
+    if [[ -f "$ENV_FILE" ]]; then
+      echo 'Installation state is ambiguous: the newest journal moved beyond read-only preflight but did not record a completed commit.' >&2
+    else
       echo 'Installation state is ambiguous: host journals or StePanel files exist without /etc/ste-panel.env.' >&2
-      echo 'Review the newest installer journal and docs/INSTALLER_RECOVERY.md before starting a fresh install or upgrade.' >&2
-      exit 1
-      ;;
-  esac
-fi
+    fi
+    echo 'Review the newest installer journal and docs/INSTALLER_RECOVERY.md before starting a fresh install or upgrade.' >&2
+    exit 1
+    ;;
+esac
 
 if (( GUIDED == 1 )); then
   [[ -z $CONFIG_FILE ]] || { echo "--guided and --config cannot be combined; --guided writes its own settings file." >&2; exit 64; }

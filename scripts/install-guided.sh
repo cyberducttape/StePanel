@@ -136,24 +136,30 @@ if ! bash "$repo_root/scripts/install-build-preflight.sh"; then
 fi
 
 existing_install=0
+# An attempt that stopped while only inspecting the host is safe to retry.
+# A mutating journal without a completed commit requires recovery review,
+# even if the environment file was already staged before the interruption.
+leftovers=$("$sudo_bin" bash "$repo_root/deploy/lib/install-leftovers.sh") || leftovers=ambiguous
+case $leftovers in
+  read-only)
+    echo 'An earlier installation attempt stopped while only inspecting this host (no changes were made); continuing.'
+    ;;
+  none|'') ;;
+  *)
+    if "$sudo_bin" test -f /etc/ste-panel.env; then
+      echo 'Installation state is ambiguous: the newest journal moved beyond read-only preflight but did not record a completed commit.' >&2
+    else
+      echo 'Installation state is ambiguous: an earlier installation attempt changed this host but /etc/ste-panel.env is missing.' >&2
+    fi
+    echo 'This can indicate an interrupted or damaged installation. Review the newest journal under /var/lib/stepanel/install-journal and follow docs/INSTALLER_RECOVERY.md before starting a fresh setup or upgrade.' >&2
+    exit 1
+    ;;
+esac
+
 if "$sudo_bin" test -f /etc/ste-panel.env; then
   existing_install=1
   echo 'Existing StePanel installation detected; preparing the standard upgrade path.'
 else
-  # An attempt that stopped while only inspecting the host leaves read-only
-  # journals; continue. Anything else needs a human to review it first.
-  leftovers=$("$sudo_bin" bash "$repo_root/deploy/lib/install-leftovers.sh") || leftovers=ambiguous
-  case $leftovers in
-    read-only)
-      echo 'An earlier installation attempt stopped while only inspecting this host (no changes were made); continuing.'
-      ;;
-    none|'') ;;
-    *)
-      echo 'Installation state is ambiguous: an earlier installation attempt changed this host but /etc/ste-panel.env is missing.' >&2
-      echo 'This can indicate an interrupted or damaged installation. Review the newest journal under /var/lib/stepanel/install-journal and follow docs/INSTALLER_RECOVERY.md before starting a fresh setup.' >&2
-      exit 1
-      ;;
-  esac
   # Fail before downloading a compiler or building binaries when this host
   # cannot run a fresh native installation. The check is read-only; install.sh
   # repeats it before making any host changes.
