@@ -18,6 +18,7 @@
       });
       status.textContent = details.join(' · ') || 'No destinations were tested.';
       status.dataset.state = result.all_delivered ? 'ready' : 'unknown';
+      window.dispatchEvent(new Event('stepanel:operator-alert-test-updated'));
     } catch (error) {
       status.textContent = error.message;
       status.dataset.state = 'unknown';

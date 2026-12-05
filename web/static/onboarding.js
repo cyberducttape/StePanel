@@ -389,6 +389,7 @@
     window.StepanelInventory?.invalidate('sites', 'backups');
     load();
   });
+  window.addEventListener('stepanel:operator-alert-test-updated', load);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stop();
     else start();
