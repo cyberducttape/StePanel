@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 guided="$ROOT_DIR/scripts/install-guided.sh"
+smoke_workflow="$ROOT_DIR/.github/workflows/install-smoke.yml"
 preflight_line=$(grep -n 'install-host-preflight.sh' "$guided" | cut -d: -f1)
 build_preflight_line=$(grep -n 'install-build-preflight.sh' "$guided" | cut -d: -f1)
 toolchain_line=$(grep -n 'stepanel_prepare_go ' "$guided" | cut -d: -f1)
@@ -23,4 +24,18 @@ grep -Fq 'command -v python3' "$ROOT_DIR/scripts/install-host-preflight.sh"
 grep -Fq 'command -v ss' "$ROOT_DIR/scripts/install-host-preflight.sh"
 grep -Fq 'install-doctor.sh' "$ROOT_DIR/scripts/install-host-preflight.sh"
 grep -Fq 'install_doctor_finish' "$ROOT_DIR/scripts/install-host-preflight.sh"
+for setup_path in \
+  setup.go \
+  'internal/password/**' \
+  'internal/setup/**' \
+  scripts/bootstrap-root-user.sh \
+  scripts/get-stepanel.sh \
+  scripts/install-build-preflight.sh \
+  scripts/install-guided.sh \
+  scripts/install-host-preflight.sh; do
+  grep -Fq "      - '$setup_path'" "$smoke_workflow" || {
+    echo "installed-host smoke does not trigger for setup path $setup_path" >&2
+    exit 1
+  }
+done
 echo 'guided host preflight ordering contract passed'
