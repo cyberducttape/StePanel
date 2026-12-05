@@ -73,23 +73,29 @@ and PHP run as.
 
 ## Create a Site
 
-If you are the account owner, open **Websites → Add a website**:
+If you are the account owner, open **Websites** and use the **Create a
+website** form. Your first blank site can be created before you connect a
+domain:
 
-1. Choose where the website belongs. Your first website defaults to the main
-   folder and can be created before you connect a domain. Later websites
-   default to addon domains; enter a domain for their folder, or choose
-   **Subdomain**. A WordPress site uses the domain as its public hostname.
-2. Keep the suggested website name or choose another one. Names use lowercase
-   letters, numbers, dashes, or underscores.
-3. Choose **Blank PHP site** or **WordPress**. WordPress is available only when
-   this hosting server has its required services; if it is unavailable, the
-   form explains why and offers Blank PHP instead.
-4. Choose **Add website** and follow the job status in the panel. The first
-   blank PHP website uses `public_html`; later sites get their own folder.
-   Blank PHP creation does not connect a domain: upload your site files, then
-   open its workspace and choose **Domains** to connect one. WordPress setup
-   connects the hostname as part of provisioning. Each site runs in its own
-   PHP-FPM pool under your hosting account.
+1. Enter a **Website address** if you have a domain. For a blank website, you
+   can leave this empty and connect a domain later. For WordPress, enter the
+   domain you plan to use; WordPress needs a public hostname.
+2. Keep the suggested **Website name** or choose another one. Names use
+   lowercase letters, numbers, dashes, or underscores. This name is for your
+   hosting dashboard; it does not have to match the domain exactly.
+3. Leave **Website type** on **Choose automatically (recommended)** unless
+   your hosting provider asked you to select **Primary website**, **Additional
+   domain**, or **Subdomain**.
+4. Under **Starting point**, choose **Blank website** to upload your own files,
+   or **WordPress** to have StePanel install WordPress. WordPress is available
+   only when this hosting server has its required services; if it is
+   unavailable, the form explains why and offers Blank website instead.
+5. Choose **Create website** and follow the progress in the panel. The first
+   blank website uses `public_html`; later websites get their own folder. A
+   blank website does not connect a domain: upload your site files, then open
+   its workspace and choose **Domains** to connect one. WordPress setup
+   connects the hostname as part of provisioning. Each website runs in its
+   own PHP-FPM pool under your hosting account.
 
 Site creation runs as a durable job. If it fails, the worker attempts to remove
 partial resources. Check **Operations** before retrying a failed creation; if
