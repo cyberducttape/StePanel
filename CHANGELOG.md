@@ -89,6 +89,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Replacing an authenticator now says **Verify and replace authenticator app**
+  instead of saying it will turn two-step sign-in on. The customer workflow
+  guide now matches the first-sign-in steps and points customers to the
+  website-scoped Caddy cache control.
 - Creating a WordPress site always failed at "install WordPress": the
   site-user helper refused `wp core install --url=…`, treating its required
   URL as the global `--url` option. The helper now accepts `--url=https://HOST`
