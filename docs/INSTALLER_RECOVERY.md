@@ -42,8 +42,8 @@ and checks that still need revalidation. It never contains administrator passwor
 SMTP credentials, backup credentials, or raw journal detail. The append-only
 journal remains authoritative if the derived file is missing or stale.
 
-Use the local CLI to inspect or continue validation without rerunning package
-installation and the setup questions:
+Use the local CLI to inspect progress or retry validation without rerunning
+package installation and the setup questions:
 
 ```sh
 stepanelctl install doctor
@@ -56,21 +56,30 @@ stepanelctl install report
 
 `doctor` checks local bootstrap prerequisites and marks quotas for authoritative
 host-preflight review; it does not claim quota enforcement from mount options.
-`plan`, `status`, and `report` read the state record. Before the first
-installation journal exists, `plan` shows the workflow stages; the installer
+`plan` reads the journal snapshot and does not contact services. Before the
+first installation journal exists, it shows the workflow stages; the installer
 change plan remains authoritative for exact packages, files, and services.
-`verify` checks the broker,
-panel readiness, worker, DNS resolution, and the trusted HTTPS login route from
-the host. It also performs a read-only listing of the configured rclone
-destination as the StePanel service user, which can refresh OAuth credentials
-without writing to backup storage. This confirms read access only; it does not
-retest upload permission. A DNS resolution result does not prove the answer points to this
-server, and local checks cannot prove external login access. `resume` retries
-service, HTTP, DNS, and read-only remote checks and reports what remains. An
-OAuth refresh may update the private rclone credential file. Resume does not
-replay package, service, or filesystem changes; correct the named issue first,
-then run it again. Backup restore rehearsal and external access still require
-separate operator verification.
+`status` and `report` combine that snapshot with current checks. `verify` runs
+the same checks and returns an error while required checks are pending.
+`resume` retries the checks without replaying package, service, or filesystem
+changes. Correct the named issue first, then run it again. An OAuth refresh may
+update the private rclone credential file; the remote check only confirms read
+access and does not retest upload permission.
+
+The final website and recovery phases use the administrator-only
+`/api/install/progress` endpoint. Set `STEPANEL_TOKEN` to an administrator
+API token with the `admin:read` scope to include those checks. Create a
+short-lived token through the administrator token API described in the
+[API guide](./API_GUIDE.md#api-tokens), then revoke it when the check is done.
+Native installs default to `http://127.0.0.1:8090`; set `STEPANEL_URL` or pass
+`--url` to use another panel address.
+
+Hostname validation queries public DNS resolvers rather than the host's local
+resolver or `/etc/hosts`. A returned address still does not prove it points to
+this server. The HTTPS check runs from the host and validates the trusted
+certificate and login route; it cannot prove access from another network.
+Backup restore rehearsal and external login access require separate operator
+verification.
 
 | Phase | What is recorded | Failure/recovery contract |
 | --- | --- | --- |
