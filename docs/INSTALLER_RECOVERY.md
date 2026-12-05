@@ -94,9 +94,11 @@ when one was recorded. Review and repair the host before acknowledging; the
 retry reuses the saved answers and does not ask the setup questions again.
 For a committed installation, `resume` retries live checks without replaying
 package, service, or filesystem changes. Correct the named issue first, then
-run it again. An OAuth refresh may update the private rclone credential file;
-the remote check only confirms read access and does not retest upload
-permission.
+run it again. `plan`, `status`, `verify`, `resume`, and `report` query public
+DNS and the configured backup remote during live checks. Rclone may refresh and
+save an OAuth token in the private credential file; the remote listing itself
+is read-only and does not verify upload permission. Text output calls this out,
+and the report includes it in the backup-access check detail.
 
 The first-login phase remains pending until a person opens
 `https://PANEL_HOSTNAME/login` from a device on a different network and records

@@ -371,6 +371,41 @@ func TestInterruptedInstallDiagnosticsDoNotRunLiveProbes(t *testing.T) {
 	}
 }
 
+func TestLiveInstallChecksDiscloseOAuthRefreshSideEffect(t *testing.T) {
+	state := installationState{InstallationID: "install-1", State: "partially_configured"}
+	checks := func() []installationCheck {
+		return []installationCheck{{Name: "offsite backup access", Status: "PASS", Detail: "an OAuth refresh may have been saved"}}
+	}
+	for _, test := range []struct {
+		name string
+		run  func(installationState, func() []installationCheck, io.Writer) error
+	}{
+		{name: "status", run: runInstallationStatus},
+		{name: "plan", run: runInstallationPlan},
+		{name: "verify", run: runInstallationVerification},
+		{name: "resume", run: runInstallationResume},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			if err := test.run(state, checks, &output); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"Live checks query public DNS", "Rclone may refresh and save OAuth credentials"} {
+				if !strings.Contains(output.String(), want) {
+					t.Errorf("%s output missing %q:\n%s", test.name, want, output.String())
+				}
+			}
+		})
+	}
+	var report bytes.Buffer
+	if err := runInstallationReport(state, checks, &report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.String(), "OAuth refresh may have been saved") {
+		t.Fatalf("report omitted the backup credential side effect:\n%s", report.String())
+	}
+}
+
 func TestInterruptedInstallResumeExplainsRetryWithoutSavedSettings(t *testing.T) {
 	state := installationState{
 		State:         "requires_attention",

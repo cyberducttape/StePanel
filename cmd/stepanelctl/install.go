@@ -970,6 +970,7 @@ func runInstallationStatus(state installationState, liveChecks func() []installa
 	if err := printInstallationStatus(state, out); err != nil {
 		return err
 	}
+	printInstallationLiveCheckNotice(out)
 	fmt.Fprintln(out, "Live verification:")
 	for _, check := range checks {
 		fmt.Fprintf(out, "  %-30s %-8s %s\n", check.Name, check.Status, check.Detail)
@@ -983,6 +984,7 @@ func runInstallationVerification(state installationState, liveChecks func() []in
 		return errors.New("review and acknowledge the interrupted installation before running live verification")
 	}
 	checks := liveChecks()
+	printInstallationLiveCheckNotice(out)
 	for _, check := range checks {
 		fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
 	}
@@ -998,6 +1000,7 @@ func runInstallationResume(state installationState, liveChecks func() []installa
 		return errors.New("review and acknowledge the interrupted installation before retrying")
 	}
 	checks := liveChecks()
+	printInstallationLiveCheckNotice(out)
 	for _, check := range checks {
 		fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
 	}
@@ -1034,7 +1037,12 @@ func runInstallationPlan(state installationState, liveChecks func() []installati
 	}
 	checks := liveChecks()
 	state = applyInstallationProgress(state, checks)
+	printInstallationLiveCheckNotice(out)
 	return printInstallationPlan(state, checks, out)
+}
+
+func printInstallationLiveCheckNotice(out io.Writer) {
+	fmt.Fprintln(out, "Live checks query public DNS and the configured backup remote. Rclone may refresh and save OAuth credentials in its private credential file; remote listing does not verify upload permission.")
 }
 
 func printInstallationPlan(state installationState, checks []installationCheck, out io.Writer) error {
@@ -1279,9 +1287,9 @@ func verifyOffsiteStorage(target string) installationCheck {
 	command := exec.CommandContext(ctx, "sudo", args...)
 	command.Stdout, command.Stderr = io.Discard, io.Discard
 	if err := command.Run(); err != nil {
-		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "read-only remote check failed; run `sudo -v`, inspect credentials and provider access, then resume"}
+		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "read-only remote listing failed; OAuth credentials may have been refreshed and saved; run `sudo -v`, inspect credentials and provider access, then resume"}
 	}
-	return installationCheck{Name: "offsite backup access", Status: "PASS", Detail: "StePanel service-account credentials can access the configured remote; this read-only check does not verify upload permissions"}
+	return installationCheck{Name: "offsite backup access", Status: "PASS", Detail: "StePanel service-account credentials can access the configured remote; an OAuth refresh may have been saved. The read-only listing does not verify upload permissions."}
 }
 
 type installationAPIProgress struct {
