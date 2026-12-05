@@ -69,6 +69,15 @@ test('bcrypt browser form binding updates custom validity on input', () => {
   assert.equal(input.validityMessage, '');
 });
 
+test('managed database password pattern matches supported ASCII lengths', () => {
+  const { api } = loadAPI(() => response(200, {}));
+  const pattern = new RegExp(`^(?:${api.DATABASE_PASSWORD_PATTERN})$`);
+  assert.equal(pattern.test('Abcdefghijklmnop123!'), true);
+  assert.equal(pattern.test('😀'.repeat(20)), false);
+  assert.equal(pattern.test('a'.repeat(19)), false);
+  assert.equal(pattern.test('a'.repeat(129)), false);
+});
+
 function response(status, body, headers = {}) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return {

@@ -48,7 +48,7 @@
     const extraFieldNodes = definitions.map((definition) => {
       const extraId = `confirm-extra-${Math.random().toString(36).slice(2, 8)}`;
       const tag = definition.tag || (definition.options ? 'select' : 'input');
-      const extraInput = el(tag, { id: extraId, type: definition.type || 'text', placeholder: definition.placeholder || '', required: definition.required !== false });
+      const extraInput = el(tag, { id: extraId, type: definition.type || 'text', placeholder: definition.placeholder || '', required: definition.required !== false, pattern: definition.pattern, maxlength: definition.maxlength, title: definition.title });
       if (definition.minBytes) window.StepanelAPI?.bindPasswordPolicy(extraInput, definition.minBytes, definition.maxBytes || 72);
       if (definition.options) {
         extraInput.append(...definition.options.map((option) => el('option', { value: option.value }, option.label)));

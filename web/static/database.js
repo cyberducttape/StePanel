@@ -97,7 +97,11 @@
     input.name = name;
     input.placeholder = placeholder;
     input.required = true;
-    if (type === 'password') input.minLength = 20;
+    if (type === 'password') {
+      input.pattern = api.DATABASE_PASSWORD_PATTERN;
+      input.maxLength = 128;
+      input.title = 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.';
+    }
     return input;
   };
 
@@ -139,7 +143,7 @@
       summary.append(title, detail);
       row.append(summary);
       if (db.user) {
-        const rotate = inlineForm(field('password', 'password', 'New password (20+ characters)'), 'Rotate', 'quiet-action', async (values) => {
+        const rotate = inlineForm(field('password', 'password', 'New password (20–128 supported characters)'), 'Rotate', 'quiet-action', async (values) => {
           await api.patch(`/api/databases/${encodeURIComponent(db.name)}/credentials`, { user: db.user, password: values.get('password') });
           rotate.reset();
           status.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;

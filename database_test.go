@@ -43,7 +43,7 @@ func TestValidDatabasePassword(t *testing.T) {
 	if !validDatabasePassword("Long-Datab4se-Passw0rd") {
 		t.Fatal("valid generated-style password was rejected")
 	}
-	for _, password := range []string{"short", "twenty characters'bad", "twenty characters bad"} {
+	for _, password := range []string{"short", "twenty characters'bad", "twenty characters bad", strings.Repeat("😀", 20), strings.Repeat("a", 129)} {
 		if validDatabasePassword(password) {
 			t.Fatalf("unsafe password %q was accepted", password)
 		}

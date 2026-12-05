@@ -261,6 +261,7 @@
     validate();
     return validate;
   };
+  const DATABASE_PASSWORD_PATTERN = '[A-Za-z0-9!@#%^*_=+.,:-]{20,128}';
 
   window.StepanelAPI = Object.freeze({
     ApiError,
@@ -273,6 +274,7 @@
     delete: (url, options = {}) => request(url, { ...options, method: 'DELETE' }),
     passwordPolicyError,
     bindPasswordPolicy,
+    DATABASE_PASSWORD_PATTERN,
     DEFAULT_UPLOAD_TIMEOUT_MS,
     DEFAULT_UPLOAD_STALL_TIMEOUT_MS,
   });

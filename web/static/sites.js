@@ -98,7 +98,7 @@
   // the person has to type by hand. crypto.getRandomValues works without a
   // secure context, unlike crypto.subtle, so this has no HTTPS dependency.
   const generateSecret = (length = 28) => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^&*-_=+';
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
     const bytes = new Uint8Array(length);
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
@@ -118,7 +118,7 @@
 
   // A labeled field: replaces placeholder-only inputs so the field's purpose
   // stays visible once the user has typed a value.
-  const field = ({ label, tag = 'input', name, type = 'text', value = '', placeholder = '', hint = '', required = false, pattern, min, max, minlength, options, checked, rows }) => {
+  const field = ({ label, tag = 'input', name, type = 'text', value = '', placeholder = '', hint = '', required = false, pattern, min, max, minlength, maxlength, title, options, checked, rows }) => {
     const wrap = el('div', { className: tag === 'checkbox-field' ? 'field field-check' : 'field' });
     const id = `field-${name}-${Math.random().toString(36).slice(2, 8)}`;
     let input;
@@ -139,7 +139,7 @@
       input = el('input', {
         id, name, type, value, placeholder,
         required: required || undefined,
-        pattern, min, max, minlength,
+        pattern, min, max, minlength, maxlength, title,
       });
     }
     wrap.append(el('label', { for: id }, label));
@@ -1495,7 +1495,7 @@
     const databaseList = all.__error ? errorState('Database inventory', all.__error) : el('ul', { className: 'resource-list' }, owned.length ? owned.map((db) => el('li', { className: 'resource-list-item' }, [
       el('div', { className: 'item-meta' }, [el('strong', {}, db.name), el('small', {}, `${ctx.formatBytes(db.bytes)}${db.user ? ` · user ${db.user}` : ''}`)]),
       ctx.can('database:write') && db.user ? (() => {
-        const password = field({ label: `New password for ${db.name}`, name: 'password', type: 'password', minlength: 20, required: true, hint: '20+ characters. Update the application secret after rotation.' });
+        const password = field({ label: `New password for ${db.name}`, name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: '20–128 supported characters. Update the application secret after rotation.' });
         const rotationOutput = ctx.statusOutput();
         return el('form', { className: 'database-inline', onSubmit: async (event) => {
           event.preventDefault();
@@ -1549,7 +1549,7 @@
 
     const nameField = field({ label: 'Database name', name: 'name', pattern: '[a-z0-9_]{1,63}', required: true });
     const userField = field({ label: 'Database user', name: 'user', pattern: '[a-z][a-z0-9_]{0,31}', required: true, hint: 'Must start with a lowercase letter.' });
-    const passwordField = withGenerateButton(field({ label: 'Password', name: 'password', type: 'password', minlength: 20, required: true, hint: '20+ characters.' }));
+    const passwordField = withGenerateButton(field({ label: 'Password', name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: '20–128 supported characters.' }));
     const createOutput = ctx.statusOutput();
     const createForm = el('form', {
       className: 'import-form', onSubmit: async (event) => {
@@ -1818,7 +1818,7 @@
             { name: 'source_database', label: 'Production database', options: databases.map((item) => ({ value: item.name, label: item.name })) },
             { name: 'target_database', label: 'New staging database name', placeholder: `${site}_stage` },
             { name: 'target_user', label: 'New staging database user', placeholder: `${site}_stage` },
-            { name: 'target_password', label: 'Staging database password', type: 'password', placeholder: '20+ supported characters' },
+            { name: 'target_password', label: 'Staging database password', type: 'password', placeholder: '20–128 supported characters', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.' },
             { name: 'auth_user', label: 'Staging Basic Auth username', placeholder: 'reviewer' },
             { name: 'auth_password', label: 'Staging Basic Auth password', type: 'password', placeholder: '12–72 bytes', minBytes: 12, maxBytes: 72 },
           ],
@@ -1907,7 +1907,7 @@
           { name: 'database', label: 'Database dump', tag: 'select', options: databaseNames.map((name) => ({ value: name, label: name })), hint: 'Select the verified dump to import.' },
           { name: 'target_database', label: 'New database name', placeholder: `${site}_staging` },
           { name: 'target_user', label: 'New database user', placeholder: `${site}_staging` },
-          { name: 'target_password', label: 'New database password', type: 'password', placeholder: 'At least 20 supported characters' },
+          { name: 'target_password', label: 'New database password', type: 'password', placeholder: '20–128 supported characters', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.' },
         );
       }
       const confirmation = await ctx.confirmDangerous({
