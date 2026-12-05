@@ -73,6 +73,7 @@ func (a *App) wordpressProvisioningCapability() wordpressProvisioningCapability 
 	}
 	addReason(a.Config.DBEngine != "postgresql", "WordPress requires MySQL or MariaDB; the selected database engine is PostgreSQL.")
 	addReason(a.Config.WebServer == "caddy" || a.Config.WebServer == "apache", "WordPress provisioning requires Caddy or Apache; OpenLiteSpeed is not supported.")
+	addReason(a.Config.WebRoot != "", "The site web root is not configured. Configure the host web root before provisioning WordPress.")
 	addReason(commandAvailable(a.Config.DBCtl), "The managed database helper is unavailable. Install or repair stepanel-dbctl.")
 	addReason(commandAvailable(a.Config.WPCLI), "WP-CLI is unavailable. Install or configure the managed WP-CLI executable.")
 	addReason(a.Config.BackupRoot != "", "The backup root is not configured. Configure verified backup storage before provisioning WordPress.")
