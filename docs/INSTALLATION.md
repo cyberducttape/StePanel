@@ -357,6 +357,29 @@ readable by the `stepanel` service. The installer stores a mode `0600` copy
 at `/var/lib/ste-panel/credentials/rclone/rclone.conf` in a mode `0700`
 directory so the service can safely persist OAuth token refreshes.
 
+#### Choose the provider in rclone
+
+Use the storage account you already have, then select its matching entry in
+rclone's provider list. If you are not sure which details to enter, ask the
+storage provider for these before starting:
+
+| Storage provider | Select in rclone | Have ready |
+| --- | --- | --- |
+| Amazon S3 or S3-compatible storage | **Amazon S3** | Bucket name, region, and an access key for that bucket. For a non-AWS provider, also have its S3 endpoint. |
+| Backblaze B2 | **Backblaze B2** | Bucket name and an application key restricted to that bucket. |
+| Google Drive | **Google Drive** | Access to the Google account in a browser to approve rclone. |
+| Microsoft OneDrive | **Microsoft OneDrive** | Access to the Microsoft account in a browser to approve rclone. |
+| SFTP storage | **SSH/SFTP** | Server name, username, port (usually 22), and password or private key. Check the server's SSH host key the first time it connects. |
+
+Read the matching [rclone S3](https://rclone.org/s3/),
+[Backblaze B2](https://rclone.org/b2/), [Google Drive](https://rclone.org/drive/),
+[OneDrive](https://rclone.org/onedrive/), or [SFTP](https://rclone.org/sftp/)
+guide for provider-specific screens and options. StePanel's test needs to
+write, read, and remove a small temporary object at the chosen path, so the
+credential must allow those actions there. StePanel does not remove completed
+backups from your provider. If you enable immutable storage, configure its
+retention policy separately and review [the Object Lock guide](OFFSITE_OBJECT_LOCK.md).
+
 On a headless server, a provider may ask rclone to open a browser. Use rclone's
 [headless setup instructions](https://rclone.org/remote_setup/) for that
 provider's authorization flow, or configure the remote on a trusted machine
