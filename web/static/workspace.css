@@ -1465,6 +1465,11 @@ textarea[aria-invalid="true"] {
 .account-actions [role="status"].warning { color: var(--warning, #a15c00); }
 .account-tokens { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line, #d8dee8); }
 .account-tokens summary { cursor: pointer; font-weight: 650; }
+.admin-api-tokens { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line, #d8dee8); }
+.admin-api-tokens summary { cursor: pointer; font-weight: 650; }
+.token-secret { display: grid; gap: 10px; max-width: 760px; margin-top: 14px; padding: 14px; border: 1px solid var(--line, #d8dee8); border-radius: 9px; }
+.token-secret p { margin: 0; font-weight: 650; }
+.token-secret input { width: 100%; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .token-form { display: grid; gap: 12px; max-width: 760px; margin-top: 14px; }
 .token-scopes { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .token-scopes label { color: var(--muted, #667085); font-size: .86rem; }

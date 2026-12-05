@@ -68,9 +68,17 @@ access and does not retest upload permission.
 
 The final website and recovery phases use the administrator-only
 `/api/install/progress` endpoint. Set `STEPANEL_TOKEN` to an administrator
-API token with the `admin:read` scope to include those checks. Create a
-short-lived token through the administrator token API described in the
-[API guide](./API_GUIDE.md#api-tokens), then revoke it when the check is done.
+API token with the `admin:read` scope to include those checks. In the admin
+dashboard, open **Security → Temporary read-only API access**, create a
+short-lived token, and copy it into your shell:
+
+```sh
+export STEPANEL_TOKEN='paste-the-token-here'
+stepanelctl install status
+```
+
+Revoke the token from the same dashboard section when finished. The API
+workflow is also described in the [API guide](./API_GUIDE.md#api-tokens).
 Native installs default to `http://127.0.0.1:8090`; set `STEPANEL_URL` or pass
 `--url` to use another panel address.
 
