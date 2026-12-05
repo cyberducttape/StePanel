@@ -252,7 +252,9 @@ func TestDatabaseProvisionDoesNotReturnPassword(t *testing.T) {
 	body := `{"name":"site_db","user":"site_user","site":"site","password":"Long-Datab4se-Passw0rd","encoding":"utf8mb4"}`
 	response := httptest.NewRecorder()
 	app.databaseCollection(response, httptest.NewRequest(http.MethodPost, "/api/databases", strings.NewReader(body)))
-	if response.Code != http.StatusCreated || strings.Contains(response.Body.String(), "Passw0rd") {
+	if response.Code != http.StatusCreated || strings.Contains(response.Body.String(), "Passw0rd") ||
+		!strings.Contains(response.Body.String(), `"connection_engine":"mysql"`) ||
+		!strings.Contains(response.Body.String(), `"connection_host":"localhost"`) {
 		t.Fatalf("unexpected provision response: %d %s", response.Code, response.Body.String())
 	}
 	call, err := os.ReadFile(logPath)

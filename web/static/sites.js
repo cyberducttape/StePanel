@@ -1523,9 +1523,10 @@
     const owned = (all.databases || []).filter((db) => db.site === site);
     const output = ctx.statusOutput();
     output.id = 'siteDatabaseStatus';
+    const databaseEngineLabel = (engine) => ({ mysql: 'MySQL', mariadb: 'MariaDB', postgresql: 'PostgreSQL' })[engine] || engine || 'Database';
     const livePanel = () => document.querySelector('#siteDetail .workspace-tabpanel') || panel;
     const databaseList = all.__error ? errorState('Database inventory', all.__error) : el('ul', { className: 'resource-list' }, owned.length ? owned.map((db) => el('li', { className: 'resource-list-item' }, [
-      el('div', { className: 'item-meta' }, [el('strong', {}, db.name), el('small', {}, `${ctx.formatBytes(db.bytes)}${db.user ? ` · user ${db.user}` : ''}`)]),
+      el('div', { className: 'item-meta' }, [el('strong', {}, db.name), el('small', {}, `${databaseEngineLabel(db.connection_engine)} · host ${db.connection_host || 'not reported'} · ${ctx.formatBytes(db.bytes)}${db.user ? ` · user ${db.user}` : ''}`)]),
       ctx.can('database:write') && db.user ? (() => {
         const password = field({ label: `New password for ${db.name}`, name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: '20–128 supported characters. Update the application secret after rotation.' });
         const rotationOutput = ctx.statusOutput();
@@ -1593,7 +1594,7 @@
           const databaseName = nameField.querySelector('input').value;
           const databaseUser = userField.querySelector('input').value;
           const databasePassword = passwordField.querySelector('input').value;
-          await ctx.postJSON('/api/databases', {
+          const createdDatabase = await ctx.postJSON('/api/databases', {
             name: databaseName,
             user: databaseUser,
             site,
@@ -1605,11 +1606,13 @@
           if (refreshedOutput) {
             const copyStatus = el('span', { role: 'status', 'aria-live': 'polite' });
             refreshedOutput.textContent = `Database ${databaseName} created. Save the credentials shown below; the password is shown only once.`;
-            targetPanel.append(el('section', { className: 'import-note', 'aria-label': 'New database credentials' }, [
+            const credentialPanel = el('section', { className: 'import-note', 'aria-label': 'New database credentials', tabindex: '-1' }, [
               el('p', {}, 'Use these details in your website application’s database settings.'),
               el('dl', { className: 'recovery-facts' }, [
+                ['Database type', databaseEngineLabel(createdDatabase.connection_engine)],
                 ['Database name', databaseName],
                 ['Database user', databaseUser],
+                ['Database host', createdDatabase.connection_host || 'Not reported; ask your hosting provider.'],
               ].map(([label, value]) => el('div', {}, [el('dt', {}, label), el('dd', {}, el('code', {}, value))]))),
               el('details', {}, [el('summary', {}, 'Show database password'), el('p', {}, el('code', {}, databasePassword))]),
               ctx.button('Copy database password', async () => {
@@ -1621,7 +1624,9 @@
                 }
               }),
               copyStatus,
-            ]));
+            ]);
+            targetPanel.append(credentialPanel);
+            credentialPanel.focus();
           }
         } catch (error) { createOutput.textContent = error.message; }
       },
@@ -2150,15 +2155,27 @@
     }
     const tasks = data.tasks || [];
     const output = ctx.statusOutput();
+    const taskScheduleLabel = (value) => ({
+      hourly: 'Hourly',
+      daily: 'Daily at midnight',
+      weekly: 'Weekly on Monday at midnight',
+      monthly: 'Monthly on the first day at midnight',
+    })[value] || `Custom schedule (${value})`;
 
     panel.replaceChildren(
-      el('p', { className: 'panel-intro' }, 'Scheduled commands run as systemd timers under the site\'s isolated identity.'),
+      el('p', { className: 'panel-intro' }, ctx.isAdministrator
+        ? 'Scheduled commands run at the times you choose under the site’s isolated account.'
+        : 'Most websites do not need scheduled tasks. Add one only if your website software provides a command to run automatically. Tasks run from this website’s main folder.'),
       apiError ? el('div', { className: 'error-message' }, [
         el('strong', {}, 'Unable to load scheduled tasks'),
-        el('p', {}, `API error: ${apiError.message}. Retry when the API becomes available.`)
+        el('p', {}, ctx.isAdministrator
+          ? `API error: ${apiError.message}. Retry when the API becomes available.`
+          : 'Refresh this page to try again. Contact your hosting provider if the task list stays unavailable.'),
       ]) : null,
       el('ul', { className: 'resource-list' }, tasks.length ? tasks.map((task) => el('li', { className: 'resource-list-item' }, [
-        el('div', { className: 'item-meta' }, [el('strong', {}, task.name), el('small', {}, `${task.on_calendar} · ${task.runtime} · ${task.enabled ? 'enabled' : 'disabled'} · ${task.current_run_count ? 'running' : 'idle'} · ${task.consecutive_failures || 0} consecutive failures · timeout ${task.timeout_sec}s · min interval ${task.min_interval_seconds || 60}s`)]),
+        el('div', { className: 'item-meta' }, [el('strong', {}, task.name), el('small', {}, ctx.isAdministrator
+          ? `${task.on_calendar} · ${task.runtime} · ${task.enabled ? 'enabled' : 'disabled'} · ${task.current_run_count ? 'running' : 'idle'} · ${task.consecutive_failures || 0} consecutive failures · timeout ${task.timeout_sec}s · min interval ${task.min_interval_seconds || 60}s`
+          : `${taskScheduleLabel(task.on_calendar)} · ${task.enabled ? (task.current_run_count ? 'Running now' : 'Waiting for next run') : 'Off'}${task.consecutive_failures ? ' · Needs attention' : ''}`)]),
         el('div', { className: 'item-actions' }, [
           ctx.button('History', async () => {
             try {
@@ -2180,20 +2197,45 @@
             } catch (error) { output.textContent = error.message; }
           }, { className: 'danger' }),
           ctx.button('Delete', async () => {
-            const confirmed = await ctx.confirmDangerous({ title: `Delete task ${task.name}?`, message: 'The scheduled timer is removed immediately.', confirmText: task.name, actionLabel: 'Delete task' });
+            const confirmed = await ctx.confirmDangerous({
+              title: `Delete task ${task.name}?`,
+              message: ctx.isAdministrator
+                ? 'The scheduled timer is removed immediately.'
+                : 'This scheduled task will be removed and will not run again.',
+              confirmText: task.name,
+              actionLabel: 'Delete task',
+            });
             if (!confirmed) return;
             output.textContent = 'Deleting…';
-            try { await ctx.deleteJSON(`/api/tasks/${encodeURIComponent(site)}/${encodeURIComponent(task.name)}`); output.textContent = 'Deleted.'; renderTasksTab(site, panel, ctx); } catch (error) { output.textContent = error.message; }
+            try {
+              await ctx.deleteJSON(`/api/tasks/${encodeURIComponent(site)}/${encodeURIComponent(task.name)}`);
+              await renderTasksTab(site, panel, ctx);
+              panel.prepend(el('p', { className: 'import-note', role: 'status' }, `Scheduled task ${task.name} was deleted.`));
+            } catch (error) { output.textContent = error.message; }
           }, { className: 'danger' }),
         ]),
       ])) : [el('li', { className: 'empty-state' }, 'No scheduled tasks yet.')]),
       output,
     );
 
-    const nameField = field({ label: 'Name', name: 'name', pattern: '[A-Za-z0-9_\\-]{1,32}', required: true });
-    const runtimeField = field({ label: 'Runtime', tag: 'select', name: 'runtime', value: 'shell', options: TASK_RUNTIMES.map((r) => ({ value: r, label: r })) });
-    const calendarField = field({ label: 'Schedule (systemd OnCalendar)', name: 'on_calendar', value: '*-*-* *:00:00', hint: 'e.g. *-*-* *:00:00 for hourly.' });
-    const commandField = field({ label: 'Command', tag: 'textarea', name: 'command', required: true, hint: 'Runs as a single shell command, e.g. php artisan schedule:run.', rows: 3 });
+    const nameField = field({ label: 'Name', name: 'name', placeholder: 'daily-report', pattern: '[A-Za-z0-9_\\-]{1,32}', required: true, hint: 'Choose a short name you will recognize later.' });
+    const runtimeLabels = { php: 'PHP', node: 'Node.js', python: 'Python', shell: 'Shell command' };
+    const runtimeField = field({ label: 'Task category', tag: 'select', name: 'runtime', value: 'shell', options: TASK_RUNTIMES.map((r) => ({ value: r, label: runtimeLabels[r] || r })) });
+    const calendarField = field({
+      label: ctx.isAdministrator ? 'Schedule (systemd OnCalendar)' : 'When to run',
+      name: 'on_calendar',
+      value: ctx.isAdministrator ? '*-*-* *:00:00' : 'daily',
+      hint: ctx.isAdministrator
+        ? 'e.g. *-*-* *:00:00 for hourly.'
+        : 'Use hourly (on the hour), daily (midnight), weekly (Monday at midnight), or monthly (first day at midnight). Times use the server’s time zone.',
+    });
+    const commandField = field({
+      label: 'Command', tag: 'textarea', name: 'command', required: true,
+      hint: ctx.isAdministrator
+        ? 'Runs as a single shell command, e.g. php artisan schedule:run.'
+        : 'Enter the command provided by your website software, for example php artisan schedule:run. It runs from this website’s main folder.',
+      rows: 3,
+    });
     const timeoutField = field({ label: 'Timeout (seconds)', name: 'timeout_sec', type: 'number', value: 300, min: 1, max: 86400 });
     const minIntervalField = field({ label: 'Minimum interval (seconds)', name: 'min_interval_seconds', type: 'number', value: 60, min: 60, max: 31536000, hint: 'The calendar schedule must not run more frequently than this.' });
     const missedPolicyField = field({ label: 'Missed-run policy', tag: 'select', name: 'missed_run_policy', value: 'run_once', options: [{ value: 'run_once', label: 'Run once after downtime' }, { value: 'skip', label: 'Skip missed runs' }] });
@@ -2202,6 +2244,12 @@
     const tasksField = field({ label: 'Process limit', name: 'tasks_max', type: 'number', value: 256, min: 16, max: 100000 });
     const webhookField = field({ label: 'Completion webhook (HTTPS)', name: 'notify_webhook', type: 'url', hint: 'Receives a small JSON result notification after each run.' });
     const enabledField = field({ label: 'Enabled', tag: 'checkbox-field', name: 'enabled', checked: true });
+    const advancedTaskSettings = el('details', { className: 'site-create-advanced' }, [
+      el('summary', {}, 'Advanced settings'),
+      el('div', { className: 'field-row' }, [timeoutField, minIntervalField]),
+      el('div', { className: 'field-row' }, [missedPolicyField, cpuField, memoryField, tasksField]),
+      webhookField,
+    ]);
     const createOutput = ctx.statusOutput();
     panel.append(el('h4', {}, 'Add a scheduled task'), el('form', {
       className: 'import-form', onSubmit: async (event) => {
@@ -2210,7 +2258,7 @@
         createOutput.textContent = 'Saving…';
         try {
           await ctx.putJSON(`/api/tasks/${encodeURIComponent(site)}/${encodeURIComponent(name)}`, {
-            runtime: runtimeField.querySelector('select').value,
+            runtime: ctx.isAdministrator ? runtimeField.querySelector('select').value : 'shell',
             on_calendar: calendarField.querySelector('input').value,
             command: commandField.querySelector('textarea').value,
             timeout_sec: Number(timeoutField.querySelector('input').value),
@@ -2223,11 +2271,24 @@
             notify_webhook: webhookField.querySelector('input').value,
             enabled: enabledField.querySelector('input').checked,
           });
-          createOutput.textContent = 'Task created.';
-          renderTasksTab(site, panel, ctx);
+          await renderTasksTab(site, panel, ctx);
+          panel.prepend(el('p', { className: 'import-note', role: 'status' }, ctx.isAdministrator
+            ? 'Task created.'
+            : 'Scheduled task added. Check History after it runs to see the result.'));
         } catch (error) { createOutput.textContent = error.message; }
       },
-    }, [nameField, el('div', { className: 'field-row' }, [runtimeField, calendarField, timeoutField]), el('div', { className: 'field-row' }, [minIntervalField, missedPolicyField]), el('div', { className: 'field-row' }, [cpuField, memoryField, tasksField]), commandField, webhookField, enabledField, el('button', { type: 'submit', className: 'primary-action' }, 'Add task'), createOutput]));
+    }, [
+      nameField,
+      ctx.isAdministrator ? runtimeField : null,
+      calendarField,
+      commandField,
+      enabledField,
+      ctx.isAdministrator
+        ? el('div', {}, [timeoutField, minIntervalField, missedPolicyField, cpuField, memoryField, tasksField, webhookField])
+        : advancedTaskSettings,
+      el('button', { type: 'submit', className: 'primary-action' }, 'Add task'),
+      createOutput,
+    ]));
     if (!ctx.can('site:deploy')) panel.querySelectorAll('button').forEach((node) => { node.disabled = true; });
   }
 

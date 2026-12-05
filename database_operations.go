@@ -20,11 +20,25 @@ import (
 )
 
 type DatabaseResource struct {
-	Name     string `json:"name"`
-	Site     string `json:"site"`
-	User     string `json:"user,omitempty"`
-	Bytes    uint64 `json:"bytes"`
-	Encoding string `json:"encoding"`
+	Name             string `json:"name"`
+	Site             string `json:"site"`
+	User             string `json:"user,omitempty"`
+	Bytes            uint64 `json:"bytes"`
+	Encoding         string `json:"encoding"`
+	ConnectionEngine string `json:"connection_engine,omitempty"`
+	ConnectionHost   string `json:"connection_host,omitempty"`
+}
+
+func databaseConnectionInfo(cfg Config) (engine, host string) {
+	engine = strings.ToLower(strings.TrimSpace(cfg.DBEngine))
+	if engine == "" {
+		engine = "mysql"
+	}
+	host = strings.TrimSpace(cfg.DBHost)
+	if host == "" {
+		host = "localhost"
+	}
+	return engine, host
 }
 
 type databaseDeletionPreview struct {
@@ -292,6 +306,7 @@ func managedDatabaseInventoryContext(parent context.Context, cfg Config) ([]Data
 	if err != nil {
 		return nil, err
 	}
+	connectionEngine, connectionHost := databaseConnectionInfo(cfg)
 	items := []DatabaseResource{}
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		if line == "" {
@@ -305,7 +320,10 @@ func managedDatabaseInventoryContext(parent context.Context, cfg Config) ([]Data
 		if err != nil {
 			return nil, errors.New("database helper returned invalid database size")
 		}
-		items = append(items, DatabaseResource{Name: fields[0], Site: fields[1], User: fields[2], Bytes: bytes, Encoding: fields[4]})
+		items = append(items, DatabaseResource{
+			Name: fields[0], Site: fields[1], User: fields[2], Bytes: bytes, Encoding: fields[4],
+			ConnectionEngine: connectionEngine, ConnectionHost: connectionHost,
+		})
 	}
 	return items, nil
 }
@@ -682,7 +700,11 @@ func (a *App) databaseCollection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		intent.Completed(provision)
-		writeJSON(w, http.StatusCreated, DatabaseResource{Name: in.Name, Site: in.Site, User: in.User, Encoding: in.Encoding})
+		connectionEngine, connectionHost := databaseConnectionInfo(a.Config)
+		writeJSON(w, http.StatusCreated, DatabaseResource{
+			Name: in.Name, Site: in.Site, User: in.User, Encoding: in.Encoding,
+			ConnectionEngine: connectionEngine, ConnectionHost: connectionHost,
+		})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
