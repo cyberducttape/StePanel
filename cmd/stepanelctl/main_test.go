@@ -36,6 +36,20 @@ func TestCommandPath(t *testing.T) {
 	}
 }
 
+func TestInstallExternalLoginConfirmationIsAvailableInShellCompletions(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			var output bytes.Buffer
+			if err := writeCompletion(shell, &output); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), "confirm-external-login") {
+				t.Fatalf("%s completion does not include install confirmation command:\n%s", shell, output.String())
+			}
+		})
+	}
+}
+
 func TestSummarizeRecoveryJournal(t *testing.T) {
 	tests := []struct {
 		name          string

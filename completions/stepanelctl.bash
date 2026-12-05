@@ -10,7 +10,7 @@ _stepanelctl_complete() {
     alerts) COMPREPLY=( $(compgen -W "configure clear" -- "$cur") ) ;;
     backup) COMPREPLY=( $(compgen -W "create list" -- "$cur") ) ;;
     diagnostics) COMPREPLY=( $(compgen -W "collect" -- "$cur") ) ;;
-    install) COMPREPLY=( $(compgen -W "doctor plan status resume verify report acknowledge-recovery" -- "$cur") ) ;;
+    install) COMPREPLY=( $(compgen -W "doctor plan status resume verify report confirm-external-login acknowledge-recovery" -- "$cur") ) ;;
     jobs) COMPREPLY=( $(compgen -W "list watch" -- "$cur") ) ;;
     migration) COMPREPLY=( $(compgen -W "import inspect plan" -- "$cur") ) ;;
     restore) COMPREPLY=( $(compgen -W "database files staging" -- "$cur") ) ;;

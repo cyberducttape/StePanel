@@ -1,3 +1,19 @@
 #compdef stepanelctl
 # Generated from docs/openapi.yaml by scripts/generate-api-artifacts.py.
-_arguments '1:command:((alerts backup capabilities completion diagnostics doctor install jobs migration provision restore site sites status))' '*:argument:()'
+_stepanelctl() {
+  _arguments '1:command:(alerts backup capabilities completion diagnostics doctor install jobs migration provision restore site sites status)' '*:argument:->args'
+  if (( CURRENT == 2 )); then
+    case $words[1] in
+    alerts) _values 'alerts command' configure clear ;;
+    backup) _values 'backup command' create list ;;
+    diagnostics) _values 'diagnostics command' collect ;;
+    install) _values 'install command' doctor plan status resume verify report confirm-external-login acknowledge-recovery ;;
+    jobs) _values 'jobs command' list watch ;;
+    migration) _values 'migration command' import inspect plan ;;
+    restore) _values 'restore command' database files staging ;;
+    site) _values 'site command' create inspect ;;
+    sites) _values 'sites command' list ;;
+    esac
+  fi
+}
+compdef _stepanelctl stepanelctl
