@@ -408,12 +408,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     createdSite = { site: creationBody.site, domain: creationBody.domain };
     await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ job_id: 'customer-wordpress-create' }) });
   });
-  await page.route('**/api/jobs/customer-wordpress-create', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({
-      id: 'customer-wordpress-create', kind: 'site.create', state: 'completed',
-      output: { domain: 'newsite.example.org', https: 'Caddy automatic HTTPS is configured; issuance requires public DNS and reachable ACME ports 80/443.', database: 'newsite', recovery_point: 'backup-1', recovery_verified_at: '2026-11-22T12:00:00Z', backup_schedule: 'daily; keep last 7; include database' },
-    }),
-  }));
+  await page.route('**/api/jobs/customer-wordpress-create', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({
+        id: 'customer-wordpress-create', kind: 'site.create', state: 'completed',
+        output: { domain: 'newsite.example.org', https: 'Caddy automatic HTTPS is configured; issuance requires public DNS and reachable ACME ports 80/443.', database: 'newsite', recovery_point: 'backup-1', recovery_verified_at: '2026-11-22T12:00:00Z', backup_schedule: 'daily; keep last 7; include database' },
+      }),
+    });
+  });
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -481,6 +484,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(createConfirmation).toBeVisible();
   await createConfirmation.getByLabel('Type newsite to confirm').fill('newsite');
   await createConfirmation.getByRole('button', { name: 'Create WordPress site' }).click();
+  await expect(page.locator('#siteCreateStatus')).toContainText('Creating newsite: setting up your website');
   await expect(page.locator('#siteCreateStatus')).toContainText('WordPress setup is complete for newsite.example.org');
   await expect(page.locator('#siteCreateStatus')).toContainText('HTTPS certificate will be issued after DNS points here');
   await expect(page.locator('#siteCreateStatus')).toContainText('first backup of your website and database passed its file check');

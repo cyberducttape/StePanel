@@ -2955,7 +2955,7 @@
       let queued;
       try {
         queued = await postJSON('/api/sites', { site, template, ...placement, ...wordpress });
-        createStatus.textContent = `Creating ${site}: preparing its account and PHP pool…`;
+        createStatus.textContent = `Creating ${site}: setting up your website…`;
         // Use the shared durable-job waiter: it reconciles events against the
         // authoritative API and retries transient status-read failures. A
         // status outage must never make an accepted create look rejected.
