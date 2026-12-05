@@ -279,14 +279,31 @@ func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "This command records your review; it does not repair packages, services, data, or configuration.")
 	fmt.Fprintf(out, "After reviewing the host and completing any required repair, type ACKNOWLEDGE %s: ", state.SourceJournal)
-	confirmation, err := bufio.NewReader(in).ReadString('\n')
+	confirmationReader := bufio.NewReader(in)
+	confirmation, err := confirmationReader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	if strings.TrimSpace(confirmation) != "ACKNOWLEDGE "+state.SourceJournal {
 		return errors.New("recovery was not acknowledged; no journal changes were made")
 	}
-	if err := appendRecoveryAcknowledgement(journal); err != nil {
+	fmt.Fprint(out, "Was StePanel already installed and working before this interrupted attempt? [y/N]: ")
+	previousInstallInput, err := confirmationReader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	previousInstall := strings.EqualFold(strings.TrimSpace(previousInstallInput), "y") || strings.EqualFold(strings.TrimSpace(previousInstallInput), "yes")
+	if value := strings.TrimSpace(previousInstallInput); value != "" && !strings.EqualFold(value, "y") && !strings.EqualFold(value, "yes") && !strings.EqualFold(value, "n") && !strings.EqualFold(value, "no") {
+		return errors.New("answer y or n; no journal changes were made")
+	}
+	archivedEnvironment := ""
+	if !previousInstall {
+		archivedEnvironment, err = archiveInterruptedEnvironment(state.SourceJournal)
+		if err != nil {
+			return err
+		}
+	}
+	if err := appendRecoveryAcknowledgement(journal, previousInstall); err != nil {
 		return err
 	}
 	journal.Close()
@@ -296,7 +313,11 @@ func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	if err := writeInstallationState(state); err != nil {
 		return fmt.Errorf("recovery acknowledgement was journaled, but installation status could not be refreshed: %w", err)
 	}
-	fmt.Fprintln(out, "Recovery review recorded. Re-run the guided installer or install command; it will reuse saved setup answers when available and repeat host preflight.")
+	if archivedEnvironment != "" {
+		fmt.Fprintf(out, "The uncommitted environment was preserved at %s and removed from the upgrade path. Re-run guided setup; reuse stepanel-install.env if it is available.\n", archivedEnvironment)
+	} else {
+		fmt.Fprintln(out, "Recovery review recorded. Re-run the guided installer or install command; it will repeat host preflight and use the existing installation settings.")
+	}
 	return nil
 }
 
@@ -424,7 +445,7 @@ func summarizeRecoveryJournal(input io.Reader) (recoveryJournalSummary, error) {
 	}
 }
 
-func appendRecoveryAcknowledgement(file *os.File) error {
+func appendRecoveryAcknowledgement(file *os.File, previousInstall bool) error {
 	fd, err := syscall.Open(file.Name(), syscall.O_WRONLY|syscall.O_APPEND|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -437,7 +458,11 @@ func appendRecoveryAcknowledgement(file *os.File) error {
 	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("recovery journal is in use; retry after the active operation finishes")
 	}
-	line := time.Now().UTC().Format(time.RFC3339) + "\trecovery\tacknowledged\tmanual\toperator reviewed and acknowledged host recovery\n"
+	installationKind := "fresh"
+	if previousInstall {
+		installationKind = "existing"
+	}
+	line := time.Now().UTC().Format(time.RFC3339) + "\trecovery\tacknowledged\tmanual\toperator reviewed host recovery; previous_install=" + installationKind + "\n"
 	n, err := syscall.Write(fd, []byte(line))
 	if err != nil {
 		return err
@@ -446,6 +471,120 @@ func appendRecoveryAcknowledgement(file *os.File) error {
 		return io.ErrShortWrite
 	}
 	return syscall.Fsync(fd)
+}
+
+func archiveInterruptedEnvironment(journalName string) (string, error) {
+	const source = "/etc/ste-panel.env"
+	const directory = "/var/lib/stepanel/installation-recovery"
+	const stateDirectory = "/var/lib/stepanel"
+	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	dirInfo, err := os.Lstat(directory)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("installation recovery directory is unavailable or unsafe")
+	}
+	if stat, ok := dirInfo.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || dirInfo.Mode().Perm() != 0o700 {
+		return "", errors.New("installation recovery directory must be root-owned with mode 0700")
+	}
+	stateInfo, err := os.Lstat(stateDirectory)
+	if err != nil || !stateInfo.IsDir() || stateInfo.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("installation state directory is unavailable or unsafe")
+	}
+	if stat, ok := stateInfo.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || stateInfo.Mode().Perm()&0o022 != 0 {
+		return "", errors.New("installation state directory has unsafe ownership or permissions")
+	}
+	parentfd, err := syscall.Open(stateDirectory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+	if err := syscall.Fsync(parentfd); err != nil {
+		syscall.Close(parentfd)
+		return "", err
+	}
+	syscall.Close(parentfd)
+	fd, err := syscall.Open(source, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+	var sourceStat syscall.Stat_t
+	if err := syscall.Fstat(fd, &sourceStat); err != nil || sourceStat.Uid != 0 || sourceStat.Mode&syscall.S_IFMT != syscall.S_IFREG || sourceStat.Mode&0o077 != 0 || sourceStat.Nlink != 1 || sourceStat.Size > 1<<20 {
+		syscall.Close(fd)
+		return "", errors.New("staged environment file has unsafe ownership, type, permissions, links, or size")
+	}
+	sourceFile := os.NewFile(uintptr(fd), source)
+	defer sourceFile.Close()
+	name := strings.TrimSuffix(journalName, ".tsv") + ".env"
+	target := filepath.Join(directory, name)
+	if _, err := os.Lstat(target); err == nil {
+		return "", errors.New("a recovery copy of the staged environment already exists; inspect it before continuing")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	temporary, err := os.CreateTemp(directory, ".environment.*")
+	if err != nil {
+		return "", err
+	}
+	temporaryName := temporary.Name()
+	defer os.Remove(temporaryName)
+	if err := temporary.Chown(0, 0); err != nil {
+		temporary.Close()
+		return "", err
+	}
+	if err := temporary.Chmod(0o600); err != nil {
+		temporary.Close()
+		return "", err
+	}
+	if _, err := io.Copy(temporary, io.LimitReader(sourceFile, (1<<20)+1)); err != nil {
+		temporary.Close()
+		return "", err
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return "", err
+	}
+	if err := temporary.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(temporaryName, target); err != nil {
+		return "", err
+	}
+	dirfd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+	if err := syscall.Fsync(dirfd); err != nil {
+		syscall.Close(dirfd)
+		return "", err
+	}
+	if err := os.Remove(source); err != nil {
+		_ = os.Remove(target)
+		_ = syscall.Fsync(dirfd)
+		syscall.Close(dirfd)
+		return "", err
+	}
+	if err := syscall.Fsync(dirfd); err != nil {
+		syscall.Close(dirfd)
+		return "", err
+	}
+	etcfd, err := syscall.Open("/etc", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		syscall.Close(dirfd)
+		return "", err
+	}
+	if err := syscall.Fsync(etcfd); err != nil {
+		syscall.Close(etcfd)
+		syscall.Close(dirfd)
+		return "", err
+	}
+	syscall.Close(etcfd)
+	syscall.Close(dirfd)
+	return target, nil
 }
 
 func writeInstallationState(state installationState) error {

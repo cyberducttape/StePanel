@@ -39,8 +39,11 @@ installer refuses to treat it as proof of a complete installation. Review the
 journal and host state before retrying an upgrade. After repairing or
 confirming the host state, record that review with
 `sudo stepanelctl install acknowledge-recovery`; it requires you to type the
-journal name and appends a recovery acknowledgement under the installer lock.
-It then permits guided setup or upgrade to repeat host preflight using the
+journal name and say whether a working StePanel installation existed before
+the interrupted attempt. For a fresh install, it preserves any staged
+`/etc/ste-panel.env` in a root-only recovery directory and removes it from the
+upgrade-detection path. It appends the recovery acknowledgement under the
+installer lock, then lets guided setup or upgrade repeat host preflight using
 saved settings. This acknowledgement records an operator decision; it does not
 repair packages, services, data, or configuration, or verify the recovery.
 
