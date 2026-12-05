@@ -46,6 +46,7 @@ test('administrator and site workspace database lifecycle use preview and safety
     if (pathname === '/api/databases' && request.method() === 'GET') return route.fulfill(json({ databases }));
     if (pathname === '/api/databases' && request.method() === 'POST') {
       const body = request.postDataJSON();
+      await new Promise((resolve) => setTimeout(resolve, 100));
       databases.push({ name: body.name, site: body.site, user: body.user, bytes: 0, encoding: 'utf8mb4', connection_engine: 'mariadb', connection_host: 'localhost' });
       return route.fulfill(json({
         name: body.name, site: body.site, user: body.user, encoding: 'utf8mb4',
@@ -160,7 +161,10 @@ test('administrator and site workspace database lifecycle use preview and safety
   await adminForm.getByRole('button', { name: 'Copy password' }).click();
   const copiedAdminCreatePassword = await page.evaluate(() => window.__stepanelCopiedText);
   expect(copiedAdminCreatePassword).toBe(await adminCreatePassword.inputValue());
-  await adminForm.getByRole('button', { name: 'Create database' }).click();
+  const createDatabaseButton = adminForm.getByRole('button', { name: 'Create database' });
+  await createDatabaseButton.click();
+  await expect(createDatabaseButton).toBeDisabled();
+  await expect(adminForm.getByRole('button', { name: 'Generate password' })).toBeEnabled();
   await expect(page.locator('#databaseStatus')).toContainText('Database created.');
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop', password: copiedAdminCreatePassword });
 

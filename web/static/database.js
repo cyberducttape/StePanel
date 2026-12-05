@@ -177,7 +177,7 @@
     diagnosticsRefresh.addEventListener('click', renderDiagnostics);
   }
 
-  if (!form || !inventory || !status || form.querySelector('button').disabled) return;
+  if (!form || !inventory || !status || form.querySelector('button[type="submit"]')?.disabled) return;
 
   const field = (type, name, placeholder) => {
     const input = document.createElement('input');
@@ -269,7 +269,7 @@
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const button = form.querySelector('button');
+    const button = form.querySelector('button[type="submit"]');
     button.disabled = true;
     status.textContent = 'Creating database and least-privilege user…';
     try {
