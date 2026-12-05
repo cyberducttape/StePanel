@@ -149,7 +149,7 @@ func runInstallDoctor(out io.Writer) error {
 	return nil
 }
 
-func runInstallationCommand(args []string, base, token string, out, errOut io.Writer) error {
+func runInstallationCommand(args []string, base, token string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report|acknowledge-recovery")
 		return nil
@@ -158,7 +158,7 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install acknowledge-recovery")
 		}
-		return acknowledgeInstallationRecovery(out)
+		return acknowledgeInstallationRecovery(in, out)
 	}
 	if args[0] == "doctor" {
 		if len(args) != 1 {
@@ -238,7 +238,7 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 	}
 }
 
-func acknowledgeInstallationRecovery(out io.Writer) error {
+func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run `sudo stepanelctl install acknowledge-recovery` after reviewing and repairing the host")
 	}
@@ -272,7 +272,7 @@ func acknowledgeInstallationRecovery(out io.Writer) error {
 	}
 	fmt.Fprintln(out, "This command records your review; it does not repair packages, services, data, or configuration.")
 	fmt.Fprintf(out, "After reviewing the host and completing any required repair, type ACKNOWLEDGE %s: ", state.SourceJournal)
-	confirmation, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	confirmation, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
