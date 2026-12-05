@@ -431,16 +431,25 @@
     const button = recoveryForm.querySelector('button[type="submit"]');
     button.disabled = true;
     if (recoveryOutput) recoveryOutput.textContent = 'Generating new recovery codes…';
-    if (recoveryResult) recoveryResult.hidden = true;
     try {
       const values = Object.fromEntries(new FormData(recoveryForm));
       const data = await api.request('/api/account/recovery-codes', { method: 'POST', json: values, errorMessage: 'Could not generate recovery codes' });
-      if (!Array.isArray(data.recovery_codes) || data.recovery_codes.length !== 10) throw new Error('The recovery code response was incomplete. Check account status before trying again.');
+      if (!Array.isArray(data.recovery_codes) || data.recovery_codes.length !== 10) {
+        if (recoveryResult) recoveryResult.hidden = true;
+        throw new Error('The request may have replaced your codes, but the new codes were not received. Sign in again and generate another set.');
+      }
       recoveryList.textContent = data.recovery_codes.join('\n');
       recoveryResult.hidden = false;
       recoveryForm.reset();
       if (recoveryOutput) recoveryOutput.textContent = 'New codes created. Save them before leaving this page.';
-    } catch (error) { if (recoveryOutput) recoveryOutput.textContent = error.message; }
+    } catch (error) {
+      if (recoveryOutput) {
+        const existingCodesNote = recoveryResult && !recoveryResult.hidden
+          ? ' Your previous codes remain visible, but a connection error may mean they were replaced.'
+          : '';
+        recoveryOutput.textContent = error.message + existingCodesNote;
+      }
+    }
     finally { button.disabled = false; }
   });
   const copyRecoveryCodes = document.querySelector('#copyAccountRecoveryCodes');

@@ -785,12 +785,18 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#accountRecoveryCodes')).toBeVisible();
   await page.locator('#accountRecoveryCodes summary').click();
   const recoveryTotp = totp(testCustomer.secret);
+  let recoveryCodeRequests = 0;
   await page.route('**/api/account/recovery-codes', async (route) => {
+    recoveryCodeRequests += 1;
     expect(route.request().method()).toBe('POST');
     expect(route.request().postDataJSON()).toMatchObject({
       current_password: testCustomer.password,
       current_totp: recoveryTotp,
     });
+    if (recoveryCodeRequests > 1) {
+      await route.fulfill({ status: 503, contentType: 'text/plain', body: 'temporarily unavailable' });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -803,6 +809,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByRole('button', { name: 'Generate new recovery codes' }).click();
   await expect(page.locator('#accountRecoveryCodesList')).toContainText('recovery-code-1');
   await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('Save them before leaving');
+  await page.locator('#accountRecoveryPassword').fill(testCustomer.password);
+  await page.locator('#accountRecoveryCurrentTOTP').fill(recoveryTotp);
+  await page.getByRole('button', { name: 'Generate new recovery codes' }).click();
+  await expect(page.locator('#accountRecoveryCodesList')).toContainText('recovery-code-1');
+  await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('connection error may mean they were replaced');
   await page.unroute('**/api/account/recovery-codes');
   hosting.sites = [];
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
