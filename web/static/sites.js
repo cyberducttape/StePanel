@@ -2937,7 +2937,7 @@
               return;
             }
             verifiedDomainKey = identity;
-            domainProofOutput.textContent = `Domain ownership verified for ${domain}. Before creating the site, set the domain’s A record to the IPv4 address from your hosting provider. Add an AAAA record only if your provider gave you an IPv6 address for this server, and make sure ports 80 and 443 are reachable.`;
+            domainProofOutput.textContent = `Domain ownership verified for ${domain}. Before creating your website, use your domain provider’s settings to point the domain to the IPv4 address from your hosting provider. Ask them for the address if you do not have it. Add an IPv6 address only if your hosting provider gave you one.`;
             domainClaimButton.textContent = 'Domain verified';
             updateTemplateFields();
           } catch (error) {
@@ -3124,7 +3124,9 @@
         }
         const confirmed = await confirmDangerous({
           title: `Create WordPress site ${site}?`,
-          message: `${isAdministrator ? 'StePanel will set up' : 'Domain ownership is verified. StePanel will set up'} WordPress and its database for ${placement.domain}, connect the domain, enable HTTPS, and create the first backup of the website and database. Set the domain’s A record to the IPv4 address from your hosting provider; add an AAAA record only if your provider gave you an IPv6 address for this server. Make sure inbound ports 80 and 443 are reachable. StePanel verifies TXT ownership but cannot verify public routing or firewall reachability from this form.`,
+          message: isAdministrator
+            ? `StePanel will set up WordPress and its database for ${placement.domain}, connect the domain, enable HTTPS, and create the first backup of the website and database. Set the domain’s A record to the IPv4 address from your hosting provider; add an AAAA record only if your provider gave you an IPv6 address for this server. Make sure inbound ports 80 and 443 are reachable. StePanel verifies TXT ownership but cannot verify public routing or firewall reachability from this form.`
+            : `StePanel will set up WordPress, its database, HTTPS, and the first backup for ${placement.domain}. Before visitors can reach the site, point the domain to the IPv4 address from your hosting provider. Add an IPv6 address only if they gave you one. Ask your hosting provider for the address or for help if the site does not open after the domain updates.`,
           confirmText: site,
           actionLabel: 'Create WordPress site',
         });
@@ -3149,7 +3151,9 @@
           const certificateReady = typeof result.https === 'string' && result.https.startsWith('Apache certificate issued');
           const httpsStatus = certificateReady
             ? 'The HTTPS certificate is ready.'
-            : 'The HTTPS certificate will be issued after DNS points here and ports 80 and 443 are reachable.';
+            : isAdministrator
+              ? 'The HTTPS certificate will be issued after DNS points here and ports 80 and 443 are reachable.'
+              : 'Secure access is still being set up. It starts after your domain points to this hosting account and can take a little while. Contact your hosting provider if visitors see a browser warning.';
           const backupStatus = result.recovery_verified_at
             ? `The first backup of your website and database passed its file check on ${new Date(result.recovery_verified_at).toLocaleString()}. This check does not test restoring the full website.`
             : 'Check Backups for the status of your first website and database backup.';

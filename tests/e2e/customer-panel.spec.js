@@ -443,9 +443,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#wordpressCreateFields')).toContainText('Before you create this site');
   await expect(page.locator('#wordpressCreateFields')).toContainText('first backup of your website and database');
   await expect(page.locator('#wordpressCreateFields')).not.toContainText('PHP-FPM');
-  await expect(page.locator('#wordpressCreateFields')).toContainText('set the A record to the IPv4 address your hosting provider gave you');
-  await expect(page.locator('#wordpressCreateFields')).toContainText('ports 80 and 443');
-  await expect(page.locator('#wordpressCreateFields')).toContainText('cannot verify public A/AAAA routing or firewall reachability');
+  await expect(page.locator('#wordpressCreateFields')).toContainText('point the A record to the IPv4 address from your hosting provider');
+  await expect(page.locator('#wordpressCreateFields')).toContainText('Your hosting provider handles secure website access');
+  await expect(page.locator('#wordpressCreateFields')).toContainText('cannot confirm when DNS changes have reached visitors');
   await page.locator('#siteCreateDomain').fill('www.shop.example.org');
   await expect(page.locator('#siteCreateName')).toHaveValue('shop');
   await page.locator('#siteCreateDomain').fill('store.example.org');
@@ -572,7 +572,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateStatus')).toContainText('Sign in as siteadmin with the password you saved.');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Manage domain setup' })).toHaveAttribute('href', '#site=newsite&tab=domains');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Review backups' })).toHaveAttribute('href', '#site=newsite&tab=backups');
-  await expect(page.locator('#siteCreateStatus')).toContainText('HTTPS certificate will be issued after DNS points here');
+  await expect(page.locator('#siteCreateStatus')).toContainText('Secure access is still being set up');
   await expect(page.locator('#siteCreateStatus')).toContainText('first backup of your website and database passed its file check');
   await expect(page.locator('#siteCreateStatus')).toContainText('Automatic daily backups are scheduled; the latest 7 are kept');
   expect(claimRequests).toBe(2);
