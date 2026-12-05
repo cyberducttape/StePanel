@@ -1604,8 +1604,9 @@
           const refreshedOutput = targetPanel.querySelector('#siteDatabaseStatus');
           if (refreshedOutput) {
             const copyStatus = el('span', { role: 'status', 'aria-live': 'polite' });
-            refreshedOutput.replaceChildren(
-              el('p', {}, `Database ${databaseName} created. Save these details now; the password is shown only once.`),
+            refreshedOutput.textContent = `Database ${databaseName} created. Save the credentials shown below; the password is shown only once.`;
+            targetPanel.append(el('section', { className: 'import-note', 'aria-label': 'New database credentials' }, [
+              el('p', {}, 'Use these details in your website application’s database settings.'),
               el('dl', { className: 'recovery-facts' }, [
                 ['Database name', databaseName],
                 ['Database user', databaseUser],
@@ -1620,7 +1621,7 @@
                 }
               }),
               copyStatus,
-            );
+            ]));
           }
         } catch (error) { createOutput.textContent = error.message; }
       },
