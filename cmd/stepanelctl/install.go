@@ -276,6 +276,20 @@ func applyInstallationProgress(state installationState, checks []installationChe
 			state.CurrentPhase = phase
 		}
 	}
+	revalidationChecks := map[string]string{
+		"public_dns":            "public DNS",
+		"trusted_https":         "trusted HTTPS and reverse proxy",
+		"offsite_backup_access": "offsite backup access",
+		"restore_rehearsal":     "recovery verification",
+	}
+	remaining := state.NeedsRevalidation[:0]
+	for _, item := range state.NeedsRevalidation {
+		if check, known := revalidationChecks[item]; known && statuses[check] == "PASS" {
+			continue
+		}
+		remaining = append(remaining, item)
+	}
+	state.NeedsRevalidation = remaining
 	return state
 }
 
