@@ -2808,9 +2808,9 @@
       const databaseCount = `${plural(site.database_count || 0, 'database')}${site.database_inventory_stale ? ' · last known count (inventory refresh failed)' : ''}`;
       const extraDomains = Math.max((site.routes || []).length - 1, 0);
       const card = el('article', { className: 'site-card' }, [
-        el('div', { className: 'section-heading' }, [el('h3', {}, site.site), suspended.has(site.site) ? badge(suspended.get(site.site) === 'suspended' ? 'Suspended' : 'Suspension changing', 'warn') : appCount ? badge(running ? 'Running' : 'Needs attention', running ? 'ok' : 'warn') : null]),
+        el('div', { className: 'section-heading' }, [el('h3', {}, site.site), suspended.has(site.site) ? badge(suspended.get(site.site) === 'suspended' ? 'Suspended' : 'Suspension changing', 'warn') : isAdministrator && appCount ? badge(running ? 'Running' : 'Needs attention', running ? 'ok' : 'warn') : null]),
         el('code', {}, (site.routes || [])[0]?.domain ? `${site.routes[0].domain}${extraDomains ? ` +${extraDomains} more` : ''}` : 'No domain connected'),
-        el('p', {}, `${plural(appCount, 'app')} · ${databaseCount}`),
+        isAdministrator ? el('p', {}, `${plural(appCount, 'app')} · ${databaseCount}`) : null,
         el('p', { className: backup && !backupData.__error ? 'site-card-backup' : 'site-card-backup warning' }, backupLabel),
         el('div', { className: 'site-actions' }, [button('Manage site →', () => openWorkspace(site.site))]),
       ]);

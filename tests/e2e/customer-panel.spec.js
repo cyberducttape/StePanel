@@ -391,6 +391,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
+  await expect(page.locator('#siteOverview')).toContainText('main.example.org');
+  await expect(page.locator('#siteOverview')).not.toContainText('1 app');
+  await expect(page.locator('#siteOverview')).not.toContainText('1 database');
   const siteDomain = page.locator('#siteCreateDomain');
   await expect(siteDomain).toHaveJSProperty('required', true);
   await expect(page.locator('#siteCreateDomainHint')).toContainText('Required for this addon or subdomain');
