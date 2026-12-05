@@ -304,7 +304,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingList')).toContainText('WordPress setup is unavailable:');
   await expect(page.locator('#panelOnboardingList')).toContainText('WP-CLI is unavailable');
   await expect(page.locator('#panelWordPressCapabilityStatus')).toContainText('selected database engine is PostgreSQL');
-  await expect(page.locator('#siteCreateTemplate option[value="wordpress"]')).toBeDisabled();
+  const firstSiteTemplate = page.locator('#siteCreateTemplate');
+  await expect(firstSiteTemplate).toHaveAttribute('aria-describedby', 'panelWordPressCapabilityStatus');
+  await expect(firstSiteTemplate.locator('option[value="wordpress"]')).toBeDisabled();
   await expect(page.locator('#panelOnboardingProgress')).toContainText('0 of 3 essentials complete');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#websites');
   await expect(page.locator('body')).toHaveAttribute('data-site-creation-state', 'available');

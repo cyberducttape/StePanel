@@ -91,6 +91,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The blank-site form now explains and announces the allowed website-name
   characters for customers creating a primary site before connecting a domain.
+- Site-template selectors now expose their WordPress availability guidance to
+  assistive technology, including server-specific setup blockers.
 - The customer website setup now explains the specific server requirements
   blocking WordPress, such as a PostgreSQL database selection or missing
   WP-CLI, and recommends the blank-site path while WordPress is unavailable.
