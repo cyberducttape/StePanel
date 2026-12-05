@@ -35,6 +35,55 @@ func TestCommandPath(t *testing.T) {
 	}
 }
 
+func TestSummarizeRecoveryJournal(t *testing.T) {
+	tests := []struct {
+		name         string
+		journal      string
+		mutation     bool
+		committed    bool
+		acknowledged bool
+		wantErr      bool
+	}{
+		{
+			name:    "read-only preflight can be retried",
+			journal: "2026-12-04T12:00:00Z\tinventory\tstarted\tretained\thost\n2026-12-04T12:00:01Z\tpreflight\tcomplete\tretained\tchecks passed\n",
+		},
+		{
+			name:     "unfinished mutation requires review",
+			journal:  "2026-12-04T12:00:00Z\tdependency_installation\tstarted\tmanual\tpackages may remain\n",
+			mutation: true,
+		},
+		{
+			name:      "completed transaction is not incomplete",
+			journal:   "2026-12-04T12:00:00Z\tdependency_installation\tstarted\tmanual\tpackages\n2026-12-04T12:01:00Z\tcommit\tcomplete\tmanual\tcommitted\n",
+			mutation:  true,
+			committed: true,
+		},
+		{
+			name:         "operator acknowledgement resolves review gate",
+			journal:      "2026-12-04T12:00:00Z\tconfiguration\tstarted\tpartial\tconfiguration may remain\n2026-12-04T12:01:00Z\trecovery\tacknowledged\tmanual\toperator reviewed\n",
+			mutation:     true,
+			acknowledged: true,
+		},
+		{name: "malformed record fails closed", journal: "not a journal record\n", wantErr: true},
+		{name: "truncated tail fails closed", journal: "2026-12-04T12:00:00Z\tdependency_installation\tstarted\tmanual\tpartial", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := summarizeRecoveryJournal(strings.NewReader(test.journal))
+			if (err != nil) != test.wantErr {
+				t.Fatalf("summarizeRecoveryJournal error = %v, wantErr %v", err, test.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if got.Mutation != test.mutation || got.Committed != test.committed || got.Acknowledged != test.acknowledged {
+				t.Fatalf("summary = %+v; want mutation=%v committed=%v acknowledged=%v", got, test.mutation, test.committed, test.acknowledged)
+			}
+		})
+	}
+}
+
 func TestRenderReadinessReportExplainsFailuresAndNextSteps(t *testing.T) {
 	var output bytes.Buffer
 	report := readinessReport{

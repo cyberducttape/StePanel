@@ -53,6 +53,13 @@ type installationCheck struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+type recoveryJournalSummary struct {
+	Mutation     bool
+	Committed    bool
+	Acknowledged bool
+	Tail         []string
+}
+
 func runInstallDoctor(out io.Writer) error {
 	checks := []installationCheck{}
 	if data, err := os.ReadFile("/etc/os-release"); err != nil {
@@ -257,17 +264,17 @@ func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	}
 	state.SourceJournal = journalName
 	journalPath := filepath.Join("/var/lib/stepanel/install-journal", journalName)
-	journal, mutation, committed, acknowledged, tail, err := readRecoveryJournal(journalPath)
+	journal, summary, err := readRecoveryJournal(journalPath)
 	if err != nil {
 		return err
 	}
 	defer journal.Close()
-	if !mutation || committed || acknowledged {
+	if !summary.Mutation || summary.Committed || summary.Acknowledged {
 		return errors.New("the newest journal has no unacknowledged incomplete installation transaction")
 	}
 	fmt.Fprintf(out, "Recovery journal: %s\n", state.SourceJournal)
 	fmt.Fprintln(out, "Recent journal records:")
-	for _, line := range tail {
+	for _, line := range summary.Tail {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
 	fmt.Fprintln(out, "This command records your review; it does not repair packages, services, data, or configuration.")
@@ -352,46 +359,69 @@ func acquireRecoveryAcknowledgementLock() (*os.File, error) {
 	return os.NewFile(uintptr(fd), "installer.lock"), nil
 }
 
-func readRecoveryJournal(path string) (*os.File, bool, bool, bool, []string, error) {
+func readRecoveryJournal(path string) (*os.File, recoveryJournalSummary, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, false, false, false, nil, err
+		return nil, recoveryJournalSummary{}, err
 	}
 	var stat syscall.Stat_t
 	if err := syscall.Fstat(fd, &stat); err != nil || stat.Uid != 0 || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0o077 != 0 || stat.Size > 16<<20 {
 		syscall.Close(fd)
-		return nil, false, false, false, nil, errors.New("recovery journal has unsafe ownership, type, permissions, or size")
+		return nil, recoveryJournalSummary{}, errors.New("recovery journal has unsafe ownership, type, permissions, or size")
 	}
 	file := os.NewFile(uintptr(fd), path)
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024), 4096)
-	var mutation, committed, acknowledged bool
-	var tail []string
-	for scanner.Scan() {
-		line := scanner.Text()
-		columns := strings.SplitN(line, "\t", 5)
-		if len(columns) == 5 {
+	summary, err := summarizeRecoveryJournal(file)
+	if err != nil {
+		file.Close()
+		return nil, recoveryJournalSummary{}, err
+	}
+	return file, summary, nil
+}
+
+func summarizeRecoveryJournal(input io.Reader) (recoveryJournalSummary, error) {
+	var summary recoveryJournalSummary
+	reader := bufio.NewReader(input)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return recoveryJournalSummary{}, err
+		}
+		if len(line) > 0 {
+			if err == io.EOF {
+				return recoveryJournalSummary{}, errors.New("recovery journal ends with a truncated record")
+			}
+			line = strings.TrimSuffix(line, "\n")
+			columns := strings.SplitN(line, "\t", 5)
+			if len(columns) != 5 {
+				return recoveryJournalSummary{}, errors.New("recovery journal contains a malformed record")
+			}
+			if _, parseErr := time.Parse(time.RFC3339, columns[0]); parseErr != nil {
+				return recoveryJournalSummary{}, errors.New("recovery journal contains an invalid timestamp")
+			}
+			for _, field := range columns[1:4] {
+				if field == "" || strings.Trim(field, "abcdefghijklmnopqrstuvwxyz_") != "" {
+					return recoveryJournalSummary{}, errors.New("recovery journal contains an invalid phase, status, or recovery class")
+				}
+			}
 			phase, status := columns[1], columns[2]
 			if phase != "inventory" && phase != "preflight" {
-				mutation = true
+				summary.Mutation = true
 			}
 			if phase == "commit" && status == "complete" {
-				committed = true
+				summary.Committed = true
 			}
-			if phase == "recovery" && status == "acknowledged" {
-				acknowledged = true
+			if phase == "recovery" && status == "acknowledged" && columns[3] == "manual" {
+				summary.Acknowledged = true
+			}
+			summary.Tail = append(summary.Tail, line)
+			if len(summary.Tail) > 8 {
+				summary.Tail = summary.Tail[1:]
 			}
 		}
-		tail = append(tail, line)
-		if len(tail) > 8 {
-			tail = tail[1:]
+		if errors.Is(err, io.EOF) {
+			return summary, nil
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		file.Close()
-		return nil, false, false, false, nil, err
-	}
-	return file, mutation, committed, acknowledged, tail, nil
 }
 
 func appendRecoveryAcknowledgement(file *os.File) error {
