@@ -3,6 +3,8 @@
   const form = document.querySelector('#databaseForm');
   const inventory = document.querySelector('#databaseInventory');
   const status = document.querySelector('#databaseStatus');
+  const siteSelect = document.querySelector('#databaseSite');
+  const siteStatus = document.querySelector('#databaseSiteStatus');
   const credentialResults = document.querySelector('#databaseCredentialResults');
   const api = window.StepanelAPI;
   const databasePasswordAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
@@ -151,6 +153,35 @@
     panel.append(heading, instructions, facts, passwordDetails, copy, copyStatus);
     credentialResults.prepend(panel);
     panel.focus();
+  };
+  const loadSiteOptions = async () => {
+    if (!siteSelect || !form) return;
+    const submit = form.querySelector('button[type="submit"]');
+    const databaseLifecycleReady = Boolean(submit && !submit.disabled);
+    if (submit) submit.disabled = true;
+    try {
+      const data = await (window.StepanelInventory?.getSites() || api.get('/api/sites/overview', { cache: 'no-store' }));
+      const sites = Array.isArray(data.sites) ? data.sites.filter((site) => !site.deleted && typeof site.site === 'string' && site.site) : [];
+      siteSelect.replaceChildren(new Option('Choose a website…', ''));
+      sites.forEach((site) => {
+        const domain = site.primary_domain || site.domain || (site.routes || []).find((route) => route.domain)?.domain;
+        const option = new Option(domain ? `${site.site} · ${domain}` : site.site, site.site);
+        siteSelect.add(option);
+      });
+      if (siteStatus) siteStatus.textContent = sites.length
+        ? `${window.StepanelUI.plural(sites.length, 'website')} available. Choose the website that will use this database.`
+        : 'No websites are available yet. Create a website before adding its database.';
+      siteSelect.disabled = false;
+      if (submit) submit.disabled = !databaseLifecycleReady || sites.length === 0 || !siteSelect.value;
+      siteSelect.addEventListener('change', () => {
+        if (submit) submit.disabled = !databaseLifecycleReady || sites.length === 0 || !siteSelect.value;
+      });
+    } catch (error) {
+      siteSelect.replaceChildren(new Option('Website list unavailable', ''));
+      siteSelect.disabled = true;
+      if (submit) submit.disabled = true;
+      if (siteStatus) siteStatus.textContent = `Could not load websites: ${error.message}. Refresh the page after site inventory is available.`;
+    }
   };
   const formatBytes = (value) => {
     const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -357,4 +388,5 @@
   load().catch((error) => {
     status.textContent = error.message;
   });
+  loadSiteOptions();
 })();

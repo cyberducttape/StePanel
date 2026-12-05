@@ -148,7 +148,10 @@ test('administrator and site workspace database lifecycle use preview and safety
   await page.addScriptTag({ url: new URL('/static/database.js', page.url()).href });
   await adminForm.getByLabel('Database name').fill('admin_new');
   await adminForm.getByLabel('Database user').fill('admin_new_user');
-  await adminForm.getByLabel('Owning site').fill('shop');
+  const createDatabaseButton = adminForm.getByRole('button', { name: 'Create database' });
+  await expect(createDatabaseButton).toBeDisabled();
+  await adminForm.getByLabel('Owning website').selectOption('shop');
+  await expect(createDatabaseButton).toBeEnabled();
   const adminCreatePassword = adminForm.getByLabel('Password');
   await adminCreatePassword.fill('😀'.repeat(20));
   expect(await adminCreatePassword.evaluate((input) => input.checkValidity())).toBe(false);
@@ -161,7 +164,6 @@ test('administrator and site workspace database lifecycle use preview and safety
   await adminForm.getByRole('button', { name: 'Copy password' }).click();
   const copiedAdminCreatePassword = await page.evaluate(() => window.__stepanelCopiedText);
   expect(copiedAdminCreatePassword).toBe(await adminCreatePassword.inputValue());
-  const createDatabaseButton = adminForm.getByRole('button', { name: 'Create database' });
   await createDatabaseButton.click();
   await expect(createDatabaseButton).toBeDisabled();
   await expect(adminForm.getByRole('button', { name: 'Generate password' })).toBeEnabled();
