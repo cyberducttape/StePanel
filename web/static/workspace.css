@@ -1236,6 +1236,9 @@ dialog.confirm-dialog::backdrop { background: rgba(6, 10, 16, .68); }
 .confirm-dialog-cancel { border: 1px solid var(--panel-line); background: transparent; color: var(--panel-text); padding: 9px 14px; font: 650 12px system-ui, sans-serif; cursor: pointer; }
 .confirm-dialog-danger { border: 0; background: #b42318; color: #fff; padding: 9px 14px; font: 650 12px system-ui, sans-serif; cursor: pointer; }
 .confirm-dialog-danger:disabled { opacity: .5; cursor: not-allowed; }
+.confirm-dialog-action { border: 0; background: #2563a7; color: #fff; padding: 9px 14px; font: 650 12px system-ui, sans-serif; cursor: pointer; }
+.confirm-dialog-action:hover { background: #3182ce; }
+.confirm-dialog-action:disabled { opacity: .5; cursor: not-allowed; }
 
 @media (max-width: 720px) {
   .workspace-tablist { gap: 3px; }

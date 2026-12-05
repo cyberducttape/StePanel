@@ -25,14 +25,14 @@
     return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
   };
 
-  // A typed-confirmation dialog for destructive actions. Shows the object's
-  // context (what it is, what it's used by, when it was last verified)
-  // instead of a bare "are you sure?" prompt. When `extraField` is given
+  // A confirmation dialog shows the action's context instead of a bare
+  // "are you sure?" prompt. Destructive actions require typed confirmation;
+  // reversible actions can use a single explicit confirm button. When `extraField` is given
   // (e.g. collecting a staging domain), the dialog resolves to
   // { confirmed, value } instead of a plain boolean. Multiple fields resolve
   // to { confirmed, values } and are used for explicit database restore
   // parameters without falling back to native prompt() dialogs.
-  const confirmDangerous = ({ title, message, facts = [], confirmText, actionLabel = 'Confirm', extraField = null, extraFields = null, plan = null }) => new Promise((resolve) => {
+  const confirmDangerous = ({ title, message, facts = [], confirmText, typedConfirmation = true, actionLabel = 'Confirm', extraField = null, extraFields = null, plan = null }) => new Promise((resolve) => {
     const idSuffix = Math.random().toString(36).slice(2, 8);
     const titleId = `confirm-title-${idSuffix}`;
     const messageId = `confirm-message-${idSuffix}`;
@@ -43,15 +43,16 @@
     const opener = document.activeElement;
     const inputId = `confirm-input-${idSuffix}`;
     const input = el('input', { id: inputId, type: 'text', autocomplete: 'off', required: true });
-    const confirmButton = el('button', { type: 'submit', className: 'confirm-dialog-danger', disabled: true }, actionLabel);
+    const confirmButton = el('button', { type: 'submit', className: typedConfirmation ? 'confirm-dialog-danger' : 'confirm-dialog-action', disabled: true }, actionLabel);
     const definitions = extraFields || (extraField ? [{ name: 'value', ...extraField }] : []);
     const extraInputs = {};
     const updateConfirmState = () => {
       const missing = definitions.some((definition) => definition.required !== false && !(extraInputs[definition.name]?.value || '').trim());
       const invalid = definitions.some((definition) => extraInputs[definition.name] && !extraInputs[definition.name].checkValidity());
-      confirmButton.disabled = input.value !== confirmText || missing || invalid;
+      confirmButton.disabled = (typedConfirmation && input.value !== confirmText) || missing || invalid;
     };
-    input.addEventListener('input', updateConfirmState);
+    if (typedConfirmation) input.addEventListener('input', updateConfirmState);
+    updateConfirmState();
     const extraFieldNodes = definitions.map((definition) => {
       const extraId = `confirm-extra-${Math.random().toString(36).slice(2, 8)}`;
       const tag = definition.tag || (definition.options ? 'select' : 'input');
@@ -137,7 +138,7 @@
         facts.length ? el('div', { className: 'confirm-dialog-facts' }, facts.map(([label, value]) => el('div', {}, [label, el('strong', {}, value)]))) : null,
         planNode,
         ...extraFieldNodes,
-        el('div', { className: 'field' }, [el('label', { for: inputId }, `Type ${confirmText} to confirm`), input]),
+        typedConfirmation ? el('div', { className: 'field' }, [el('label', { for: inputId }, `Type ${confirmText} to confirm`), input]) : null,
       ]),
       el('div', { className: 'confirm-dialog-actions' }, [
         el('button', { type: 'button', className: 'confirm-dialog-cancel', onClick: () => dialog.close('cancel') }, 'Cancel'),
@@ -159,7 +160,7 @@
     });
     document.body.append(dialog);
     dialog.showModal();
-    input.focus();
+    (typedConfirmation ? input : confirmButton).focus();
   });
 
   window.StepanelUI = Object.freeze({

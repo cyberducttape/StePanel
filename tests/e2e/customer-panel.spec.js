@@ -348,6 +348,41 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#panelOnboardingRefresh').click();
   await expect(page.locator('#panelOnboardingList')).toContainText('Every website has a backup that passed its file check');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('2 of 3 essentials complete');
+
+  // Connecting a domain after TXT ownership proof is a reversible routing
+  // change. The customer confirms it with one clear button click instead of
+  // retyping a hostname they just verified.
+  let connectedDomain = false;
+  await page.route('**/api/sites/overview/e2e-shop', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ routes: connectedDomain ? [{ site: 'e2e-shop', domain: 'connect.example.org' }] : [] }),
+  }));
+  await page.route('**/api/sites/domains/claim', (route) => route.fulfill({
+    status: 201,
+    contentType: 'application/json',
+    body: JSON.stringify({ site: 'e2e-shop', domain: 'connect.example.org', state: 'pending', txt_name: '_stepanel.connect.example.org', txt_value: 'customer-proof-token' }),
+  }));
+  await page.route('**/api/sites/domains/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"verified"}' }));
+  await page.route('**/api/sites/deploy', (route) => {
+    const body = route.request().postDataJSON();
+    if (!body.preview_token) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ preview_token: 'customer-domain-preview', expires_at: new Date(Date.now() + 60_000).toISOString(), proposed: {}, effects: [], recovery_plan: [] }) });
+    }
+    connectedDomain = true;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ verification: { desired_state: 'applied', checks: ['Managed route installed'] } }) });
+  });
+  await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=domains'; });
+  await page.getByLabel('Domain', { exact: true }).fill('connect.example.org');
+  await page.getByRole('button', { name: 'Start domain verification' }).click();
+  await page.getByRole('button', { name: 'I’ve added the record — verify and connect' }).click();
+  const domainConfirmation = page.getByRole('dialog');
+  await expect(domainConfirmation.getByRole('button', { name: 'Connect domain' })).toBeEnabled();
+  await expect(domainConfirmation.getByLabel('Type connect.example.org to confirm')).toHaveCount(0);
+  await domainConfirmation.getByRole('button', { name: 'Connect domain' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('Domain route reached applied state');
+  expect(connectedDomain).toBe(true);
+
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
   const siteDomain = page.locator('#siteCreateDomain');

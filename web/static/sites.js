@@ -1166,6 +1166,7 @@
         ],
         plan: operatorReview ? preview : null,
         confirmText: domain,
+        typedConfirmation: operatorReview,
         actionLabel: operatorReview ? 'Apply domain change' : 'Connect domain',
       });
       if (!confirmed) return false;
