@@ -3150,7 +3150,19 @@
           const scheduleStatus = result.backup_schedule
             ? 'Automatic daily backups are scheduled; the latest 7 are kept.'
             : 'Check Backups to confirm your automatic backup schedule.';
-          createStatus.textContent = `WordPress setup is complete for ${domain}. Open https://${domain} after its DNS changes have taken effect. ${httpsStatus} ${backupStatus} ${scheduleStatus}`;
+          const websiteURL = new URL(`https://${domain}/`);
+          const wordpressLoginURL = new URL('/wp-admin/', websiteURL);
+          createStatus.replaceChildren(
+            document.createTextNode(`WordPress setup is complete for ${domain}. After DNS points here, `),
+            el('a', { href: websiteURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'visit your website'),
+            document.createTextNode(' or '),
+            el('a', { href: wordpressLoginURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'open WordPress login'),
+            document.createTextNode(`. Sign in as ${wordpress.admin_user} with the password you saved. ${httpsStatus} ${backupStatus} ${scheduleStatus} `),
+            el('a', { href: workspaceHash(site, 'domains') }, 'Manage domain setup'),
+            document.createTextNode(' · '),
+            el('a', { href: workspaceHash(site, 'backups') }, 'Review backups'),
+            document.createTextNode('.'),
+          );
         } else {
           createStatus.replaceChildren(
             document.createTextNode(`${site} is ready. `),

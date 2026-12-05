@@ -562,6 +562,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await createConfirmation.getByRole('button', { name: 'Create WordPress site' }).click();
   await expect(page.locator('#siteCreateStatus')).toContainText('Creating newsite: setting up your website');
   await expect(page.locator('#siteCreateStatus')).toContainText('WordPress setup is complete for newsite.example.org');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'visit your website' })).toHaveAttribute('href', 'https://newsite.example.org/');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'open WordPress login' })).toHaveAttribute('href', 'https://newsite.example.org/wp-admin/');
+  await expect(page.locator('#siteCreateStatus')).toContainText('Sign in as siteadmin with the password you saved.');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Manage domain setup' })).toHaveAttribute('href', '#site=newsite&tab=domains');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Review backups' })).toHaveAttribute('href', '#site=newsite&tab=backups');
   await expect(page.locator('#siteCreateStatus')).toContainText('HTTPS certificate will be issued after DNS points here');
   await expect(page.locator('#siteCreateStatus')).toContainText('first backup of your website and database passed its file check');
   await expect(page.locator('#siteCreateStatus')).toContainText('Automatic daily backups are scheduled; the latest 7 are kept');
