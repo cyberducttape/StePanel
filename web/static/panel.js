@@ -628,6 +628,7 @@
     let sites = [];
     let site = '';
     let path = '';
+    let currentEntries = [];
     let editing = null;
     let pendingName = null;
     let loaded = false;
@@ -725,6 +726,7 @@
       hideNameForm();
       const current = ++token;
       const context = { site: targetSite, path: dir, token: current, generation: contextGeneration };
+      currentEntries = [];
       rows.replaceChildren();
       table.hidden = true;
       toolbar.inert = true;
@@ -734,6 +736,7 @@
         const listing = await api.get(`${base(targetSite)}?path=${encodeURIComponent(dir)}`, { errorMessage: 'Could not list this folder' });
         if (!isCurrent(context)) return;
         const entries = listing.entries || [];
+        currentEntries = entries;
         rows.replaceChildren(...entries.map((entry) => row(entry, context)));
         table.hidden = !entries.length;
         loaded = true;
@@ -748,6 +751,7 @@
         // Keep the error visible in this view, but let the next visit retry
         // automatically instead of requiring the user to discover Refresh.
         loaded = false;
+        currentEntries = [];
         rows.replaceChildren();
         table.hidden = true;
         setStatus(error.message, 'error');
@@ -948,6 +952,30 @@
         }
         if (!validName(file.name)) {
           setStatus(`${file.name} has a name the file manager cannot use.`, 'error');
+          return;
+        }
+      }
+      const replacements = files
+        .filter((file) => currentEntries.some((entry) => entry.type === 'file' && entry.name === file.name))
+        .map((file) => file.name);
+      if (replacements.length) {
+        const confirmed = await ui.confirmDangerous({
+          title: replacements.length === 1 ? `Replace ${replacements[0]}?` : 'Replace existing files?',
+          message: 'Uploading these files will replace the current versions on your live website immediately. Download a copy or make a backup first if you may need the current versions.',
+          facts: [
+            ['Website', uploadContext.site],
+            ['Folder', uploadContext.path || 'Website root'],
+            ['Files to replace', replacements.join(', ')],
+          ],
+          typedConfirmation: false,
+          actionLabel: replacements.length === 1 ? 'Replace file' : 'Replace files',
+        });
+        if (!confirmed) {
+          setStatus('Upload canceled. No files were changed.');
+          return;
+        }
+        if (!isCurrent(uploadContext)) {
+          setStatus('Upload canceled because the website or folder changed. No files were changed.', 'error');
           return;
         }
       }

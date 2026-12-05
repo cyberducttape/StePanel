@@ -635,13 +635,6 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#fileUpload').setInputFiles({ name: 'large.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4 * 1024 * 1024 + 19, 7) });
   await expect(page.locator('#fileStatus')).toContainText('Uploaded 1 file.');
   expect(resumableUploadChunks).toBe(2);
-  failUploadPath = 'wp-content/second.txt';
-  await page.locator('#fileUpload').setInputFiles([
-    { name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('first') },
-    { name: 'second.txt', mimeType: 'text/plain', buffer: Buffer.from('second') },
-  ]);
-  await expect(page.locator('#fileStatus')).toContainText('Upload stopped at second.txt. 1 earlier file is already on your website.');
-  await expect(page.locator('#fileStatus')).toContainText('temporary upload failure');
   await page.getByRole('button', { name: 'index.php', exact: true }).click();
   await page.locator('#fileSite').selectOption('e2e-shop');
   await expect(page.locator('#fileSftpRoot')).toHaveText(`/home/${testCustomer.username}/shop.example.org`);
@@ -687,8 +680,28 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#fileEditorText').fill('<?php echo "edited";\n');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#fileEditorStatus')).toContainText('Saved index.php');
+  await expect(page.getByRole('button', { name: 'index.php', exact: true })).toBeVisible();
   expect(writes).toContain('PUT /api/sites/files/e2e-main/content?path=index.php');
   expect(writeRevisions).toContain(revisionA);
+  const writesBeforeReplacement = writes.length;
+  await page.locator('#fileUpload').setInputFiles({ name: 'index.php', mimeType: 'application/octet-stream', buffer: Buffer.from('replacement') });
+  const replacementDialog = page.getByRole('dialog');
+  await expect(replacementDialog).toContainText('Uploading these files will replace the current versions on your live website immediately.');
+  await expect(replacementDialog).toContainText('index.php');
+  await replacementDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('#fileStatus')).toHaveText('Upload canceled. No files were changed.');
+  expect(writes).toHaveLength(writesBeforeReplacement);
+  await page.locator('#fileUpload').setInputFiles({ name: 'index.php', mimeType: 'application/octet-stream', buffer: Buffer.from('replacement') });
+  await page.getByRole('dialog').getByRole('button', { name: 'Replace file' }).click();
+  await expect(page.locator('#fileStatus')).toContainText('Uploaded 1 file.');
+
+  failUploadPath = 'second.txt';
+  await page.locator('#fileUpload').setInputFiles([
+    { name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('first') },
+    { name: 'second.txt', mimeType: 'text/plain', buffer: Buffer.from('second') },
+  ]);
+  await expect(page.locator('#fileStatus')).toContainText('Upload stopped at second.txt. 1 earlier file is already on your website.');
+  await expect(page.locator('#fileStatus')).toContainText('temporary upload failure');
   await page.getByRole('button', { name: 'wp-content', exact: true }).click();
   await expect(page.locator('#fileBreadcrumbs [aria-current="location"]')).toHaveText('wp-content');
 
