@@ -1021,7 +1021,7 @@
       },
       // Opens a website's root the next time the Files view is shown.
       select(name) {
-        if (!sites.some((entry) => entry.site === name)) return;
+        if (!sites.some((entry) => entry.site === name)) return false;
         site = name;
         path = '';
         contextGeneration++;
@@ -1033,6 +1033,7 @@
         rows.replaceChildren();
         table.hidden = true;
         loaded = false;
+        return true;
       },
       activate() {
         if (!sites.length || loaded) return;
@@ -1060,4 +1061,12 @@
     if (viewForHash(location.hash) === 'home') loadHosting();
   });
   if (currentView === 'home') loadHosting();
+  window.StepanelPanel = Object.freeze({
+    refreshHosting: async (preferredSite) => {
+      await loadHosting(true);
+      if (!hostingLoaded || hostingError) return false;
+      return preferredSite ? fileManager.select(preferredSite) : true;
+    },
+    selectFilesSite: (site) => fileManager.select(site),
+  });
 })();

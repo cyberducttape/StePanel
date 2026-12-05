@@ -244,6 +244,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       { name: 'shop.php', type: 'file', size: 20, mode: '640', mod_time: '2026-10-01T12:00:00Z' },
     ] }) });
   });
+  await page.route('**/api/sites/files/fresh-php**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ path: '', truncated: false, entries: [] }) }));
 
   await page.goto('/login');
   await page.getByLabel('Username').fill(testCustomer.username);
@@ -478,6 +479,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     createRequests += 1;
     creationBody = route.request().postDataJSON();
     createdSite = { site: creationBody.site, domain: creationBody.domain };
+    if (creationBody.template === 'php') {
+      hosting.sites = [{ site: creationBody.site, placed: true, kind: 'addon', directory: creationBody.domain, doc_root: `/home/${testCustomer.username}/${creationBody.domain}` }];
+    }
     await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ job_id: 'customer-wordpress-create' }) });
   });
   await page.route('**/api/jobs/customer-wordpress-create', async (route) => {
@@ -739,6 +743,18 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#panelPrimaryAction').click();
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toBeVisible();
+
+  await page.locator('#siteCreateTemplate').selectOption('php');
+  await page.locator('#siteCreateName').fill('fresh-php');
+  await page.locator('#siteCreateDomain').fill('fresh-php.example.org');
+  await page.locator('#siteCreateForm button[type="submit"]').click();
+  await expect(page.locator('#siteCreateStatus')).toContainText('fresh-php is ready.');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Open Files' })).toHaveAttribute('href', '#files');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'open Domains' })).toHaveAttribute('href', '#site=fresh-php&tab=domains');
+  await expect(page.locator('#siteCreateStatus')).not.toContainText('Files could not be refreshed');
+  await page.locator('#siteCreateStatus').getByRole('link', { name: 'Open Files' }).click();
+  await expect(page.locator('#files')).toBeVisible();
+  await expect(page.locator('#fileSite')).toHaveValue('fresh-php');
 
   // Credential recovery requirements lead the customer to the account forms
   // before they continue with ordinary hosting tasks.

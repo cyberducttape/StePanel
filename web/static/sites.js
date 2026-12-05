@@ -449,6 +449,11 @@
     const profiles = php.profiles || (php.profile ? [php.profile] : []);
     const nav = (tab) => workspaceHash(site, tab);
     const link = (label, href, className = 'quiet-action') => el('a', { className, href }, label);
+    const fileManagerLink = () => {
+      const anchor = link('Open file manager', '/panel#files');
+      anchor.addEventListener('click', () => window.StepanelPanel?.selectFilesSite(site));
+      return anchor;
+    };
     const statePill = (state, label) => el('span', { className: `lifecycle-state lifecycle-state-${state}`, role: 'status' }, label);
     const wordpressOutput = el('output', { id: 'lifecycleWordPressOutput', className: 'lifecycle-command-output', role: 'status', 'aria-live': 'polite' });
     const step = (number, title, state, stateLabel, description, actions = []) => el('article', { className: `lifecycle-step lifecycle-step-${state}` }, [
@@ -558,7 +563,7 @@
         step(1, 'Your website', 'done', 'Ready to manage', wordpress.installed
           ? 'Your website is set up in this hosting account. Use the steps below to check its domain, content, and backups.'
           : 'Your hosting account is ready for this website. Add your website files or install an application to publish content.', [
-          link('Open file manager', '/panel#files'),
+          fileManagerLink(),
         ]),
         step(2, 'Website files and data', siteDataState,
           siteDataState === 'done' ? 'Checks passed' : siteDataState === 'attention' ? 'Needs a closer look' : 'Could not confirm',
@@ -572,7 +577,7 @@
           link('View website status', nav('overview')),
         ]),
         step(3, 'Website software', customerApplicationState, customerApplicationLabel, customerApplicationDetail, [
-          link('Open file manager', '/panel#files'),
+          fileManagerLink(),
         ]),
         step(4, 'Domain and secure connection', tlsState, customerTLSLabel, customerTLSDetail, [
           link('Manage my domains', nav('domains')),
@@ -3147,15 +3152,25 @@
             : 'Check Backups to confirm your automatic backup schedule.';
           createStatus.textContent = `WordPress setup is complete for ${domain}. Open https://${domain} after its DNS changes have taken effect. ${httpsStatus} ${backupStatus} ${scheduleStatus}`;
         } else {
-          createStatus.textContent = `${site} is ready. Upload your website files from Files or SFTP. To connect a domain, open the website workspace and choose Domains.`;
+          createStatus.replaceChildren(
+            document.createTextNode(`${site} is ready. `),
+            el('a', { href: '#files', onClick: () => window.StepanelPanel?.selectFilesSite(site) }, 'Open Files'),
+            document.createTextNode(' to upload your website files, or use SFTP. To connect a domain, '),
+            el('a', { href: workspaceHash(site, 'domains') }, 'open Domains'),
+            document.createTextNode('.'),
+          );
         }
         createForm.reset();
         updateTemplateFields();
         try {
+          if (!isAdministrator && window.StepanelPanel?.refreshHosting) {
+            const filesReady = await window.StepanelPanel.refreshHosting(site);
+            if (!filesReady) createStatus.append(document.createTextNode(' Files could not be refreshed for this website yet. Reload the page before uploading files.'));
+          }
           await refreshGrid();
           openWorkspace(site, 'journey');
         } catch (error) {
-          createStatus.textContent += ` The site was created, but its list could not refresh: ${error.message}`;
+          createStatus.append(document.createTextNode(` The site was created, but its list could not refresh: ${error.message}`));
         }
       } catch (error) {
         // The job was accepted before waiting began. Preserve that fact and
