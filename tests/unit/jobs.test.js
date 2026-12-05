@@ -37,6 +37,7 @@ function loadJobs(respond) {
   }
   const feed = new FakeElement();
   const document = {
+    body: { dataset: { isAdministrator: 'true', accountRole: '' } },
     visibilityState: 'visible',
     querySelector: (selector) => selector === '#jobFeed' ? feed : null,
     createElement: () => new FakeElement(),
