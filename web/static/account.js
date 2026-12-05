@@ -20,12 +20,12 @@
     const container = document.querySelector('#accountPlanResources');
     if (!container) return;
     const resources = [
-      ['CPU', `${data.cpu_percent}%`],
-      ['Memory', `${data.memory_mb} MB`],
-      ['Disk', `${data.disk_mb} MB`],
-      ['Inodes', Number(data.inodes || 0).toLocaleString()],
-      ['Tasks', Number(data.tasks_max || 0).toLocaleString()],
-      ['Redis memory', `${data.redis_memory_mb} MB`],
+      ['CPU allowance', `${data.cpu_percent}%`],
+      ['Memory per website', `${data.memory_mb} MB`],
+      ['Storage per website', `${data.disk_mb} MB`],
+      ['Files and folders limit', Number(data.inodes || 0).toLocaleString()],
+      ['Running process limit', Number(data.tasks_max || 0).toLocaleString()],
+      ['Redis cache memory', `${data.redis_memory_mb} MB`],
     ];
     container.replaceChildren(...resources.map(([label, value]) => {
       const card = document.createElement('article'); card.className = 'account-resource-card';
@@ -39,7 +39,7 @@
     try {
       const data = await api.get('/api/account/me', { errorMessage: 'Account details unavailable' });
       set('accountPlan', data.plan);
-      set('accountRole', `Tenant ${data.role || 'owner'}`);
+      set('accountRole', `Account ${data.role || 'owner'}`);
       const roleScopes = {
         developer: new Set(['site:read', 'site:deploy', 'deploy:write', 'environment:read', 'environment:write', 'logs:read', 'backup:read', 'backup:create', 'database:read', 'redis:read', 'files:read', 'files:write']),
         viewer: new Set(['site:read', 'environment:read', 'backup:read', 'database:read', 'redis:read', 'logs:read', 'files:read']),
@@ -70,10 +70,10 @@
       markUsage(sitesBar, data.sites_percent, 'Sites used of plan limit');
       markUsage(databasesBar, data.databases_percent, 'Databases used of plan limit');
       renderPlanResources(data);
-      set('accountMFA', data.mfa_enabled ? 'MFA enabled' : 'MFA setup needed');
+      set('accountMFA', data.mfa_enabled ? 'Two-step sign-in on' : 'Set up two-step sign-in');
       const passwordResetRequired = data.password_reset_required || document.body.dataset.passwordResetRequired === 'true';
       const mfaEnrollmentRequired = data.mfa_enrollment_required || document.body.dataset.mfaEnrollmentRequired === 'true';
-      set('accountSecurityNote', passwordResetRequired ? 'Password update required.' : (mfaEnrollmentRequired ? 'MFA enrollment required.' : 'Credentials are scoped to this tenant.'));
+      set('accountSecurityNote', passwordResetRequired ? 'Password update required.' : (mfaEnrollmentRequired ? 'Set up your authenticator to secure sign-in.' : 'Your sign-in protects this hosting account.'));
       openRequiredCredentialSetup(passwordResetRequired, mfaEnrollmentRequired);
       ['accountPasswordCurrentTOTPField', 'accountMFACurrentTOTPField'].forEach((id) => {
         const field = document.querySelector(`#${id}`);
@@ -110,7 +110,7 @@
       if (!(data.members || []).length) { memberList.textContent = 'No team members have been added.'; return; }
       data.members.forEach((member) => {
         const row = document.createElement('div'); row.className = 'token-row';
-        const detail = document.createElement('span'); detail.textContent = `${member.username} · ${member.role} · ${member.mfa_enabled ? 'MFA enabled' : 'MFA required'}${member.suspended ? ' · suspended' : ''}`;
+        const detail = document.createElement('span'); detail.textContent = `${member.username} · ${member.role} · ${member.mfa_enabled ? 'Two-step sign-in set up' : 'Authenticator setup needed'}${member.suspended ? ' · suspended' : ''}`;
         const actions = document.createElement('span'); actions.className = 'account-inventory-actions';
         const role = document.createElement('select'); role.className = 'member-role'; role.setAttribute('aria-label', `Role for ${member.username}`);
         ['manager', 'developer', 'viewer'].forEach((value) => {
@@ -138,7 +138,7 @@
         remove.addEventListener('click', async () => {
           const confirmed = await window.StepanelUI.confirmDangerous({
             title: `Remove ${member.username}?`,
-            message: 'The member immediately loses access to every site in this tenant. Their sessions and API tokens stop working.',
+            message: 'This person will immediately lose access to every website assigned to this account. Their sign-in sessions and automation tokens will stop working.',
             facts: [['Member', member.username], ['Role', member.role || 'member']],
             confirmText: member.username,
             actionLabel: 'Remove member',
@@ -207,7 +207,7 @@
     try {
       const data = await api.get('/api/account/activity?limit=8', { errorMessage: 'Activity unavailable' });
       activityList.replaceChildren();
-      if (!(data.events || []).length) { activityList.textContent = 'No tenant activity recorded yet.'; return; }
+      if (!(data.events || []).length) { activityList.textContent = 'No account activity recorded yet.'; return; }
       data.events.slice().reverse().forEach((event) => {
         const row = document.createElement('div'); row.className = 'token-row';
         const when = new Date(event.time).toLocaleString();
@@ -318,7 +318,7 @@
       mfaSecretDisplay.textContent = enrollment.secret;
       mfaQRCode.src = enrollment.qr_data_url;
       mfaEnrollment.hidden = false;
-      if (output) output.textContent = 'Scan this QR code, then verify a current code to enable MFA.';
+      if (output) output.textContent = 'Scan this QR code with your authenticator app, then enter its current code to turn on two-step sign-in.';
       mfaCodeInput.focus();
     } catch (error) {
       if (output) output.textContent = error.message;
@@ -340,7 +340,7 @@
     const button = mfaForm.querySelector('button[type="submit"]');
     const output = document.querySelector('#accountMFAStatus');
     button.disabled = true;
-    if (output) output.textContent = 'Saving MFA configuration…';
+    if (output) output.textContent = 'Saving authenticator setup…';
     try {
       const values = Object.fromEntries(new FormData(mfaForm));
       await api.request('/api/account/mfa', { method: 'POST', json: values, errorMessage: 'Could not configure MFA' });
@@ -351,9 +351,9 @@
       if (mfaSetupButton) mfaSetupButton.hidden = true;
       const mfaSetup = document.querySelector('#accountMFASetup');
       if (mfaSetup) mfaSetup.hidden = true;
-      set('accountMFA', 'MFA enabled');
+      set('accountMFA', 'Two-step sign-in on');
       set('accountSecurityNote', 'Authenticator confirmed for this account.');
-      if (output) output.textContent = 'MFA saved. Sign in again with a code from this authenticator. If you replaced an existing one, wait for its next code to appear first; each 30-second code can be used only once.';
+      if (output) output.textContent = 'Authenticator saved. Next time you sign in, enter a code from this app after your password. If you replaced an existing one, wait for its next code to appear; each 30-second code can be used only once.';
     } catch (error) { if (output) output.textContent = error.message; }
     finally { button.disabled = false; }
   });
