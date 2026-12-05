@@ -71,6 +71,14 @@
       markUsage(databasesBar, data.databases_percent, 'Databases used of plan limit');
       renderPlanResources(data);
       set('accountMFA', data.mfa_enabled ? 'Two-step sign-in on' : 'Set up two-step sign-in');
+      const mfaSummary = document.querySelector('#accountMFASetup > summary');
+      const mfaInstructions = document.querySelector('#accountMFAInstructions');
+      const mfaSetupButton = document.querySelector('#beginMFASetup');
+      if (mfaSummary) mfaSummary.textContent = data.mfa_enabled ? 'Replace authenticator app' : 'Set up two-step sign-in';
+      if (mfaInstructions) mfaInstructions.textContent = data.mfa_enabled
+        ? 'To switch apps, confirm your password and a current code from your existing app. Then scan the new QR code and enter its current code.'
+        : 'Use an authenticator app to create a changing sign-in code. You’ll enter this code after your password when you sign in.';
+      if (mfaSetupButton) mfaSetupButton.textContent = data.mfa_enabled ? 'Replace authenticator app' : 'Set up authenticator app';
       const passwordResetRequired = data.password_reset_required || document.body.dataset.passwordResetRequired === 'true';
       const mfaEnrollmentRequired = data.mfa_enrollment_required || document.body.dataset.mfaEnrollmentRequired === 'true';
       set('accountSecurityNote', passwordResetRequired ? 'Password update required.' : (mfaEnrollmentRequired ? 'Set up your authenticator to secure sign-in.' : 'Your sign-in protects this hosting account.'));
