@@ -1931,7 +1931,7 @@
             { name: 'target_user', label: 'New staging database user', placeholder: `${site}_stage` },
             { name: 'target_password', label: 'Staging database password', type: 'password', placeholder: '20–128 supported characters', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.' },
             { name: 'auth_user', label: 'Staging Basic Auth username', placeholder: 'reviewer' },
-            { name: 'auth_password', label: 'Staging Basic Auth password', type: 'password', placeholder: '12–72 bytes', minBytes: 12, maxBytes: 72 },
+            { name: 'auth_password', label: 'Staging Basic Auth password', type: 'password', placeholder: '12–72 UTF-8 bytes', minBytes: 12, maxBytes: 72 },
           ],
         });
         if (!confirmation.confirmed) return;

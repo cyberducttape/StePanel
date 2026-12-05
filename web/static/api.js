@@ -243,8 +243,8 @@
   // Keep browser password forms aligned with Go's byte-based bcrypt policy.
   const passwordPolicyError = (value, minBytes, maxBytes = 72) => {
     const bytes = new TextEncoder().encode(String(value)).length;
-    if (bytes < minBytes || bytes > maxBytes) return `Use ${minBytes}–${maxBytes} bytes. Most letters and numbers count as one byte; emoji and some accented characters count as more.`;
-    if (/[\x00\r\n]/.test(value)) return 'Password cannot contain a line break or unsupported control character.';
+    if (bytes < minBytes || bytes > maxBytes) return `Use ${minBytes}–${maxBytes} UTF-8 bytes. Most letters and numbers count as one byte; emoji and some accented characters count as more.`;
+    if (/[\x00\r\n]/.test(value)) return 'Password cannot contain NUL or newline characters.';
     return '';
   };
   const bindPasswordPolicy = (input, minBytes, maxBytes = 72) => {

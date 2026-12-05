@@ -716,12 +716,25 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const writesBeforeHiddenReplacement = writes.length;
   await page.locator('#fileUpload').setInputFiles({ name: 'hidden.php', mimeType: 'application/octet-stream', buffer: Buffer.from('replacement') });
   const truncatedListingDialog = page.getByRole('dialog');
-  await expect(truncatedListingDialog).toContainText('An uploaded file may have the same name as a hidden file');
+  await expect(truncatedListingDialog).toContainText('An uploaded file may match a file the panel cannot show');
   await expect(truncatedListingDialog).toContainText('hidden.php');
   expect(writes).toHaveLength(writesBeforeHiddenReplacement);
   await truncatedListingDialog.getByRole('button', { name: 'Continue upload' }).click();
   await expect(page.locator('#fileStatus')).toContainText('Uploaded 1 file.');
   truncateMainList = false;
+
+  failNextMainList = true;
+  await page.locator('#fileRefresh').click();
+  await expect(page.locator('#fileStatus')).toContainText('temporary listing failure');
+  const writesBeforeUnverifiedReplacement = writes.length;
+  await page.locator('#fileUpload').setInputFiles({ name: 'possibly-existing.php', mimeType: 'application/octet-stream', buffer: Buffer.from('replacement') });
+  const unverifiedListingDialog = page.getByRole('dialog');
+  await expect(unverifiedListingDialog).toContainText('The panel could not verify the full folder listing');
+  await expect(unverifiedListingDialog).toContainText('possibly-existing.php');
+  expect(writes).toHaveLength(writesBeforeUnverifiedReplacement);
+  await unverifiedListingDialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('#fileRefresh').click();
+  await expect(page.locator('#fileRows')).toBeVisible();
 
   failUploadPath = 'second.txt';
   await page.locator('#fileUpload').setInputFiles([

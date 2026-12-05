@@ -630,6 +630,7 @@
     let path = '';
     let currentEntries = [];
     let currentListingTruncated = false;
+    let currentListingVerified = false;
     let editing = null;
     let pendingName = null;
     let loaded = false;
@@ -729,6 +730,7 @@
       const context = { site: targetSite, path: dir, token: current, generation: contextGeneration };
       currentEntries = [];
       currentListingTruncated = false;
+      currentListingVerified = false;
       rows.replaceChildren();
       table.hidden = true;
       toolbar.inert = true;
@@ -740,6 +742,7 @@
         const entries = listing.entries || [];
         currentEntries = entries;
         currentListingTruncated = Boolean(listing.truncated);
+        currentListingVerified = true;
         rows.replaceChildren(...entries.map((entry) => row(entry, context)));
         table.hidden = !entries.length;
         loaded = true;
@@ -961,12 +964,16 @@
       const replacements = files
         .filter((file) => currentEntries.some((entry) => entry.type === 'file' && entry.name === file.name))
         .map((file) => file.name);
-      if (replacements.length || currentListingTruncated) {
-        const mayReplaceHiddenFiles = currentListingTruncated;
+      const listingUncertain = !currentListingVerified || currentListingTruncated;
+      if (replacements.length || listingUncertain) {
+        const mayReplaceHiddenFiles = listingUncertain;
+        const listingIssue = currentListingTruncated
+          ? 'This folder has more files than the panel can show.'
+          : 'The panel could not verify the full folder listing.';
         const confirmed = await ui.confirmDangerous({
           title: mayReplaceHiddenFiles ? 'Review upload for replacement?' : replacements.length === 1 ? `Replace ${replacements[0]}?` : 'Replace existing files?',
           message: mayReplaceHiddenFiles
-            ? `This folder has more files than the panel can show. ${replacements.length ? `The visible file${replacements.length === 1 ? '' : 's'} ${replacements.join(', ')} will be replaced. ` : ''}An uploaded file may also match a hidden file and replace it on your live website immediately. Check the folder with SFTP first if you are unsure.`
+            ? `${listingIssue} ${replacements.length ? `The visible file${replacements.length === 1 ? '' : 's'} ${replacements.join(', ')} will be replaced. ` : ''}An uploaded file may match a file the panel cannot show and replace it on your live website immediately. Check the folder with SFTP first if you are unsure.`
             : 'Uploading these files will replace the current versions on your live website immediately. Download a copy or make a backup first if you may need the current versions.',
           facts: [
             ['Website', uploadContext.site],
