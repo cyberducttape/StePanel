@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Simpler customer account setup.** The administrator can create an account
+  using only a generated temporary password. The customer chooses a permanent
+  password and enrolls their own authenticator at first sign-in; site
+  assignments stay blocked until MFA is enrolled. Customers can generate or
+  replace one-time recovery codes in Account after confirming their password
+  and current authenticator code.
+
 - `sudo stepanelctl alerts configure email|webhook` provides a guided way to
   configure operator notifications after installation. The private settings
   file can hold both channels, and changes are recorded in the security audit
