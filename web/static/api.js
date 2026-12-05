@@ -249,9 +249,16 @@
   };
   const bindPasswordPolicy = (input, minBytes, maxBytes = 72) => {
     if (!input) return;
-    const validate = () => input.setCustomValidity(input.value ? passwordPolicyError(input.value, minBytes, maxBytes) : '');
+    const validate = () => {
+      if (input.disabled || input.closest?.('[hidden]')) {
+        input.setCustomValidity('');
+        return;
+      }
+      input.setCustomValidity(input.value ? passwordPolicyError(input.value, minBytes, maxBytes) : '');
+    };
     input.addEventListener('input', validate);
     validate();
+    return validate;
   };
 
   window.StepanelAPI = Object.freeze({

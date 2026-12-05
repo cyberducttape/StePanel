@@ -2861,7 +2861,7 @@
       }, 0));
     }
     const adminPassword = createForm.elements.admin_password;
-    window.StepanelAPI.bindPasswordPolicy(adminPassword, 20, 72);
+    const validateAdminPassword = window.StepanelAPI.bindPasswordPolicy(adminPassword, 20, 72);
     const generatePasswordButton = createForm.querySelector('#generateWordPressPassword');
     const togglePasswordButton = createForm.querySelector('#toggleWordPressPassword');
     const copyPasswordButton = createForm.querySelector('#copyWordPressPassword');
@@ -2914,6 +2914,7 @@
         const fieldNode = input.closest('.field');
         if (fieldNode) fieldNode.hidden = wordpress && !isAdministrator && !collectWordPressCredentials;
       });
+      validateAdminPassword?.();
       if (domainProof) domainProof.hidden = !wordpress;
     };
     templateSelect.addEventListener('input', () => {
