@@ -227,7 +227,9 @@
         detail: canCreateSite
           ? wordpressAvailable
             ? 'Create a WordPress site or inspect a cPanel archive before importing it.'
-            : `WordPress setup is unavailable on this server. Create a blank PHP site instead.${wordpressReasons.length ? ` ${wordpressReasons.join(' ')}` : ''}`
+            : isAdmin
+              ? `WordPress setup is unavailable on this server. Create a blank PHP site instead.${wordpressReasons.length ? ` ${wordpressReasons.join(' ')}` : ''}`
+              : 'WordPress is not available for this hosting account right now. You can create a blank PHP site or contact your hosting provider to ask about WordPress.'
           : 'No sites are assigned to this account yet. Ask your hosting operator to assign one.',
         href: canCreateSite ? '#sites' : '#jobs',
         label: canCreateSite ? (wordpressAvailable ? 'Create WordPress site' : 'Create blank PHP site') : 'View activity', state: 'next',
