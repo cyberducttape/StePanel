@@ -229,7 +229,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.goto('/login');
   await page.getByLabel('Username').fill(testCustomer.username);
   await page.getByLabel('Password', { exact: true }).fill(testCustomer.password);
-  await page.getByLabel('Authenticator code').fill(totp(testCustomer.secret));
+  const secondFactor = page.getByLabel('Authenticator or recovery code');
+  await secondFactor.fill('0123456789abcdef'.repeat(2));
+  expect(await secondFactor.evaluate((input) => input.checkValidity())).toBe(true);
+  await secondFactor.fill(totp(testCustomer.secret));
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/panel/);
 

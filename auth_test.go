@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,20 @@ func TestLoginPageUsesCSPCompatibleAssets(t *testing.T) {
 	page := loginPage("", false)
 	if strings.Contains(page, "<style") || strings.Contains(page, "onclick=") {
 		t.Fatal("login page contains inline style or script")
+	}
+
+	login := loginPage("", true)
+	for _, want := range []string{
+		"Authenticator or recovery code",
+		"one unused recovery code",
+		`maxlength="128"`,
+	} {
+		if !strings.Contains(login, want) {
+			t.Errorf("MFA login form missing %q", want)
+		}
+	}
+	if strings.Contains(login, `pattern="[0-9]{6}"`) {
+		t.Fatal("MFA login form rejects nonnumeric recovery codes")
 	}
 	for _, asset := range []string{"web/static/login.css", "web/static/login.js"} {
 		if _, err := webAssets.ReadFile(asset); err != nil {
@@ -342,6 +357,50 @@ func TestAuthSessionAndCSRF(t *testing.T) {
 	}
 	if !auth.CSRF(csrfRequest) {
 		t.Fatal("expected valid csrf token")
+	}
+}
+
+func TestCustomerCanSignInWithOneTimeRecoveryCode(t *testing.T) {
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
+	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
+	t.Setenv("STEPANEL_SESSION_SECRET", "12345678901234567890123456789012")
+	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("a", 32))
+
+	root := t.TempDir()
+	accounts, err := OpenAccountStore(filepath.Join(root, "accounts.json"), "account-encryption-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Create("customer", "a sufficiently long customer password", testTOTPSecret, "starter", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, codes, err := accounts.GenerateRecoveryCodes("customer"); err != nil {
+		t.Fatal(err)
+	} else {
+		auth, err := NewAuth(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.Accounts = accounts
+		auth.AuditLog = filepath.Join(root, "audit.jsonl")
+		signIn := func(code string) *httptest.ResponseRecorder {
+			form := url.Values{
+				"username": {"customer"},
+				"password": {"a sufficiently long customer password"},
+				"totp":     {code},
+			}
+			request := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			auth.Login(response, request)
+			return response
+		}
+		if response := signIn(codes[0]); response.Code != http.StatusSeeOther {
+			t.Fatalf("recovery-code login status = %d, want %d: %s", response.Code, http.StatusSeeOther, response.Body.String())
+		}
+		if response := signIn(codes[0]); response.Code != http.StatusUnauthorized {
+			t.Fatalf("replayed recovery-code login status = %d, want %d", response.Code, http.StatusUnauthorized)
+		}
 	}
 }
 
