@@ -84,6 +84,32 @@ func TestSummarizeRecoveryJournal(t *testing.T) {
 	}
 }
 
+func TestParsePreviousInstallAnswerRequiresExplicitChoice(t *testing.T) {
+	tests := []struct {
+		input string
+		want  bool
+		valid bool
+	}{
+		{input: "y", want: true, valid: true},
+		{input: " YES ", want: true, valid: true},
+		{input: "n", want: false, valid: true},
+		{input: "No", want: false, valid: true},
+		{input: "", valid: false},
+		{input: "maybe", valid: false},
+	}
+	for _, test := range tests {
+		t.Run(test.input, func(t *testing.T) {
+			got, err := parsePreviousInstallAnswer(test.input)
+			if (err == nil) != test.valid {
+				t.Fatalf("parsePreviousInstallAnswer(%q) error = %v; valid = %v", test.input, err, test.valid)
+			}
+			if err == nil && got != test.want {
+				t.Fatalf("parsePreviousInstallAnswer(%q) = %v; want %v", test.input, got, test.want)
+			}
+		})
+	}
+}
+
 func TestRenderReadinessReportExplainsFailuresAndNextSteps(t *testing.T) {
 	var output bytes.Buffer
 	report := readinessReport{

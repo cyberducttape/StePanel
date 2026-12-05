@@ -287,14 +287,14 @@ func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	if strings.TrimSpace(confirmation) != "ACKNOWLEDGE "+state.SourceJournal {
 		return errors.New("recovery was not acknowledged; no journal changes were made")
 	}
-	fmt.Fprint(out, "Was StePanel already installed and working before this interrupted attempt? [y/N]: ")
+	fmt.Fprint(out, "Was StePanel already installed and working before this interrupted attempt? [y/n]: ")
 	previousInstallInput, err := confirmationReader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	previousInstall := strings.EqualFold(strings.TrimSpace(previousInstallInput), "y") || strings.EqualFold(strings.TrimSpace(previousInstallInput), "yes")
-	if value := strings.TrimSpace(previousInstallInput); value != "" && !strings.EqualFold(value, "y") && !strings.EqualFold(value, "yes") && !strings.EqualFold(value, "n") && !strings.EqualFold(value, "no") {
-		return errors.New("answer y or n; no journal changes were made")
+	previousInstall, err := parsePreviousInstallAnswer(previousInstallInput)
+	if err != nil {
+		return err
 	}
 	archivedEnvironment := ""
 	if !previousInstall {
@@ -349,6 +349,17 @@ func latestRecoveryJournalName() (string, error) {
 		return "", errors.New("installer journal directory contains no journal")
 	}
 	return latest, nil
+}
+
+func parsePreviousInstallAnswer(input string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(input)) {
+	case "y", "yes":
+		return true, nil
+	case "n", "no":
+		return false, nil
+	default:
+		return false, errors.New("answer yes or no explicitly; no journal changes were made")
+	}
 }
 
 func acquireRecoveryAcknowledgementLock() (*os.File, error) {
