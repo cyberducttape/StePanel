@@ -3,7 +3,14 @@ set -Eeuo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
+cleanup() {
+  if [[ ${KEEP_GUIDED_TEST_TMP:-0} == 1 ]]; then
+    printf 'Preserved guided installer test artifacts in %s\n' "$tmp" >&2
+  else
+    rm -rf -- "$tmp"
+  fi
+}
+trap cleanup EXIT
 # The forced-kill cases below SIGKILL the guided installer, so its own
 # cleanup trap never removes its build directory; keep that directory, and
 # anything else it creates with mktemp, inside this test's directory.
@@ -156,6 +163,7 @@ grep -Fq 'INSTALLER_RECOVERY.md' "$tmp/leftover.out"
 [[ ! -e $tmp/leftover-go.log ]]
 # A read-only earlier attempt (it only inspected the host) does not block.
 env GO=go GO_LOG="$tmp/readonly-go.log" SUDO_LOG="$tmp/readonly-sudo.log" SUDO=sudo \
+  GOTOOLCHAIN=auto \
   LEFTOVERS_STATE=read-only PATH="$fake_bin:$PATH" bash "$fake_repo/scripts/install-guided.sh" \
   >"$tmp/readonly.out" 2>&1
 grep -Fq 'no changes were made); continuing' "$tmp/readonly.out"
