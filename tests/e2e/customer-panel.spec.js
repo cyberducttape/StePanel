@@ -631,6 +631,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#accountPasswordForm').locator('xpath=ancestor::details[1]')).toHaveAttribute('open', '');
   await expect(page.locator('#accountMFASetup')).toHaveAttribute('open', '');
 
+  requireSecuritySetup = false;
   await page.route('**/api/account/hosting', (route) => route.fulfill({ status: 503, contentType: 'text/plain', body: 'temporary account outage' }));
   await page.evaluate(() => { location.hash = '#home'; });
   await page.reload();
