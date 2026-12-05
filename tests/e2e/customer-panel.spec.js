@@ -259,10 +259,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // Home for a new tenant: show a supported first-site action without
   // scanning site, backup, or administrator-only suspension inventories.
   await expect(page.getByRole('heading', { name: 'Create your first website' })).toBeVisible();
-  await expect(page.locator('#panelWelcomeMessage')).toContainText('Start with a blank PHP website. WordPress setup is not available here; contact your hosting provider if you need WordPress.');
+  await expect(page.locator('#panelWelcomeMessage')).toContainText('Start with a blank website. WordPress setup is unavailable for this account right now; contact your hosting provider if you need it.');
   await expect(page.locator('#panelHome')).toHaveText(`/home/${testCustomer.username}`);
   await expect(page.locator('#panelOnboardingList')).toContainText('Create your first website');
-  await expect(page.locator('#panelOnboardingList')).toContainText('WordPress is unavailable on this server. Start with a blank PHP website.');
+  await expect(page.locator('#panelOnboardingList')).toContainText('WordPress setup is unavailable for this account right now. Start with a blank website');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('0 of 3 essentials complete');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#websites');
   await expect(page.locator('body')).toHaveAttribute('data-site-creation-state', 'available');
@@ -286,7 +286,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelPrimaryAction')).toHaveText('Review plan usage');
   await page.reload();
   await expect(page.locator('#panelOnboardingList')).toContainText('Create your first website');
-  await expect(page.locator('#panelPrimaryAction')).toHaveText('Create blank PHP site');
+  await expect(page.locator('#panelPrimaryAction')).toHaveText('Create blank website');
 
   await expect(page.locator('#panelSiteList')).toContainText('You have no websites yet');
   await expect(page.locator('#siteOverview')).toBeEmpty();
