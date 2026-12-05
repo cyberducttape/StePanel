@@ -35,6 +35,26 @@ own (administrators keep the operator dashboard at `/`). Its sections are:
 `GET /api/account/hosting` returns the same account summary for scripts
 (token scope `site:read`).
 
+## First Sign-in and Account Security
+
+If your hosting provider gave you a temporary password, sign in at the panel
+address and open **Account**. Choose a unique password between 20 and 72 UTF-8
+bytes; the form signs you out after changing it, so sign in again with the new
+password.
+
+Set up an authenticator before managing the account. In **Account → Set up or
+replace authenticator MFA**, show the setup QR code and scan it with an
+authenticator app. If you cannot scan the QR code, enter the displayed setup
+key in the app and keep that key private. Enter the current password and a
+fresh six-digit code from the new authenticator, then choose **Verify and save
+MFA**. Sign in again with an authenticator code.
+
+Next, open **Manage sign-in recovery codes** and generate the 10 one-time
+codes using your password and authenticator code. Save them in your password
+manager before leaving the page; they are shown only once. Creating a new set
+invalidates the previous set and signs out all sessions. Keep at least one
+recovery code available in case you lose access to your authenticator.
+
 ## Hosting Account Layout
 
 Like cPanel, a hosting account is one system user with a home directory. The
