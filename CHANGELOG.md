@@ -95,6 +95,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   assistive technology, including server-specific setup blockers.
 - Website address fields now expose their site-type-specific instructions to
   assistive technology as the required or optional state changes.
+- WordPress setup now explains the administrator-username format and advises
+  customers to avoid the common `admin` name before they submit the form.
 - The customer website setup now explains the specific server requirements
   blocking WordPress, such as a PostgreSQL database selection or missing
   WP-CLI, and recommends the blank-site path while WordPress is unavailable.
