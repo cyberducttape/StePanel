@@ -2,6 +2,10 @@
 set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# install.sh sources the quota-state helpers too (stepanel_existing_path);
+# the stubs below replace only the enforcement probe.
+# shellcheck source=../deploy/integrations/stepanel-quota-state.sh
+. "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh"
 # shellcheck source=../deploy/lib/install-quota-preflight.sh
 . "$ROOT_DIR/deploy/lib/install-quota-preflight.sh"
 quota_check_line=$(grep -n 'install_preflight_user_quotas /var/www /home' "$ROOT_DIR/install.sh" | sed -n '1p' | cut -d: -f1)

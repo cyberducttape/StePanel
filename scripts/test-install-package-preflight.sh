@@ -46,7 +46,8 @@ if message=$(install_preflight_packages package_available php php-xml caddy 2>&1
   exit 1
 fi
 grep -Fq 'php-xml' <<<"$message"
-grep -Fq 'Refresh package indexes or enable the repository' <<<"$message"
+grep -Fq 'sudo apt-get update' <<<"$message"
+grep -Fq 'enable the distribution repository that provides them' <<<"$message"
 
 mapfile -d '' -t apt_optional < <(
   install_preflight_optional_packages apt mariadb apache 1 1 1 1 1 1 1
