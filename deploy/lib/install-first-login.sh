@@ -45,19 +45,34 @@ install_print_verification_report() {
   local hostname=${1:?panel hostname is required}
   local web_server=${2:?web server is required}
   local certbot_available=${3:-0}
-  local route_url route_ok=0 trusted_ok=0
+  local route_url route_ok=0 trusted_ok=0 response_code=
 
   if [[ $web_server == caddy || ( $web_server == apache && $certbot_available == 1 ) ]]; then
     route_url="https://$hostname/login"
-    if curl --fail --silent --show-error --max-time 5 --resolve "$hostname:443:127.0.0.1" "$route_url" -o /dev/null 2>/dev/null; then
+    # Do not follow redirects here. A redirect can point at a different host
+    # or downgrade the operator to HTTP, and curl otherwise treats a 3xx as a
+    # successful request. Only a direct login-page response proves this local
+    # route and (when trusted) TLS check.
+    if response_code=$(curl --silent --show-error --max-time 5 \
+      --resolve "$hostname:443:127.0.0.1" --output /dev/null \
+      --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
+      [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
       route_ok=1
       trusted_ok=1
-    elif curl --fail --silent --max-time 5 --insecure --resolve "$hostname:443:127.0.0.1" "$route_url" -o /dev/null 2>/dev/null; then
+    elif response_code=$(curl --silent --max-time 5 --insecure \
+      --resolve "$hostname:443:127.0.0.1" --output /dev/null \
+      --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
+      [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
       route_ok=1
     fi
   else
     route_url="http://$hostname/login"
-    curl --fail --silent --max-time 5 --resolve "$hostname:80:127.0.0.1" "$route_url" -o /dev/null 2>/dev/null && route_ok=1 || true
+    if response_code=$(curl --silent --max-time 5 \
+      --resolve "$hostname:80:127.0.0.1" --output /dev/null \
+      --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
+      [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
+      route_ok=1
+    fi
   fi
 
   printf '\nInstallation verification\n'

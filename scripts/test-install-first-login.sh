@@ -4,7 +4,10 @@ set -Eeuo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=../deploy/lib/install-first-login.sh
 . "$ROOT_DIR/deploy/lib/install-first-login.sh"
-curl() { return 7; }
+curl() {
+  [[ ${CURL_FAIL:-0} != 1 ]] || return 7
+  printf '%s' "${CURL_STATUS:-200}"
+}
 systemctl() { return 3; }
 
 caddy=$(install_print_first_login_steps panel.example.com caddy 0 caddy mariadb)
@@ -15,12 +18,31 @@ grep -Fq 'From another network, open https://panel.example.com/login' <<<"$caddy
 grep -Fq 'sudo stepanelctl install confirm-external-login' <<<"$caddy"
 grep -Fq '5. Follow the First-run checklist' <<<"$caddy"
 grep -Fq 'stepanel-root-broker.service caddy mariadb' <<<"$caddy"
+CURL_FAIL=1
 verification=$(install_print_verification_report panel.example.com caddy 0)
+unset CURL_FAIL
 grep -Fq 'Trusted HTTPS: PENDING' <<<"$verification"
 grep -Fq 'Public DNS: PENDING' <<<"$verification"
 grep -Fq 'External login accessibility: PENDING' <<<"$verification"
 grep -Fq 'public access has not been verified' <<<"$verification"
 ! grep -Fq 'external access is verified' <<<"$verification"
+
+# curl treats 3xx responses as successful unless the caller inspects the HTTP
+# status. The local login and TLS checks must not bless an external-host or
+# HTTP downgrade redirect as a working panel route.
+CURL_STATUS=302
+redirect_verification=$(install_print_verification_report panel.example.com caddy 0)
+grep -Fq 'Local reverse-proxy route: PENDING' <<<"$redirect_verification"
+grep -Fq 'Trusted HTTPS: PENDING' <<<"$redirect_verification"
+
+CURL_STATUS=200
+successful_verification=$(install_print_verification_report panel.example.com caddy 0)
+grep -Fq 'Local reverse-proxy route: PASS' <<<"$successful_verification"
+grep -Fq 'Locally trusted HTTPS: PASS' <<<"$successful_verification"
+
+CURL_STATUS=302
+plain_http_redirect=$(install_print_verification_report panel.example.com apache 0)
+grep -Fq 'Local reverse-proxy route: PENDING' <<<"$plain_http_redirect"
 
 apache_tls=$(install_print_first_login_steps panel.example.com apache 1 apache2 mariadb)
 grep -Fq 'sudo stepanel-certbot panel.example.com CERTIFICATE_CONTACT_EMAIL' <<<"$apache_tls"
