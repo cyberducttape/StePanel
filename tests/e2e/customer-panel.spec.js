@@ -76,7 +76,25 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const context = await browser.newContext({ baseURL });
   const page = await context.newPage();
   const pageErrors = [];
+  let requireSecuritySetup = false;
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.route('**/api/account/me', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    if (requireSecuritySetup) {
+      data.password_reset_required = true;
+      data.mfa_enrollment_required = true;
+    }
+    await route.fulfill({ response, body: JSON.stringify(data) });
+  });
+  await page.route('**/panel', async (route) => {
+    if (!requireSecuritySetup) return route.continue();
+    const response = await route.fetch();
+    const body = (await response.text())
+      .replace('data-password-reset-required="false"', 'data-password-reset-required="true"')
+      .replace('data-mfa-enrollment-required="false"', 'data-mfa-enrollment-required="true"');
+    await route.fulfill({ response, body });
+  });
   await page.route('**/api/account/hosting', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(hosting) }));
   await page.route('**/api/site-capabilities', (route) => route.fulfill({
     status: 200,
@@ -604,6 +622,19 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#panelPrimaryAction').click();
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toBeVisible();
+
+  // Credential recovery requirements lead the customer to the account forms
+  // before they continue with ordinary hosting tasks.
+  requireSecuritySetup = true;
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Secure your account first' })).toBeVisible();
+  await expect(page.locator('#panelWelcomeMessage')).toContainText('temporary one provided by your hosting operator');
+  await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Change password' })).toHaveAttribute('href', '#account');
+  await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Set up authenticator' })).toHaveAttribute('href', '#account');
+  await expect(page.locator('#account')).toBeVisible();
+  await expect(page.locator('#accountPasswordForm').locator('xpath=ancestor::details[1]')).toHaveAttribute('open', '');
+  await expect(page.locator('#accountMFASetup')).toHaveAttribute('open', '');
+
   await page.route('**/api/account/hosting', (route) => route.fulfill({ status: 503, contentType: 'text/plain', body: 'temporary account outage' }));
   await page.evaluate(() => { location.hash = '#home'; });
   await page.reload();

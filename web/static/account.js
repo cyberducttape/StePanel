@@ -62,6 +62,13 @@
       renderPlanResources(data);
       set('accountMFA', data.mfa_enabled ? 'MFA enabled' : 'MFA setup needed');
       set('accountSecurityNote', data.password_reset_required ? 'Password update required.' : (data.mfa_enrollment_required ? 'MFA enrollment required.' : 'Credentials are scoped to this tenant.'));
+      if (data.password_reset_required || data.mfa_enrollment_required) {
+        const passwordDetails = document.querySelector('#accountPasswordForm')?.closest('details');
+        const mfaDetails = document.querySelector('#accountMFASetup');
+        if (data.password_reset_required && passwordDetails) passwordDetails.open = true;
+        if (data.mfa_enrollment_required && mfaDetails) mfaDetails.open = true;
+        if (document.body.classList.contains('customer-panel') && location.hash !== '#account') location.hash = '#account';
+      }
       ['accountPasswordCurrentTOTPField', 'accountMFACurrentTOTPField'].forEach((id) => {
         const field = document.querySelector(`#${id}`);
         if (field) {

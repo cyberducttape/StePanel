@@ -13,6 +13,8 @@
   const accountRole = document.body.dataset.accountRole || 'owner';
   const siteCreationState = () => document.body.dataset.siteCreationState || 'unavailable';
   const siteLimit = () => Number(document.body.dataset.siteLimit || 0);
+  const passwordResetRequired = () => document.body.dataset.passwordResetRequired === 'true';
+  const mfaEnrollmentRequired = () => document.body.dataset.mfaEnrollmentRequired === 'true';
   const roleScopes = {
     developer: new Set(['site:read', 'site:deploy', 'deploy:write', 'environment:read', 'environment:write', 'logs:read', 'backup:read', 'backup:create', 'database:read', 'redis:read', 'files:read', 'files:write']),
     viewer: new Set(['site:read', 'environment:read', 'backup:read', 'database:read', 'redis:read', 'logs:read', 'files:read']),
@@ -125,6 +127,20 @@
     if (!list || !progress) return;
 
     const steps = [];
+    if (passwordResetRequired()) {
+      steps.push({
+        title: 'Choose a new password',
+        detail: 'Replace the temporary password from your hosting operator before using your account. You will need to sign in again after changing it.',
+        href: '#account', label: 'Change password', state: 'next',
+      });
+    }
+    if (mfaEnrollmentRequired()) {
+      steps.push({
+        title: 'Set up your authenticator',
+        detail: 'Add an authenticator app to your account and verify a code from it. Keep your recovery codes somewhere safe.',
+        href: '#account', label: 'Set up authenticator', state: 'next',
+      });
+    }
     if (!hostingLoaded || hostingError) {
       steps.push({
         title: 'Open your websites',
@@ -321,22 +337,29 @@
     const welcomeMessage = $('#panelWelcomeMessage');
     const firstSiteSetup = hostingLoaded && !hostingError && hosting.sites.length === 0 &&
       siteCreationState() === 'available' && Boolean($('#siteCreateForm'));
+    const credentialSetup = passwordResetRequired() || mfaEnrollmentRequired();
     if (welcomeHeading) {
-      welcomeHeading.textContent = firstSiteSetup
-        ? 'Create your first website'
-        : !hostingLoaded || hostingError
-          ? 'Your hosting account'
-          : welcomeHeading.dataset.returningText || welcomeHeading.textContent;
+      welcomeHeading.textContent = credentialSetup
+        ? 'Secure your account first'
+        : firstSiteSetup
+          ? 'Create your first website'
+          : !hostingLoaded || hostingError
+            ? 'Your hosting account'
+            : welcomeHeading.dataset.returningText || welcomeHeading.textContent;
     }
     if (welcomeMessage) {
       const wordpressAvailable = wordpressProvisioning?.available === true;
-      welcomeMessage.textContent = firstSiteSetup
-        ? wordpressAvailable
-          ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first recovery point.'
-          : 'Start with a blank PHP website. WordPress is not available on this server; choose another supported host configuration or contact your hosting operator.'
-        : !hostingLoaded || hostingError
-          ? 'Website status could not be confirmed. Retry below to load your hosting details.'
-          : welcomeMessage.dataset.returningText || welcomeMessage.textContent;
+      welcomeMessage.textContent = credentialSetup
+        ? passwordResetRequired()
+          ? 'Choose a new password to replace the temporary one provided by your hosting operator.'
+          : 'Set up your authenticator to secure your hosting account.'
+        : firstSiteSetup
+          ? wordpressAvailable
+            ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first recovery point.'
+            : 'Start with a blank PHP website. WordPress is not available on this server; choose another supported host configuration or contact your hosting operator.'
+          : !hostingLoaded || hostingError
+            ? 'Website status could not be confirmed. Retry below to load your hosting details.'
+            : welcomeMessage.dataset.returningText || welcomeMessage.textContent;
     }
   };
 
