@@ -46,34 +46,36 @@ type App struct {
 	Config Config
 	View   *template.Template
 	// PanelView renders the customer panel (web/panel.html).
-	PanelView          *template.Template
-	AssetVersion       string
-	Auth               Auth
-	Jobs               *Jobs
-	Metrics            *Metrics
-	siteRuntimeMetrics *siteRuntimeMetricsStore
-	Schedules          *backupSchedules
-	Accounts           *AccountStore
-	recovery           recoveryState
-	startup            startupState
-	Environments       *EnvironmentStore
-	Redis              *RedisAllocationStore
-	DNSDesired         *DNSDesiredStore
-	Routes             *RouteStore
-	Domains            *DomainClaimStore
-	Access             *SiteAccessStore
-	Workers            *WorkerStore
-	Composer           *ComposerStore
-	PHP                *PHPProfileStore
-	Tasks              *TaskStore
-	APITokens          *apiTokenStore
-	Deployments        *DeploymentStore
-	Resources          *ResourceStore
-	Webhooks           *WebhookConfigStore
-	Notifications      *operatorNotificationStore
-	Suspensions        *siteSuspensionStore
-	AuditOutbox        *auditOutboxStore
-	BackupIndex        *metadata.BackupIndex
+	PanelView                  *template.Template
+	AssetVersion               string
+	Auth                       Auth
+	Jobs                       *Jobs
+	Metrics                    *Metrics
+	siteRuntimeMetrics         *siteRuntimeMetricsStore
+	Schedules                  *backupSchedules
+	Accounts                   *AccountStore
+	recovery                   recoveryState
+	startup                    startupState
+	Environments               *EnvironmentStore
+	Redis                      *RedisAllocationStore
+	DNSDesired                 *DNSDesiredStore
+	Routes                     *RouteStore
+	Domains                    *DomainClaimStore
+	Access                     *SiteAccessStore
+	Workers                    *WorkerStore
+	Composer                   *ComposerStore
+	PHP                        *PHPProfileStore
+	Tasks                      *TaskStore
+	APITokens                  *apiTokenStore
+	Deployments                *DeploymentStore
+	Resources                  *ResourceStore
+	Webhooks                   *WebhookConfigStore
+	Notifications              *operatorNotificationStore
+	operatorNotificationTestMu sync.Mutex
+	operatorNotificationTestAt time.Time
+	Suspensions                *siteSuspensionStore
+	AuditOutbox                *auditOutboxStore
+	BackupIndex                *metadata.BackupIndex
 	// releaseDigests records retired releases' content digests.
 	releaseDigests               *releaseDigestStore
 	Recovery                     *recovery.Store

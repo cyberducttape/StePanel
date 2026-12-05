@@ -465,6 +465,16 @@ paths:
       summary: Revoke one administrator API token
       responses:
         '204': {description: Token revoked}
+  /api/v1/admin/notifications/test:
+    post:
+      summary: Send a test through configured operator alert channels
+      operationId: testOperatorNotificationDelivery
+      description: Administrator browser session or admin:operate token; sends a clearly marked test email and/or webhook and reports per-channel acceptance.
+      responses:
+        '200': {description: Per-channel delivery test results}
+        '409': {description: No alert destinations are configured}
+        '422': {description: Alert configuration is invalid}
+        '429': {description: Another alert test was sent recently}
   /api/v1/admin/suspend:
     post:
       summary: Suspend a customer account

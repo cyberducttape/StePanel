@@ -10,6 +10,7 @@ type Operation struct{ ID, Method, Path, CLICommand string }
 // contractOperations is generated from docs/openapi.yaml.
 var contractOperations = [...]Operation{
 	{ID: "getCapabilities", Method: "GET", Path: "/api/v1/capabilities", CLICommand: ""},
+	{ID: "testOperatorNotificationDelivery", Method: "POST", Path: "/api/v1/admin/notifications/test", CLICommand: ""},
 	{ID: "checkProductionReadiness", Method: "GET", Path: "/api/v1/admin/production-readiness", CLICommand: ""},
 	{ID: "collectSupportBundle", Method: "GET", Path: "/api/v1/admin/support-bundle", CLICommand: "diagnostics collect"},
 	{ID: "createSite", Method: "POST", Path: "/api/v1/sites", CLICommand: "site create"},

@@ -162,6 +162,7 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/api/account/activity", allowMethods(a.Auth.Require(http.HandlerFunc(a.accountActivity)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/admin/tokens", allowMethods(a.Auth.Require(http.HandlerFunc(a.adminAPITokens)), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/admin/tokens/", allowMethods(a.Auth.Require(http.HandlerFunc(a.adminAPITokens)), http.MethodDelete))
+	mux.Handle("/api/admin/notifications/test", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.testOperatorNotifications)), http.MethodPost))
 	mux.Handle("/api/jobs/", allowMethods(a.Auth.Require(http.HandlerFunc(a.jobStatus)), http.MethodGet, http.MethodHead, http.MethodPost))
 	mux.Handle("/api/jobs", allowMethods(a.Auth.Require(http.HandlerFunc(a.jobList)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/jobs/events", allowMethods(a.Auth.Require(http.HandlerFunc(a.jobEvents)), http.MethodGet, http.MethodHead))

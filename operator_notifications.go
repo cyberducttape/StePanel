@@ -62,6 +62,7 @@ type operatorAlertPayload struct {
 	Resource  string    `json:"resource,omitempty"`
 	State     string    `json:"state"`
 	CreatedAt time.Time `json:"created_at"`
+	Test      bool      `json:"test,omitempty"`
 }
 
 func operatorAlertsConfigured(cfg Config) bool {
@@ -450,6 +451,10 @@ func deliverOperatorEmailWithTLSConfig(parent context.Context, cfg Config, alert
 	}
 	subject := "StePanel operator job alert"
 	body := fmt.Sprintf("StePanel operator alert\n\nJob: %s\nType: %s\nResource: %s\nState: %s\nTime: %s\n\nReview the job in the StePanel Job Center. Error details are intentionally omitted from email.\n", alert.JobID, alert.JobKind, alert.Resource, alert.State, alert.CreatedAt.Format(time.RFC3339))
+	if alert.Test {
+		subject = "StePanel alert delivery test"
+		body = fmt.Sprintf("This is a test message from StePanel.\n\nIt confirms that operator email alerts can be delivered to this address. No action is required.\nTime: %s\n", alert.CreatedAt.Format(time.RFC3339))
+	}
 	message := "From: " + from.Address + "\r\nTo: " + to.Address + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
 	if _, err := io.WriteString(writer, message); err != nil {
 		_ = writer.Close()

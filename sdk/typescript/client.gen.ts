@@ -3,6 +3,7 @@ export const contractVersion = "0.9.0";
 export type ContractOperation = { id: string; method: string; path: string; cliCommand: string };
 export const contractOperations: readonly ContractOperation[] = [
   { id: "getCapabilities", method: "GET", path: "/api/v1/capabilities", cliCommand: "" },
+  { id: "testOperatorNotificationDelivery", method: "POST", path: "/api/v1/admin/notifications/test", cliCommand: "" },
   { id: "checkProductionReadiness", method: "GET", path: "/api/v1/admin/production-readiness", cliCommand: "" },
   { id: "collectSupportBundle", method: "GET", path: "/api/v1/admin/support-bundle", cliCommand: "diagnostics collect" },
   { id: "createSite", method: "POST", path: "/api/v1/sites", cliCommand: "site create" },

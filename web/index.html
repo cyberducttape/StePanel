@@ -56,6 +56,7 @@
       <section class="security-card" id="security">
         <div class="section-heading"><div><p class="eyebrow">Security posture</p><h2>Operator checks</h2></div></div>
         <div class="security-grid">{{ range .Security }}<article class="security-item"><span class="status {{ if eq .Status "pass" }}status-ok{{ else }}status-warn{{ end }}"><i></i>{{ .Status }}</span><strong>{{ .Name }}</strong><small>{{ if .ConfigurationStatus }}Configuration: {{ .ConfigurationStatus }} · Effective access: {{ .EnforcementStatus }}. {{ end }}{{ .Detail }}</small></article>{{ end }}</div>
+        <div class="operator-alert-test"><div><strong>Operator alert delivery</strong><p class="import-copy">Send a test email and/or webhook using the configured alert destinations.</p></div><button class="quiet-action" id="operatorAlertTestButton" type="button">Send test alert</button><output id="operatorAlertTestStatus" role="status" aria-live="polite"></output></div>
         <details class="admin-api-tokens" id="adminTokenTools"><summary>Temporary read-only API access</summary><p class="import-copy">Create a short-lived admin:read token for install reports or automation. It cannot change server settings. The token secret is shown once.</p><form id="adminTokenForm" class="token-form"><div class="field"><label for="adminTokenName">Token name</label><input id="adminTokenName" name="name" maxlength="80" value="Installation status" required></div><div class="field"><label for="adminTokenExpiry">Expires after</label><select id="adminTokenExpiry" name="expires_days"><option value="1" selected>1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></div><button class="primary-action" type="submit">Create read-only token</button><output id="adminTokenStatus" role="status" aria-live="polite"></output></form><div id="adminTokenSecret" class="token-secret" hidden></div><div id="adminTokenList" class="token-list"></div></details>
       </section>
       <details class="platform-operations" id="operations">
@@ -126,6 +127,7 @@
 <script src="/static/account.js?v={{ .AssetVersion }}" defer></script>
 <script src="/static/admin-accounts.js?v={{ .AssetVersion }}" defer></script>
 <script src="/static/admin-tokens.js?v={{ .AssetVersion }}" defer></script>
+<script src="/static/admin-alerts.js?v={{ .AssetVersion }}" defer></script>
 <script src="/static/caddy-cache.js?v={{ .AssetVersion }}" defer></script>
 <script src="/static/nav.js?v={{ .AssetVersion }}" defer></script>
 <script src="/static/health.js?v={{ .AssetVersion }}" defer></script>
