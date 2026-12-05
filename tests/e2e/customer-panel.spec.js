@@ -562,6 +562,18 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     await checkA11y(page);
   }
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Account' }).click();
+  await page.getByText('Change account password', { exact: true }).click();
+  const changedPassword = page.locator('#accountPassword');
+  await changedPassword.fill('😀'.repeat(4));
+  expect(await changedPassword.evaluate((input) => input.checkValidity())).toBe(false);
+  await changedPassword.fill('😀'.repeat(5));
+  expect(await changedPassword.evaluate((input) => input.checkValidity())).toBe(true);
+  await page.locator('#accountTeam summary').click();
+  const memberPassword = page.locator('#accountMemberPassword');
+  await memberPassword.fill('😀'.repeat(18));
+  expect(await memberPassword.evaluate((input) => input.checkValidity())).toBe(true);
+  await memberPassword.fill('😀'.repeat(19));
+  expect(await memberPassword.evaluate((input) => input.checkValidity())).toBe(false);
   await page.locator('#accountMFASetup summary').click();
   await expect(page.getByRole('button', { name: 'Show setup QR code' })).toBeVisible();
   await page.getByRole('button', { name: 'Show setup QR code' }).click();
