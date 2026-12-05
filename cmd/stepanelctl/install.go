@@ -168,11 +168,12 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install status")
 		}
+		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		state = applyInstallationProgress(state, checks)
 		if err := printInstallationStatus(state, out); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Live verification:")
-		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
 		for _, check := range checks {
 			fmt.Fprintf(out, "  %-30s %-8s %s\n", check.Name, check.Status, check.Detail)
 		}
@@ -181,6 +182,8 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install plan")
 		}
+		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		state = applyInstallationProgress(state, checks)
 		return printInstallationPlan(state, out)
 	case "verify":
 		if len(args) != 1 {
@@ -215,10 +218,12 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install report")
 		}
+		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		state = applyInstallationProgress(state, checks)
 		report := struct {
 			Installation installationState   `json:"installation"`
 			Checks       []installationCheck `json:"checks"`
-		}{state, append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)}
+		}{state, checks}
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)
@@ -226,6 +231,52 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report")
 		return fmt.Errorf("unknown install command %q", args[0])
 	}
+}
+
+// applyInstallationProgress overlays current checks on the durable journal
+// snapshot so status, plan, and report show the stage the operator can resume
+// at now. The secret-free file stays owned and updated by the root installer.
+func applyInstallationProgress(state installationState, checks []installationCheck) installationState {
+	statuses := make(map[string]string, len(checks))
+	for _, check := range checks {
+		statuses[check.Name] = check.Status
+	}
+	groups := map[string][]string{
+		"first_login_verification": {
+			"stepanel-root-broker.service", "stepanel.service", "stepanel-worker.service",
+			"panel readiness", "public DNS", "trusted HTTPS and reverse proxy",
+		},
+		"first_website":         {"first website"},
+		"recovery_verification": {"recovery verification"},
+	}
+	completed := make(map[string]bool, len(state.CompletedPhases))
+	for _, phase := range state.CompletedPhases {
+		completed[phase] = true
+	}
+	for phase, required := range groups {
+		passed := len(required) > 0
+		for _, name := range required {
+			if statuses[name] != "PASS" {
+				passed = false
+				break
+			}
+		}
+		completed[phase] = passed
+	}
+	state.CompletedPhases = state.CompletedPhases[:0]
+	state.PendingPhases = state.PendingPhases[:0]
+	state.CurrentPhase = "complete"
+	for _, phase := range installationPhases {
+		if completed[phase] {
+			state.CompletedPhases = append(state.CompletedPhases, phase)
+			continue
+		}
+		state.PendingPhases = append(state.PendingPhases, phase)
+		if state.CurrentPhase == "complete" {
+			state.CurrentPhase = phase
+		}
+	}
+	return state
 }
 
 func readInstallationState() (installationState, error) {
