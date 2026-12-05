@@ -26,6 +26,10 @@ cp "$repo/scripts/go-toolchain.sh" "$fake_repo/scripts/go-toolchain.sh"
 cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+grep -Fq -- '--preflight-only' "$SUDO_LOG" || {
+  echo 'Caddy build started before the selected host/package preflight' >&2
+  exit 1
+}
 mkdir -p "$STEPANEL_CADDY_BUILD_DIR"
 for arch in ${STEPANEL_CADDY_TARGETS:-amd64 arm64}; do
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$STEPANEL_CADDY_BUILD_DIR/caddy_linux_$arch"
@@ -131,7 +135,7 @@ GO_LOG="$tmp/go.log" SUDO_LOG="$tmp/sudo.log" GO=go SUDO=sudo \
 grep -Fq './cmd/stepanel' "$tmp/go.log"
 grep -Fq './cmd/stepanel-root' "$tmp/go.log"
 grep -Fq './cmd/stepanelctl' "$tmp/go.log"
-[[ $(wc -l < "$tmp/sudo.log") == 6 ]]
+[[ $(wc -l < "$tmp/sudo.log") == 7 ]]
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/sudo.log"
 grep -Fq 'install-host-preflight.sh' "$tmp/sudo.log"
 [[ $(tail -n 1 "$tmp/sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env --take-over-host" ]]
@@ -194,7 +198,7 @@ for compiler_mode in missing old local; do
   env "${env_args[@]}" bash "$fake_repo/scripts/install-guided.sh"
   [[ -x $fake_repo/stepanel && -x $fake_repo/stepanel-root && -x $fake_repo/stepanelctl ]]
   [[ $(<"$tmp/bootstrap.log") == $'verify:'* && $(tail -n 1 "$tmp/bootstrap.log") == extract ]]
-  [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 6 ]]
+  [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 7 ]]
   grep -Fq 'test -f /etc/ste-panel.env' "$tmp/$compiler_mode-sudo.log"
   grep -Fq 'install-host-preflight.sh' "$tmp/$compiler_mode-sudo.log"
   [[ $(tail -n 1 "$tmp/$compiler_mode-sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env" ]]
@@ -209,7 +213,7 @@ env GO=go GO_LOG="$tmp/existing-go.log" SUDO_LOG="$tmp/existing-sudo.log" \
   BOOTSTRAP_LOG="$tmp/existing-bootstrap.log" DOWNLOAD_LOG="$tmp/existing-download.log" \
   GOTOOLCHAIN=auto SUDO=sudo EXISTING_INSTALL=1 PATH="$fake_bin:$PATH" \
   bash "$fake_repo/scripts/install-guided.sh" >"$tmp/existing.out"
-[[ $(wc -l < "$tmp/existing-sudo.log") == 4 ]]
+[[ $(wc -l < "$tmp/existing-sudo.log") == 5 ]]
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/existing-sudo.log"
 grep -Fq 'awk -F' "$tmp/existing-sudo.log"
 ! grep -Fq 'install-host-preflight.sh' "$tmp/existing-sudo.log"

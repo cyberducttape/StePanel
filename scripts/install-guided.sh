@@ -248,6 +248,18 @@ if (( ! existing_install && ! config_seen )); then
   config_path="$repo_root/stepanel-install.env"
 fi
 
+# Check selected package availability and the complete host plan before an
+# optional web-server build. The installer repeats all checks before mutation
+# to account for host changes during compilation.
+if [[ " ${install_args[*]} " != *' --dry-run '* ]]; then
+  echo 'Checking selected packages and host changes before the web-server build...'
+  if (( existing_install || config_seen )); then
+    "$sudo_bin" ./install.sh --preflight-only "${install_args[@]}"
+  else
+    "$sudo_bin" ./install.sh --preflight-only --config "$config_path" "${install_args[@]}"
+  fi
+fi
+
 # A host-plan preview does not need the optional Caddy binary. In fresh guided
 # mode, setup intentionally saves the answers first; then the native installer
 # validates the exact selected profile and prints its read-only plan.

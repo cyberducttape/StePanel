@@ -18,6 +18,7 @@ UNSAFE_LAB=0
 # changing anything. --take-over-host is required before the installer stops
 # or disables a web server that was already running or enabled on this host.
 DRY_RUN=0
+PREFLIGHT_ONLY=0
 TAKE_OVER_HOST=0
 # --guided runs `stepanel setup` to collect and verify every setting, then
 # installs after an explicit confirmation. --config FILE reads settings saved
@@ -31,6 +32,7 @@ while (( $# > 0 )); do
   case $1 in
     --unsafe-lab) UNSAFE_LAB=1 ;;
     --dry-run) DRY_RUN=1 ;;
+    --preflight-only) PREFLIGHT_ONLY=1 ;;
     --take-over-host) TAKE_OVER_HOST=1 ;;
     --caddy-cache)
       [[ $CADDY_CACHE_OPTION != 0 ]] || { echo "--caddy-cache and --no-caddy-cache cannot be combined ($INSTALL_USAGE)" >&2; exit 64; }
@@ -599,6 +601,10 @@ if (( DRY_RUN == 1 )); then
   else
     echo 'Host-plan preview complete; no host changes were made.'
   fi
+  exit 0
+fi
+if (( PREFLIGHT_ONLY == 1 )); then
+  echo 'Selected host and package preflight passed. The installer will repeat these checks immediately before making changes.'
   exit 0
 fi
 if (( GUIDED == 1 )); then
