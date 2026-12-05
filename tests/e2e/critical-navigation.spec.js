@@ -206,10 +206,10 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(page.locator('#onboardingChecklist')).toContainText('No backup is recorded for setup-b');
   await expect(page.locator('#onboardingChecklist').getByRole('link', { name: 'Review setup-b backups' })).toHaveAttribute('href', '#site=setup-b&tab=backups');
   await expect(primary).toHaveAttribute('href', '#site=setup-b&tab=backups');
-  const restoreStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Prove a full restore for setup-a' });
+  const restoreStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Test restoring setup-a' });
   await expect(restoreStep).toHaveClass(/setup-step-next/);
-  await expect(restoreStep).toContainText('No application-level restore proof is recorded');
-  await expect(restoreStep.getByRole('link', { name: 'Rehearse setup-a restore' })).toHaveAttribute('href', '#site=setup-a&tab=backups');
+  await expect(restoreStep).toContainText('No full restore test has passed yet');
+  await expect(restoreStep.getByRole('link', { name: 'Test setup-a restore' })).toHaveAttribute('href', '#site=setup-a&tab=backups');
 
   recoveryUnavailable = true;
   await page.locator('#refreshOnboarding').click();
@@ -230,7 +230,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(recoveryStep).toContainText('No backup is recorded for setup-b');
   await expect(primary).toHaveAttribute('href', '#site=setup-b&tab=backups');
   await expect(restoreStep).toHaveClass(/setup-step-next/);
-  await expect(restoreStep).toContainText('database import and application HTTP recovery are not proven');
+  await expect(restoreStep).toContainText('database import and website check have not passed yet');
 
   currentRecovery.last_rehearsal = {
     backup: 'backup-a', outcome: 'failed', level: 'application', error: 'database import failed',
@@ -251,8 +251,8 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(recoveryStep).toHaveClass(/setup-step-done/);
   await expect(recoveryStep).toContainText('Every active site has a backup that passed its file check');
   await expect(restoreStep).toHaveClass(/setup-step-done/);
-  await expect(restoreStep).toContainText('passed application-level restore proof in 42 seconds');
-  await expect(restoreStep.getByRole('link', { name: 'Review restore proof' })).toHaveAttribute('href', '#site=setup-a&tab=backups');
+  await expect(restoreStep).toContainText('passed a full restore test in 42 seconds');
+  await expect(restoreStep.getByRole('link', { name: 'Review restore test' })).toHaveAttribute('href', '#site=setup-a&tab=backups');
 
   await page.locator('#siteCreateTemplate').selectOption('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toContainText('Before you create this site');

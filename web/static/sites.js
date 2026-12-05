@@ -2070,12 +2070,12 @@
             output.textContent = 'Verifying…';
             try { await ctx.postJSON('/api/backups/verify', { site, backup: backup.name || backup.path }); output.textContent = 'Backup verified.'; } catch (error) { output.textContent = error.message; }
           }) : null,
-          ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Rehearse restore' : 'Test this backup', async () => {
-            output.textContent = 'Rehearsing restore…';
+          ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Test restore' : 'Test this backup', async () => {
+            output.textContent = 'Testing restore…';
             try {
               const result = await ctx.postJSON('/api/backups/rehearse', { site, backup: backup.name || backup.path });
               showActivityLink(
-                ctx.isAdministrator ? 'Restore rehearsal queued' : 'Restore test started. Your live site was not changed',
+                ctx.isAdministrator ? 'Restore test queued' : 'Restore test started. Your live site was not changed',
                 result.job_id,
                 'Return to Backups to review recovery status.',
               );

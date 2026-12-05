@@ -200,8 +200,8 @@
             ? 'The broker, durable queue, storage, audit, and required operational checks are passing.'
             : onlyPendingFirstWorkload
               ? sites?.length === 0
-                ? 'The offsite destination is ready. Create your first website, then make and verify a backup and complete an offsite restore rehearsal.'
-                : 'The offsite destination is ready. Create and verify an offsite backup for a website, then complete an offsite restore rehearsal.'
+                ? 'The backup destination is ready. Create your first website, then make a backup and test restoring it from offsite storage.'
+                : 'The backup destination is ready. Make an offsite backup for a website, then test restoring it from offsite storage.'
             : details.length
               ? `${details.join(' · ')}${remainingFailureCount ? ` · ${remainingFailureCount} more checks need attention. Open the health details below to see the full list.` : ''}`
               : checks.length === 0
@@ -289,28 +289,28 @@
         latestPassed.level === 'application' && latestPassed.backup === latestBackup.name,
       );
       let state = 'next';
-      let detail = 'No application-level restore proof is recorded. Create a verified backup, then rehearse its restore and require a database-backed HTTP check.';
+      let detail = 'No full restore test has passed yet. Make and check a backup, then test restoring the website and database and confirm the restored website loads.';
       if (!recovery) {
         state = 'unknown';
         detail = `Restore evidence for ${recoverySite.site} could not be checked: ${message(recoveryResult?.reason)}.`;
       } else if (applicationProven) {
         state = 'done';
-        detail = `The newest recovery point for ${recoverySite.site} passed application-level restore proof in ${Math.max(0, Math.round((latestPassed.duration_ms || 0) / 1000))} seconds. This is measured evidence, not an RTO guarantee.`;
+        detail = `The latest backup for ${recoverySite.site} passed a full restore test in ${Math.max(0, Math.round((latestPassed.duration_ms || 0) / 1000))} seconds. A page check confirmed the website and database worked. This records a successful test; it does not guarantee a recovery time.`;
       } else if (!latestBackup) {
-        detail = `${recoverySite.site} has no recovery point yet. Create and verify a backup before running a restore rehearsal.`;
+        detail = `${recoverySite.site} has no backup yet. Create and check one before testing a restore.`;
       } else if (latestAttempt?.backup === latestBackup.name && latestAttempt.outcome === 'failed') {
         state = 'attention';
-        detail = `The latest restore rehearsal for ${latestBackup.name} failed: ${latestAttempt.error || 'failure detail unavailable'}. Resolve the reported issue and run the rehearsal again.`;
+        detail = `The latest restore test for ${latestBackup.name} failed: ${latestAttempt.error || 'failure detail unavailable'}. Resolve the reported issue and run the test again.`;
       } else if (latestPassed?.backup === latestBackup.name && latestPassed.level !== 'application') {
-        detail = `${latestBackup.name} passed archive-level rehearsal, but database import and application HTTP recovery are not proven. Run the application-level restore rehearsal.`;
+        detail = `${latestBackup.name} passed a basic file restore test, but the database import and website check have not passed yet. Run the full restore test.`;
       } else if (latestPassed) {
-        detail = `The newest recovery point ${latestBackup.name} has no matching application-level proof. The last passing proof was for ${latestPassed.backup}; rehearse the newest backup.`;
+        detail = `The newest backup ${latestBackup.name} has not passed a full restore test. The most recent passing test was for ${latestPassed.backup}; test the newest backup.`;
       }
       steps.push({
-        title: `Prove a full restore for ${recoverySite.site}`,
+        title: `Test restoring ${recoverySite.site}`,
         detail,
         href: `#site=${encodeURIComponent(recoverySite.site)}&tab=backups`,
-        label: applicationProven ? 'Review restore proof' : `Rehearse ${recoverySite.site} restore`,
+        label: applicationProven ? 'Review restore test' : `Test ${recoverySite.site} restore`,
         state,
       });
     }
