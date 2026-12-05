@@ -46,8 +46,21 @@ stepanel_install_incomplete_mutation() {
   awk -F '\t' '
     NF && $2 != "inventory" && $2 != "preflight" { mutation = 1 }
     $2 == "commit" && $3 == "complete" { committed = 1 }
-    END { exit !(mutation && !committed) }
+    $2 == "recovery" && $3 == "acknowledged" { acknowledged = 1 }
+    END { exit !(mutation && !committed && !acknowledged) }
   ' "$latest"
+}
+
+stepanel_install_latest_recovery_acknowledged() {
+  local dir=$STEPANEL_INSTALL_JOURNAL_DIR entry latest=
+  [[ -d $dir && ! -L $dir ]] || return 1
+  for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [[ -e $entry || -L $entry ]] || continue
+    [[ $entry == *.tsv && -f $entry && ! -L $entry ]] || return 1
+    latest=$entry
+  done
+  [[ -n $latest ]] || return 1
+  awk -F '\t' '$2 == "recovery" && $3 == "acknowledged" { found = 1 } END { exit !found }' "$latest"
 }
 
 stepanel_install_leftovers() {
@@ -57,6 +70,8 @@ stepanel_install_leftovers() {
     else
       echo none
     fi
+  elif stepanel_install_latest_recovery_acknowledged; then
+    echo recovered
   elif [[ -e $STEPANEL_INSTALL_UNIT_FILE || -e $STEPANEL_INSTALL_APP_BINARY ]]; then
     echo ambiguous
   elif [[ ! -e $STEPANEL_INSTALL_JOURNAL_DIR && ! -L $STEPANEL_INSTALL_JOURNAL_DIR ]]; then

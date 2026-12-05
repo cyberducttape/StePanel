@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -150,8 +151,14 @@ func runInstallDoctor(out io.Writer) error {
 
 func runInstallationCommand(args []string, base, token string, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report")
+		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report|acknowledge-recovery")
 		return nil
+	}
+	if args[0] == "acknowledge-recovery" {
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install acknowledge-recovery")
+		}
+		return acknowledgeInstallationRecovery(out)
 	}
 	if args[0] == "doctor" {
 		if len(args) != 1 {
@@ -226,9 +233,249 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)
 	default:
-		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report")
+		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report|acknowledge-recovery")
 		return fmt.Errorf("unknown install command %q", args[0])
 	}
+}
+
+func acknowledgeInstallationRecovery(out io.Writer) error {
+	if os.Geteuid() != 0 {
+		return errors.New("run `sudo stepanelctl install acknowledge-recovery` after reviewing and repairing the host")
+	}
+	recoveryLock, err := acquireRecoveryAcknowledgementLock()
+	if err != nil {
+		return err
+	}
+	defer recoveryLock.Close()
+	state, err := readInstallationState()
+	if err != nil {
+		return err
+	}
+	journalName, err := latestRecoveryJournalName()
+	if err != nil {
+		return err
+	}
+	state.SourceJournal = journalName
+	journalPath := filepath.Join("/var/lib/stepanel/install-journal", journalName)
+	journal, mutation, committed, acknowledged, tail, err := readRecoveryJournal(journalPath)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	if !mutation || committed || acknowledged {
+		return errors.New("the newest journal has no unacknowledged incomplete installation transaction")
+	}
+	fmt.Fprintf(out, "Recovery journal: %s\n", state.SourceJournal)
+	fmt.Fprintln(out, "Recent journal records:")
+	for _, line := range tail {
+		fmt.Fprintf(out, "  %s\n", line)
+	}
+	fmt.Fprintln(out, "This command records your review; it does not repair packages, services, data, or configuration.")
+	fmt.Fprintf(out, "After reviewing the host and completing any required repair, type ACKNOWLEDGE %s: ", state.SourceJournal)
+	confirmation, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if strings.TrimSpace(confirmation) != "ACKNOWLEDGE "+state.SourceJournal {
+		return errors.New("recovery was not acknowledged; no journal changes were made")
+	}
+	if err := appendRecoveryAcknowledgement(journal); err != nil {
+		return err
+	}
+	journal.Close()
+	state.State = "partially_configured"
+	state.CurrentPhase = "installation_transaction"
+	state.UpdatedAt = time.Now().UTC()
+	if err := writeInstallationState(state); err != nil {
+		return fmt.Errorf("recovery acknowledgement was journaled, but installation status could not be refreshed: %w", err)
+	}
+	fmt.Fprintln(out, "Recovery review recorded. Re-run the guided installer or install command; it will reuse saved setup answers when available and repeat host preflight.")
+	return nil
+}
+
+func latestRecoveryJournalName() (string, error) {
+	const directory = "/var/lib/stepanel/install-journal"
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("installer journal directory is unavailable or unsafe")
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
+		return "", errors.New("installer journal directory has unsafe ownership or permissions")
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return "", err
+	}
+	latest := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".tsv") {
+			return "", fmt.Errorf("installer journal directory contains unexpected entry %q", name)
+		}
+		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
+			return "", errors.New("installer journal directory contains an unsafe entry")
+		}
+		latest = name // ReadDir returns names in lexical order; journal names are timestamped.
+	}
+	if latest == "" {
+		return "", errors.New("installer journal directory contains no journal")
+	}
+	return latest, nil
+}
+
+func acquireRecoveryAcknowledgementLock() (*os.File, error) {
+	const lockDir = "/run/stepanel-installer"
+	if err := os.Mkdir(lockDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	info, err := os.Lstat(lockDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("installer lock directory is unavailable or unsafe")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != 0 || info.Mode().Perm() != 0o700 {
+		return nil, errors.New("installer lock directory must be root-owned with mode 0700")
+	}
+	fd, err := syscall.Open(filepath.Join(lockDir, "installer.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	var lockStat syscall.Stat_t
+	if err := syscall.Fstat(fd, &lockStat); err != nil || lockStat.Uid != 0 || lockStat.Mode&syscall.S_IFMT != syscall.S_IFREG || lockStat.Mode&0o077 != 0 {
+		syscall.Close(fd)
+		return nil, errors.New("installer lock file has unsafe ownership, type, or permissions")
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		syscall.Close(fd)
+		return nil, errors.New("another installer is active; retry after it finishes")
+	}
+	return os.NewFile(uintptr(fd), "installer.lock"), nil
+}
+
+func readRecoveryJournal(path string) (*os.File, bool, bool, bool, []string, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, false, false, nil, err
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil || stat.Uid != 0 || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0o077 != 0 || stat.Size > 16<<20 {
+		syscall.Close(fd)
+		return nil, false, false, false, nil, errors.New("recovery journal has unsafe ownership, type, permissions, or size")
+	}
+	file := os.NewFile(uintptr(fd), path)
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 1024), 4096)
+	var mutation, committed, acknowledged bool
+	var tail []string
+	for scanner.Scan() {
+		line := scanner.Text()
+		columns := strings.SplitN(line, "\t", 5)
+		if len(columns) == 5 {
+			phase, status := columns[1], columns[2]
+			if phase != "inventory" && phase != "preflight" {
+				mutation = true
+			}
+			if phase == "commit" && status == "complete" {
+				committed = true
+			}
+			if phase == "recovery" && status == "acknowledged" {
+				acknowledged = true
+			}
+		}
+		tail = append(tail, line)
+		if len(tail) > 8 {
+			tail = tail[1:]
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		file.Close()
+		return nil, false, false, false, nil, err
+	}
+	return file, mutation, committed, acknowledged, tail, nil
+}
+
+func appendRecoveryAcknowledgement(file *os.File) error {
+	fd, err := syscall.Open(file.Name(), syscall.O_WRONLY|syscall.O_APPEND|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil || stat.Uid != 0 || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0o077 != 0 {
+		return errors.New("recovery journal changed or has unsafe permissions")
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("recovery journal is in use; retry after the active operation finishes")
+	}
+	line := time.Now().UTC().Format(time.RFC3339) + "\trecovery\tacknowledged\tmanual\toperator reviewed and acknowledged host recovery\n"
+	n, err := syscall.Write(fd, []byte(line))
+	if err != nil {
+		return err
+	}
+	if n != len(line) {
+		return io.ErrShortWrite
+	}
+	return syscall.Fsync(fd)
+}
+
+func writeInstallationState(state installationState) error {
+	if os.Geteuid() != 0 {
+		return errors.New("installation status can only be updated by root")
+	}
+	directory := filepath.Dir(installationStatePath)
+	dirInfo, err := os.Lstat(directory)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("installation status directory is unavailable or unsafe")
+	}
+	if stat, ok := dirInfo.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || dirInfo.Mode().Perm()&0o022 != 0 {
+		return errors.New("installation status directory has unsafe ownership or permissions")
+	}
+	if info, err := os.Lstat(installationStatePath); err == nil {
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("installation status file has an unsafe type")
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
+			return errors.New("installation status file has unsafe ownership or permissions")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	temporary, err := os.CreateTemp(directory, ".installation-state.*")
+	if err != nil {
+		return err
+	}
+	name := temporary.Name()
+	defer os.Remove(name)
+	if err := temporary.Chown(0, 0); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Chmod(0o644); err != nil {
+		temporary.Close()
+		return err
+	}
+	encoder := json.NewEncoder(temporary)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(state); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, installationStatePath); err != nil {
+		return err
+	}
+	dirfd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(dirfd)
+	return syscall.Fsync(dirfd)
 }
 
 // applyInstallationProgress overlays current checks on the durable journal

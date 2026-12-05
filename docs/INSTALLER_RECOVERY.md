@@ -36,7 +36,13 @@ The installer also checks the newest journal when `/etc/ste-panel.env` exists.
 If a journal moved beyond read-only inventory/preflight but has no completed `commit`,
 the environment file may have been staged by an interrupted transaction; the
 installer refuses to treat it as proof of a complete installation. Review the
-journal and host state before retrying an upgrade.
+journal and host state before retrying an upgrade. After repairing or
+confirming the host state, record that review with
+`sudo stepanelctl install acknowledge-recovery`; it requires you to type the
+journal name and appends a recovery acknowledgement under the installer lock.
+It then permits guided setup or upgrade to repeat host preflight using the
+saved settings. This acknowledgement records an operator decision; it does not
+repair packages, services, data, or configuration, or verify the recovery.
 
 ## Installation state and resume commands
 
@@ -58,6 +64,7 @@ stepanelctl install status
 stepanelctl install verify
 stepanelctl install resume
 stepanelctl install report
+sudo stepanelctl install acknowledge-recovery
 ```
 
 `doctor` checks local bootstrap prerequisites and marks quotas for authoritative

@@ -61,7 +61,7 @@ func usage() {
 Environment: STEPANEL_URL (default http://127.0.0.1:8080), STEPANEL_TOKEN
 
 Commands:
-  install doctor|plan|status|resume|verify|report
+  install doctor|plan|status|resume|verify|report|acknowledge-recovery
   status | doctor [--production] [--json] | capabilities
   sites list | site inspect NAME | site create --site NAME [--template php|wordpress]
   backup list [--site NAME] | backup create --site NAME [--include-databases] [--wait]

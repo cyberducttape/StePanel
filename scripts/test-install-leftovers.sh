@@ -40,5 +40,8 @@ printf '2026-12-04T12:42:00Z\tdependency_installation\tstarted\tmanual\tpackages
 expect ambiguous 'environment file does not hide an interrupted mutation'
 printf '2026-12-04T12:42:01Z\tcommit\tcomplete\tretained\tinstallation committed\n' >> "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
 expect none 'committed installation remains an upgrade'
+rm "$STEPANEL_INSTALL_ENV_FILE"
+printf '2026-12-04T12:42:02Z\trecovery\tacknowledged\tmanual\toperator reviewed host recovery\n' >> "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
+expect recovered 'reviewed recovery can resume a fresh install'
 
 echo 'installer leftover classification passed'

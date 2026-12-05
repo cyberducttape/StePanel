@@ -77,6 +77,9 @@ def main():
         if recovery == "required" or (phase == "recovery" and status == "required"):
             attention = True
             current = "installation_transaction"
+        elif phase == "recovery" and status == "acknowledged":
+            attention = False
+            current = "installation_transaction"
 
     pending = [phase for phase in PHASES if phase not in completed]
     if attention:

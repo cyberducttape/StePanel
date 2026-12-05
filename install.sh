@@ -104,6 +104,9 @@ case "$(STEPANEL_INSTALL_ENV_FILE=$ENV_FILE stepanel_install_leftovers)" in
   read-only)
     echo 'An earlier installation attempt stopped while only inspecting this host (its journal has no changes); continuing with a fresh installation.'
     ;;
+  recovered)
+    echo 'An operator reviewed and acknowledged the previous recovery journal; continuing with a fresh host preflight.'
+    ;;
   ambiguous)
     if [[ -f "$ENV_FILE" ]]; then
       echo 'Installation state is ambiguous: the newest journal moved beyond read-only preflight but did not record a completed commit.' >&2

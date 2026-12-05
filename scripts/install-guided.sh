@@ -144,6 +144,9 @@ case $leftovers in
   read-only)
     echo 'An earlier installation attempt stopped while only inspecting this host (no changes were made); continuing.'
     ;;
+  recovered)
+    echo 'An operator reviewed and acknowledged the previous recovery journal; continuing with a fresh host preflight.'
+    ;;
   none|'') ;;
   *)
     if "$sudo_bin" test -f /etc/ste-panel.env; then
