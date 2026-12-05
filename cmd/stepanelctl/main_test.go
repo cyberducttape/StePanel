@@ -371,6 +371,47 @@ func TestInterruptedInstallDiagnosticsDoNotRunLiveProbes(t *testing.T) {
 	}
 }
 
+func TestAmbiguousInstallDiagnosticsDoNotRunLiveProbes(t *testing.T) {
+	state := installationState{State: "ambiguous", CurrentPhase: "host_discovery"}
+	tests := []struct {
+		name    string
+		run     func(installationState, func() []installationCheck, io.Writer) error
+		wantErr bool
+	}{
+		{name: "status", run: runInstallationStatus},
+		{name: "plan", run: runInstallationPlan},
+		{name: "verify", run: runInstallationVerification, wantErr: true},
+		{name: "resume", run: runInstallationResume, wantErr: true},
+		{name: "report", run: runInstallationReport},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			probes := 0
+			var output bytes.Buffer
+			err := test.run(state, func() []installationCheck {
+				probes++
+				return []installationCheck{{Name: "offsite backup access", Status: "PASS"}}
+			}, &output)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, test.wantErr)
+			}
+			if probes != 0 {
+				t.Fatalf("ran %d live checks for an unclassified installation", probes)
+			}
+			if !strings.Contains(output.String(), "Manual review required") && !strings.Contains(output.String(), "installation recovery") {
+				t.Fatalf("ambiguous installation output omitted its review gate:\n%s", output.String())
+			}
+			if test.name != "report" {
+				for _, want := range []string{"install-journal", "INSTALLER_RECOVERY.md"} {
+					if !strings.Contains(output.String(), want) {
+						t.Errorf("review output missing %q:\n%s", want, output.String())
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestLiveInstallChecksDiscloseOAuthRefreshSideEffect(t *testing.T) {
 	state := installationState{InstallationID: "install-1", State: "partially_configured"}
 	checks := func() []installationCheck {

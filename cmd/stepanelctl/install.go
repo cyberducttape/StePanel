@@ -257,6 +257,22 @@ func installationRecoveryCheck(state installationState) installationCheck {
 	return installationCheck{Name: "installation recovery", Status: "PENDING", Detail: detail}
 }
 
+func ambiguousInstallationCheck() installationCheck {
+	return installationCheck{
+		Name:   "installation recovery",
+		Status: "PENDING",
+		Detail: "StePanel files or services exist without a trustworthy installation record; inspect /var/lib/stepanel/install-journal and docs/INSTALLER_RECOVERY.md before retrying setup",
+	}
+}
+
+func printAmbiguousInstallationReview(state installationState, out io.Writer) {
+	_ = printInstallationStatus(state, out)
+	fmt.Fprintln(out, "\nManual review required:")
+	fmt.Fprintln(out, "StePanel files or services exist, but the installer cannot determine whether setup completed safely.")
+	fmt.Fprintln(out, "Live checks are paused because backup checks may refresh and save OAuth credentials.")
+	fmt.Fprintln(out, "Inspect /var/lib/stepanel/install-journal, existing StePanel services and files, and docs/INSTALLER_RECOVERY.md before retrying setup.")
+}
+
 func printInterruptedInstallationStatus(state installationState, out io.Writer) error {
 	if err := printInstallationStatus(state, out); err != nil {
 		return err
@@ -965,6 +981,10 @@ func runInstallationStatus(state installationState, liveChecks func() []installa
 	if state.State == "requires_attention" {
 		return printInterruptedInstallationStatus(state, out)
 	}
+	if state.State == "ambiguous" {
+		printAmbiguousInstallationReview(state, out)
+		return nil
+	}
 	checks := liveChecks()
 	state = applyInstallationProgress(state, checks)
 	if err := printInstallationStatus(state, out); err != nil {
@@ -983,6 +1003,10 @@ func runInstallationVerification(state installationState, liveChecks func() []in
 		printInstallationRecoveryGuidance(state, out)
 		return errors.New("review and acknowledge the interrupted installation before running live verification")
 	}
+	if state.State == "ambiguous" {
+		printAmbiguousInstallationReview(state, out)
+		return errors.New("review the unclassified installation before running live verification")
+	}
 	checks := liveChecks()
 	printInstallationLiveCheckNotice(out)
 	for _, check := range checks {
@@ -998,6 +1022,10 @@ func runInstallationResume(state installationState, liveChecks func() []installa
 	if state.State == "requires_attention" {
 		printInstallationRecoveryGuidance(state, out)
 		return errors.New("review and acknowledge the interrupted installation before retrying")
+	}
+	if state.State == "ambiguous" {
+		printAmbiguousInstallationReview(state, out)
+		return errors.New("review the unclassified installation before retrying")
 	}
 	checks := liveChecks()
 	printInstallationLiveCheckNotice(out)
@@ -1017,6 +1045,8 @@ func runInstallationReport(state installationState, liveChecks func() []installa
 	checks := []installationCheck(nil)
 	if state.State == "requires_attention" {
 		checks = []installationCheck{installationRecoveryCheck(state)}
+	} else if state.State == "ambiguous" {
+		checks = []installationCheck{ambiguousInstallationCheck()}
 	} else {
 		checks = liveChecks()
 		state = applyInstallationProgress(state, checks)
@@ -1033,6 +1063,10 @@ func runInstallationReport(state installationState, liveChecks func() []installa
 func runInstallationPlan(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
 	if state.State == "requires_attention" {
 		printInstallationRecoveryGuidance(state, out)
+		return nil
+	}
+	if state.State == "ambiguous" {
+		printAmbiguousInstallationReview(state, out)
 		return nil
 	}
 	checks := liveChecks()

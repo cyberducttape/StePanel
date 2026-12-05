@@ -87,7 +87,12 @@ phase checks for committed installs. When recovery review is required, `status`
 and `report` show the recovery instructions without probing services, the panel
 API, or backup storage. `verify` and `resume` also stop at the recovery gate
 until the operator reviews and acknowledges the interrupted transaction.
-`verify` runs those checks and returns an error while required checks are pending.
+An `ambiguous` installation (StePanel files or services exist without a
+trustworthy state record) also stops before live probes; inspect the journal,
+services, and files using the manual recovery guidance before retrying setup.
+This avoids changing OAuth credentials while the host's install state is
+unknown. `verify` runs live checks only after the recovery gate is clear and
+returns an error while required checks are pending.
 For an interrupted pre-commit transaction, `resume` prints the journal-review
 and acknowledgement steps, followed by the saved-settings installer command
 when one was recorded. Review and repair the host before acknowledging; the
