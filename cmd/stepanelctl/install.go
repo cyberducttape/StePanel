@@ -779,16 +779,16 @@ func readInstallationState() (installationState, error) {
 }
 
 func printInstallationStatus(state installationState, out io.Writer) error {
-	fmt.Fprintf(out, "Installation: %s\nID: %s\nCurrent phase: %s\nUpdated: %s\n", state.State, state.InstallationID, state.CurrentPhase, state.UpdatedAt.Format(time.RFC3339))
+	fmt.Fprintf(out, "Installation: %s\nID: %s\nCurrent phase: %s\nUpdated: %s\n", installationStateLabel(state.State), state.InstallationID, installationPhaseLabel(state.CurrentPhase), state.UpdatedAt.Format(time.RFC3339))
 	if state.PanelHostname != "" {
 		fmt.Fprintf(out, "Panel hostname: %s\n", state.PanelHostname)
 	}
-	fmt.Fprintf(out, "Completed: %s\nPending: %s\nNeeds revalidation: %s\n", strings.Join(state.CompletedPhases, ", "), strings.Join(state.PendingPhases, ", "), strings.Join(state.NeedsRevalidation, ", "))
+	fmt.Fprintf(out, "Completed: %s\nPending: %s\nNeeds revalidation: %s\n", formatInstallationPhases(state.CompletedPhases), formatInstallationPhases(state.PendingPhases), formatRevalidationChecks(state.NeedsRevalidation))
 	return nil
 }
 
 func printInstallationPlan(state installationState, out io.Writer) error {
-	fmt.Fprintf(out, "Installation %s · state %s\n", state.InstallationID, state.State)
+	fmt.Fprintf(out, "Installation %s · %s\n", state.InstallationID, installationStateLabel(state.State))
 	if len(state.Profile) != 0 {
 		for _, key := range []string{"os", "package_manager", "web_server", "database"} {
 			if value := state.Profile[key]; value != "" {
@@ -805,9 +805,79 @@ func printInstallationPlan(state installationState, out io.Writer) error {
 		if completed[phase] {
 			status = "COMPLETE"
 		}
-		fmt.Fprintf(out, "%02d  %-30s %s\n", i+1, phase, status)
+		fmt.Fprintf(out, "%02d  %-32s %s\n", i+1, installationPhaseLabel(phase), status)
 	}
 	return nil
+}
+
+var installationPhaseLabels = map[string]string{
+	"host_discovery":            "Host discovery",
+	"installation_profile":      "Choose your hosting setup",
+	"dependency_preflight":      "Check required software and resources",
+	"administrator_enrollment":  "Create the administrator account",
+	"storage_and_notifications": "Set up backups and alerts",
+	"change_review":             "Review planned changes",
+	"installation_transaction":  "Install and configure services",
+	"first_login_verification":  "Verify panel access",
+	"first_website":             "Create your first website",
+	"recovery_verification":     "Test backup recovery",
+	"complete":                  "Complete",
+	"notification_delivery":     "Notification delivery",
+	"public_dns":                "Public DNS",
+	"trusted_https":             "Trusted HTTPS",
+	"external_login":            "External login access",
+	"offsite_backup_access":     "Offsite backup access",
+	"restore_rehearsal":         "Restore rehearsal",
+}
+
+func installationPhaseLabel(phase string) string {
+	if label := installationPhaseLabels[phase]; label != "" {
+		return label
+	}
+	return strings.ToUpper(strings.ReplaceAll(phase, "_", " "))
+}
+
+func installationStateLabel(state string) string {
+	switch state {
+	case "not_started":
+		return "Not started"
+	case "partially_configured":
+		return "Setup in progress"
+	case "core_ready":
+		return "Panel installed; first-use checks remain"
+	case "complete":
+		return "Setup complete"
+	case "requires_attention":
+		return "Needs recovery review"
+	case "ambiguous":
+		return "Installation state needs review"
+	case "legacy_untracked":
+		return "Existing installation needs verification"
+	default:
+		return strings.ToUpper(strings.ReplaceAll(state, "_", " "))
+	}
+}
+
+func formatInstallationPhases(phases []string) string {
+	labels := make([]string, 0, len(phases))
+	for _, phase := range phases {
+		labels = append(labels, installationPhaseLabel(phase))
+	}
+	if len(labels) == 0 {
+		return "none"
+	}
+	return strings.Join(labels, ", ")
+}
+
+func formatRevalidationChecks(checks []string) string {
+	labels := make([]string, 0, len(checks))
+	for _, check := range checks {
+		labels = append(labels, installationPhaseLabel(check))
+	}
+	if len(labels) == 0 {
+		return "none"
+	}
+	return strings.Join(labels, ", ")
 }
 
 func verifyInstallation(state installationState) []installationCheck {

@@ -110,6 +110,39 @@ func TestParsePreviousInstallAnswerRequiresExplicitChoice(t *testing.T) {
 	}
 }
 
+func TestInstallationStatusAndPlanUseOperatorLabels(t *testing.T) {
+	state := installationState{
+		InstallationID:    "test-id",
+		State:             "partially_configured",
+		CurrentPhase:      "first_login_verification",
+		CompletedPhases:   []string{"host_discovery"},
+		PendingPhases:     []string{"first_login_verification", "first_website"},
+		NeedsRevalidation: []string{"public_dns", "trusted_https"},
+	}
+	var status bytes.Buffer
+	if err := printInstallationStatus(state, &status); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Setup in progress", "Verify panel access", "Host discovery", "Create your first website", "Public DNS, Trusted HTTPS"} {
+		if !strings.Contains(status.String(), want) {
+			t.Errorf("status output missing %q:\n%s", want, status.String())
+		}
+	}
+	if strings.Contains(status.String(), "first_login_verification") || strings.Contains(status.String(), "partially_configured") {
+		t.Errorf("status output leaked internal identifiers:\n%s", status.String())
+	}
+
+	var plan bytes.Buffer
+	if err := printInstallationPlan(state, &plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Setup in progress", "Choose your hosting setup", "Test backup recovery"} {
+		if !strings.Contains(plan.String(), want) {
+			t.Errorf("plan output missing %q:\n%s", want, plan.String())
+		}
+	}
+}
+
 func TestRenderReadinessReportExplainsFailuresAndNextSteps(t *testing.T) {
 	var output bytes.Buffer
 	report := readinessReport{
