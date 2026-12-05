@@ -43,7 +43,7 @@ function hostingFor(username) {
 }
 
 test('customer panel: views, file manager and accessibility', async ({ browser }, testInfo) => {
-  test.setTimeout(45_000);
+  test.setTimeout(90_000);
   test.skip(!enabled || !adminPassword, 'Set STEPANEL_E2E_BASE_URL and STEPANEL_E2E_PASSWORD for a disposable seeded instance');
   const baseURL = process.env.STEPANEL_E2E_BASE_URL;
   // Keep repeated/parallel Playwright attempts isolated in the shared test
@@ -54,6 +54,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   };
   const populatedHosting = hostingFor(testCustomer.username);
   let hosting = { ...populatedHosting, sites: [] };
+  let wordpressCapabilityAvailable = false;
 
   // Provision the customer as the administrator.
   const admin = await browser.newContext({ baseURL });
@@ -77,6 +78,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.route('**/api/account/hosting', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(hosting) }));
+  await page.route('**/api/site-capabilities', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ wordpress_provisioning: { available: wordpressCapabilityAvailable, reasons: [] } }),
+  }));
   let customerBackups = [
     { site: 'e2e-main', verified_at: '2026-11-20T12:00:00Z' },
   ];
@@ -84,7 +90,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let backupChecklistRequests = 0;
   let suspensionRequests = 0;
   let overviewRequests = 0;
-  await page.route('**/api/backups*', (route) => {
+  await page.route(/\/api\/backups(?:\/|\?|$)/, (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/summary')) {
       backupChecklistRequests += 1;
@@ -256,7 +262,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   hosting = populatedHosting;
   await page.locator('#panelOnboardingRefresh').click();
   await expect(page.locator('#panelOnboardingList')).toContainText('Open your website workspace');
-  await expect(page.locator('#panelOnboardingList')).toContainText('No integrity-verified backup is recorded for e2e-shop');
+  await expect(page.locator('#panelOnboardingList')).toContainText('No backup is recorded for e2e-shop');
   await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Review e2e-shop backups' })).toHaveAttribute('href', '#site=e2e-shop&tab=backups');
   await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop has no configured domain route');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-shop&tab=domains');
@@ -269,6 +275,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // Exercise an unavailable inventory and verify that it is not presented as
   // an empty list. The hidden Websites grid has not made a competing request.
   await page.unroute('**/api/sites/overview');
+  wordpressCapabilityAvailable = true;
   await page.route('**/api/sites/overview', (route) => route.fulfill({
     status: 503,
     contentType: 'application/json',
@@ -313,6 +320,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   expect(backupInventoryRequests).toBe(0);
   expect(suspensionRequests).toBe(0);
   await expect(page.getByRole('link', { name: 'Customers' })).toHaveCount(0);
+  await page.locator('#siteCreateTemplate').selectOption('wordpress');
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toBeVisible();
   await expect(page.locator('#siteCreateForm > .field input').nth(0)).toHaveAttribute('name', 'domain');

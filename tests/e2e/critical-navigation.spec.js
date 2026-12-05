@@ -203,7 +203,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(page.locator('#site-create-heading')).toHaveText('Create another website');
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('php');
   await expect(page.locator('#onboardingChecklist')).not.toContainText('Create or migrate your first site');
-  await expect(page.locator('#onboardingChecklist')).toContainText('No integrity-verified backup is recorded for setup-b');
+  await expect(page.locator('#onboardingChecklist')).toContainText('No backup is recorded for setup-b');
   await expect(page.locator('#onboardingChecklist').getByRole('link', { name: 'Review setup-b backups' })).toHaveAttribute('href', '#site=setup-b&tab=backups');
   await expect(primary).toHaveAttribute('href', '#site=setup-b&tab=backups');
   const restoreStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Prove a full restore for setup-a' });

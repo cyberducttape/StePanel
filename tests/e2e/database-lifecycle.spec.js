@@ -19,13 +19,6 @@ test('administrator and site workspace database lifecycle use preview and safety
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).not.toHaveURL(/\/login$/);
 
-  // Keep the lifecycle form active in this mocked browser contract even when
-  // the test host does not have a local database helper installed.
-  await page.addInitScript(() => {
-    const enableDatabaseForm = () => document.querySelectorAll('#databaseForm button').forEach((button) => { button.disabled = false; });
-    new MutationObserver(enableDatabaseForm).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
-  });
-
   const databases = [
     { name: 'site_db', site: 'shop', user: 'site_user', bytes: 4096, encoding: 'utf8mb4' },
     { name: 'admin_db', site: 'shop', user: 'admin_user', bytes: 8192, encoding: 'utf8mb4' },
@@ -80,7 +73,7 @@ test('administrator and site workspace database lifecycle use preview and safety
 
   const sitePassword = sitePanel.getByLabel('New password for site_new');
   await sitePassword.fill('Rotated-site-database-password-456');
-  await sitePanel.locator('form').filter({ has: sitePassword }).getByRole('button', { name: 'Rotate credentials' }).click();
+  await sitePanel.locator('.resource-list-item').filter({ hasText: 'site_new' }).getByRole('button', { name: 'Rotate credentials' }).click();
   await expect(sitePanel).toContainText('Credentials rotated for site_new');
   expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/site_new/credentials'))?.body).toMatchObject({ user: 'site_new_user', password: 'Rotated-site-database-password-456' });
 
@@ -96,8 +89,13 @@ test('administrator and site workspace database lifecycle use preview and safety
 
   await page.goto('/');
   const adminTools = page.locator('#customer-admin-tools');
-  await adminTools.locator('summary').click();
+  await adminTools.locator(':scope > summary').click();
   const adminForm = page.locator('#databaseForm');
+  // The real host correctly disables writes without a managed database
+  // helper. This contract mocks that helper, so activate the UI and reload
+  // the script that intentionally declined to initialize the disabled form.
+  await adminForm.locator('button[type="submit"]').evaluate((button) => { button.disabled = false; });
+  await page.addScriptTag({ url: new URL('/static/database.js', page.url()).href });
   await adminForm.getByLabel('Database name').fill('admin_new');
   await adminForm.getByLabel('Database user').fill('admin_new_user');
   await adminForm.getByLabel('Owning site').fill('shop');

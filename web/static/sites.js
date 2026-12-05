@@ -1499,12 +1499,13 @@
         const rotationOutput = ctx.statusOutput();
         return el('form', { className: 'database-inline', onSubmit: async (event) => {
           event.preventDefault();
-          const buttonNode = event.currentTarget.querySelector('button[type="submit"]');
+          const form = event.currentTarget;
+          const buttonNode = form.querySelector('button[type="submit"]');
           buttonNode.disabled = true;
           rotationOutput.textContent = 'Rotating credentials…';
           try {
             await ctx.patchJSON(`/api/databases/${encodeURIComponent(db.name)}/credentials`, { user: db.user, password: password.querySelector('input').value });
-            event.currentTarget.reset();
+            form.reset();
             rotationOutput.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;
           } catch (error) { rotationOutput.textContent = error.message; }
           finally { buttonNode.disabled = false; }

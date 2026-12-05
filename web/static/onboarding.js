@@ -212,8 +212,6 @@
       }
     }
 
-    if (isAdmin && alertVerificationStep) steps.push(alertVerificationStep);
-
     if (sites === null) {
       steps.push({
         title: isAdmin ? 'Create or migrate your first site' : 'Open your assigned site',
@@ -313,6 +311,10 @@
         state,
       });
     }
+
+    // Alert delivery must be verified before relying on production workloads,
+    // but it should not block the first website or its first recovery proof.
+    if (isAdmin && alertVerificationStep) steps.push(alertVerificationStep);
 
     // A first workload is needed to collect backup evidence. Let site creation
     // proceed when core health is ready, only first-workload checks are
