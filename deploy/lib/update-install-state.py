@@ -27,7 +27,9 @@ def derive_state(records, old, source_journal, installer_path="", settings_path=
     profile = {}
     hostname = ""
     offsite_target = ""
-    for _, phase, status, recovery, detail in records:
+    external_login_hostname = ""
+    external_login_verified_at = ""
+    for timestamp, phase, status, recovery, detail in records:
         if phase == "inventory" and status == "started":
             for key in ("os", "package_manager", "web_server", "database"):
                 match = re.search(r"(?:^| )" + key + r"=([^ ]+)", detail)
@@ -41,6 +43,9 @@ def derive_state(records, old, source_journal, installer_path="", settings_path=
             match = re.search(r"(?:^| )panel_hostname=([^ ]+)", detail)
             if match:
                 hostname = match.group(1)
+                if external_login_hostname != hostname:
+                    external_login_hostname = ""
+                    external_login_verified_at = ""
             match = re.search(r"(?:^| )offsite_target=([^ ]+)", detail)
             if match:
                 offsite_target = match.group(1)
@@ -54,6 +59,14 @@ def derive_state(records, old, source_journal, installer_path="", settings_path=
             # The journal records local core readiness only. Full first-login
             # verification also checks services, public DNS, and trusted HTTPS.
             current = "first_login_verification"
+        elif (
+            phase == "verification"
+            and status == "external_login_verified"
+            and "external_login=operator_confirmed_from_separate_network" in detail
+            and hostname
+        ):
+            external_login_hostname = hostname
+            external_login_verified_at = timestamp
         if recovery == "required" or (phase == "recovery" and status == "required"):
             attention = True
             current = "installation_transaction"
@@ -70,14 +83,20 @@ def derive_state(records, old, source_journal, installer_path="", settings_path=
         state = "partially_configured"
     else:
         state = "not_started"
-    return {
+    needs_revalidation = [
+        "public_dns", "trusted_https", "external_login",
+        "offsite_backup_access", "notification_delivery", "restore_rehearsal",
+    ]
+    if external_login_hostname == hostname and external_login_verified_at:
+        needs_revalidation.remove("external_login")
+    result = {
         "schema_version": 1,
         "installation_id": old.get("installation_id") or str(uuid.uuid4()),
         "state": state,
         "current_phase": current,
         "completed_phases": [phase for phase in PHASES if phase in completed],
         "pending_phases": pending,
-        "needs_revalidation": ["public_dns", "trusted_https", "external_login", "offsite_backup_access", "notification_delivery", "restore_rehearsal"],
+        "needs_revalidation": needs_revalidation,
         "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "profile": profile,
         "panel_hostname": hostname,
@@ -86,6 +105,10 @@ def derive_state(records, old, source_journal, installer_path="", settings_path=
         "installer_path": installer_path,
         "settings_path": settings_path,
     }
+    if external_login_hostname == hostname and external_login_verified_at:
+        result["external_login_hostname"] = external_login_hostname
+        result["external_login_verified_at"] = external_login_verified_at
+    return result
 
 
 def main():

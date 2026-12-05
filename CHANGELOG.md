@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **External first-login verification.** Install status now keeps the access
+  phase pending until an operator confirms the panel login page from a
+  separate network. The hostname-bound confirmation is recorded in the
+  installer journal and must be repeated if the panel hostname changes.
+
 - **Simpler customer account setup.** The administrator can create an account
   using only a generated temporary password. The customer chooses a permanent
   password and enrolls their own authenticator at first sign-in; site

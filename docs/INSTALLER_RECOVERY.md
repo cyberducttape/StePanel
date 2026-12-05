@@ -57,7 +57,9 @@ the installer and saved-settings paths needed for a recovery retry, and checks
 that still need revalidation. These paths identify files but do not store their
 contents. It never contains administrator passwords, encryption keys, SMTP
 credentials, backup credentials, or raw journal detail. The append-only
-journal remains authoritative if the derived file is missing or stale.
+journal remains authoritative if the derived file is missing or stale. A
+separate-network login check records only the panel hostname and confirmation
+time; the journal records that an operator attested to the check.
 
 Use the local CLI to inspect progress or retry validation without rerunning
 package installation and the setup questions:
@@ -69,6 +71,7 @@ stepanelctl install status
 stepanelctl install verify
 stepanelctl install resume
 stepanelctl install report
+sudo stepanelctl install confirm-external-login
 sudo stepanelctl install acknowledge-recovery
 ```
 
@@ -88,6 +91,14 @@ package, service, or filesystem changes. Correct the named issue first, then
 run it again. An OAuth refresh may update the private rclone credential file;
 the remote check only confirms read access and does not retest upload
 permission.
+
+The first-login phase remains pending until a person opens
+`https://PANEL_HOSTNAME/login` from a device on a different network and records
+that check with `sudo stepanelctl install confirm-external-login`. The command
+requires typing the hostname from the installed settings and writes an
+operator-attestation record to the installer journal. It cannot independently
+prove that an outside network reached the host. A later installation with a
+different panel hostname requires a new confirmation.
 
 The final website and recovery phases use the administrator-only
 `/api/install/progress` endpoint. Set `STEPANEL_TOKEN` to an administrator
@@ -117,8 +128,10 @@ Hostname validation queries public DNS resolvers rather than the host's local
 resolver or `/etc/hosts`. A returned address still does not prove it points to
 this server. The HTTPS check runs from the host and validates the trusted
 certificate and login route; it cannot prove access from another network.
-Backup restore rehearsal and external login access require separate operator
-verification.
+Backup restore rehearsal requires separate operator verification. The CLI
+records an explicit hostname-bound operator confirmation for external login;
+it does not represent that confirmation as a network probe performed by the
+host.
 
 | Phase | What is recorded | Failure/recovery contract |
 | --- | --- | --- |

@@ -33,20 +33,22 @@ var installationPhases = []string{
 }
 
 type installationState struct {
-	SchemaVersion     int               `json:"schema_version"`
-	InstallationID    string            `json:"installation_id"`
-	State             string            `json:"state"`
-	CurrentPhase      string            `json:"current_phase"`
-	CompletedPhases   []string          `json:"completed_phases"`
-	PendingPhases     []string          `json:"pending_phases"`
-	NeedsRevalidation []string          `json:"needs_revalidation"`
-	UpdatedAt         time.Time         `json:"updated_at"`
-	Profile           map[string]string `json:"profile"`
-	PanelHostname     string            `json:"panel_hostname"`
-	OffsiteTarget     string            `json:"offsite_target"`
-	SourceJournal     string            `json:"source_journal"`
-	InstallerPath     string            `json:"installer_path,omitempty"`
-	SettingsPath      string            `json:"settings_path,omitempty"`
+	SchemaVersion           int               `json:"schema_version"`
+	InstallationID          string            `json:"installation_id"`
+	State                   string            `json:"state"`
+	CurrentPhase            string            `json:"current_phase"`
+	CompletedPhases         []string          `json:"completed_phases"`
+	PendingPhases           []string          `json:"pending_phases"`
+	NeedsRevalidation       []string          `json:"needs_revalidation"`
+	UpdatedAt               time.Time         `json:"updated_at"`
+	Profile                 map[string]string `json:"profile"`
+	PanelHostname           string            `json:"panel_hostname"`
+	OffsiteTarget           string            `json:"offsite_target"`
+	SourceJournal           string            `json:"source_journal"`
+	InstallerPath           string            `json:"installer_path,omitempty"`
+	SettingsPath            string            `json:"settings_path,omitempty"`
+	ExternalLoginHostname   string            `json:"external_login_hostname,omitempty"`
+	ExternalLoginVerifiedAt string            `json:"external_login_verified_at,omitempty"`
 }
 
 type installationCheck struct {
@@ -160,7 +162,7 @@ func runInstallDoctor(out io.Writer) error {
 
 func runInstallationCommand(args []string, base, token string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report|acknowledge-recovery")
+		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report|confirm-external-login|acknowledge-recovery")
 		return nil
 	}
 	if args[0] == "acknowledge-recovery" {
@@ -174,6 +176,12 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 			return errors.New("usage: stepanelctl install doctor")
 		}
 		return runInstallDoctor(out)
+	}
+	if args[0] == "confirm-external-login" {
+		if len(args) != 1 {
+			return errors.New("usage: stepanelctl install confirm-external-login")
+		}
+		return confirmExternalLogin(in, out)
 	}
 	state, err := readInstallationState()
 	if err != nil {
@@ -248,7 +256,7 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)
 	default:
-		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report|acknowledge-recovery")
+		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report|confirm-external-login|acknowledge-recovery")
 		return fmt.Errorf("unknown install command %q", args[0])
 	}
 }
@@ -349,6 +357,107 @@ func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	return nil
 }
 
+// confirmExternalLogin records an operator's separate-network check. The host
+// cannot prove that its own public route is reachable from another network,
+// so this confirmation is explicit, hostname-bound, and retained in the
+// private installer journal.
+func confirmExternalLogin(in io.Reader, out io.Writer) error {
+	if os.Geteuid() != 0 {
+		return errors.New("run `sudo stepanelctl install confirm-external-login` after checking the login page from another network")
+	}
+	lock, err := acquireRecoveryAcknowledgementLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	state, err := readInstallationState()
+	if err != nil {
+		return err
+	}
+	if state.InstallationID == "" || state.PanelHostname == "" || state.State == "requires_attention" {
+		return errors.New("no installed panel hostname is recorded; finish the native installation before confirming external access")
+	}
+	journalName, err := latestCommittedInstallationJournalName()
+	if err != nil {
+		return err
+	}
+	journalPath := filepath.Join("/var/lib/stepanel/install-journal", journalName)
+	journal, summary, err := readRecoveryJournal(journalPath)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	if !summary.Committed {
+		return errors.New("no committed installation journal is available for the external login confirmation")
+	}
+
+	fmt.Fprintf(out, "From a device on a different network, open https://%s/login and confirm the StePanel sign-in page loads. This confirmation records your check; it cannot independently prove external reachability.\n", state.PanelHostname)
+	fmt.Fprintf(out, "Type EXTERNAL LOGIN VERIFIED %s: ", state.PanelHostname)
+	reader := bufio.NewReader(in)
+	confirmation, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if !externalLoginConfirmationMatches(confirmation, state.PanelHostname) {
+		return errors.New("external login was not confirmed; no installation status was changed")
+	}
+
+	verifiedAt := time.Now().UTC()
+	detail := "external_login=operator_confirmed_from_separate_network"
+	if err := appendInstallationJournalRecord(journal, "verification", "external_login_verified", "retained", detail); err != nil {
+		return err
+	}
+	journal.Close()
+	state.ExternalLoginHostname = state.PanelHostname
+	state.ExternalLoginVerifiedAt = verifiedAt.Format(time.RFC3339)
+	state.NeedsRevalidation = removeInstallationPhase(state.NeedsRevalidation, "external_login")
+	state.UpdatedAt = verifiedAt
+	if err := writeInstallationState(state); err != nil {
+		return fmt.Errorf("external login check was journaled, but installation status could not be refreshed: %w", err)
+	}
+	fmt.Fprintf(out, "External login confirmation recorded for %s at %s. Run `stepanelctl install status` to review the remaining setup phases.\n", state.PanelHostname, verifiedAt.Format(time.RFC3339))
+	return nil
+}
+
+func appendInstallationJournalRecord(file *os.File, phase, status, recovery, detail string) error {
+	fd, err := syscall.Open(file.Name(), syscall.O_WRONLY|syscall.O_APPEND|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil || stat.Uid != 0 || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0o077 != 0 {
+		return errors.New("installer journal has unsafe ownership, type, or permissions")
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("installer journal is in use; retry after the active operation finishes")
+	}
+	line := time.Now().UTC().Format(time.RFC3339) + "\t" + phase + "\t" + status + "\t" + recovery + "\t" + detail + "\n"
+	data := []byte(line)
+	for len(data) > 0 {
+		written, err := syscall.Write(fd, data)
+		if err != nil {
+			return err
+		}
+		if written == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[written:]
+	}
+	return syscall.Fsync(fd)
+}
+
+func removeInstallationPhase(phases []string, target string) []string {
+	remaining := make([]string, 0, len(phases))
+	for _, phase := range phases {
+		if phase != target {
+			remaining = append(remaining, phase)
+		}
+	}
+	return remaining
+}
+
 func latestRecoveryJournalName() (string, error) {
 	const directory = "/var/lib/stepanel/install-journal"
 	info, err := os.Lstat(directory)
@@ -377,6 +486,43 @@ func latestRecoveryJournalName() (string, error) {
 		return "", errors.New("installer journal directory contains no journal")
 	}
 	return latest, nil
+}
+
+// latestCommittedInstallationJournalName ignores later read-only previews but
+// refuses to attest an older installation while a newer mutating attempt is
+// still incomplete.
+func latestCommittedInstallationJournalName() (string, error) {
+	const directory = "/var/lib/stepanel/install-journal"
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("installer journal directory is unavailable or unsafe")
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
+		return "", errors.New("installer journal directory has unsafe ownership or permissions")
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return "", err
+	}
+	for index := len(entries) - 1; index >= 0; index-- {
+		entry := entries[index]
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".tsv") || entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
+			return "", fmt.Errorf("installer journal directory contains an unexpected or unsafe entry %q", name)
+		}
+		journal, summary, err := readRecoveryJournal(filepath.Join(directory, name))
+		if err != nil {
+			return "", err
+		}
+		journal.Close()
+		if summary.Mutation && !summary.Committed {
+			return "", errors.New("the newest installation attempt is incomplete; review it before confirming external access")
+		}
+		if summary.Committed {
+			return name, nil
+		}
+	}
+	return "", errors.New("no committed installation journal is available")
 }
 
 func parsePreviousInstallAnswer(input string) (bool, error) {
@@ -702,7 +848,7 @@ func applyInstallationProgress(state installationState, checks []installationChe
 		"storage_and_notifications": {"offsite backup access", "notification delivery"},
 		"first_login_verification": {
 			"stepanel-root-broker.service", "stepanel.service", "stepanel-worker.service",
-			"panel readiness", "public DNS", "trusted HTTPS and reverse proxy",
+			"panel readiness", "public DNS", "trusted HTTPS and reverse proxy", "external login",
 		},
 		"first_website":         {"first website"},
 		"recovery_verification": {"recovery verification"},
@@ -738,6 +884,7 @@ func applyInstallationProgress(state installationState, checks []installationChe
 		"notification_delivery": "notification delivery",
 		"public_dns":            "public DNS",
 		"trusted_https":         "trusted HTTPS and reverse proxy",
+		"external_login":        "external login",
 		"offsite_backup_access": "offsite backup access",
 		"restore_rehearsal":     "recovery verification",
 	}
@@ -939,7 +1086,7 @@ func verifyInstallation(state installationState) []installationCheck {
 	if state.PanelHostname == "" {
 		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "panel hostname is not recorded; inspect the setup configuration"})
 		checks = append(checks, installationCheck{Name: "trusted HTTPS", Status: "PENDING", Detail: "panel hostname is not recorded"})
-		checks = append(checks, installationCheck{Name: "external login", Status: "INFO", Detail: "this command runs on the host; verify login from another network"})
+		checks = append(checks, externalLoginCheck(state))
 		return checks
 	}
 	addresses, dnsErr := lookupPublicDNS(state.PanelHostname)
@@ -962,8 +1109,23 @@ func verifyInstallation(state installationState) []installationCheck {
 		}
 		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: status, Detail: detail})
 	}
-	checks = append(checks, installationCheck{Name: "external login", Status: "INFO", Detail: "this command runs on the host; verify login from another network"})
+	checks = append(checks, externalLoginCheck(state))
 	return checks
+}
+
+func externalLoginCheck(state installationState) installationCheck {
+	if state.PanelHostname == "" {
+		return installationCheck{Name: "external login", Status: "PENDING", Detail: "finish setup with the panel hostname, then confirm login access from a separate network"}
+	}
+	verifiedAt, err := time.Parse(time.RFC3339, state.ExternalLoginVerifiedAt)
+	if err == nil && state.ExternalLoginHostname == state.PanelHostname {
+		return installationCheck{Name: "external login", Status: "PASS", Detail: fmt.Sprintf("operator confirmed https://%s/login from a separate network at %s", state.PanelHostname, verifiedAt.UTC().Format(time.RFC3339))}
+	}
+	return installationCheck{Name: "external login", Status: "PENDING", Detail: fmt.Sprintf("from a separate network, open https://%s/login, then run `sudo stepanelctl install confirm-external-login`", state.PanelHostname)}
+}
+
+func externalLoginConfirmationMatches(input, hostname string) bool {
+	return hostname != "" && strings.TrimSpace(input) == "EXTERNAL LOGIN VERIFIED "+hostname
 }
 
 // lookupPublicDNS bypasses the host's resolver configuration and /etc/hosts,

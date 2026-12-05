@@ -104,6 +104,38 @@ class InstallationStateTests(unittest.TestCase):
         self.assertIn("storage_and_notifications", state["pending_phases"])
         self.assertIn("first_login_verification", state["pending_phases"])
 
+    def test_external_login_confirmation_is_derived_from_private_journal(self):
+        records = [
+            ["2026-12-05T00:00:00Z", "preflight", "complete", "retained",
+             "panel_hostname=panel.example.test offsite_target=backup:stepanel"],
+            ["2026-12-05T00:01:00Z", "commit", "complete", "manual",
+             "core installation committed"],
+            ["2026-12-05T00:02:00Z", "verification", "external_login_verified", "retained",
+             "external_login=operator_confirmed_from_separate_network"],
+        ]
+
+        state = STATE_MODULE.derive_state(records, {}, "run.tsv")
+
+        self.assertEqual(state["external_login_hostname"], "panel.example.test")
+        self.assertEqual(state["external_login_verified_at"], "2026-12-05T00:02:00Z")
+        self.assertNotIn("external_login", state["needs_revalidation"])
+
+    def test_external_login_confirmation_does_not_survive_hostname_change(self):
+        records = [
+            ["2026-12-05T00:00:00Z", "preflight", "complete", "retained",
+             "panel_hostname=old.example.test offsite_target=backup:stepanel"],
+            ["2026-12-05T00:01:00Z", "verification", "external_login_verified", "retained",
+             "external_login=operator_confirmed_from_separate_network"],
+            ["2026-12-05T00:02:00Z", "preflight", "complete", "retained",
+             "panel_hostname=new.example.test offsite_target=backup:stepanel"],
+        ]
+
+        state = STATE_MODULE.derive_state(records, {}, "run.tsv")
+
+        self.assertNotIn("external_login_hostname", state)
+        self.assertNotIn("external_login_verified_at", state)
+        self.assertIn("external_login", state["needs_revalidation"])
+
     def test_interrupted_transaction_requires_operator_attention(self):
         records = [
             ["2026-12-04T00:00:00Z", "inventory", "started", "retained", "os=ubuntu:24.04"],

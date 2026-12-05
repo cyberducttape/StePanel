@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyberducttape/StePanel/sdk/go/stepanel"
 )
@@ -140,6 +141,83 @@ func TestInstallationStatusAndPlanUseOperatorLabels(t *testing.T) {
 		if !strings.Contains(plan.String(), want) {
 			t.Errorf("plan output missing %q:\n%s", want, plan.String())
 		}
+	}
+}
+
+func TestExternalLoginMustBeConfirmedForFirstLoginPhase(t *testing.T) {
+	state := installationState{
+		InstallationID:    "test-installation",
+		State:             "partially_configured",
+		PanelHostname:     "panel.example.test",
+		CompletedPhases:   append([]string(nil), installationPhases[:7]...),
+		NeedsRevalidation: []string{"external_login"},
+	}
+	checks := []installationCheck{
+		{Name: "stepanel-root-broker.service", Status: "PASS"},
+		{Name: "stepanel.service", Status: "PASS"},
+		{Name: "stepanel-worker.service", Status: "PASS"},
+		{Name: "panel readiness", Status: "PASS"},
+		{Name: "public DNS", Status: "PASS"},
+		{Name: "trusted HTTPS and reverse proxy", Status: "PASS"},
+		{Name: "external login", Status: "PENDING"},
+		{Name: "offsite backup access", Status: "PASS"},
+		{Name: "notification delivery", Status: "PASS"},
+		{Name: "first website", Status: "PASS"},
+		{Name: "recovery verification", Status: "PASS"},
+	}
+
+	status := applyInstallationProgress(state, checks)
+	if status.CurrentPhase != "first_login_verification" {
+		t.Fatalf("current phase = %q, want first_login_verification", status.CurrentPhase)
+	}
+	if !strings.Contains(strings.Join(status.NeedsRevalidation, ","), "external_login") {
+		t.Fatalf("external login was not left for revalidation: %v", status.NeedsRevalidation)
+	}
+	if check := externalLoginCheck(status); check.Status != "PENDING" || !strings.Contains(check.Detail, "confirm-external-login") {
+		t.Fatalf("unconfirmed external login check = %+v", check)
+	}
+
+	state.ExternalLoginHostname = state.PanelHostname
+	state.ExternalLoginVerifiedAt = "2026-12-05T12:00:00Z"
+	checks[6].Status = "PASS"
+	verified := applyInstallationProgress(state, checks)
+	if verified.CurrentPhase != "complete" || verified.State != "complete" {
+		t.Fatalf("confirmed installation status = %+v; want complete", verified)
+	}
+	if len(verified.NeedsRevalidation) != 0 {
+		t.Fatalf("verified external login remains stale: %v", verified.NeedsRevalidation)
+	}
+	if check := externalLoginCheck(verified); check.Status != "PASS" {
+		t.Fatalf("verified external login check = %+v", check)
+	}
+}
+
+func TestExternalLoginConfirmationIsBoundToExactHostname(t *testing.T) {
+	if !externalLoginConfirmationMatches("EXTERNAL LOGIN VERIFIED panel.example.test\n", "panel.example.test") {
+		t.Fatal("expected exact hostname confirmation to match")
+	}
+	for _, input := range []string{
+		"EXTERNAL LOGIN VERIFIED other.example.test",
+		"EXTERNAL LOGIN VERIFIED panel.example.test extra",
+		"external login verified panel.example.test",
+	} {
+		if externalLoginConfirmationMatches(input, "panel.example.test") {
+			t.Errorf("confirmation %q unexpectedly matched", input)
+		}
+	}
+	if externalLoginConfirmationMatches("EXTERNAL LOGIN VERIFIED ", "") {
+		t.Fatal("empty hostname must never be confirmable")
+	}
+}
+
+func TestExternalLoginConfirmationExpiresWhenHostnameChanges(t *testing.T) {
+	check := externalLoginCheck(installationState{
+		PanelHostname:           "new.example.test",
+		ExternalLoginHostname:   "old.example.test",
+		ExternalLoginVerifiedAt: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC).Format(time.RFC3339),
+	})
+	if check.Status != "PENDING" || !strings.Contains(check.Detail, "new.example.test") {
+		t.Fatalf("hostname change did not require a new external check: %+v", check)
 	}
 }
 
