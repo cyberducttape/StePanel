@@ -3184,7 +3184,13 @@
         // status outage must never make an accepted create look rejected.
         const job = await window.StepanelJobs.wait(queued.job_id);
         if (job.state !== 'completed') {
-          createStatus.textContent = `${site} was not created: ${job.error || job.state}.`;
+          const activityHref = isAdministrator ? '#jobs' : '#activity';
+          const activityLabel = isAdministrator ? 'Recent jobs' : 'Activity';
+          createStatus.replaceChildren(
+            document.createTextNode(`StePanel could not finish setting up ${site} (${job.state}).${job.error ? ` ${job.error}.` : ''} Review `),
+            el('a', { href: activityHref }, activityLabel),
+            document.createTextNode(' before retrying. If the operation says recovery is required, ask your hosting provider to review it.'),
+          );
           return;
         }
         const result = job.output || {};

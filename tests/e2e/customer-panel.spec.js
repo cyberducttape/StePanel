@@ -565,6 +565,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let claimRequests = 0;
   let verificationRequests = 0;
   let createRequests = 0;
+  let failNextSiteCreation = false;
   let creationBody;
   await page.route('**/api/sites/domains/claim', async (route) => {
     claimRequests += 1;
@@ -582,6 +583,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     if (route.request().method() !== 'POST') return route.fallback();
     createRequests += 1;
     creationBody = route.request().postDataJSON();
+    if (failNextSiteCreation) {
+      failNextSiteCreation = false;
+      await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ job_id: 'customer-site-create-failed' }) });
+      return;
+    }
     createdSite = { site: creationBody.site, domain: creationBody.domain };
     if (creationBody.template === 'php') {
       hosting.sites = [{ site: creationBody.site, placed: true, kind: 'addon', directory: creationBody.domain, doc_root: `/home/${testCustomer.username}/${creationBody.domain}` }];
@@ -597,6 +603,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       }),
     });
   });
+  await page.route('**/api/jobs/customer-site-create-failed', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ id: 'customer-site-create-failed', kind: 'site.create', state: 'failed', error: 'The website setup could not be completed.' }),
+  }));
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -942,6 +953,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#siteCreateAdvanced summary').click();
   await page.locator('#siteCreateKind').selectOption('');
   await page.locator('#siteCreateTemplate').selectOption('php');
+  await page.locator('#siteCreateName').fill('failed-php');
+  await expect(page.locator('#siteCreateDomain')).toHaveJSProperty('required', false);
+  failNextSiteCreation = true;
+  await page.locator('#siteCreateForm button[type="submit"]').click();
+  await expect(page.locator('#siteCreateStatus')).toContainText('StePanel could not finish setting up failed-php (failed).');
+  await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Activity' })).toHaveAttribute('href', '#activity');
+  await expect(page.locator('#siteCreateStatus')).toContainText('ask your hosting provider to review it');
+
   await page.locator('#siteCreateName').fill('fresh-php');
   await expect(page.locator('#siteCreateDomain')).toHaveJSProperty('required', false);
   await expect(page.locator('#siteCreateDomain')).toHaveValue('');
