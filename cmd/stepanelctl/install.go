@@ -193,6 +193,9 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install status")
 		}
+		if state.State == "requires_attention" {
+			return printInterruptedInstallationStatus(state, out)
+		}
 		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
 		state = applyInstallationProgress(state, checks)
 		if err := printInstallationStatus(state, out); err != nil {
@@ -214,6 +217,10 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 	case "verify":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install verify")
+		}
+		if state.State == "requires_attention" {
+			printInstallationRecoveryGuidance(state, out)
+			return errors.New("review and acknowledge the interrupted installation before running live verification")
 		}
 		checks := verifyInstallation(state)
 		checks = append(checks, verifyInstallationApplicationProgress(base, token)...)
@@ -248,6 +255,15 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install report")
 		}
+		if state.State == "requires_attention" {
+			report := struct {
+				Installation installationState   `json:"installation"`
+				Checks       []installationCheck `json:"checks"`
+			}{state, []installationCheck{installationRecoveryCheck(state)}}
+			encoder := json.NewEncoder(out)
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(report)
+		}
 		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
 		state = applyInstallationProgress(state, checks)
 		report := struct {
@@ -277,6 +293,23 @@ func printInstallationRecoveryGuidance(state installationState, out io.Writer) {
 	}
 	fmt.Fprintln(out, "Then retry without repeating the setup questions:")
 	fmt.Fprintf(out, "  sudo %s --config %s\n", shellQuote(state.InstallerPath), shellQuote(state.SettingsPath))
+}
+
+func installationRecoveryCheck(state installationState) installationCheck {
+	detail := "review the incomplete installation journal before running live checks"
+	if state.SourceJournal != "" {
+		detail = fmt.Sprintf("review %s and docs/INSTALLER_RECOVERY.md, then acknowledge the recovery decision", state.SourceJournal)
+	}
+	return installationCheck{Name: "installation recovery", Status: "PENDING", Detail: detail}
+}
+
+func printInterruptedInstallationStatus(state installationState, out io.Writer) error {
+	if err := printInstallationStatus(state, out); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "\nRecovery required:")
+	printInstallationRecoveryGuidance(state, out)
+	return nil
 }
 
 func shellQuote(value string) string {

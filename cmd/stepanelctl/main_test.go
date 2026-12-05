@@ -298,6 +298,38 @@ func TestInterruptedInstallPlanShowsRecoveryWithoutLiveProbes(t *testing.T) {
 	}
 }
 
+func TestInterruptedInstallStatusPrioritizesRecoveryGuidance(t *testing.T) {
+	state := installationState{
+		InstallationID: "install-1",
+		State:          "requires_attention",
+		SourceJournal:  "20261205T071000Z-42.tsv",
+	}
+	var output bytes.Buffer
+	if err := printInterruptedInstallationStatus(state, &output); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Needs recovery review",
+		"Recovery required:",
+		"20261205T071000Z-42.tsv",
+		"sudo stepanelctl install acknowledge-recovery",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("interrupted status missing %q:\n%s", want, output.String())
+		}
+	}
+}
+
+func TestInstallationRecoveryReportCheckIsActionable(t *testing.T) {
+	check := installationRecoveryCheck(installationState{
+		State:         "requires_attention",
+		SourceJournal: "20261205T071000Z-42.tsv",
+	})
+	if check.Name != "installation recovery" || check.Status != "PENDING" || !strings.Contains(check.Detail, "acknowledge the recovery decision") {
+		t.Fatalf("recovery report check is not actionable: %+v", check)
+	}
+}
+
 func TestInterruptedInstallResumeExplainsRetryWithoutSavedSettings(t *testing.T) {
 	state := installationState{
 		State:         "requires_attention",
