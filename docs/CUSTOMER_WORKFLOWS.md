@@ -66,7 +66,7 @@ and PHP run as.
 
 ## Create a Site
 
-For the normal browser workflow, open **Websites → Add a website**:
+If you are the account owner, open **Websites → Add a website**:
 
 1. Enter the domain you want to use. The first website is your main domain;
    later websites are addon domains or subdomains. The selected type determines
@@ -83,6 +83,9 @@ For the normal browser workflow, open **Websites → Add a website**:
 Site creation runs as a durable job. If it fails, the worker attempts to remove
 partial resources. Check **Operations** before retrying a failed creation; if
 StePanel says recovery is required, contact your hosting provider.
+
+Team members cannot create websites. Ask your account owner to create the
+website or assign an existing website to your account.
 
 When you choose WordPress, the form first asks you to prove domain ownership.
 Add the supplied TXT record in the DNS settings for the company managing your
