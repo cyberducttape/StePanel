@@ -98,6 +98,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
 
   const context = await browser.newContext({ baseURL });
   const page = await context.newPage();
+  // This scenario mocks the durable jobs API below. Keep the server's live
+  // SSE snapshot from replacing those deterministic fixture jobs.
+  await page.addInitScript(() => { window.EventSource = undefined; });
   const pageErrors = [];
   const customerOperatorOnlyRequests = [];
   let requireSecuritySetup = false;
