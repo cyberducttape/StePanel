@@ -1528,7 +1528,7 @@
     const databaseList = all.__error ? errorState('Database inventory', all.__error) : el('ul', { className: 'resource-list' }, owned.length ? owned.map((db) => el('li', { className: 'resource-list-item' }, [
       el('div', { className: 'item-meta' }, [el('strong', {}, db.name), el('small', {}, `${databaseEngineLabel(db.connection_engine)} · host ${db.connection_host || 'not reported'} · ${ctx.formatBytes(db.bytes)}${db.user ? ` · user ${db.user}` : ''}`)]),
       ctx.can('database:write') && db.user ? (() => {
-        const password = field({ label: `New password for ${db.name}`, name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: '20–128 supported characters. Update the application secret after rotation.' });
+        const password = withGenerateButton(field({ label: `New password for ${db.name}`, name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: 'Generate a strong password, then update the application secret after rotation.' }));
         const rotationOutput = ctx.statusOutput();
         return el('form', { className: 'database-inline', onSubmit: async (event) => {
           event.preventDefault();
@@ -1539,6 +1539,7 @@
           try {
             await ctx.patchJSON(`/api/databases/${encodeURIComponent(db.name)}/credentials`, { user: db.user, password: password.querySelector('input').value });
             form.reset();
+            password.querySelector('input').type = 'password';
             rotationOutput.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;
           } catch (error) { rotationOutput.textContent = error.message; }
           finally { buttonNode.disabled = false; }
