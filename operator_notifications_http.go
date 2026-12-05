@@ -85,6 +85,16 @@ func (a *App) testOperatorNotifications(w http.ResponseWriter, r *http.Request) 
 			results["email"] = operatorAlertTestChannel{Status: "passed", Detail: "test message accepted by the SMTP server"}
 		}
 	}
+	if a.Notifications == nil {
+		intent.Failed("notification status store unavailable")
+		http.Error(w, "alert test result could not be saved", http.StatusServiceUnavailable)
+		return
+	}
+	if err := a.Notifications.recordTest(r.Context(), a.Config, len(failures) == 0, now); err != nil {
+		intent.Failed("notification status could not be saved")
+		http.Error(w, "alert test result could not be saved", http.StatusServiceUnavailable)
+		return
+	}
 	if len(failures) > 0 {
 		intent.Failed("delivery failed for: " + strings.Join(failures, ","))
 	} else {

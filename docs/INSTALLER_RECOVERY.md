@@ -82,6 +82,12 @@ workflow is also described in the [API guide](./API_GUIDE.md#api-tokens).
 Native installs default to `http://127.0.0.1:8090`; set `STEPANEL_URL` or pass
 `--url` to use another panel address.
 
+The storage and notifications phase also requires a successful test alert.
+Configure SMTP or a webhook in the operator alert settings, then use **Send
+test alert** in **Admin → Security**. The test result is stored without
+credentials and is bound to a keyed fingerprint of the current alert settings. A
+configuration change or a test older than 30 days requires another test.
+
 Hostname validation queries public DNS resolvers rather than the host's local
 resolver or `/etc/hosts`. A returned address still does not prove it points to
 this server. The HTTPS check runs from the host and validates the trusted

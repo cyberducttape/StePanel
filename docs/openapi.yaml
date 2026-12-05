@@ -610,11 +610,11 @@ paths:
         '200': {description: Sites with document roots, routes, applications, and managed database counts}
   /api/v1/install/progress:
     get:
-      summary: Check first website and recovery verification progress
+      summary: Check notification, first website, and recovery verification progress
       operationId: getInstallationProgress
-      description: Administrator-only aggregate evidence. Returns counts and phase booleans without exposing site names, credentials, or backup paths.
+      description: Administrator-only aggregate evidence. Returns counts and phase booleans without exposing site names, credentials, or backup paths. Includes a configuration-bound operator alert test status; that status stores only a keyed credential fingerprint and expires after 30 days.
       responses:
-        '200': {description: Whether an active website, passing restore rehearsal, and offsite restore have been verified}
+        '200': {description: Whether operator alert delivery, an active website, passing restore rehearsal, and offsite restore have been verified}
         '403': {description: Administrator API scope is required}
         '503': {description: Site or recovery evidence is temporarily unavailable}
   /api/v1/site-capabilities:

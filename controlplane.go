@@ -693,6 +693,17 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 	// per site; the scheduler still advances a schedule and records its
 	// outbox intent in one transaction (backup_schedule.go).
 	migration.NewMigration(45, "store backup schedules relationally", migrateBackupSchedulesBlob),
+	// Keep a secret-free, configuration-bound record of the last operator alert
+	// delivery test so installation status can confirm notification readiness.
+	migration.NewMigration(46, "record operator alert delivery tests", func(tx *sql.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS operator_notification_test_state (
+			id INTEGER PRIMARY KEY CHECK (id=1),
+			config_fingerprint TEXT NOT NULL,
+			tested_at INTEGER NOT NULL,
+			passed INTEGER NOT NULL CHECK (passed IN (0, 1))
+		);`)
+		return err
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

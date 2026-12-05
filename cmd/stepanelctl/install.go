@@ -240,6 +240,7 @@ func applyInstallationProgress(state installationState, checks []installationChe
 		statuses[check.Name] = check.Status
 	}
 	groups := map[string][]string{
+		"storage_and_notifications": {"offsite backup access", "notification delivery"},
 		"first_login_verification": {
 			"stepanel-root-broker.service", "stepanel.service", "stepanel-worker.service",
 			"panel readiness", "public DNS", "trusted HTTPS and reverse proxy",
@@ -275,6 +276,7 @@ func applyInstallationProgress(state installationState, checks []installationChe
 		}
 	}
 	revalidationChecks := map[string]string{
+		"notification_delivery": "notification delivery",
 		"public_dns":            "public DNS",
 		"trusted_https":         "trusted HTTPS and reverse proxy",
 		"offsite_backup_access": "offsite backup access",
@@ -469,16 +471,19 @@ func verifyOffsiteStorage(target string) installationCheck {
 }
 
 type installationAPIProgress struct {
-	SiteCount                    int  `json:"site_count"`
-	RehearsedSiteCount           int  `json:"rehearsed_site_count"`
-	FirstWebsiteComplete         bool `json:"first_website_complete"`
-	RecoveryVerificationComplete bool `json:"recovery_verification_complete"`
-	OffsiteRestoreVerified       bool `json:"offsite_restore_verified"`
+	SiteCount                    int    `json:"site_count"`
+	RehearsedSiteCount           int    `json:"rehearsed_site_count"`
+	FirstWebsiteComplete         bool   `json:"first_website_complete"`
+	RecoveryVerificationComplete bool   `json:"recovery_verification_complete"`
+	OffsiteRestoreVerified       bool   `json:"offsite_restore_verified"`
+	NotificationTestComplete     bool   `json:"notification_test_complete"`
+	NotificationTestDetail       string `json:"notification_test_detail"`
 }
 
 func verifyInstallationApplicationProgress(base, token string) []installationCheck {
 	if strings.TrimSpace(token) == "" {
 		return []installationCheck{
+			{Name: "notification delivery", Status: "PENDING", Detail: "set STEPANEL_TOKEN to an administrator API token with admin:read scope to inspect alert test status"},
 			{Name: "first website", Status: "PENDING", Detail: "set STEPANEL_TOKEN to an administrator API token with admin:read scope, then resume"},
 			{Name: "recovery verification", Status: "PENDING", Detail: "a token is required to verify a website, restore rehearsal, and offsite restore"},
 		}
@@ -489,6 +494,7 @@ func verifyInstallationApplicationProgress(base, token string) []installationChe
 	response, err := client.Do(ctx, http.MethodGet, "/api/install/progress", nil, "", nil)
 	if err != nil {
 		return []installationCheck{
+			{Name: "notification delivery", Status: "PENDING", Detail: "installation progress API is unavailable"},
 			{Name: "first website", Status: "PENDING", Detail: "installation progress API is unavailable: " + err.Error()},
 			{Name: "recovery verification", Status: "PENDING", Detail: "installation progress API is unavailable"},
 		}
@@ -501,6 +507,7 @@ func verifyInstallationApplicationProgress(base, token string) []installationChe
 			message += ": " + strings.TrimSpace(string(detail))
 		}
 		return []installationCheck{
+			{Name: "notification delivery", Status: "PENDING", Detail: message},
 			{Name: "first website", Status: "PENDING", Detail: message},
 			{Name: "recovery verification", Status: "PENDING", Detail: message},
 		}
@@ -508,7 +515,11 @@ func verifyInstallationApplicationProgress(base, token string) []installationChe
 	var progress installationAPIProgress
 	if err := json.NewDecoder(io.LimitReader(response.Body, (1<<20)+1)).Decode(&progress); err != nil {
 		detail := "installation progress response could not be decoded"
-		return []installationCheck{{Name: "first website", Status: "PENDING", Detail: detail}, {Name: "recovery verification", Status: "PENDING", Detail: detail}}
+		return []installationCheck{{Name: "notification delivery", Status: "PENDING", Detail: detail}, {Name: "first website", Status: "PENDING", Detail: detail}, {Name: "recovery verification", Status: "PENDING", Detail: detail}}
+	}
+	notification := installationCheck{Name: "notification delivery", Status: "PENDING", Detail: progress.NotificationTestDetail}
+	if progress.NotificationTestComplete {
+		notification.Status, notification.Detail = "PASS", progress.NotificationTestDetail
 	}
 	first := installationCheck{Name: "first website", Status: "PENDING", Detail: "create the first website from the supported template list"}
 	if progress.FirstWebsiteComplete {
@@ -523,7 +534,7 @@ func verifyInstallationApplicationProgress(base, token string) []installationChe
 	} else if !progress.OffsiteRestoreVerified {
 		recovery.Detail = "a website exists; verify an offsite restore after creating its backup"
 	}
-	return []installationCheck{first, recovery}
+	return []installationCheck{notification, first, recovery}
 }
 
 func failedChecks(checks []installationCheck) bool {

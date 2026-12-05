@@ -54,6 +54,92 @@ type operatorNotificationStatus struct {
 	OldestPendingAge int64      `json:"oldest_pending_age_seconds"`
 }
 
+type operatorNotificationTestStatus struct {
+	Configured bool       `json:"configured"`
+	Complete   bool       `json:"complete"`
+	TestedAt   *time.Time `json:"tested_at,omitempty"`
+	Detail     string     `json:"detail"`
+}
+
+const operatorNotificationTestFreshness = 30 * 24 * time.Hour
+
+func operatorNotificationConfigFingerprint(cfg Config) (string, error) {
+	// Hash only the current delivery settings; the status database stores no
+	// credential values. A changed destination or credential requires a new test.
+	if len(cfg.AccountKey) < 32 {
+		return "", errors.New("account key is unavailable for notification test fingerprint")
+	}
+	settings := struct {
+		WebhookURL, WebhookSecret string
+		SMTPHost                  string
+		SMTPPort                  int
+		SMTPUser, SMTPPassword    string
+		EmailTo, EmailFrom        string
+	}{cfg.AlertWebhookURL, cfg.AlertWebhookSecret, cfg.AlertSMTPHost, cfg.AlertSMTPPort, cfg.AlertSMTPUser, cfg.AlertSMTPPassword, cfg.AlertEmailTo, cfg.AlertEmailFrom}
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, []byte(cfg.AccountKey))
+	_, _ = mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func (s *operatorNotificationStore) recordTest(ctx context.Context, cfg Config, passed bool, at time.Time) error {
+	fingerprint, err := operatorNotificationConfigFingerprint(cfg)
+	if err != nil {
+		return err
+	}
+	value := 0
+	if passed {
+		value = 1
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO operator_notification_test_state
+		(id, config_fingerprint, tested_at, passed) VALUES (1, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET config_fingerprint=excluded.config_fingerprint,
+		tested_at=excluded.tested_at, passed=excluded.passed`, fingerprint, at.UTC().Unix(), value)
+	return err
+}
+
+func (s *operatorNotificationStore) testStatus(ctx context.Context, cfg Config) (operatorNotificationTestStatus, error) {
+	status := operatorNotificationTestStatus{Configured: operatorAlertsConfigured(cfg), Detail: "configure and test at least one alert destination"}
+	if !status.Configured {
+		return status, nil
+	}
+	fingerprint, err := operatorNotificationConfigFingerprint(cfg)
+	if err != nil {
+		return status, err
+	}
+	var storedFingerprint string
+	var testedAt int64
+	var passed int
+	err = s.db.QueryRowContext(ctx, `SELECT config_fingerprint, tested_at, passed FROM operator_notification_test_state WHERE id=1`).Scan(&storedFingerprint, &testedAt, &passed)
+	if errors.Is(err, sql.ErrNoRows) {
+		status.Detail = "send a test alert from Admin → Security"
+		return status, nil
+	}
+	if err != nil {
+		return status, err
+	}
+	t := time.Unix(testedAt, 0).UTC()
+	status.TestedAt = &t
+	if storedFingerprint != fingerprint {
+		status.Detail = "alert settings changed; send a new test alert"
+		return status, nil
+	}
+	if passed != 1 {
+		status.Detail = "the most recent alert test failed; correct the destination and retry"
+		return status, nil
+	}
+	if time.Since(t) > operatorNotificationTestFreshness || t.After(time.Now().Add(time.Minute)) {
+		status.Detail = "the alert test is stale; send a new test alert"
+		return status, nil
+	}
+	status.Complete = true
+	status.Detail = "current alert settings passed a delivery test"
+	return status, nil
+}
+
 type operatorAlertPayload struct {
 	Event     string    `json:"event"`
 	EventID   string    `json:"event_id"`

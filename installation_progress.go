@@ -13,11 +13,14 @@ type installationProgressResponse struct {
 	RecoveryVerificationComplete bool       `json:"recovery_verification_complete"`
 	OffsiteRestoreVerified       bool       `json:"offsite_restore_verified"`
 	LastVerifiedOffsiteRestore   *time.Time `json:"last_verified_offsite_restore,omitempty"`
+	NotificationTestComplete     bool       `json:"notification_test_complete"`
+	LastNotificationTest         *time.Time `json:"last_notification_test,omitempty"`
+	NotificationTestDetail       string     `json:"notification_test_detail"`
 	CheckedAt                    time.Time  `json:"checked_at"`
 }
 
-// installationProgress returns aggregate evidence for the final two local
-// installation phases. It is administrator-only and deliberately omits site
+// installationProgress returns aggregate evidence for the notifications,
+// first-website, and recovery installation phases. It is administrator-only and omits site
 // names and credentials so it is safe to combine with the public status file.
 func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
 	if !a.requireCustomerScope(w, r, "admin:read") {
@@ -71,6 +74,14 @@ func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	recoveryComplete := len(active) > 0 && rehearsedCount > 0 && offsiteVerified
+	notificationStatus := operatorNotificationTestStatus{Detail: "notification test status is unavailable"}
+	if a.Notifications != nil {
+		notificationStatus, err = a.Notifications.testStatus(ctx, a.Config)
+		if err != nil {
+			http.Error(w, "installation notification progress is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, installationProgressResponse{
 		SiteCount:                    len(active),
 		RehearsedSiteCount:           rehearsedCount,
@@ -78,6 +89,9 @@ func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
 		RecoveryVerificationComplete: recoveryComplete,
 		OffsiteRestoreVerified:       offsiteVerified,
 		LastVerifiedOffsiteRestore:   lastRestore,
+		NotificationTestComplete:     notificationStatus.Complete,
+		LastNotificationTest:         notificationStatus.TestedAt,
+		NotificationTestDetail:       notificationStatus.Detail,
 		CheckedAt:                    time.Now().UTC(),
 	})
 }
