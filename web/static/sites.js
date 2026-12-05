@@ -1127,20 +1127,27 @@
 
     const previewAndConnect = async (domain) => {
       const preview = await ctx.postJSON('/api/sites/deploy', { site, domain });
+      const operatorReview = ctx.isAdministrator;
       const confirmed = await ctx.confirmDangerous({
         title: `Review domain change for ${domain}`,
-        message: 'This writes a virtual-host configuration and reloads the web server. DNS is not changed by StePanel.',
-        facts: [
+        message: operatorReview
+          ? 'This writes a virtual-host configuration and reloads the web server. DNS is not changed by StePanel.'
+          : 'This connects the domain to your website. StePanel does not change DNS settings, website files, databases, or email.',
+        facts: operatorReview ? [
           ['Site', site],
           ['Domain', domain],
           ['Vhost file', preview.proposed.vhost_path],
           ['Effects', preview.effects.join(' ')],
           ['Recovery', preview.recovery_plan.join(' ')],
           ['Preview expires', new Date(preview.expires_at).toLocaleString()],
+        ] : [
+          ['Website', site],
+          ['Domain to connect', domain],
+          ['DNS changes', 'You will make these separately with your domain provider'],
         ],
-        plan: preview,
+        plan: operatorReview ? preview : null,
         confirmText: domain,
-        actionLabel: 'Apply domain change',
+        actionLabel: operatorReview ? 'Apply domain change' : 'Connect domain',
       });
       if (!confirmed) return false;
       const result = await ctx.postJSON('/api/sites/deploy', { site, domain, preview_token: preview.preview_token });
@@ -1154,19 +1161,26 @@
         try {
           const name = vhostConfigName(site, route.domain);
           const preview = await ctx.postJSON('/api/sites/route-delete-preview', { name });
+          const operatorReview = ctx.isAdministrator;
           const confirmed = await ctx.confirmDangerous({
             title: `Review removal of ${route.domain}`,
-            message: 'The route will stop serving this domain and the web server will reload. DNS, site files, databases, and mail are not changed.',
-            facts: [
+            message: operatorReview
+              ? 'The route will stop serving this domain and the web server will reload. DNS, site files, databases, and mail are not changed.'
+              : 'This disconnects the domain from your website. Your website files, databases, email, and DNS records will not be deleted or changed. Visitors may no longer reach your website using this domain.',
+            facts: operatorReview ? [
               ['Domain', route.domain], ['Site', site],
               ['Vhost file', preview.proposed.vhost_path],
               ['Effects', preview.effects.join(' ')],
               ['Recovery', preview.recovery_plan.join(' ')],
               ['Preview expires', new Date(preview.expires_at).toLocaleString()],
+            ] : [
+              ['Website', site],
+              ['Domain to disconnect', route.domain],
+              ['DNS records', 'Not changed'],
             ],
-            plan: preview,
+            plan: operatorReview ? preview : null,
             confirmText: route.domain,
-            actionLabel: 'Remove domain route',
+            actionLabel: operatorReview ? 'Remove domain route' : 'Disconnect domain',
           });
           if (!confirmed) return;
           const result = await ctx.deleteJSON(`/api/sites/${encodeURIComponent(name)}`, { preview_token: preview.preview_token });
@@ -1177,7 +1191,7 @@
     ])) : [el('li', { className: 'empty-state' }, 'No domains connected yet.')]);
 
     panel.replaceChildren(
-      el('p', { className: 'panel-intro' }, 'Connect a domain to this site. Point its DNS A/AAAA record at this server; StePanel does not manage DNS zones.'),
+      el('p', { className: 'panel-intro' }, 'Connect a domain to this site. You’ll add a DNS TXT record to prove you control the domain, then point its A/AAAA record at this server. StePanel does not manage DNS settings.'),
       list,
     );
 
@@ -1208,7 +1222,7 @@
     // route can activate, matching the server-side enforcement in siteDeploy.
     let claim = null;
     const claimOutput = el('div', {});
-    const domainInput = field({ label: 'Domain', name: 'domain', placeholder: 'www.example.com', required: true, hint: "You'll need to add a DNS TXT record to prove you control it." });
+    const domainInput = field({ label: 'Domain', name: 'domain', placeholder: 'www.example.com', required: true, hint: "Enter the domain you want to connect. You’ll add a TXT record in the DNS settings where this domain’s nameservers are managed." });
     const claimButton = el('button', { type: 'submit', className: 'primary-action' }, 'Start domain verification');
     const claimForm = el('form', {
       className: 'import-form', onSubmit: async (event) => {
@@ -1217,23 +1231,41 @@
         output.textContent = 'Requesting a verification token…';
         try {
           claim = await ctx.postJSON('/api/sites/domains/claim', { site, domain });
+          const zone = String(claim.domain || domain).trim().toLowerCase().replace(/\.$/, '');
+          const fullTXTName = String(claim.txt_name || `_stepanel.${zone}`).trim().toLowerCase().replace(/\.$/, '');
+          const zoneSuffix = `.${zone}`;
+          const hostLabel = fullTXTName.endsWith(zoneSuffix)
+            ? fullTXTName.slice(0, -zoneSuffix.length)
+            : fullTXTName;
+          const copyDNSValue = async (value, label) => {
+            try {
+              await navigator.clipboard.writeText(value);
+              output.textContent = `${label} copied.`;
+            } catch (_) {
+              output.textContent = `Clipboard access is unavailable. Select and copy the ${label.toLowerCase()}.`;
+            }
+          };
           claimOutput.replaceChildren(
-            el('div', { className: 'confirm-dialog-facts' }, [
-              el('div', {}, ['Add a TXT record named', el('strong', {}, claim.txt_name)]),
-              el('div', {}, ['with the value', el('strong', {}, claim.txt_value)]),
+            el('p', {}, 'At the company that manages this domain’s DNS (often your domain registrar), add the TXT record below. Keep your existing website and email records. If the DNS form asks for Host or Name, use the host label; if it asks for the full record name, use the full DNS name.'),
+            el('dl', { className: 'site-domain-proof-record' }, [
+              el('dt', {}, 'Type'), el('dd', {}, el('code', {}, 'TXT')),
+              el('dt', {}, 'Host / name'), el('dd', {}, [el('code', {}, hostLabel), ctx.button('Copy host name', () => copyDNSValue(hostLabel, 'Host name'))]),
+              el('dt', {}, 'Full DNS name'), el('dd', {}, [el('code', {}, fullTXTName), ctx.button('Copy full name', () => copyDNSValue(fullTXTName, 'Full DNS name'))]),
+              el('dt', {}, 'Value'), el('dd', {}, [el('code', {}, claim.txt_value), ctx.button('Copy TXT value', () => copyDNSValue(claim.txt_value, 'TXT value'))]),
             ]),
             el('button', {
               type: 'button', className: 'primary-action', onClick: async () => {
-                output.textContent = 'Checking DNS…';
+                output.textContent = 'Checking for the TXT record… DNS updates can take a little while to appear.';
                 try {
                   await ctx.postJSON('/api/sites/domains/verify', { site, domain: claim.domain });
                   const result = await previewAndConnect(claim.domain);
                   if (!result) { output.textContent = 'Domain route change cancelled.'; return; }
-                  output.textContent = `Domain verified and route added.${result.recovery_snapshot ? ` Recovery snapshot: ${result.recovery_snapshot}` : ''}`;
-                  renderDomainsTab(site, panel, ctx);
+                  await renderDomainsTab(site, panel, ctx);
+                  panel.prepend(el('p', { className: 'import-note', role: 'status' }, `Domain verified and connected. In your DNS settings, set the A record to the IPv4 address from your hosting provider. Add an AAAA record only if they gave you an IPv6 address for this server. DNS changes can take a little while to reach visitors.`));
                 } catch (error) { output.textContent = error.message; }
               },
-            }, "I've added the record — verify and connect"),
+            }, "I’ve added the record — verify and connect"),
+            el('p', {}, 'After connecting, set the domain’s A record to the IPv4 address from your hosting provider. Add an AAAA record only if they gave you an IPv6 address for this server. DNS changes can take a little while to reach visitors.'),
           );
           output.textContent = '';
         } catch (error) { output.textContent = error.message; }
