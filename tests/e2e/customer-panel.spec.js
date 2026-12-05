@@ -558,6 +558,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#fileEditorStatus')).toContainText('Saved shop.php');
   expect(writes).toContain('PUT /api/sites/files/e2e-shop/content?path=shop.php');
   expect(writeRevisions).toContain(revisionB);
+  const secondShopContent = '<?php echo "saved twice";\n';
+  await page.locator('#fileEditorText').fill(secondShopContent);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#fileEditorStatus')).toContainText('Saved shop.php');
+  const secondShopWriteIndex = writes.lastIndexOf('PUT /api/sites/files/e2e-shop/content?path=shop.php');
+  expect(secondShopWriteIndex).toBeGreaterThan(0);
+  expect(writeRevisions[secondShopWriteIndex]).toBe(`"sha256-${crypto.createHash('sha256').update(secondShopContent).digest('hex')}"`);
   await page.locator('#fileSite').selectOption('e2e-main');
   await expect(page.getByRole('button', { name: 'index.php', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'index.php', exact: true }).click();

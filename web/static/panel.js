@@ -569,6 +569,11 @@
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
     };
+    const sha256Revision = async (blob) => {
+      const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      const hex = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
+      return `"sha256-${hex}"`;
+    };
 
     const resumableFileUpload = async (file, context) => {
       if (file.size > MAX_RESUMABLE_UPLOAD) throw new Error('Files larger than 100 MiB are not supported by the browser file manager.');
@@ -811,6 +816,13 @@
         );
         return;
       }
+      let nextRevision;
+      try {
+        nextRevision = await sha256Revision(body);
+      } catch (_) {
+        ui.setStatus(editorStatus, 'This browser could not prepare a safe file version. Use a current browser over HTTPS, then try again.', 'error');
+        return;
+      }
       editorSave.disabled = true;
       ui.setStatus(editorStatus, 'Saving…', 'pending');
       try {
@@ -818,6 +830,7 @@
           method: 'PUT', body, headers: session.revision ? { 'If-Match': session.revision } : {},
           errorMessage: 'Could not save the file',
         });
+        session.revision = nextRevision;
         ui.setStatus(editorStatus, `Saved ${session.path}.`, 'success');
         if (isCurrentEditor(session)) open(session.directory, session.site);
       } catch (error) {
