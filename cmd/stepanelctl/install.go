@@ -196,6 +196,8 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install plan")
 		}
+		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		state = applyInstallationProgress(state, checks)
 		return printInstallationPlan(state, out)
 	case "verify":
 		if len(args) != 1 {

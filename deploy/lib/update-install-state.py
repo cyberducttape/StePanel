@@ -17,6 +17,73 @@ PHASES = [
 ]
 
 
+def derive_state(records, old, source_journal):
+    completed = set(old.get("completed_phases", []))
+    current = "host_discovery"
+    attention = False
+    profile = dict(old.get("profile", {}))
+    hostname = old.get("panel_hostname", "")
+    offsite_target = old.get("offsite_target", "")
+    for _, phase, status, recovery, detail in records:
+        if phase == "inventory" and status == "started":
+            completed.add("host_discovery")
+            for key in ("os", "package_manager", "web_server", "database"):
+                match = re.search(r"(?:^| )" + key + r"=([^ ]+)", detail)
+                if match:
+                    profile[key] = match.group(1)
+            current = "installation_profile"
+        elif phase == "preflight" and status == "complete":
+            # Preflight does not verify alert delivery, public DNS, HTTPS, or
+            # first login. Those phases need their own live evidence.
+            completed.update({"installation_profile", "dependency_preflight", "administrator_enrollment", "change_review"})
+            match = re.search(r"(?:^| )panel_hostname=([^ ]+)", detail)
+            if match:
+                hostname = match.group(1)
+            match = re.search(r"(?:^| )offsite_target=([^ ]+)", detail)
+            if match:
+                offsite_target = match.group(1)
+            current = "installation_transaction"
+        elif phase == "dependency_installation" and status == "complete":
+            current = "installation_transaction"
+        elif phase == "commit" and status == "complete":
+            completed.add("installation_transaction")
+            current = "first_login_verification"
+        elif phase == "verification" and status == "complete":
+            # The journal records local core readiness only. Full first-login
+            # verification also checks services, public DNS, and trusted HTTPS.
+            current = "first_login_verification"
+        if recovery == "required" or (phase == "recovery" and status == "required"):
+            attention = True
+            current = "installation_transaction"
+        elif phase == "recovery" and status == "acknowledged":
+            attention = False
+            current = "installation_transaction"
+
+    pending = [phase for phase in PHASES if phase not in completed]
+    if attention:
+        state = "requires_attention"
+    elif "installation_transaction" in completed:
+        state = "core_ready" if any(p[1] == "verification" and p[2] == "complete" for p in records) else "partially_configured"
+    elif records:
+        state = "partially_configured"
+    else:
+        state = "not_started"
+    return {
+        "schema_version": 1,
+        "installation_id": old.get("installation_id") or str(uuid.uuid4()),
+        "state": state,
+        "current_phase": current,
+        "completed_phases": [phase for phase in PHASES if phase in completed],
+        "pending_phases": pending,
+        "needs_revalidation": ["public_dns", "trusted_https", "external_login", "offsite_backup_access", "notification_delivery", "restore_rehearsal"],
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "profile": profile,
+        "panel_hostname": hostname,
+        "offsite_target": offsite_target,
+        "source_journal": source_journal,
+    }
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: update-install-state.py JOURNAL")
@@ -43,68 +110,7 @@ def main():
             if len(columns) == 5:
                 records.append(columns)
 
-    completed = set(old.get("completed_phases", []))
-    current = "host_discovery"
-    attention = False
-    profile = dict(old.get("profile", {}))
-    hostname = old.get("panel_hostname", "")
-    offsite_target = old.get("offsite_target", "")
-    for _, phase, status, recovery, detail in records:
-        if phase == "inventory" and status == "started":
-            completed.add("host_discovery")
-            for key in ("os", "package_manager", "web_server", "database"):
-                match = re.search(r"(?:^| )" + key + r"=([^ ]+)", detail)
-                if match:
-                    profile[key] = match.group(1)
-            current = "installation_profile"
-        elif phase == "preflight" and status == "complete":
-            completed.update({"installation_profile", "dependency_preflight", "administrator_enrollment", "storage_and_notifications", "change_review"})
-            match = re.search(r"(?:^| )panel_hostname=([^ ]+)", detail)
-            if match:
-                hostname = match.group(1)
-            match = re.search(r"(?:^| )offsite_target=([^ ]+)", detail)
-            if match:
-                offsite_target = match.group(1)
-            current = "installation_transaction"
-        elif phase == "dependency_installation" and status == "complete":
-            current = "installation_transaction"
-        elif phase == "commit" and status == "complete":
-            completed.add("installation_transaction")
-            current = "first_login_verification"
-        elif phase == "verification" and status == "complete":
-            completed.add("first_login_verification")
-            current = "first_login_verification"
-        if recovery == "required" or (phase == "recovery" and status == "required"):
-            attention = True
-            current = "installation_transaction"
-        elif phase == "recovery" and status == "acknowledged":
-            attention = False
-            current = "installation_transaction"
-
-    pending = [phase for phase in PHASES if phase not in completed]
-    if attention:
-        state = "requires_attention"
-    elif "installation_transaction" in completed:
-        state = "core_ready" if any(p[1] == "verification" and p[2] == "complete" for p in records) else "partially_configured"
-    elif records:
-        state = "partially_configured"
-    else:
-        state = "not_started"
-    needs_revalidation = ["public_dns", "trusted_https", "external_login", "offsite_backup_access", "notification_delivery", "restore_rehearsal"]
-    result = {
-        "schema_version": 1,
-        "installation_id": old.get("installation_id") or str(uuid.uuid4()),
-        "state": state,
-        "current_phase": current,
-        "completed_phases": [phase for phase in PHASES if phase in completed],
-        "pending_phases": pending,
-        "needs_revalidation": needs_revalidation,
-        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "profile": profile,
-        "panel_hostname": hostname,
-        "offsite_target": offsite_target,
-        "source_journal": os.path.basename(journal),
-    }
+    result = derive_state(records, old, os.path.basename(journal))
     payload = (json.dumps(result, sort_keys=True, indent=2) + "\n").encode()
     fd, temporary = tempfile.mkstemp(prefix=".installation-state.", dir=directory)
     try:

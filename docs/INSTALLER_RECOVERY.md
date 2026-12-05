@@ -72,11 +72,11 @@ sudo stepanelctl install acknowledge-recovery
 
 `doctor` checks local bootstrap prerequisites and marks quotas for authoritative
 host-preflight review; it does not claim quota enforcement from mount options.
-`plan` reads the journal snapshot and does not contact services. Before the
-first installation journal exists, it shows the workflow stages; the installer
-change plan remains authoritative for exact packages, files, and services.
-`status` and `report` combine that snapshot with current checks. `verify` runs
-the same checks and returns an error while required checks are pending.
+`plan` combines the journal snapshot with current checks for each workflow
+phase. Before the first installation journal exists, it shows the workflow
+stages; the installer change plan remains authoritative for exact packages,
+files, and services. `status` and `report` show the same live phase checks.
+`verify` runs those checks and returns an error while required checks are pending.
 `resume` retries the checks without replaying package, service, or filesystem
 changes. Correct the named issue first, then run it again. An OAuth refresh may
 update the private rclone credential file; the remote check only confirms read

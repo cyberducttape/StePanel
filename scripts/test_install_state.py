@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Regression checks for journal-derived installer phase claims."""
+import importlib.util
+import pathlib
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "update_install_state", ROOT / "deploy/lib/update-install-state.py"
+)
+STATE_MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(STATE_MODULE)
+
+
+class InstallationStateTests(unittest.TestCase):
+    def test_preflight_and_core_readiness_do_not_claim_first_use_complete(self):
+        records = [
+            ["2026-12-04T00:00:00Z", "inventory", "started", "retained",
+             "os=ubuntu:24.04 package_manager=apt web_server=caddy database=mariadb:11"],
+            ["2026-12-04T00:01:00Z", "preflight", "complete", "retained",
+             "panel_hostname=panel.example.test offsite_target=backup:stepanel"],
+            ["2026-12-04T00:02:00Z", "commit", "complete", "manual", "core installation committed"],
+            ["2026-12-04T00:03:00Z", "verification", "complete", "partial", "local readiness passed"],
+        ]
+
+        state = STATE_MODULE.derive_state(records, {}, "run.tsv")
+        completed = set(state["completed_phases"])
+
+        self.assertEqual(state["state"], "core_ready")
+        self.assertIn("installation_transaction", completed)
+        self.assertNotIn("storage_and_notifications", completed)
+        self.assertNotIn("first_login_verification", completed)
+        self.assertIn("storage_and_notifications", state["pending_phases"])
+        self.assertIn("first_login_verification", state["pending_phases"])
+
+    def test_interrupted_transaction_requires_operator_attention(self):
+        records = [
+            ["2026-12-04T00:00:00Z", "inventory", "started", "retained", "os=ubuntu:24.04"],
+            ["2026-12-04T00:01:00Z", "recovery", "required", "manual", "inspect host"],
+        ]
+
+        state = STATE_MODULE.derive_state(records, {}, "run.tsv")
+
+        self.assertEqual(state["state"], "requires_attention")
+        self.assertEqual(state["current_phase"], "installation_transaction")
+
+
+if __name__ == "__main__":
+    unittest.main()

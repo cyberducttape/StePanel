@@ -67,6 +67,7 @@ api-check:
 	python3 scripts/generate-api-artifacts.py --check
 
 shell-contract-check:
+	python3 scripts/test_install_state.py
 	bash -n deploy/integrations/stepanel-appctl
 	bash -n deploy/lab/install-smoke.sh deploy/lab/site-package-cgroup-smoke.sh
 	python3 scripts/test-filectl-revisions.py
