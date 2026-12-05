@@ -556,8 +556,20 @@
         : recoveryState === 'done' ? 'Recovery checked'
           : recoveryState === 'attention' ? 'Backup needs review'
             : recoveryState === 'next' ? 'No backup yet' : 'Status unavailable';
+      const latestBackup = recovery?.last_backup;
+      const lastPassedRehearsal = recovery?.last_passed_rehearsal;
+      const latestBackupPassed = Boolean(latestBackup && lastPassedRehearsal && lastPassedRehearsal.backup === latestBackup.name);
+      const customerRestoreEvidence = !latestBackup
+        ? 'No restore test has been confirmed.'
+        : latestBackupPassed
+          ? lastPassedRehearsal.level === 'application'
+            ? 'The latest backup passed a test of the restored website.'
+            : 'The latest backup contents passed a restore test, but the website itself was not tested.'
+          : lastPassedRehearsal
+            ? `An earlier backup passed an ${lastPassedRehearsal.level === 'application' ? 'website' : 'archive-level'} restore test, but the latest backup has not been tested.`
+            : 'No restore test has been confirmed.';
       const customerRecoveryDetail = recovery
-        ? `${recovery.last_backup ? `The latest backup is ${ctx.formatAge(recovery.last_backup.created_at)} old.` : 'There is no backup yet.'} ${recovery.last_passed_rehearsal ? 'A restore test has passed.' : 'A restore test has not been confirmed.'} Backups help recover your site if something goes wrong.`
+        ? `${latestBackup ? `The latest backup is ${ctx.formatAge(latestBackup.created_at)} old.` : 'There is no backup yet.'} ${customerRestoreEvidence} Backups help recover your site if something goes wrong.`
         : 'We could not check your backup status right now. Refresh later or ask your hosting provider to check it.';
       const customerSteps = [
         step(1, 'Your website', 'done', 'Ready to manage', wordpress.installed

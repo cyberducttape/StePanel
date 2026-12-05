@@ -118,6 +118,16 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let backupChecklistRequests = 0;
   let suspensionRequests = 0;
   let overviewRequests = 0;
+  await page.route('**/api/sites/recovery/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      confidence: 'unverified', confidence_level: 'archive_verified',
+      last_backup: { name: 'newest-backup', created_at: '2026-11-20T12:00:00Z' },
+      last_passed_rehearsal: { backup: 'older-backup', outcome: 'passed', level: 'archive' },
+      last_rehearsal: null, offsite: { state: 'not_configured' },
+    }),
+  }));
   await page.route(/\/api\/backups(?:\/|\?|$)/, (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/summary')) {
@@ -428,6 +438,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Overview' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Runtime' })).toBeHidden();
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  await expect(page.locator('#siteDetail')).toContainText('An earlier backup passed an archive-level restore test, but the latest backup has not been tested.');
+  await expect(page.locator('#siteDetail')).not.toContainText('A restore test has passed.');
   const domainTab = page.locator('#siteDetail').getByRole('tab', { name: 'Domains' });
   await domainTab.focus();
   await domainTab.press('ArrowRight');
