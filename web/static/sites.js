@@ -3096,10 +3096,10 @@
       domainInput.required = wordpress || placementNeedsDomain;
       if (domainHint) {
         domainHint.textContent = wordpress
-          ? 'Enter the website address people will use for WordPress. Before creating it, make sure the domain points to this server and web traffic is allowed.'
+          ? 'Enter only the domain, such as example.com, without https:// or a path. Before creating WordPress, make sure the domain points to this server and web traffic is allowed.'
           : placementNeedsDomain
-            ? 'Enter the domain people will use for this additional website. After setup, point the domain to your hosting server.'
-            : 'A domain is optional for a blank primary website. You can connect it from the Domains tab after creation.';
+            ? 'Required for this addon or subdomain. Enter only the domain, such as shop.example.com, without https:// or a path. After setup, point the domain to your hosting server.'
+            : 'A domain is optional for a blank primary website. Leaving it empty means the new site does not connect a domain yet. Add one from the Domains tab later, or enter only a domain such as example.com without https:// or a path.';
       }
       const collectWordPressCredentials = wordpress && (isAdministrator || verifiedDomainKey === domainIdentity());
       wordpressInputs.forEach((input) => {

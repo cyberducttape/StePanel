@@ -413,11 +413,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const siteDomain = page.locator('#siteCreateDomain');
   await expect(siteDomain).toHaveJSProperty('required', true);
   await expect(page.locator('#siteCreateDomainHint')).toContainText('Required for this addon or subdomain');
+  await expect(page.locator('#siteCreateDomainHint')).toContainText('without https:// or a path');
   await page.locator('#siteCreateAdvanced summary').click();
   await page.locator('#siteCreateKind').selectOption('main');
   await expect(siteDomain).toHaveJSProperty('required', false);
   await expect(page.locator('#siteCreateDomainHint')).toContainText('does not connect a domain');
   await expect(page.locator('#siteCreateDomainHint')).toContainText('Domains tab');
+  await expect(page.locator('#siteCreateDomainHint')).toContainText('without https:// or a path');
   await page.locator('#siteCreateKind').selectOption('subdomain');
   await expect(siteDomain).toHaveJSProperty('required', true);
   await page.locator('#siteCreateKind').selectOption('');
