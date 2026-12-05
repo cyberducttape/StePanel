@@ -190,8 +190,9 @@ env GO=go GO_LOG="$tmp/existing-go.log" SUDO_LOG="$tmp/existing-sudo.log" \
   BOOTSTRAP_LOG="$tmp/existing-bootstrap.log" DOWNLOAD_LOG="$tmp/existing-download.log" \
   GOTOOLCHAIN=auto SUDO=sudo EXISTING_INSTALL=1 PATH="$fake_bin:$PATH" \
   bash "$fake_repo/scripts/install-guided.sh" >"$tmp/existing.out"
-[[ $(wc -l < "$tmp/existing-sudo.log") == 3 ]]
+[[ $(wc -l < "$tmp/existing-sudo.log") == 4 ]]
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/existing-sudo.log"
+grep -Fq 'awk -F' "$tmp/existing-sudo.log"
 ! grep -Fq 'install-host-preflight.sh' "$tmp/existing-sudo.log"
 [[ $(tail -n 1 "$tmp/existing-sudo.log") == './install.sh' ]]
 grep -Fq 'Starting the native upgrade.' "$tmp/existing.out"
