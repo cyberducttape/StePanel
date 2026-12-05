@@ -78,6 +78,7 @@ for required_binary in stepanel stepanel-root stepanelctl; do
 done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
+. "$ROOT_DIR/deploy/lib/install-setup-user.sh"
 . "$ROOT_DIR/deploy/lib/install-first-login.sh"
 # shellcheck source=deploy/lib/install-host-inventory.sh
 . "$ROOT_DIR/deploy/lib/install-host-inventory.sh"
@@ -157,7 +158,7 @@ if (( GUIDED == 1 )); then
   if [[ $reuse_answers != y ]]; then
     force_setup=()
     [[ -f $CONFIG_FILE ]] && force_setup=(--force)
-    "$ROOT_DIR/stepanel" setup --output "$CONFIG_FILE" --from-installer "${force_setup[@]}" || exit $?
+    install_run_as_invoking_user "$ROOT_DIR/stepanel" setup --output "$CONFIG_FILE" --from-installer "${force_setup[@]}" || exit $?
   fi
   echo
 fi

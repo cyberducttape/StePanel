@@ -8,6 +8,8 @@ uid=$(id -u)
 helper="$repo/deploy/lib/install-env-file.sh"
 # shellcheck source=../deploy/lib/install-env-file.sh
 source "$helper"
+grep -Fq '. "$ROOT_DIR/deploy/lib/install-setup-user.sh"' "$repo/install.sh"
+grep -Fq 'install_run_as_invoking_user "$ROOT_DIR/stepanel" setup' "$repo/install.sh"
 
 # Promotion runs for real against files owned by the test user; the target
 # owner is the test user because an unprivileged test cannot chown to root.

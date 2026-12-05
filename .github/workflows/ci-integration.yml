@@ -186,6 +186,8 @@ jobs:
         run: bash scripts/test-install-lock-concurrency.sh
       - name: Verify settings previews are read-only
         run: bash scripts/test-install-guided-settings.sh
+      - name: Verify guided setup uses the invoking account
+        run: bash scripts/test-install-setup-user.sh
       - run: bash -n scripts/check-release.sh
       - run: bash -n deploy/integrations/install-fail2ban.sh
       - run: bash -n deploy/lab/install-smoke.sh
