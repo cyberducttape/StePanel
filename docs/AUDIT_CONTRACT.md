@@ -100,6 +100,7 @@ and never affects the operation; failures are logged.
 | Queuing a long site operation (`site.operation` job) | A (request ledger) | the `http.request` event `Auth.Require` writes; the operation's own events are written by the worker with the original actor |
 | Webhook configuration update | A, intent-first | `webhook.config.updated` |
 | Webhook disable | A, revocation | `webhook.config.disabled` |
+| Local operator alert destination configuration or removal (`stepanelctl alerts configure|clear`) | A, intent-first; CLI appends directly to the signed ledger | `operator.alerts.configured`, `operator.alerts.cleared` |
 | Dead-letter job deleted after `STEPANEL_DEAD_LETTER_RETENTION_DAYS` | B | `job.dead_letter.expired` |
 | Queued browser-session operation refused because the account's sessions were revoked after it was queued | B | `session.queued_work.revoked` |
 | Webhook delivery refused because the site's signing secret is shared with another site | B | `webhook.auth.shared-secret` |

@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/mail"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -854,10 +853,7 @@ func (g *Guide) notifications(a *Answers) error {
 			return err
 		}
 		a.AlertWebhookSecret, err = g.ask("Webhook signing secret (at least 32 bytes)", "", func(v string) error {
-			if len([]byte(v)) < 32 || strings.ContainsAny(v, "\r\n\x00") {
-				return errors.New("secret must contain at least 32 bytes and no line breaks")
-			}
-			return nil
+			return operatoralerts.ValidateWebhookSecret(v)
 		})
 		if err != nil {
 			return err
@@ -874,8 +870,7 @@ func validateAlertWebhookURL(value string) error {
 }
 
 func validateAlertEmail(value string) error {
-	address, err := mail.ParseAddress(value)
-	if err != nil || address.Address != value || len(value) > 254 {
+	if err := operatoralerts.ValidateEmail(value); err != nil {
 		return errors.New("enter a valid email address")
 	}
 	return nil

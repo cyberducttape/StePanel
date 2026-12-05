@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `sudo stepanelctl alerts configure email|webhook` provides a guided way to
+  configure operator notifications after installation. The private settings
+  file can hold both channels, and changes are recorded in the security audit
+  ledger before the panel and worker restart. `stepanelctl alerts clear`
+  removes both destinations after explicit confirmation.
+
 - The installer installs the WP-CLI release WordPress provisioning is tested
   with (2.12.0, SHA-256 pinned) at `/usr/local/bin/wp`, so "Create WordPress
   site" works on a fresh server. An existing WP-CLI is kept; set

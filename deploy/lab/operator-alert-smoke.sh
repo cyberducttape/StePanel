@@ -21,8 +21,8 @@
 # this disposable guest; no packet to it leaves the guest. That exercises
 # the production policy, certificate verification and signing unchanged.
 #
-# Changes /etc/ste-panel.env, /etc/hosts, the system trust store and network
-# interfaces, and restores them on exit. Run only on a disposable
+# Changes /etc/ste-panel-alerts.env, /etc/hosts, the system trust store and
+# network interfaces, and restores them on exit. Run only on a disposable
 # --unsafe-lab install.
 set -Eeuo pipefail
 
@@ -31,7 +31,7 @@ grep -q '^STEPANEL_UNSAFE_LAB="\?1"\?$' /etc/ste-panel.env || {
   echo 'refusing to run: /etc/ste-panel.env is not an --unsafe-lab install' >&2
   exit 1
 }
-for tool in openssl python3 curl ip; do command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }; done
+for tool in openssl python3 curl ip stepanelctl; do command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }; done
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
@@ -51,15 +51,20 @@ hook_link=stephook0
 hook_secret=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 suffix=$(date -u +%H%M%S)
 site=alert-smoke-$suffix
-env_file=/etc/ste-panel.env
-env_backup=$(mktemp)
+fail() { echo "operator alert smoke: $*" >&2; exit 1; }
+alerts_file=/etc/ste-panel-alerts.env
 hosts_backup=$(mktemp)
 work=$(mktemp -d)
 mail_dir=$work/mail
 cookies=$work/cookies.txt
 mkdir -p "$mail_dir"
-cp -p "$env_file" "$env_backup"
 cp -p /etc/hosts "$hosts_backup"
+alerts_existed=0
+if [[ -e $alerts_file || -L $alerts_file ]]; then
+  [[ -f $alerts_file && ! -L $alerts_file ]] || fail 'existing alert settings path is not a regular file'
+  cp -p "$alerts_file" "$work/alerts.env"
+  alerts_existed=1
+fi
 
 if [[ -d /etc/pki/ca-trust/source/anchors ]]; then
   ca_anchor=/etc/pki/ca-trust/source/anchors/stepanel-alert-smoke.crt
@@ -74,9 +79,7 @@ if systemctl is-enabled --quiet stepanel-worker.service 2>/dev/null; then servic
 
 smtp_pid=
 hook_pid=
-fail() { echo "operator alert smoke: $*" >&2; exit 1; }
-restart_panel() {
-  systemctl restart "${services[@]}"
+wait_panel_ready() {
   for _ in $(seq 1 120); do
     curl --fail --silent --max-time 5 "$PANEL/readyz" >/dev/null && return 0
     sleep 1
@@ -88,12 +91,12 @@ cleanup() {
   [[ -z $smtp_pid ]] || kill "$smtp_pid" 2>/dev/null || true
   [[ -z $hook_pid ]] || kill "$hook_pid" 2>/dev/null || true
   ip link del "$hook_link" 2>/dev/null || true
-  cp -p "$env_backup" "$env_file"
+  if (( alerts_existed )); then cp -p "$work/alerts.env" "$alerts_file"; else rm -f "$alerts_file"; fi
   cp -p "$hosts_backup" /etc/hosts
   rm -f "$ca_anchor"
   "${trust_update[@]}" >/dev/null 2>&1 || true
   systemctl restart "${services[@]}" || true
-  rm -rf -- "$work" "$env_backup" "$hosts_backup"
+  rm -rf -- "$work" "$hosts_backup"
   exit "$status"
 }
 trap cleanup EXIT
@@ -192,14 +195,15 @@ stop_smtp() {
 start_smtp
 
 # --- Configure email alerts --------------------------------------------------
-sed -i '/^STEPANEL_ALERT_/d' "$env_file"
-cat >> "$env_file" <<EOF
-STEPANEL_ALERT_EMAIL_TO=operator@stepanel-lab.test
-STEPANEL_ALERT_EMAIL_FROM=panel@stepanel-lab.test
-STEPANEL_ALERT_SMTP_HOST=$smtp_host
-STEPANEL_ALERT_SMTP_PORT=$smtp_port
-EOF
-restart_panel
+printf '%s\n' \
+  'operator@stepanel-lab.test' \
+  'panel@stepanel-lab.test' \
+  "$smtp_host" \
+  "$smtp_port" \
+  '' \
+  'CONFIGURE EMAIL ALERTS' |
+  stepanelctl alerts configure email
+wait_panel_ready
 
 # --- API helpers -----------------------------------------------------------
 login() {
@@ -368,9 +372,12 @@ done
 (( hook_up )) || fail 'webhook receiver did not start'
 printf '%s %s\n' "$hook_addr" "$hook_host" >> /etc/hosts
 stop_smtp
-sed -i '/^STEPANEL_ALERT_/d' "$env_file"
-printf 'STEPANEL_ALERT_WEBHOOK_URL=https://%s:%s/stepanel/alerts\nSTEPANEL_ALERT_WEBHOOK_SECRET=%s\n' "$hook_host" "$hook_port" "$hook_secret" >> "$env_file"
-restart_panel
+printf '%s\n' \
+  "https://$hook_host:$hook_port/stepanel/alerts" \
+  "$hook_secret" \
+  'CONFIGURE WEBHOOK ALERTS' |
+  stepanelctl alerts configure webhook
+wait_panel_ready
 login
 # hook_record KIND JOB prints the first recorded delivery of KIND
 # (accepted|refused) for JOB; accepted deliveries are always signed.

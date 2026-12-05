@@ -1,4 +1,5 @@
 # Generated from docs/openapi.yaml by scripts/generate-api-artifacts.py.
+complete -c stepanelctl -f -n '__fish_use_subcommand' -a 'alerts'
 complete -c stepanelctl -f -n '__fish_use_subcommand' -a 'backup'
 complete -c stepanelctl -f -n '__fish_use_subcommand' -a 'capabilities'
 complete -c stepanelctl -f -n '__fish_use_subcommand' -a 'completion'
@@ -32,3 +33,6 @@ complete -c stepanelctl -f -n '__fish_seen_subcommand_from install' -a 'status'
 complete -c stepanelctl -f -n '__fish_seen_subcommand_from install' -a 'resume'
 complete -c stepanelctl -f -n '__fish_seen_subcommand_from install' -a 'verify'
 complete -c stepanelctl -f -n '__fish_seen_subcommand_from install' -a 'report'
+complete -c stepanelctl -f -n '__fish_seen_subcommand_from install' -a 'acknowledge-recovery'
+complete -c stepanelctl -f -n '__fish_seen_subcommand_from alerts' -a 'configure'
+complete -c stepanelctl -f -n '__fish_seen_subcommand_from alerts' -a 'clear'

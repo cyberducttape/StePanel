@@ -9,6 +9,7 @@ User=stepanel
 Group=stepanel
 WorkingDirectory=/opt/stepanel
 EnvironmentFile=/etc/ste-panel.env
+EnvironmentFile=-/etc/ste-panel-alerts.env
 Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password
 ExecStart=/opt/stepanel/stepanel worker
 Restart=on-failure

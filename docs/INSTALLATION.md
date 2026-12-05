@@ -305,6 +305,23 @@ report. Its local reverse-proxy and local TLS checks do not prove public DNS or
 external connectivity. DNS resolution and login from another network remain
 pending until you verify them yourself.
 
+#### Configure operator alerts after installation
+
+If you skipped alert setup or need to change providers later, run the guided
+configuration command as root:
+
+```sh
+sudo stepanelctl alerts configure email
+sudo stepanelctl alerts configure webhook
+```
+
+The command asks for provider settings, hides passwords and signing secrets,
+shows the destination before applying it, and restarts the panel and worker.
+Email and webhook settings can be configured independently; configuring one
+keeps the other destination. Settings are stored in a root-only override file. Afterward, open
+**Admin → Security** and choose **Send test alert**. To remove all destinations,
+run `sudo stepanelctl alerts clear` and confirm the change.
+
 If you only want to explore the interface, stop before this step and run
 `bash scripts/evaluate-local.sh` from the checkout. It is a loopback-only demo
 and does not install host services, require offsite storage, or change the

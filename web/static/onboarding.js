@@ -207,7 +207,7 @@
                 ? 'Health check details were not returned, so the host cannot be marked ready. Refresh or inspect the health details.'
                 : 'The readiness endpoint responded, but did not report a ready state.',
           href: '#controlPlaneDetailsToggle', label: ready ? 'Review health checks' : checks.length ? onlyPendingFirstWorkload ? 'Review recovery setup' : 'Show what needs attention' : 'Show health details', state: healthState,
-          help: alertSetupNeeded ? 'SMTP email: set STEPANEL_ALERT_EMAIL_TO, STEPANEL_ALERT_EMAIL_FROM, and STEPANEL_ALERT_SMTP_HOST in /etc/ste-panel.env. Add SMTP username, password, and port if your mail provider requires them. Webhook: set STEPANEL_ALERT_WEBHOOK_URL and STEPANEL_ALERT_WEBHOOK_SECRET to a secret with at least 32 characters. Restart stepanel and stepanel-worker, then refresh this check.' : '',
+          help: alertSetupNeeded ? 'Configure alerts after installation with `sudo stepanelctl alerts configure email` or `sudo stepanelctl alerts configure webhook`. The guided prompts store credentials in a root-only settings file and restart the panel services. Then return here or open Admin → Security and send a test alert.' : '',
         });
       }
     }
