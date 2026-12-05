@@ -501,6 +501,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   failNextMainList = true;
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Files' }).click();
   await expect(page.locator('#files')).toBeVisible();
+  await expect(page.locator('#fileUploadBehavior')).toContainText('Uploading a file with an existing name replaces it');
+  await expect(page.locator('#fileUploadBehavior')).toContainText('files that finish before a later failure remain live');
   await expect(page.locator('#fileTransferLimits')).toHaveText('Upload files up to 100 MiB. Edit text files up to 4 MiB. For larger uploads, open the SFTP instructions below.');
   const sftpGuide = page.locator('#fileSftpGuide');
   await expect(sftpGuide).toBeVisible();
