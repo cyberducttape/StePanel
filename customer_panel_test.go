@@ -44,7 +44,7 @@ func TestCustomerPanelExplainsSitePlanLimit(t *testing.T) {
 		`data-site-limit="1"`,
 		`id="siteCreationLimitNotice"`,
 		"Your plan includes 1 website, and all 1 slots are in use.",
-		"Contact your hosting operator to review plan capacity",
+		"Contact your hosting provider to review plan capacity",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("site-limit panel is missing %q", want)
