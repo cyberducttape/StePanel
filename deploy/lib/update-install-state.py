@@ -29,16 +29,15 @@ def derive_state(records, old, source_journal):
     offsite_target = ""
     for _, phase, status, recovery, detail in records:
         if phase == "inventory" and status == "started":
-            completed.add("host_discovery")
             for key in ("os", "package_manager", "web_server", "database"):
                 match = re.search(r"(?:^| )" + key + r"=([^ ]+)", detail)
                 if match:
                     profile[key] = match.group(1)
-            current = "installation_profile"
+            current = "host_discovery"
         elif phase == "preflight" and status == "complete":
             # Preflight does not verify alert delivery, public DNS, HTTPS, or
             # first login. Those phases need their own live evidence.
-            completed.update({"installation_profile", "dependency_preflight", "administrator_enrollment", "change_review"})
+            completed.update({"host_discovery", "installation_profile", "dependency_preflight", "administrator_enrollment", "change_review"})
             match = re.search(r"(?:^| )panel_hostname=([^ ]+)", detail)
             if match:
                 hostname = match.group(1)

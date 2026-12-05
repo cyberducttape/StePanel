@@ -30,8 +30,9 @@ class InstallationStateTests(unittest.TestCase):
         state = STATE_MODULE.derive_state(records, old, "new-run.tsv")
 
         self.assertEqual(state["installation_id"], "prior-installation")
-        self.assertEqual(state["current_phase"], "installation_profile")
-        self.assertEqual(state["completed_phases"], ["host_discovery"])
+        self.assertEqual(state["current_phase"], "host_discovery")
+        self.assertEqual(state["completed_phases"], [])
+        self.assertIn("host_discovery", state["pending_phases"])
         self.assertIn("installation_transaction", state["pending_phases"])
         self.assertEqual(state["state"], "partially_configured")
         self.assertEqual(state["profile"], {
