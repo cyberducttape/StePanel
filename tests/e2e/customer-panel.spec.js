@@ -99,8 +99,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const context = await browser.newContext({ baseURL });
   const page = await context.newPage();
   const pageErrors = [];
+  const customerOperatorOnlyRequests = [];
   let requireSecuritySetup = false;
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/sites\/(php|resources)\//.test(path) || path === '/api/deployments') customerOperatorOnlyRequests.push(path);
+  });
   await page.route('**/panel', async (route) => {
     const response = await route.fetch();
     let body = (await response.text()).replace(/data-caddy-cache-status="[^"]*"/, 'data-caddy-cache-status="enabled"');
@@ -500,9 +505,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Overview' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Runtime' })).toBeHidden();
+  customerOperatorOnlyRequests.length = 0;
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await expect(page.locator('#siteDetail')).toContainText('An earlier backup passed an archive-level restore test, but the latest backup has not been tested.');
   await expect(page.locator('#siteDetail')).not.toContainText('A restore test has passed.');
+  expect(customerOperatorOnlyRequests).toEqual([]);
   connectedDomain = false;
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=journey'; });
   const unconnectedDomainStep = page.locator('#siteDetail .lifecycle-step').filter({ has: page.getByRole('heading', { name: 'Domain and secure connection' }) });

@@ -447,11 +447,11 @@
     const checks = await Promise.all([
       observe(ctx.getJSON(`/api/sites/overview/${encodeURIComponent(site)}`)),
       observe(ctx.getJSON(`/api/sites/diagnostics/${encodeURIComponent(site)}`)),
-      observe(ctx.getJSON(`/api/sites/php/${encodeURIComponent(site)}`)),
-      observe(ctx.getJSON(`/api/sites/resources/${encodeURIComponent(site)}`)),
+      ctx.isAdministrator ? observe(ctx.getJSON(`/api/sites/php/${encodeURIComponent(site)}`)) : Promise.resolve({ value: { profiles: [] } }),
+      ctx.isAdministrator ? observe(ctx.getJSON(`/api/sites/resources/${encodeURIComponent(site)}`)) : Promise.resolve({ value: { fpm_status: { pools: [] } } }),
       ctx.can('backup:read') ? observe(ctx.getJSON(`/api/sites/recovery/${encodeURIComponent(site)}`)) : Promise.resolve(null),
       observe(ctx.getJSON(`/api/wordpress/status/${encodeURIComponent(site)}`)),
-      observe(ctx.getJSON(`/api/deployments?site=${encodeURIComponent(site)}`)),
+      ctx.isAdministrator ? observe(ctx.getJSON(`/api/deployments?site=${encodeURIComponent(site)}`)) : Promise.resolve({ value: { deployments: [] } }),
     ]);
     const [overviewResult, diagnosticResult, phpResult, resourceResult, recoveryResult, wordpressResult, deploymentResult] = checks;
     const overview = overviewResult.value || {};
