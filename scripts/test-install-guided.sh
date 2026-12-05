@@ -140,6 +140,17 @@ if grep -Fq sudo "$tmp/go.log"; then
   exit 1
 fi
 
+# A guided dry-run saves setup answers and previews the plan without building
+# the selected Caddy binary or mutating host configuration.
+rm -f -- "$fake_repo/caddy" "$fake_repo/stepanel" "$fake_repo/stepanel-root" "$fake_repo/stepanelctl"
+env GO=go GO_LOG="$tmp/guided-dry-run-go.log" SUDO_LOG="$tmp/guided-dry-run-sudo.log" \
+  SUDO=sudo GOTOOLCHAIN=auto PATH="$fake_bin:$PATH" \
+  bash "$fake_repo/scripts/install-guided.sh" --dry-run > "$tmp/guided-dry-run.out"
+grep -Fq 'skipping the selected web-server build' "$tmp/guided-dry-run.out"
+[[ ! -e $fake_repo/caddy ]]
+[[ $(tail -n 1 "$tmp/guided-dry-run-sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env --dry-run" ]]
+grep -Fq './install.sh --guided --setup-only --dry-run' "$tmp/guided-dry-run-sudo.log"
+
 if env GO=go GO_LOG="$tmp/preflight-fail-go.log" \
   SUDO_LOG="$tmp/preflight-fail-sudo.log" SUDO=sudo PREFLIGHT_FAIL=1 \
   PATH="$fake_bin:$PATH" bash "$fake_repo/scripts/install-guided.sh" \

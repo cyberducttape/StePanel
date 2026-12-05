@@ -172,8 +172,12 @@ if [[ -n $CONFIG_FILE ]]; then
   load_env_snapshot "$CONFIG_SNAPSHOT" "$CONFIG_FILE"
 fi
 if (( SETUP_ONLY )); then
-  (( GUIDED == 1 && DRY_RUN == 0 )) || { echo '--setup-only can only be used with an interactive --guided run.' >&2; exit 64; }
-  echo "Setup settings saved to $CONFIG_FILE. No host configuration was changed."
+  (( GUIDED == 1 )) || { echo '--setup-only can only be used with an interactive --guided run.' >&2; exit 64; }
+  if (( DRY_RUN )); then
+    echo "Setup settings saved to $CONFIG_FILE. No host configuration was changed; the guided wrapper will now preview the host plan."
+  else
+    echo "Setup settings saved to $CONFIG_FILE. No host configuration was changed."
+  fi
   exit 0
 fi
 

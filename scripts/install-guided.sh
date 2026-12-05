@@ -246,8 +246,19 @@ if (( ! existing_install && ! config_seen )); then
   echo 'Core build complete. Collecting setup choices before building the selected web server...'
   "$sudo_bin" ./install.sh --guided --setup-only "${install_args[@]}"
   config_path="$repo_root/stepanel-install.env"
-elif (( config_seen )); then
-  config_path=$config_path
+fi
+
+# A host-plan preview does not need the optional Caddy binary. In fresh guided
+# mode, setup intentionally saves the answers first; then the native installer
+# validates the exact selected profile and prints its read-only plan.
+if [[ " ${install_args[*]} " == *' --dry-run '* ]]; then
+  echo 'Dry-run: skipping the selected web-server build and previewing the host plan.'
+  if (( existing_install )); then
+    "$sudo_bin" ./install.sh "${install_args[@]}"
+  else
+    "$sudo_bin" ./install.sh --config "$config_path" "${install_args[@]}"
+  fi
+  exit $?
 fi
 
 selected_web_server=caddy
