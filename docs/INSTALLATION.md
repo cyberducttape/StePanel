@@ -360,7 +360,8 @@ credentials, so permissions or configuration problems fail early. See
 rclone's [interactive configuration guide](https://rclone.org/commands/rclone_config/)
 for provider-specific options.
 
-The guide walks through six steps and checks every answer before moving on:
+The guide walks through seven steps. You can accept the recommended choices
+where shown; the installer explains each item before asking for confirmation:
 
 1. **Panel address**: a full hostname whose DNS points at the server.
 2. **Install profile**: press Enter for the recommended Caddy + MariaDB stack
@@ -376,6 +377,9 @@ The guide walks through six steps and checks every answer before moving on:
    code before setup continues, so a mistyped key cannot lock you out.
 6. **Optional features**: Fail2ban (with your trusted addresses), Node.js,
    malware scanning, and a database tool.
+7. **Operator alerts**: configure email using your mail provider's SMTP
+   settings, configure an HTTPS webhook, or choose **Set up later**. Alerts
+   are not considered ready until you send a test alert after installation.
 
 Before asking for administrator credentials, the guide checks that rclone is
 installed and that the selected host/stack support tier has been reviewed. If
