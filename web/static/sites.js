@@ -1322,8 +1322,11 @@
                   await ctx.postJSON('/api/sites/domains/verify', { site, domain: claim.domain });
                   const result = await previewAndConnect(claim.domain);
                   if (!result) { output.textContent = 'Domain route change cancelled.'; return; }
-                  await renderDomainsTab(site, panel, ctx);
-                  panel.prepend(el('p', { className: 'import-note', role: 'status' }, `Domain ownership is verified and the domain is connected here. Your domain provider still controls where visitors are sent. Set the domain’s IPv4 address to the server address from your hosting provider. If you do not have that address, ask them for the website’s IP address. Changes can take a little while to reach visitors.`));
+                  const activePanel = panel.isConnected ? panel : document.getElementById('workspace-panel');
+                  if (activePanel) {
+                    await renderDomainsTab(site, activePanel, ctx);
+                    activePanel.prepend(el('p', { className: 'import-note', role: 'status' }, `Domain ownership is verified and the domain is connected here. Your domain provider still controls where visitors are sent. Set the domain’s IPv4 address to the server address from your hosting provider. If you do not have that address, ask them for the website’s IP address. Changes can take a little while to reach visitors.`));
+                  }
                 } catch (error) { output.textContent = error.message; }
               },
             }, "I’ve added the record — verify and connect"),

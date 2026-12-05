@@ -159,6 +159,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     ...(createdSite ? [{ site: createdSite.site, routes: [{ site: createdSite.site, domain: createdSite.domain }], database_count: 1, kind: 'addon' }] : []),
     ], wordpress_provisioning: { available: true, reasons: [] } }) });
   });
+  await page.route('**/api/sites/overview/e2e-main', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ routes: hosting.sites.some((site) => site.site === 'e2e-main')
+      ? [{ site: 'e2e-main', domain: 'main.example.org' }]
+      : [] }),
+  }));
   await page.route('**/api/sites/suspensions', (route) => {
     suspensionRequests += 1;
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"suspensions":[]}' });
@@ -170,6 +177,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const testSetupSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
   let confirmedMfaCode = '';
   let confirmedMfaCurrentPassword = '';
+  let confirmedMfaCurrentTOTP = '';
   await page.route('**/api/account/me', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
     username: testCustomer.username, tenant_id: testCustomer.username, role: 'owner', plan: 'professional',
     created_at: '2026-01-01T00:00:00Z', sites: [], sites_used: 0, site_limit: 5, sites_percent: 0,
@@ -188,6 +196,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     const body = route.request().postDataJSON();
     confirmedMfaCode = body.code;
     confirmedMfaCurrentPassword = body.current_password;
+    confirmedMfaCurrentTOTP = body.current_totp;
     accountMfaEnabled = true;
     return route.fulfill({ status: 204, body: '' });
   });
@@ -810,18 +819,20 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await memberPassword.fill('😀'.repeat(19));
   expect(await memberPassword.evaluate((input) => input.checkValidity())).toBe(false);
   await page.locator('#accountMFASetup summary').click();
-  await expect(page.getByRole('button', { name: 'Show setup QR code' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show setup QR code' }).click();
+  await expect(page.getByRole('button', { name: 'Replace authenticator app' })).toBeVisible();
+  await page.getByRole('button', { name: 'Replace authenticator app' }).click();
   await expect(page.locator('#accountMFAQRCode')).toHaveAttribute('src', /^data:image\/png;base64,/);
   await expect(page.locator('#accountTOTPSecretDisplay')).toHaveText(testSetupSecret);
   await page.locator('#accountMFACurrentPassword').fill('a sufficiently long customer password');
+  await page.locator('#accountMFACurrentTOTP').fill(totp(testCustomer.secret));
   await page.getByLabel('6-digit code from your authenticator').fill('123456');
-  await page.getByRole('button', { name: 'Verify and save MFA' }).click();
-  await expect(page.locator('#accountMFAStatus')).toContainText('MFA saved');
+  await page.getByRole('button', { name: 'Verify and turn on two-step sign-in' }).click();
+  await expect(page.locator('#accountMFAStatus')).toContainText('Authenticator saved');
   await expect(page.locator('#accountReauthenticate')).toBeVisible();
   await expect(page.locator('#accountReauthenticate a')).toHaveAttribute('href', '/login');
   expect(confirmedMfaCode).toBe('123456');
   expect(confirmedMfaCurrentPassword).toBe('a sufficiently long customer password');
+  expect(confirmedMfaCurrentTOTP).toMatch(/^\d{6}$/);
   await expect(page.locator('#accountMFASetup')).toBeHidden();
   // The backend revokes sessions after MFA enrollment. Reload to model the
   // fresh authenticated account view, where recovery code controls are shown.

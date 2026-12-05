@@ -153,7 +153,7 @@ test('administrator and site workspace database lifecycle use preview and safety
   await expect(createDatabaseButton).toBeDisabled();
   await adminForm.getByLabel('Owning website').selectOption('shop');
   await expect(createDatabaseButton).toBeEnabled();
-  const adminCreatePassword = adminForm.getByLabel('Password');
+  const adminCreatePassword = adminForm.getByRole('textbox', { name: 'Password', exact: true });
   await adminCreatePassword.fill('😀'.repeat(20));
   expect(await adminCreatePassword.evaluate((input) => input.checkValidity())).toBe(false);
   const beforeInvalidAdminCreate = requests.length;

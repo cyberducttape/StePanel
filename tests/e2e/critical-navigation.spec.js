@@ -145,7 +145,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   const firstRunSteps = page.locator('#onboardingChecklist .setup-step');
   await expect(firstRunSteps.nth(0)).toContainText('Create your first site');
   await expect(firstRunSteps.nth(1)).toHaveClass(/setup-step-next/);
-  await expect(firstRunSteps.nth(1)).toContainText('Create your first website, then make and verify a backup');
+  await expect(firstRunSteps.nth(1)).toContainText('Create your first website, then make a backup and test restoring it from offsite storage');
   await expect(primary).toHaveAttribute('href', '#sites');
   await expect(primary).toHaveText('Create WordPress site');
 
