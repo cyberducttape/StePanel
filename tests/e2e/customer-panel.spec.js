@@ -85,7 +85,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       data.password_reset_required = true;
       data.mfa_enrollment_required = true;
     }
-    await route.fulfill({ response, body: JSON.stringify(data) });
+    const headers = { ...response.headers() };
+    delete headers['content-length'];
+    delete headers['content-encoding'];
+    await route.fulfill({ status: response.status(), headers, body: JSON.stringify(data) });
   });
   await page.route('**/panel', async (route) => {
     if (!requireSecuritySetup) return route.continue();
