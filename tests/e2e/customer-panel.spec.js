@@ -555,7 +555,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   expect(writes.some((entry) => entry.startsWith('PUT /api/sites/files/e2e-shop/'))).toBe(false);
   await page.getByRole('button', { name: 'shop.php', exact: true }).click();
   await expect(page.locator('#fileEditorText')).toHaveValue('<?php echo "shop";\n');
-  await page.locator('#fileEditorText').fill('<?php echo "changed shop";\n');
+  const changedShopContent = '<?php echo "changed shop";\n';
+  await page.locator('#fileEditorText').fill(changedShopContent);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#fileEditorStatus')).toContainText('Saved shop.php');
   expect(writes).toContain('PUT /api/sites/files/e2e-shop/content?path=shop.php');
@@ -566,7 +567,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#fileEditorStatus')).toContainText('Saved shop.php');
   const secondShopWriteIndex = writes.lastIndexOf('PUT /api/sites/files/e2e-shop/content?path=shop.php');
   expect(secondShopWriteIndex).toBeGreaterThan(0);
-  expect(shopWriteRevisions.at(-1)).toBe(`"sha256-${crypto.createHash('sha256').update(secondShopContent).digest('hex')}"`);
+  expect(shopWriteRevisions.at(-1)).toBe(`"sha256-${crypto.createHash('sha256').update(changedShopContent).digest('hex')}"`);
   await page.locator('#fileSite').selectOption('e2e-main');
   await expect(page.getByRole('button', { name: 'index.php', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'index.php', exact: true }).click();
