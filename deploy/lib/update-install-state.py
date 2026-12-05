@@ -17,7 +17,7 @@ PHASES = [
 ]
 
 
-def derive_state(records, old, source_journal):
+def derive_state(records, old, source_journal, installer_path="", settings_path=""):
     # Completion belongs to the active append-only journal. Carrying phase
     # claims forward from the previous derived snapshot can make a new install
     # or upgrade appear further along than its current transaction.
@@ -83,13 +83,17 @@ def derive_state(records, old, source_journal):
         "panel_hostname": hostname,
         "offsite_target": offsite_target,
         "source_journal": source_journal,
+        "installer_path": installer_path,
+        "settings_path": settings_path,
     }
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: update-install-state.py JOURNAL")
+    if len(sys.argv) not in (2, 4):
+        raise SystemExit("usage: update-install-state.py JOURNAL [INSTALLER SETTINGS]")
     journal = os.path.abspath(sys.argv[1])
+    installer_path = sys.argv[2] if len(sys.argv) == 4 else ""
+    settings_path = sys.argv[3] if len(sys.argv) == 4 else ""
     directory = os.path.dirname(os.path.dirname(journal))
     state_path = os.path.join(directory, "installation-state.json")
     st = os.lstat(journal)
@@ -112,7 +116,7 @@ def main():
             if len(columns) == 5:
                 records.append(columns)
 
-    result = derive_state(records, old, os.path.basename(journal))
+    result = derive_state(records, old, os.path.basename(journal), installer_path, settings_path)
     payload = (json.dumps(result, sort_keys=True, indent=2) + "\n").encode()
     fd, temporary = tempfile.mkstemp(prefix=".installation-state.", dir=directory)
     try:

@@ -68,6 +68,7 @@ if ((${#early_host_requirements[@]})); then
 fi
 SAFETY_BYPASS_VARS=(STEPANEL_SKIP_QUOTA_CHECK STEPANEL_SKIP_STARTUP_DB_RECONCILE STEPANEL_SKIP_STARTUP_HOST_RECONCILE STEPANEL_LAB_HTTP_COOKIES STEPANEL_LAB_DIRECT_ROOT_BROKER)
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -n $CONFIG_FILE && $CONFIG_FILE != /* ]]; then CONFIG_FILE="$PWD/$CONFIG_FILE"; fi
 APP_USER="stepanel"; APP_DIR="/opt/stepanel"; DATA_DIR="/var/lib/ste-panel"; ENV_FILE="/etc/ste-panel.env"
 for required_binary in stepanel stepanel-root stepanelctl; do
   if [[ ! -f "$ROOT_DIR/$required_binary" || ! -x "$ROOT_DIR/$required_binary" ]]; then
@@ -644,6 +645,8 @@ fi
 # shellcheck source=deploy/lib/install-journal.sh
 . "$ROOT_DIR/deploy/lib/install-journal.sh"
 INSTALL_STATE_UPDATER="$ROOT_DIR/deploy/lib/update-install-state.py"
+INSTALL_RESUME_INSTALLER="$ROOT_DIR/install.sh"
+INSTALL_RESUME_SETTINGS="$CONFIG_FILE"
 install_journal_validate_directory /var 0
 install_journal_validate_directory /var/lib 0
 if [[ -e /var/lib/stepanel ]]; then install_journal_validate_directory /var/lib/stepanel 0; fi

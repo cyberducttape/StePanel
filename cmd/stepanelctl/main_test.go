@@ -143,6 +143,48 @@ func TestInstallationStatusAndPlanUseOperatorLabels(t *testing.T) {
 	}
 }
 
+func TestInterruptedInstallResumeShowsAcknowledgementAndSavedRetry(t *testing.T) {
+	state := installationState{
+		State:         "requires_attention",
+		SourceJournal: "20261205T071000Z-42.tsv",
+		InstallerPath: "/srv/StePanel checkout/install.sh",
+		SettingsPath:  "/srv/StePanel checkout/answers with 'quotes.env",
+	}
+	var output bytes.Buffer
+	printInstallationRecoveryGuidance(state, &output)
+	text := output.String()
+	for _, want := range []string{
+		"20261205T071000Z-42.tsv",
+		"sudo stepanelctl install acknowledge-recovery",
+		"Then retry without repeating the setup questions:",
+		`sudo '/srv/StePanel checkout/install.sh' --config '/srv/StePanel checkout/answers with '\''quotes.env'`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("recovery guidance missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Index(text, "acknowledge-recovery") > strings.Index(text, "Then retry") {
+		t.Errorf("recovery guidance retries before acknowledgment:\n%s", text)
+	}
+}
+
+func TestInterruptedInstallResumeExplainsRetryWithoutSavedSettings(t *testing.T) {
+	state := installationState{
+		State:         "requires_attention",
+		SourceJournal: "20261205T071000Z-42.tsv",
+		InstallerPath: "/srv/StePanel/install.sh",
+	}
+	var output bytes.Buffer
+	printInstallationRecoveryGuidance(state, &output)
+	text := output.String()
+	if !strings.Contains(text, "with the corrected settings") || !strings.Contains(text, "sudo '/srv/StePanel/install.sh'") {
+		t.Errorf("recovery guidance missing explicit-config fallback:\n%s", text)
+	}
+	if strings.Contains(text, "without repeating the setup questions") || strings.Contains(text, "--config") {
+		t.Errorf("recovery guidance claims saved settings when no file was recorded:\n%s", text)
+	}
+}
+
 func TestRenderReadinessReportExplainsFailuresAndNextSteps(t *testing.T) {
 	var output bytes.Buffer
 	report := readinessReport{

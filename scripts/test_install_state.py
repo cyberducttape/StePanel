@@ -41,6 +41,8 @@ class InstallationStateTests(unittest.TestCase):
             "profile": {"web_server": "apache", "stale_option": "old"},
             "panel_hostname": "old.example.test",
             "offsite_target": "old-remote:bucket",
+            "installer_path": "/old/install.sh",
+            "settings_path": "/old/secrets.env",
         }
 
         state = STATE_MODULE.derive_state(records, old, "new-run.tsv")
@@ -57,6 +59,20 @@ class InstallationStateTests(unittest.TestCase):
         })
         self.assertEqual(state["panel_hostname"], "")
         self.assertEqual(state["offsite_target"], "")
+        self.assertEqual(state["installer_path"], "")
+        self.assertEqual(state["settings_path"], "")
+
+    def test_recovery_paths_are_persisted_without_settings_contents(self):
+        records = [["2026-12-05T00:00:00Z", "recovery", "required", "manual", "inspect host"]]
+        state = STATE_MODULE.derive_state(
+            records, {}, "run.tsv", "/srv/StePanel/install.sh",
+            "/srv/StePanel/stepanel-install.env",
+        )
+
+        self.assertEqual(state["installer_path"], "/srv/StePanel/install.sh")
+        self.assertEqual(state["settings_path"], "/srv/StePanel/stepanel-install.env")
+        self.assertNotIn("password", json.dumps(state))
+        self.assertNotIn("encryption_key", json.dumps(state))
 
     def test_preflight_and_core_readiness_do_not_claim_first_use_complete(self):
         records = [

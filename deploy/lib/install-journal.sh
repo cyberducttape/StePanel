@@ -53,6 +53,8 @@ install_journal_record() {
   chmod 0600 "$JOURNAL_FILE"
   sync -f "$JOURNAL_FILE"
   if [[ -n ${INSTALL_STATE_UPDATER:-} ]]; then
-    python3 "$INSTALL_STATE_UPDATER" "$JOURNAL_FILE" || echo 'warning: could not update secret-free installation status; the durable journal remains authoritative.' >&2
+    python3 "$INSTALL_STATE_UPDATER" "$JOURNAL_FILE" \
+      "${INSTALL_RESUME_INSTALLER:-}" "${INSTALL_RESUME_SETTINGS:-}" || \
+      echo 'warning: could not update secret-free installation status; the durable journal remains authoritative.' >&2
   fi
 }

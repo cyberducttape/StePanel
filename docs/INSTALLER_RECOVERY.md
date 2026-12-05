@@ -53,8 +53,10 @@ Each journal append also atomically refreshes the derived, secret-free
 `/var/lib/stepanel/installation-state.json` record (root-owned, mode `0644`).
 It contains an installation ID, selected non-secret profile labels, completed
 and pending phase names, the current phase, selected offsite destination path,
-and checks that still need revalidation. It never contains administrator passwords, encryption keys,
-SMTP credentials, backup credentials, or raw journal detail. The append-only
+the installer and saved-settings paths needed for a recovery retry, and checks
+that still need revalidation. These paths identify files but do not store their
+contents. It never contains administrator passwords, encryption keys, SMTP
+credentials, backup credentials, or raw journal detail. The append-only
 journal remains authoritative if the derived file is missing or stale.
 
 Use the local CLI to inspect progress or retry validation without rerunning
@@ -77,10 +79,15 @@ phase. Before the first installation journal exists, it shows the workflow
 stages; the installer change plan remains authoritative for exact packages,
 files, and services. `status` and `report` show the same live phase checks.
 `verify` runs those checks and returns an error while required checks are pending.
-`resume` retries the checks without replaying package, service, or filesystem
-changes. Correct the named issue first, then run it again. An OAuth refresh may
-update the private rclone credential file; the remote check only confirms read
-access and does not retest upload permission.
+For an interrupted pre-commit transaction, `resume` prints the journal-review
+and acknowledgement steps, followed by the saved-settings installer command
+when one was recorded. Review and repair the host before acknowledging; the
+retry reuses the saved answers and does not ask the setup questions again.
+For a committed installation, `resume` retries live checks without replaying
+package, service, or filesystem changes. Correct the named issue first, then
+run it again. An OAuth refresh may update the private rclone credential file;
+the remote check only confirms read access and does not retest upload
+permission.
 
 The final website and recovery phases use the administrator-only
 `/api/install/progress` endpoint. Set `STEPANEL_TOKEN` to an administrator

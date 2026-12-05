@@ -45,6 +45,8 @@ type installationState struct {
 	PanelHostname     string            `json:"panel_hostname"`
 	OffsiteTarget     string            `json:"offsite_target"`
 	SourceJournal     string            `json:"source_journal"`
+	InstallerPath     string            `json:"installer_path,omitempty"`
+	SettingsPath      string            `json:"settings_path,omitempty"`
 }
 
 type installationCheck struct {
@@ -216,6 +218,10 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install resume")
 		}
+		if state.State == "requires_attention" {
+			printInstallationRecoveryGuidance(state, out)
+			return errors.New("review and acknowledge the interrupted installation before retrying")
+		}
 		checks := verifyInstallation(state)
 		checks = append(checks, verifyInstallationApplicationProgress(base, token)...)
 		for _, check := range checks {
@@ -245,6 +251,26 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report|acknowledge-recovery")
 		return fmt.Errorf("unknown install command %q", args[0])
 	}
+}
+
+func printInstallationRecoveryGuidance(state installationState, out io.Writer) {
+	fmt.Fprintf(out, "This installation stopped before commit. Review %s and docs/INSTALLER_RECOVERY.md, then repair any host changes.\n", state.SourceJournal)
+	fmt.Fprintln(out, "After reviewing the host, acknowledge the recovery decision:")
+	fmt.Fprintln(out, "  sudo stepanelctl install acknowledge-recovery")
+	if state.InstallerPath == "" {
+		fmt.Fprintln(out, "Then rerun setup from the original source checkout with the corrected settings.")
+		return
+	}
+	if state.SettingsPath == "" {
+		fmt.Fprintf(out, "Then rerun the installer from its original checkout with the corrected settings:\n  sudo %s\n", shellQuote(state.InstallerPath))
+		return
+	}
+	fmt.Fprintln(out, "Then retry without repeating the setup questions:")
+	fmt.Fprintf(out, "  sudo %s --config %s\n", shellQuote(state.InstallerPath), shellQuote(state.SettingsPath))
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
