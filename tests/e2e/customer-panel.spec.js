@@ -186,6 +186,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let releaseShopList;
   const shopListPending = new Promise((resolve) => { releaseShopList = resolve; });
   let failNextMainList = false;
+  let failUploadPath = '';
   let resumableUploadOffset = 0;
   let resumableUploadChunks = 0;
   await page.route('**/api/sites/files/e2e-main**', async (route) => {
@@ -208,6 +209,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     if (request.method() !== 'GET') {
       writes.push(`${request.method()} ${url.pathname}${url.search}`);
       writeRevisions.push(request.headers()['if-match'] || '');
+      if (request.method() === 'PUT' && failUploadPath && url.searchParams.get('path') === failUploadPath) {
+        failUploadPath = '';
+        return route.fulfill({ status: 503, contentType: 'text/plain', body: 'temporary upload failure' });
+      }
       if (request.method() === 'PUT' && conflictOnMainWrite) {
         conflictOnMainWrite = false;
         return route.fulfill({ status: 409, contentType: 'text/plain', body: 'file changed since it was opened' });
@@ -630,6 +635,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#fileUpload').setInputFiles({ name: 'large.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4 * 1024 * 1024 + 19, 7) });
   await expect(page.locator('#fileStatus')).toContainText('Uploaded 1 file.');
   expect(resumableUploadChunks).toBe(2);
+  failUploadPath = 'wp-content/second.txt';
+  await page.locator('#fileUpload').setInputFiles([
+    { name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('first') },
+    { name: 'second.txt', mimeType: 'text/plain', buffer: Buffer.from('second') },
+  ]);
+  await expect(page.locator('#fileStatus')).toContainText('Upload stopped at second.txt. 1 earlier file is already on your website.');
+  await expect(page.locator('#fileStatus')).toContainText('temporary upload failure');
   await page.getByRole('button', { name: 'index.php', exact: true }).click();
   await page.locator('#fileSite').selectOption('e2e-shop');
   await expect(page.locator('#fileSftpRoot')).toHaveText(`/home/${testCustomer.username}/shop.example.org`);

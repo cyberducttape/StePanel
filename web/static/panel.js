@@ -952,6 +952,11 @@
         }
       }
       for (const [index, file] of files.entries()) {
+        if (!isCurrent(uploadContext)) {
+          const completed = index ? `${index === 1 ? '1 earlier file is' : `${ui.plural(index, 'earlier file')} are`} already on your website. ` : '';
+          setStatus(`Upload stopped because the website or folder changed. ${completed}Select the original website and folder to continue.`, 'error');
+          return;
+        }
         setStatus(`Uploading ${file.name} (${index + 1} of ${files.length})…`, 'pending');
         try {
           if (file.size <= MAX_WRITE) {
@@ -960,8 +965,14 @@
             await resumableFileUpload(file, uploadContext);
           }
         } catch (error) {
-          setStatus(error.message, 'error');
-          if (isCurrent(uploadContext)) open(uploadContext.path, uploadContext.site);
+          const completed = index ? `${index === 1 ? '1 earlier file is' : `${ui.plural(index, 'earlier file')} are`} already on your website. ` : '';
+          const failure = `Upload stopped at ${file.name}. ${completed}${error.message}`;
+          if (isCurrent(uploadContext)) {
+            await open(uploadContext.path, uploadContext.site);
+            if (site === uploadContext.site && path === uploadContext.path) setStatus(failure, 'error');
+          } else {
+            setStatus(failure, 'error');
+          }
           return;
         }
       }
