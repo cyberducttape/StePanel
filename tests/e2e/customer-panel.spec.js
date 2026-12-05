@@ -508,6 +508,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#siteCreateTemplate').selectOption('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toBeVisible();
   const wordpressAdminUsername = page.locator('#siteCreateAdminUser');
+  await expect(wordpressAdminUsername).toHaveAttribute('autocomplete', 'section-wordpress username');
   await expect(wordpressAdminUsername).toHaveAttribute('aria-describedby', 'siteCreateAdminUserHint');
   await expect(wordpressAdminUsername).toHaveAttribute('title', 'Use 1–60 letters, numbers, dots, dashes, or underscores.');
   await expect(page.locator('#siteCreateAdminUserHint')).toContainText('Do not use “admin”');
