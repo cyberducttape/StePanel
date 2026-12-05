@@ -322,7 +322,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     { site: 'e2e-shop', verified_at: '2026-11-20T13:00:00Z' },
   ];
   await page.locator('#panelOnboardingRefresh').click();
-  await expect(page.locator('#panelOnboardingList')).toContainText('Every assigned website has a backup that passed its integrity check');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Every website has a backup that passed its file check');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('2 of 3 essentials complete');
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');

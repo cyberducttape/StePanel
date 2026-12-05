@@ -257,14 +257,14 @@
       });
     } else if (!hostingLoaded || hostingError) {
       steps.push({
-        title: 'Create a verified backup',
-        detail: 'Current website assignments are unavailable, so StePanel cannot safely match backups to your sites.',
+        title: 'Check your backup status',
+        detail: 'Website assignments are unavailable, so StePanel cannot confirm which backups belong to your sites. Refresh the page to try again.',
         href: '#data', label: 'View backup status', state: 'unknown',
       });
     } else if (!hosting.sites.length) {
       steps.push({
-        title: 'Create a verified backup',
-        detail: 'After a website is assigned, create a backup and confirm its integrity before risky changes.',
+        title: 'Set up backups',
+        detail: 'After your hosting provider assigns a website, create a backup before making important changes.',
         href: '#websites', label: 'Open websites', state: 'next',
       });
     } else {
@@ -277,12 +277,12 @@
       const firstMissing = missingSites[0];
       const missingSummary = backups.find((backup) => backup.site === firstMissing?.site);
       steps.push({
-        title: 'Create a verified backup',
+        title: 'Make sure your website is backed up',
         detail: firstMissing
           ? missingSummary?.backup_count
-            ? `${firstMissing.site} has backups, but none passed integrity verification. Verify one before making high-risk changes.`
-            : `No backup is recorded for ${firstMissing.site}. Create and verify one before making high-risk changes.`
-          : `Every assigned website has a backup that passed its integrity check. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This checks the backup file; it does not test restoring the full website.`,
+            ? `${firstMissing.site} has backups, but none has passed its file check. Check a backup before making important changes.`
+            : `No backup is recorded for ${firstMissing.site}. Create one before making important changes.`
+          : `Every website has a backup that passed its file check. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This checks the backup file; it does not test restoring the full website.`,
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#data',
         label: firstMissing ? `Review ${firstMissing.site} backups` : 'Review backups',
         state: firstMissing ? 'next' : 'done',
