@@ -290,6 +290,20 @@ func applyInstallationProgress(state installationState, checks []installationChe
 		remaining = append(remaining, item)
 	}
 	state.NeedsRevalidation = remaining
+	// The journal's state describes the last installer transaction. Live
+	// verification can show that later phases are still pending, so keep the
+	// headline state consistent with the phase list shown below it.
+	if state.State != "requires_attention" && state.State != "not_started" && state.State != "ambiguous" && state.State != "legacy_untracked" {
+		switch {
+		case state.CurrentPhase == "complete":
+			state.State = "complete"
+		case completed["installation_transaction"] &&
+			(completed["first_login_verification"] || state.CurrentPhase == "first_website" || state.CurrentPhase == "recovery_verification"):
+			state.State = "core_ready"
+		case completed["installation_transaction"]:
+			state.State = "partially_configured"
+		}
+	}
 	return state
 }
 
