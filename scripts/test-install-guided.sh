@@ -26,6 +26,12 @@ cp "$repo/scripts/go-toolchain.sh" "$fake_repo/scripts/go-toolchain.sh"
 cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+: "${CADDY_LOG:=$FAKE_REPO/caddy-build.log}"
+[[ ${STEPANEL_CADDY_TARGETS:-} == amd64 || ${STEPANEL_CADDY_TARGETS:-} == arm64 ]] || {
+  echo 'guided setup must build exactly one native Caddy architecture' >&2
+  exit 1
+}
+printf '%s\n' "${STEPANEL_CADDY_TARGETS:-amd64 arm64}" >> "$CADDY_LOG"
 grep -Fq -- '--package-preflight-only' "$SUDO_LOG" || {
   echo 'Caddy build started before selected package availability was checked' >&2
   exit 1
@@ -69,6 +75,10 @@ printf '%s\n' "$*" >> "$SUDO_LOG"
 if [[ -n ${SUDO_ARGV_LOG:-} ]]; then printf '%s\n' "$@" >> "$SUDO_ARGV_LOG"; fi
 if [[ ${1:-} == test && ${2:-} == -f && ${3:-} == /etc/ste-panel.env ]]; then
   [[ ${EXISTING_INSTALL:-0} == 1 ]]
+  exit
+fi
+if [[ ${1:-} == awk ]]; then
+  printf '%s\n' "${SELECTED_WEBSERVER:-caddy}"
   exit
 fi
 # The leftovers classifier reports a clean host unless a case sets one.
@@ -235,6 +245,18 @@ env GO=go SUDO=sudo SUDO_LOG="$tmp/config-sudo.log" \
 grep -Fq 'skipping the selected web-server build' "$tmp/config.out"
 [[ ! -e $fake_repo/caddy ]]
 grep -Fq 'install-host-preflight.sh' "$tmp/config-sudo.log"
+
+# A saved Apache profile must not compile or publish the optional Caddy binary.
+apache_config="$tmp/apache.env"
+printf 'STEPANEL_WEBSERVER="apache"\n' > "$apache_config"
+chmod 0600 "$apache_config"
+rm -f -- "$fake_repo/caddy" "$fake_repo/caddy-build.log"
+env GO=go SUDO=sudo SUDO_LOG="$tmp/apache-sudo.log" GO_LOG="$tmp/apache-go.log" \
+  SELECTED_WEBSERVER=apache PATH="$fake_bin:$PATH" GOTOOLCHAIN=auto \
+  bash "$fake_repo/scripts/install-guided.sh" --config "$apache_config" \
+  > "$tmp/apache.out"
+[[ ! -e $fake_repo/caddy && ! -e $fake_repo/caddy-build.log ]]
+[[ $(tail -n 1 "$tmp/apache-sudo.log") == "./install.sh --config $apache_config" ]]
 
 # Resolve relative settings against the caller's directory before the wrapper
 # changes into the checkout for compilation and installation.
