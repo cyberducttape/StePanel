@@ -2965,9 +2965,22 @@
           return;
         }
         const result = job.output || {};
-        createStatus.textContent = template === 'wordpress'
-          ? `${site} is ready at ${result.domain || placement.domain}. ${result.https || 'HTTPS configuration is active.'} Database: ${result.database || 'created'}. Integrity-verified recovery point: ${result.recovery_point || 'check Backups'}${result.recovery_verified_at ? ` (${new Date(result.recovery_verified_at).toLocaleString()})` : ''}. ${result.recovery_evidence || ''} Backups: ${result.backup_schedule || 'check schedule status'}.`
-          : `${site} is ready. Connect a domain from its workspace.`;
+        if (template === 'wordpress') {
+          const domain = result.domain || placement.domain;
+          const certificateReady = typeof result.https === 'string' && result.https.startsWith('Apache certificate issued');
+          const httpsStatus = certificateReady
+            ? 'The HTTPS certificate is ready.'
+            : 'The HTTPS certificate will be issued after DNS points here and ports 80 and 443 are reachable.';
+          const backupStatus = result.recovery_verified_at
+            ? `The first backup of your website and database passed its file check on ${new Date(result.recovery_verified_at).toLocaleString()}. This check does not test restoring the full website.`
+            : 'Check Backups for the status of your first website and database backup.';
+          const scheduleStatus = result.backup_schedule
+            ? 'Automatic daily backups are scheduled; the latest 7 are kept.'
+            : 'Check Backups to confirm your automatic backup schedule.';
+          createStatus.textContent = `WordPress setup is complete for ${domain}. Open https://${domain} after its DNS changes have taken effect. ${httpsStatus} ${backupStatus} ${scheduleStatus}`;
+        } else {
+          createStatus.textContent = `${site} is ready. Connect a domain from its workspace.`;
+        }
         createForm.reset();
         updateTemplateFields();
         try {

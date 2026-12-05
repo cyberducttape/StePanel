@@ -411,7 +411,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.route('**/api/jobs/customer-wordpress-create', (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({
       id: 'customer-wordpress-create', kind: 'site.create', state: 'completed',
-      output: { domain: 'newsite.example.org', database: 'newsite', recovery_point: 'backup-1', recovery_verified_at: '2026-11-22T12:00:00Z' },
+      output: { domain: 'newsite.example.org', https: 'Caddy automatic HTTPS is configured; issuance requires public DNS and reachable ACME ports 80/443.', database: 'newsite', recovery_point: 'backup-1', recovery_verified_at: '2026-11-22T12:00:00Z', backup_schedule: 'daily; keep last 7; include database' },
     }),
   }));
   await page.evaluate(() => {
@@ -481,7 +481,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(createConfirmation).toBeVisible();
   await createConfirmation.getByLabel('Type newsite to confirm').fill('newsite');
   await createConfirmation.getByRole('button', { name: 'Create WordPress site' }).click();
-  await expect(page.locator('#siteCreateStatus')).toContainText('newsite is ready at newsite.example.org');
+  await expect(page.locator('#siteCreateStatus')).toContainText('WordPress setup is complete for newsite.example.org');
+  await expect(page.locator('#siteCreateStatus')).toContainText('HTTPS certificate will be issued after DNS points here');
+  await expect(page.locator('#siteCreateStatus')).toContainText('first backup of your website and database passed its file check');
+  await expect(page.locator('#siteCreateStatus')).toContainText('Automatic daily backups are scheduled; the latest 7 are kept');
   expect(claimRequests).toBe(2);
   expect(verificationRequests).toBe(2);
   expect(createRequests).toBe(1);
