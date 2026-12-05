@@ -5,16 +5,28 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=../deploy/lib/install-first-login.sh
 . "$ROOT_DIR/deploy/lib/install-first-login.sh"
 curl() {
-  local expect_noproxy=0 arg next=''
-  for arg in "$@"; do
-    if [[ $next == --noproxy ]]; then
-      [[ $arg == '*' ]] || { echo 'local verification used an unexpected proxy bypass value' >&2; return 90; }
-      expect_noproxy=1
-    fi
-    next=$arg
+  local expect_noproxy=0 output_file='' arg
+  while (($#)); do
+    case $1 in
+      --noproxy)
+        [[ ${2:-} == '*' ]] || { echo 'local verification used an unexpected proxy bypass value' >&2; return 90; }
+        expect_noproxy=1
+        shift 2
+        ;;
+      --output)
+        output_file=${2:-}
+        shift 2
+        ;;
+      --write-out)
+        shift 2
+        ;;
+      *) shift ;;
+    esac
   done
   (( expect_noproxy )) || { echo 'local verification did not bypass environment proxies' >&2; return 90; }
   [[ ${CURL_FAIL:-0} != 1 ]] || return 7
+  [[ -n $output_file ]] || { echo 'local verification did not capture the login response body' >&2; return 90; }
+  printf '%s' "${CURL_BODY:-<title>Sign in · StePanel</title><input id=\"username\">}" >"$output_file"
   printf '%s' "${CURL_STATUS:-200}"
 }
 systemctl() { return 3; }
@@ -48,6 +60,12 @@ CURL_STATUS=200
 successful_verification=$(install_print_verification_report panel.example.com caddy 0)
 grep -Fq 'Local reverse-proxy route: PASS' <<<"$successful_verification"
 grep -Fq 'Locally trusted HTTPS: PASS' <<<"$successful_verification"
+
+CURL_BODY='an unrelated site returned 200'
+wrong_site_verification=$(install_print_verification_report panel.example.com caddy 0)
+grep -Fq 'Local reverse-proxy route: PENDING' <<<"$wrong_site_verification"
+grep -Fq 'Trusted HTTPS: PENDING' <<<"$wrong_site_verification"
+unset CURL_BODY
 
 CURL_STATUS=302
 plain_http_redirect=$(install_print_verification_report panel.example.com apache 0)

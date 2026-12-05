@@ -41,37 +41,62 @@ install_print_first_login_steps() {
   printf '\nKeep /etc/ste-panel.env and your installer settings backed up securely; the backup encryption key is required for recovery.\n'
 }
 
+# Confirm that a local virtual host serves StePanel's login page, not merely a
+# successful response from a default or unrelated site. The body is bounded
+# because this runs as root during installation and the proxy target is host
+# configuration that may not yet be correct.
+install_local_panel_login_probe() {
+  local hostname=${1:?panel hostname is required}
+  local port=${2:?panel port is required}
+  local insecure=${3:-0}
+  local scheme response_file response_code response_size
+  local -a curl_args
+  case $port in
+    80) scheme=http ;;
+    443) scheme=https ;;
+    *) return 1 ;;
+  esac
+  response_file=$(mktemp "${TMPDIR:-/tmp}/stepanel-login-probe.XXXXXX") || return 1
+  curl_args=(--silent --show-error --max-time 5 --max-filesize 1048576
+    --noproxy '*' --resolve "$hostname:$port:127.0.0.1"
+    --output "$response_file" --write-out '%{http_code}')
+  [[ $insecure != 1 ]] || curl_args+=(--insecure)
+  if response_code=$(curl "${curl_args[@]}" "$scheme://$hostname/login" 2>/dev/null) &&
+    [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
+    response_size=$(wc -c <"$response_file") || response_size=1048577
+    response_size=${response_size//[[:space:]]/}
+    if [[ $response_size =~ ^[0-9]+$ ]] && (( response_size <= 1048576 )) &&
+      grep -Fq '<title>Sign in · StePanel</title>' "$response_file" &&
+      grep -Fq 'id="username"' "$response_file"; then
+      rm -f -- "$response_file"
+      return 0
+    fi
+  fi
+  rm -f -- "$response_file"
+  return 1
+}
+
 install_print_verification_report() {
   local hostname=${1:?panel hostname is required}
   local web_server=${2:?web server is required}
   local certbot_available=${3:-0}
-  local route_url route_ok=0 trusted_ok=0 response_code=
+  local route_url route_ok=0 trusted_ok=0
 
   if [[ $web_server == caddy || ( $web_server == apache && $certbot_available == 1 ) ]]; then
     route_url="https://$hostname/login"
-    # Do not follow redirects here. A redirect can point at a different host
-    # or downgrade the operator to HTTP, and curl otherwise treats a 3xx as a
-    # successful request. Only a direct login-page response proves this local
-    # route and (when trusted) TLS check. Bypass inherited proxy settings so
-    # --resolve cannot accidentally test a proxy's response instead.
-    if response_code=$(curl --silent --show-error --max-time 5 \
-      --noproxy '*' --resolve "$hostname:443:127.0.0.1" --output /dev/null \
-      --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
-      [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
+    # Do not follow redirects: a redirect can point at another host or
+    # downgrade to HTTP. The probe also checks the response is StePanel's own
+    # login page, rather than a default virtual host returning an unrelated
+    # successful page.
+    if install_local_panel_login_probe "$hostname" 443; then
       route_ok=1
       trusted_ok=1
-    elif response_code=$(curl --silent --max-time 5 --insecure \
-      --noproxy '*' --resolve "$hostname:443:127.0.0.1" --output /dev/null \
-      --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
-      [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
+    elif install_local_panel_login_probe "$hostname" 443 1; then
       route_ok=1
     fi
   else
     route_url="http://$hostname/login"
-    if response_code=$(curl --silent --max-time 5 \
-      --noproxy '*' --resolve "$hostname:80:127.0.0.1" --output /dev/null \
-      --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
-      [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
+    if install_local_panel_login_probe "$hostname" 80; then
       route_ok=1
     fi
   fi
