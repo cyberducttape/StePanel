@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cyberducttape/StePanel/internal/operatoralerts"
 	"github.com/cyberducttape/StePanel/internal/safehttp"
 )
 
@@ -156,36 +157,12 @@ func operatorAlertsConfigured(cfg Config) bool {
 }
 
 func validateOperatorAlertConfig(cfg Config) error {
-	if cfg.AlertWebhookURL != "" {
-		if err := (safehttp.Policy{}).ValidateURL(cfg.AlertWebhookURL); err != nil {
-			return fmt.Errorf("STEPANEL_ALERT_WEBHOOK_URL: %w", err)
-		}
-		if len(cfg.AlertWebhookSecret) < 32 {
-			return errors.New("STEPANEL_ALERT_WEBHOOK_SECRET must contain at least 32 characters when a webhook URL is configured")
-		}
-	} else if cfg.AlertWebhookSecret != "" {
-		return errors.New("STEPANEL_ALERT_WEBHOOK_SECRET requires a webhook URL")
-	}
-	anySMTP := cfg.AlertEmailTo != "" || cfg.AlertEmailFrom != "" || cfg.AlertSMTPHost != "" || cfg.AlertSMTPUser != "" || cfg.AlertSMTPPassword != ""
-	if !anySMTP {
-		return nil
-	}
-	if cfg.AlertEmailTo == "" || cfg.AlertEmailFrom == "" || cfg.AlertSMTPHost == "" {
-		return errors.New("SMTP alerts require STEPANEL_ALERT_EMAIL_TO, STEPANEL_ALERT_EMAIL_FROM, and STEPANEL_ALERT_SMTP_HOST")
-	}
-	if cfg.AlertSMTPPort < 1 || cfg.AlertSMTPPort > 65535 || strings.ContainsAny(cfg.AlertSMTPHost, "\r\n /\\") {
-		return errors.New("STEPANEL_ALERT_SMTP_HOST or STEPANEL_ALERT_SMTP_PORT is invalid")
-	}
-	if (cfg.AlertSMTPUser == "") != (cfg.AlertSMTPPassword == "") {
-		return errors.New("SMTP alert username and password must be configured together")
-	}
-	for name, value := range map[string]string{"STEPANEL_ALERT_EMAIL_TO": cfg.AlertEmailTo, "STEPANEL_ALERT_EMAIL_FROM": cfg.AlertEmailFrom} {
-		address, err := mail.ParseAddress(value)
-		if err != nil || address.Address != value || strings.ContainsAny(value, "\r\n") {
-			return fmt.Errorf("%s must be a single email address", name)
-		}
-	}
-	return nil
+	return operatoralerts.Validate(operatoralerts.Config{
+		WebhookURL: cfg.AlertWebhookURL, WebhookSecret: cfg.AlertWebhookSecret,
+		EmailTo: cfg.AlertEmailTo, EmailFrom: cfg.AlertEmailFrom,
+		SMTPHost: cfg.AlertSMTPHost, SMTPPort: cfg.AlertSMTPPort,
+		SMTPUser: cfg.AlertSMTPUser, SMTPPassword: cfg.AlertSMTPPassword,
+	})
 }
 
 func newOperatorNotificationStore(db *sql.DB, cfg Config) (*operatorNotificationStore, error) {

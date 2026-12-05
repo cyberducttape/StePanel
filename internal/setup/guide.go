@@ -24,8 +24,8 @@ import (
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
+	"github.com/cyberducttape/StePanel/internal/operatoralerts"
 	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
-	"github.com/cyberducttape/StePanel/internal/safehttp"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -867,7 +867,7 @@ func (g *Guide) notifications(a *Answers) error {
 }
 
 func validateAlertWebhookURL(value string) error {
-	if err := (safehttp.Policy{}).ValidateURL(value); err != nil {
+	if err := operatoralerts.ValidateWebhookURL(value); err != nil {
 		return fmt.Errorf("enter a publicly reachable HTTPS webhook URL: %w", err)
 	}
 	return nil
@@ -882,7 +882,7 @@ func validateAlertEmail(value string) error {
 }
 
 func validateAlertSMTPHost(value string) error {
-	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, " \t\r\n\x00/\\") {
+	if err := operatoralerts.ValidateSMTPHost(value); err != nil {
 		return errors.New("enter your provider's SMTP server hostname")
 	}
 	return nil
