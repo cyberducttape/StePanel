@@ -171,6 +171,10 @@ folders and return to the root.
 - Choose **Upload files** to publish files from your device. Uploads up to
   100 MiB are supported and can resume if your browser connection is
   interrupted.
+  If an uploaded name already exists, the panel asks before replacing the
+  live file. If the folder listing is incomplete or unavailable, it warns that
+  a hidden file could have the same name. Cancel and check the folder over
+  SFTP if you are unsure.
 - Click a text file to edit it in the panel. Edits are limited to 4 MiB; choose
   **Save** to update the live file. If someone else changed it while you were
   editing, choose **Reload latest** to review their copy before saving.
