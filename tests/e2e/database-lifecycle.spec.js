@@ -80,7 +80,7 @@ test('administrator and site workspace database lifecycle use preview and safety
 
   const sitePassword = sitePanel.getByLabel('New password for site_new');
   await sitePassword.fill('Rotated-site-database-password-456');
-  await sitePanel.getByRole('button', { name: 'Rotate credentials' }).click();
+  await sitePanel.locator('form').filter({ has: sitePassword }).getByRole('button', { name: 'Rotate credentials' }).click();
   await expect(sitePanel).toContainText('Credentials rotated for site_new');
   expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/site_new/credentials'))?.body).toMatchObject({ user: 'site_new_user', password: 'Rotated-site-database-password-456' });
 

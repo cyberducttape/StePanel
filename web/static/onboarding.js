@@ -315,9 +315,15 @@
     }
 
     // A first workload is needed to collect backup evidence. Let site creation
-    // proceed when health is otherwise clear (or only alerts need setup), and
-    // keep unrelated host failures ahead of customer-facing work.
-    if (isAdmin && sites?.length === 0 && (notificationSetupIsOnlyHealthIssue || steps.some((step) => step.title === 'Check host and job health' && step.state === 'next'))) {
+    // proceed when core health is ready, only first-workload checks are
+    // pending, or alert configuration is the sole health blocker. Keep other
+    // host failures ahead of customer-facing work.
+    const hostHealthStep = steps.find((step) => step.title === 'Check host and job health');
+    if (isAdmin && sites?.length === 0 && (
+      notificationSetupIsOnlyHealthIssue ||
+      hostHealthStep?.state === 'done' ||
+      hostHealthStep?.state === 'next'
+    )) {
       const siteStepIndex = steps.findIndex((step) => step.id === 'first_site');
       if (siteStepIndex > 0) steps.unshift(steps.splice(siteStepIndex, 1)[0]);
     }
