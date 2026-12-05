@@ -585,6 +585,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
 
   // Domains: connected domains and a link into the site's Domains tab.
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Domains & SSL' }).click();
+  await expect(page.locator('#panelDomainGuidance')).toContainText('set the A record to the IPv4 address from your hosting provider');
+  await expect(page.locator('#panelDomainGuidance')).toContainText('Keep your existing email records');
   await expect(page.locator('#panelDomainRows')).toContainText('main.example.org');
   await expect(page.locator('#panelDomainRows')).toContainText('public_html');
   await expect(page.locator('#panelDomainRows')).not.toContainText(`/home/${testCustomer.username}/public_html`);
