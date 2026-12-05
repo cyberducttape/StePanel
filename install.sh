@@ -1951,7 +1951,8 @@ print(" ".join(sorted(name for name, check in checks.items() if not check.get("r
             printf '  rclone works as %s outside the service, so the service sandbox blocks it: the panel may write only to %s. Use a network remote (S3, B2, SFTP), not a folder on this server.\n' "$APP_USER" "$(systemctl show stepanel.service -p ReadWritePaths --value 2>/dev/null)" >&2
           fi
         fi
-        echo '  The setup wizard tested this location as root. Check that the saved credentials still work and, for a local or SFTP path, that the stepanel account may write there; then run the installer again.' >&2
+        echo '  The setup wizard tested this location as root. Check that the saved credentials still work and, for a local or SFTP path, that the stepanel account may write there.' >&2
+        print_install_failed_attempt_recovery "${CONFIG_FILE:-}"
         ;;
       *) echo "What failed: readiness check $failing_check (details in the log lines below)." >&2 ;;
     esac

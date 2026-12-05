@@ -6,6 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 uid=$(id -u)
 helper="$repo/deploy/lib/install-env-file.sh"
+# shellcheck source=../deploy/lib/install-env-file.sh
 source "$helper"
 
 # Promotion runs for real against files owned by the test user; the target
@@ -109,6 +110,28 @@ quoted_config=${reuse_command#*--config }
 round_trip_config=$(bash -c "printf '%s' $quoted_config")
 [[ $round_trip_config == "$reuse_config" ]] || {
   echo 'saved-settings reuse command does not preserve the original path when copied' >&2
+  exit 1
+}
+recovery_config="$tmp/StePanel failed setup answers.env"
+recovery_output=$(print_install_failed_attempt_recovery "$recovery_config" 2>&1)
+recovery_ack_line=$(grep -n -F 'sudo stepanelctl install acknowledge-recovery' <<<"$recovery_output" | cut -d: -f1)
+recovery_retry_line=$(grep -n -F -- "sudo ./install.sh --config $(printf %q "$recovery_config")" <<<"$recovery_output" | cut -d: -f1)
+[[ -n $recovery_ack_line && -n $recovery_retry_line && $recovery_ack_line -lt $recovery_retry_line ]] || {
+  echo 'failed-install recovery must acknowledge the journal before retrying with safely quoted saved settings' >&2
+  exit 1
+}
+[[ $recovery_output == *'without repeating the setup questions'* ]] || {
+  echo 'failed-install recovery must explain that saved answers avoid repeating the setup questions' >&2
+  exit 1
+}
+fresh_recovery_output=$(print_install_failed_attempt_recovery '' 2>&1)
+[[ $fresh_recovery_output == *'sudo stepanelctl install acknowledge-recovery'* &&
+   $fresh_recovery_output == *'sudo ./install.sh'* ]] || {
+  echo 'failed-install recovery must explain how to resume when no settings file was supplied' >&2
+  exit 1
+}
+grep -Fq 'print_install_failed_attempt_recovery "${CONFIG_FILE:-}"' "$repo/install.sh" || {
+  echo 'offsite readiness failures must print the guided recovery sequence' >&2
   exit 1
 }
 if grep -Fq 'Nothing was changed.' "$repo/install.sh"; then
