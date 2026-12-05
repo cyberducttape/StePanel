@@ -789,14 +789,18 @@ func (g *Guide) extras(a *Answers) error {
 
 func (g *Guide) notifications(a *Answers) error {
 	g.step(7, totalSteps, "Operator alerts")
-	g.say("Alerts help you respond to backup, storage, and host problems.")
-	options := []choice{{"email", "Email", "SMTP account from your email provider"}, {"webhook", "Webhook", "HTTPS endpoint that accepts StePanel alert JSON"}, {"skip", "Set up later", "operational health will show alerts as pending"}}
+	g.say("Alerts tell you when backups, storage, or host services need attention.")
+	g.say("Email is the easiest option if you have a mailbox provider with SMTP access.")
+	g.say("Use the provider's SMTP server and port 587; many providers require an app password.")
+	g.say("After installation, send a test alert from Admin → Security to confirm delivery.")
+	options := []choice{{"email", "Email", "SMTP details from your mailbox provider"}, {"webhook", "Webhook", "for operators with an HTTPS alert receiver"}, {"skip", "Set up later", "alerts remain pending until configured and tested"}}
 	method, err := g.choose("Alert destination", options, "skip")
 	if err != nil {
 		return err
 	}
 	switch resolveChoice(method, options) {
 	case "email":
+		g.say("These settings are only for StePanel operator alerts; they do not change customer email.")
 		a.AlertEmailTo, err = g.ask("Alert recipient email", "", validateAlertEmail)
 		if err != nil {
 			return err
@@ -814,6 +818,7 @@ func (g *Guide) notifications(a *Answers) error {
 		if err != nil {
 			return err
 		}
+		g.say("StePanel uses encrypted SMTP with STARTTLS. Port 587 is the usual choice; use your provider's documented settings.")
 		a.AlertSMTPPort, err = g.ask("SMTP port", "587", func(v string) error {
 			n, e := strconv.Atoi(v)
 			if e != nil || n < 1 || n > 65535 {
@@ -845,6 +850,7 @@ func (g *Guide) notifications(a *Answers) error {
 			}
 		}
 	case "webhook":
+		g.say("Choose this only if you already have a public HTTPS endpoint that receives StePanel alerts and verifies their signatures. Never put a webhook secret in the URL.")
 		a.AlertWebhookURL, err = g.ask("Webhook URL", "", func(v string) error {
 			u, e := url.ParseRequestURI(v)
 			if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
