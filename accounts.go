@@ -836,6 +836,13 @@ func (s *AccountStore) Create(username, password, totpSecret, plan string, sites
 		return HostingAccount{}, err
 	}
 	account := HostingAccount{Username: username, TenantID: username, Role: "owner", PasswordHash: hash, TOTPSecret: totpSecret, Plan: plan, Sites: sites, CreatedAt: time.Now().UTC()}
+	if totpSecret == "" {
+		if len(sites) > 0 {
+			return HostingAccount{}, errors.New("complete MFA setup before assigning sites to a new account")
+		}
+		account.PasswordResetRequired = true
+		account.MFAEnrollmentRequired = true
+	}
 	if err := validateHostingAccount(account, true); err != nil {
 		return HostingAccount{}, err
 	}

@@ -154,6 +154,12 @@ must confirm their current password and a fresh authenticator code; the old
 set is invalidated, all sessions are revoked, and the new codes are shown only
 once.
 
+New customer accounts may be created with only a temporary password. They
+must replace it and enroll their own authenticator on first sign-in before
+StePanel allows account changes or website access. Leave site assignments
+blank during setup; assign existing websites after the customer completes
+enrollment. This keeps authenticator secrets out of administrator delivery.
+
 ## Site environment variables
 
 Production requires `STEPANEL_ENVIRONMENT_KEY` (at least 32 characters) for

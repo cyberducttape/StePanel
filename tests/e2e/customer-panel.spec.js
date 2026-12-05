@@ -66,6 +66,25 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await adminPage.getByRole('button', { name: 'Sign in' }).click();
   await expect(adminPage).not.toHaveURL(/\/login$/);
   const csrf = decodeURIComponent((await admin.cookies()).find((cookie) => cookie.name === 'stepanel_csrf').value);
+  const bootstrapUsername = `e2ebootstrap-w${testInfo.workerIndex}-r${testInfo.repeatEachIndex}`;
+  await adminPage.locator('#customer-admin-tools > summary').click();
+  await adminPage.locator('.account-create summary').click();
+  await expect(adminPage.locator('#newAccountTOTP')).toHaveCount(0);
+  await expect(adminPage.locator('#newAccountSites')).toHaveCount(0);
+  await adminPage.locator('#newAccountUsername').fill(bootstrapUsername);
+  await adminPage.locator('#generateAccountPassword').click();
+  const bootstrapPassword = await adminPage.locator('#newAccountPassword').inputValue();
+  expect(Buffer.byteLength(bootstrapPassword)).toBeGreaterThanOrEqual(20);
+  await adminPage.locator('#accountCredentialsSaved').check();
+  await adminPage.getByRole('button', { name: 'Create customer', exact: true }).click();
+  await expect(adminPage.locator('#accountCreateStatus')).toContainText('set up an authenticator at first sign-in');
+  const bootstrapInventory = await (await adminPage.request.get('/api/accounts')).json();
+  const bootstrapAccount = bootstrapInventory.accounts.find((account) => account.username === bootstrapUsername);
+  expect(bootstrapAccount).toMatchObject({
+    mfa_enabled: false,
+    mfa_enrollment_required: true,
+    password_reset_required: true,
+  });
   const created = await adminPage.request.post('/api/accounts', {
     headers: { 'X-CSRF-Token': csrf },
     data: { username: testCustomer.username, password: testCustomer.password, totp_secret: testCustomer.secret, plan: 'professional', sites: [] },

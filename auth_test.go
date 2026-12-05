@@ -28,7 +28,8 @@ func TestLoginPageUsesCSPCompatibleAssets(t *testing.T) {
 
 	login := loginPage("", true)
 	for _, want := range []string{
-		"Authenticator or recovery code",
+		"Authenticator or recovery code (if set up)",
+		"leave this blank for your first sign-in",
 		"one unused recovery code",
 		`maxlength="128"`,
 	} {

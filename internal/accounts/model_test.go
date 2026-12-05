@@ -26,6 +26,26 @@ func TestValidateAcceptsAWellFormedOwner(t *testing.T) {
 	}
 }
 
+func TestValidateAcceptsForcedFirstLoginMFAWithoutASeed(t *testing.T) {
+	account := validAccount(t)
+	account.TOTPSecret = ""
+	account.Sites = nil
+	account.PasswordResetRequired = true
+	account.MFAEnrollmentRequired = true
+	if err := Validate(account, true); err != nil {
+		t.Fatalf("forced first-login setup was rejected: %v", err)
+	}
+	account.MFAEnrollmentRequired = false
+	if err := Validate(account, true); err == nil {
+		t.Fatal("account without a TOTP seed and MFA enrollment requirement was accepted")
+	}
+	account.MFAEnrollmentRequired = true
+	account.Sites = []string{"shop"}
+	if err := Validate(account, true); err == nil {
+		t.Fatal("account without MFA received a site assignment")
+	}
+}
+
 func TestValidateRejectsInvalidRecords(t *testing.T) {
 	cases := map[string]func(*HostingAccount){
 		"bad username":          func(a *HostingAccount) { a.Username = "Alice!" },

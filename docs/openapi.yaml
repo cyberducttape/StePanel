@@ -347,10 +347,11 @@ paths:
         '200': {description: Customer account metadata and plan usage summarized from one database inventory snapshot; unavailable usage is identified per account without exposing credentials}
         '403': {description: Administrator access required}
     post:
-      summary: Create a shared-hosting customer account with explicit site assignments (administrator only)
+      summary: Create a shared-hosting customer account (administrator only)
+      description: Supplying totp_secret creates a pre-enrolled account. Omitting it creates an account that must replace its temporary password and enroll MFA at first sign-in; such an account cannot receive site assignments until setup is complete.
       responses:
-        '201': {description: Customer account created without password or TOTP secret disclosure}
-        '422': {description: Invalid plan, assigned sites, password, or TOTP seed}
+        '201': {description: Customer account created without password or TOTP secret disclosure; first-login credential requirements are included}
+        '422': {description: Invalid plan, password, authenticator seed, or site assignment; site assignments require the customer's MFA setup to be complete}
   /api/v1/accounts/:
     patch:
       summary: Update account plan/assignments or suspend account

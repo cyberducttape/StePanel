@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,6 +143,108 @@ func TestCustomerCanRegenerateRecoveryCodesWithFreshCredentials(t *testing.T) {
 	}
 	if ok, err := store.ConsumeRecoveryCode("alice", result.Codes[0]); err != nil || ok {
 		t.Fatalf("new recovery code was reusable: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestNewCustomerCompletesPasswordAndMFASetupWithoutAdminTOTPSeed(t *testing.T) {
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
+	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
+	t.Setenv("STEPANEL_SESSION_SECRET", "12345678901234567890123456789012")
+	t.Setenv("STEPANEL_AUDIT_KEY", "abcdef0123456789abcdef0123456789")
+	t.Setenv("STEPANEL_ADMIN_TOTP_SECRET", "")
+	dir := t.TempDir()
+	store, err := OpenAccountStore(filepath.Join(dir, "accounts.json"), "account-encryption-key-123456789012")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const temporaryPassword = "a sufficiently long temporary password"
+	if _, err := store.Create("alice", temporaryPassword, "", "starter", nil); err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuth(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.Accounts = store
+	a := &App{Auth: auth, Accounts: store, Config: Config{AuditLog: filepath.Join(dir, "audit.jsonl")}}
+	login := func(password, code string) []*http.Cookie {
+		form := "username=alice&password=" + url.QueryEscape(password)
+		if code != "" {
+			form += "&totp=" + url.QueryEscape(code)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		auth.Login(w, r)
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("customer login status = %d: %s", w.Code, w.Body.String())
+		}
+		return w.Result().Cookies()
+	}
+	cookies := login(temporaryPassword, "")
+	blocked := httptest.NewRequest(http.MethodPost, "/api/sites", nil)
+	for _, cookie := range cookies {
+		blocked.AddCookie(cookie)
+	}
+	blockedResponse := httptest.NewRecorder()
+	auth.Require(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(blockedResponse, blocked)
+	if blockedResponse.Code != http.StatusForbidden {
+		t.Fatalf("site mutation before first-login security setup status = %d", blockedResponse.Code)
+	}
+	passwordBody, _ := json.Marshal(map[string]string{"current_password": temporaryPassword, "password": "a customer-selected permanent password"})
+	passwordRequest := httptest.NewRequest(http.MethodPost, "/api/account/password", strings.NewReader(string(passwordBody)))
+	passwordRequest.Header.Set("Content-Type", "application/json")
+	passwordRequest.Header.Set("X-CSRF-Token", csrfCookie(cookies))
+	for _, cookie := range cookies {
+		passwordRequest.AddCookie(cookie)
+	}
+	passwordResponse := httptest.NewRecorder()
+	auth.Require(http.HandlerFunc(a.customerPassword)).ServeHTTP(passwordResponse, passwordRequest)
+	if passwordResponse.Code != http.StatusNoContent {
+		t.Fatalf("temporary password replacement status = %d: %s", passwordResponse.Code, passwordResponse.Body.String())
+	}
+	const permanentPassword = "a customer-selected permanent password"
+	cookies = login(permanentPassword, "")
+	setupRequest := httptest.NewRequest(http.MethodPost, "/api/account/mfa/setup", strings.NewReader(`{}`))
+	setupRequest.Header.Set("Content-Type", "application/json")
+	setupRequest.Header.Set("X-CSRF-Token", csrfCookie(cookies))
+	for _, cookie := range cookies {
+		setupRequest.AddCookie(cookie)
+	}
+	setupResponse := httptest.NewRecorder()
+	auth.Require(http.HandlerFunc(a.customerMFASetup)).ServeHTTP(setupResponse, setupRequest)
+	if setupResponse.Code != http.StatusOK {
+		t.Fatalf("self-service MFA setup status = %d: %s", setupResponse.Code, setupResponse.Body.String())
+	}
+	var enrollment struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(setupResponse.Body.Bytes(), &enrollment); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := decodeTOTPSecret(enrollment.Secret)
+	if err != nil {
+		t.Fatalf("setup secret is invalid: %v", err)
+	}
+	enrollBody, _ := json.Marshal(map[string]string{
+		"current_password": permanentPassword,
+		"totp_secret":      enrollment.Secret,
+		"code":             totpCode(secret, uint64(time.Now().Unix()/30)),
+	})
+	enrollRequest := httptest.NewRequest(http.MethodPost, "/api/account/mfa", strings.NewReader(string(enrollBody)))
+	enrollRequest.Header.Set("Content-Type", "application/json")
+	enrollRequest.Header.Set("X-CSRF-Token", csrfCookie(cookies))
+	for _, cookie := range cookies {
+		enrollRequest.AddCookie(cookie)
+	}
+	enrollResponse := httptest.NewRecorder()
+	auth.Require(http.HandlerFunc(a.customerMFA)).ServeHTTP(enrollResponse, enrollRequest)
+	if enrollResponse.Code != http.StatusNoContent {
+		t.Fatalf("self-service MFA enrollment status = %d: %s", enrollResponse.Code, enrollResponse.Body.String())
+	}
+	account, ok := store.Get("alice")
+	if !ok || account.PasswordResetRequired || account.MFAEnrollmentRequired || !account.MFAConfigured {
+		t.Fatalf("first-login security setup did not complete: %+v", account)
 	}
 }
 

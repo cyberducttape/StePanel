@@ -131,10 +131,11 @@ func DecodeTOTPSecret(value string) ([]byte, error) {
 }
 
 // Validate checks an account record: names, role and tenant rules, a bcrypt
-// password hash, a TOTP secret, and sites within the plan's limit.
+// password hash, either a TOTP secret or a forced MFA-enrollment state, and
+// sites within the plan's limit.
 func Validate(account HostingAccount, requireCreated bool) error {
-	if SafeName(account.Username) == "" || len(account.PasswordHash) == 0 || account.TOTPSecret == "" {
-		return errors.New("account username, password hash, and TOTP secret are required")
+	if SafeName(account.Username) == "" || len(account.PasswordHash) == 0 {
+		return errors.New("account username and password hash are required")
 	}
 	if SafeName(account.TenantID) == "" {
 		return errors.New("account tenant ID is invalid")
@@ -152,7 +153,14 @@ func Validate(account HostingAccount, requireCreated bool) error {
 	if _, err := bcrypt.Cost([]byte(account.PasswordHash)); err != nil {
 		return errors.New("account password hash must be valid bcrypt")
 	}
-	if _, err := DecodeTOTPSecret(account.TOTPSecret); err != nil {
+	if account.TOTPSecret == "" {
+		if !account.MFAEnrollmentRequired {
+			return errors.New("account without a TOTP secret must require MFA enrollment")
+		}
+		if len(account.Sites) != 0 {
+			return errors.New("account without a TOTP secret cannot have assigned sites")
+		}
+	} else if _, err := DecodeTOTPSecret(account.TOTPSecret); err != nil {
 		return errors.New("account TOTP secret must be unpadded base32 with at least 160 bits")
 	}
 	plan, ok := Plans[account.Plan]

@@ -1129,7 +1129,7 @@ func loginPage(message string, totpEnabled bool) string {
 	}
 	totp := ""
 	if totpEnabled {
-		totp = `<div class="field"><label for="totp">Authenticator or recovery code</label><input id="totp" name="totp" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="128" placeholder="6-digit code or recovery code"><small class="hint">Use one 6-digit authenticator code, or one unused recovery code.</small></div>`
+		totp = `<div class="field"><label for="totp">Authenticator or recovery code (if set up)</label><input id="totp" name="totp" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="128" placeholder="6-digit code or recovery code"><small class="hint">If your hosting provider gave you a temporary password, leave this blank for your first sign-in. Otherwise use one 6-digit authenticator code or one unused recovery code.</small></div>`
 	}
 	return fmt.Sprintf(`<!doctype html>
 <html lang="en">

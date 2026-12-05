@@ -104,6 +104,37 @@ func TestAccountStoreOwnerOfSiteAndGetSites(t *testing.T) {
 	}
 }
 
+func TestNewCustomerCanEnrollMFAWithoutAdminHandlingItsSeed(t *testing.T) {
+	store, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := store.Create("alice", "a sufficiently long temporary password", "", "starter", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !account.PasswordResetRequired || !account.MFAEnrollmentRequired || account.TOTPSecret != "" {
+		t.Fatalf("new account does not require private first-login setup: %+v", account)
+	}
+	if _, err := store.Create("preassigned", "another sufficiently long password", "", "starter", []string{"shop"}); err == nil {
+		t.Fatal("account without MFA was assigned an existing site")
+	}
+	if _, err := store.SetPassword("alice", "a new customer-selected password"); err != nil {
+		t.Fatalf("customer could not replace temporary password: %v", err)
+	}
+	account, ok := store.Get("alice")
+	if !ok || account.PasswordResetRequired || !account.MFAEnrollmentRequired {
+		t.Fatalf("password replacement lost the MFA requirement: %+v", account)
+	}
+	if _, err := store.SetTOTP("alice", testTOTPSecret); err != nil {
+		t.Fatalf("customer could not enroll an authenticator: %v", err)
+	}
+	account, ok = store.Get("alice")
+	if !ok || account.MFAEnrollmentRequired || account.PasswordResetRequired || !account.MFAConfigured {
+		t.Fatalf("completed first-login setup was not persisted: %+v", account)
+	}
+}
+
 func TestAccountStoreAssignSiteEnforcesPlanAndUniqueOwnership(t *testing.T) {
 	store, err := OpenAccountStore(filepath.Join(t.TempDir(), "accounts.json"))
 	if err != nil {

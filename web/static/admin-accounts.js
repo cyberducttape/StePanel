@@ -66,15 +66,12 @@
   if (form) {
     const password = form.querySelector('#newAccountPassword');
     window.StepanelAPI.bindPasswordPolicy(password, 20, 72);
-    const totp = form.querySelector('#newAccountTOTP');
     const output = document.querySelector('#accountCreateStatus');
     const credentialsSaved = form.querySelector('#accountCredentialsSaved');
     const randomAvailable = window.crypto && typeof window.crypto.getRandomValues === 'function';
     const generatePassword = form.querySelector('#generateAccountPassword');
     const togglePassword = form.querySelector('#toggleAccountPassword');
     const copyPassword = form.querySelector('#copyAccountPassword');
-    const generateTOTP = form.querySelector('#generateAccountTOTP');
-    const copyTOTP = form.querySelector('#copyAccountTOTP');
 
     if (generatePassword) {
       generatePassword.disabled = !randomAvailable || typeof window.btoa !== 'function';
@@ -101,9 +98,7 @@
       }
       try {
         await navigator.clipboard.writeText(input.value);
-        if (output) output.textContent = label === 'Temporary password'
-          ? 'Temporary password copied. Deliver it privately and ask the customer to save it in their password manager.'
-          : 'Authenticator setup key copied. Deliver it privately so the customer can add it to an authenticator app.';
+        if (output) output.textContent = 'Temporary password copied. Deliver it privately and ask the customer to save it in their password manager.';
       } catch (_) {
         input.focus();
         input.select();
@@ -111,35 +106,9 @@
       }
     };
     if (copyPassword) copyPassword.addEventListener('click', () => copySecret(password, 'Temporary password'));
-    if (generateTOTP) {
-      generateTOTP.disabled = !randomAvailable;
-      generateTOTP.addEventListener('click', () => {
-        if (generateTOTP.disabled) return;
-        const bytes = new Uint8Array(20);
-        window.crypto.getRandomValues(bytes);
-        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-        let value = 0;
-        let bits = 0;
-        let secret = '';
-        for (const byte of bytes) {
-          value = (value << 8) | byte;
-          bits += 8;
-          while (bits >= 5) {
-            secret += alphabet[(value >>> (bits - 5)) & 31];
-            bits -= 5;
-            value &= (1 << bits) - 1;
-          }
-        }
-        if (bits > 0) secret += alphabet[(value << (5 - bits)) & 31];
-        totp.value = secret;
-        if (credentialsSaved) credentialsSaved.checked = false;
-        if (output) output.textContent = 'An authenticator setup key was generated. Copy it before creating the account.';
-      });
-    }
-    if (copyTOTP) copyTOTP.addEventListener('click', () => copySecret(totp, 'Authenticator setup key'));
-    [password, totp].forEach((input) => input.addEventListener('input', () => {
+    password.addEventListener('input', () => {
       if (credentialsSaved) credentialsSaved.checked = false;
-    }));
+    });
     if (form) form.addEventListener('reset', () => {
       if (password) password.type = 'password';
       if (togglePassword) {
@@ -155,10 +124,10 @@
       if (output) output.textContent = 'Creating account…';
       try {
         const values = Object.fromEntries(new FormData(form));
-        values.sites = values.sites.split(',').map((site) => site.trim()).filter(Boolean);
+        values.sites = (values.sites || '').split(',').map((site) => site.trim()).filter(Boolean);
         await request('/api/accounts', { method: 'POST', json: values });
         form.reset();
-        if (output) output.textContent = 'Customer account created. The password and setup key were cleared; deliver them through separate private channels.';
+        if (output) output.textContent = 'Customer account created. The temporary password was cleared. The customer must replace it and set up an authenticator at first sign-in.';
         await load();
       } catch (error) {
         if (output) output.textContent = error.message;
