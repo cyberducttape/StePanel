@@ -24,6 +24,8 @@ grep -Fq 'command -v python3' "$ROOT_DIR/scripts/install-host-preflight.sh"
 grep -Fq 'command -v ss' "$ROOT_DIR/scripts/install-host-preflight.sh"
 grep -Fq 'install-doctor.sh' "$ROOT_DIR/scripts/install-host-preflight.sh"
 grep -Fq 'install_doctor_finish' "$ROOT_DIR/scripts/install-host-preflight.sh"
+grep -Fq "password_status=\$(passwd -S \"\$username\"" "$ROOT_DIR/scripts/bootstrap-root-user.sh"
+grep -Fq "account_created == 1 || \$password_status != P" "$ROOT_DIR/scripts/bootstrap-root-user.sh"
 for setup_path in \
   setup.go \
   'internal/password/**' \

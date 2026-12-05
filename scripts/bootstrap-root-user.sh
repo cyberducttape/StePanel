@@ -11,6 +11,7 @@ if [[ ! -r /etc/os-release ]]; then
   echo 'Cannot identify this Linux distribution; create a normal sudo user using its documented account tools.' >&2
   exit 1
 fi
+# shellcheck disable=SC1091
 . /etc/os-release
 case ${ID:-} in
   ubuntu|debian|linuxmint)
@@ -33,8 +34,18 @@ if [[ ! $username =~ ^[a-z_][a-z0-9_-]{0,30}$ ]]; then
   echo 'STEPANEL_BOOTSTRAP_USER must be a simple Linux username.' >&2
   exit 64
 fi
+account_created=0
 if ! getent passwd "$username" >/dev/null; then
   useradd --create-home --shell /bin/bash "$username"
+  account_created=1
+fi
+
+# A root bootstrap can be interrupted after useradd but before passwd. On a
+# retry, do not mistake that half-created account for a login-ready operator.
+# Also repair an existing locked or passwordless bootstrap account so the
+# guided installer can authenticate its sudo prompts.
+password_status=$(passwd -S "$username" 2>/dev/null | awk 'NR == 1 { print $2 }') || password_status=
+if [[ $account_created == 1 || $password_status != P ]]; then
   echo "Set a password for $username. Use the VPS provider's console; this does not enable root SSH or password SSH login."
   passwd "$username"
 fi
