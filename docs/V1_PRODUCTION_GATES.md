@@ -176,6 +176,17 @@ review. The exact-source quota-enabled Ubuntu install
 is still running and does not count until it passes and its artifacts are
 reviewed. Production remains **NO-GO**.
 
+The current-source 20-repeat six-host installed recovery cohort
+([47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794))
+started on exact source `ffcea952c8780bab73f8f410ae6fe93c2e387988`, whose
+product code is identical to `98ff993264b07a69844cb0105d6cd55e2040e26c`.
+Its first six-host shard is in progress. No repetitions count toward the gate
+until the full cohort passes and every host result and diagnostic artifact is
+reviewed. The earlier cohort
+([47252468218](https://github.com/cyberducttape/StePanel/actions/runs/47252468218))
+remains active on stale source `b7753ed25062dd79b5862000ffd3a874791db2e2`
+and does not count toward current-source certification.
+
 The latest local repository-level production-gate run is recorded in
 [`2026-10-30-repository-production-gate-cab5cd4.md`](./lab-results/2026-10-30-repository-production-gate-cab5cd4.md)
 on exact source `cab5cd41b861cd90681a04752ad260cfe8ed1419`. It passed the full
@@ -1355,7 +1366,7 @@ The exact-source N-1 matrix [45393139799](https://github.com/cyberducttape/StePa
 - [x] Gate 2: Cross-Process Locks - Lock layer enforced; interrupted-workflow acceptance covered by `workflow_interruption_test.go`
 - [x] Gate 3: Accurate Capabilities - No "available: true" for unimplemented
 - [x] Gate 4: Automated DB Restoration - Transactional end-to-end
-- [ ] Gate 5: Failure Injection - Survives failure at every step (repository-level kill and failure matrix complete; one current-source installed-host matrix, one current-product-source KVM guest-loss run, the current Ubuntu packaged install/recovery smoke, and targeted abrupt-loss scenarios passed; the six-host 20–50-repeat cohort is running; current-source backup/file-restore ENOSPC, additional platform cohorts, and physical host power-loss evidence remain)
+- [ ] Gate 5: Failure Injection - Survives failure at every step (repository-level kill and failure matrix complete; one current-source installed-host matrix, one current-product-source KVM guest-loss run, the current Ubuntu packaged install/recovery smoke, and targeted abrupt-loss scenarios passed; current-source six-host 20-repeat cohort [47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794) is running but has not passed; current-source backup/file-restore ENOSPC, additional platform cohorts, and physical host power-loss evidence remain)
 
 ### Testing
 - [x] Adversarial concurrency tests (5 scenarios) — the five conflicting lock pairs across two SQLite connections (`TestAdversarialMutationLockScenariosSerializeAcrossConnections`) and across OS processes (`TestDBLocksAcrossOSProcesses`); the real restore, termination, resource-update, and suspension entry points are proven to wait for a lock held by another process without mutating (`cross_process_workflow_test.go`); deploy and route updates are covered at the lock-key level
