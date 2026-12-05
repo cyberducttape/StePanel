@@ -136,6 +136,18 @@ func (a *App) operationalHealth(w http.ResponseWriter, r *http.Request) {
 				checks["operator_notifications"] = ReadinessCheck{Ready: true}
 			}
 		}
+		testCtx, testCancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		testStatus, testErr := a.Notifications.testStatus(testCtx, a.Config)
+		testCancel()
+		if testErr != nil {
+			checks["operator_notification_test"] = ReadinessCheck{Ready: false, State: ReadinessUnavailable, Detail: "alert delivery test status is unavailable"}
+		} else if testStatus.Complete {
+			checks["operator_notification_test"] = ReadinessCheck{Ready: true, Detail: testStatus.Detail}
+		} else {
+			checks["operator_notification_test"] = ReadinessCheck{Ready: false, State: ReadinessDegraded, Detail: testStatus.Detail}
+		}
+	} else {
+		checks["operator_notification_test"] = ReadinessCheck{Ready: false, State: ReadinessUnavailable, Detail: "alert delivery status store is unavailable"}
 	}
 	var offsiteCapability Capability
 	if a.Config.OffsiteTarget != "" {

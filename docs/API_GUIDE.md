@@ -153,7 +153,8 @@ unavailable. A fresh install can become ready before its first backup; backup
 and restore history is evaluated by the authenticated operational endpoint,
 which returns `503` and
 `ok:false` whenever any operational check is degraded, including dead letters,
-capacity, backup, reconciliation, audit-outbox backlog, or broker health:
+capacity, backup, reconciliation, audit-outbox backlog, broker health, or an
+operator alert destination that has not passed a recent delivery test:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" \

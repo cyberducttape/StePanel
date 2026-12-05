@@ -43,6 +43,9 @@
     };
     const label = labels[name] || name.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase());
     const detail = typeof check?.detail === 'string' ? check.detail : '';
+    if (name === 'operator_notification_test') {
+      return `${label}: ${detail || 'delivery has not been verified'}. Send a test alert from Admin → Security.`;
+    }
     if (name === 'operator_notifications') {
       if (detail.includes('no SMTP or webhook alert destination is configured')) {
         return 'Server alerts are not set up yet. Configure an email address or webhook so important host problems can reach you.';
@@ -123,9 +126,15 @@
     }
     if (generation !== requestGeneration) return;
     const steps = [];
+    let alertVerificationStep;
 
     if (isAdmin) {
       if (readinessResult.status !== 'fulfilled') {
+        alertVerificationStep = {
+          title: 'Verify operator alert delivery',
+          detail: `Alert verification status could not be checked: ${message(readinessResult.reason)}. Refresh the checklist or open Security to review alert delivery.`,
+          href: '#security', label: 'Review alert delivery', state: 'unknown',
+        };
         steps.push({
           title: 'Check host and job health',
           detail: `Operational health could not be checked: ${message(readinessResult.reason)}.`,
@@ -137,6 +146,40 @@
           ? Object.entries(readiness.checks)
           : [];
         const failed = checks.filter(([, check]) => !check || !check.ready);
+        const alertTest = readiness.checks?.operator_notification_test;
+        const notificationCheck = readiness.checks?.operator_notifications;
+        const alertsNotConfigured = notificationCheck?.detail === 'no SMTP or webhook alert destination is configured';
+        if (notificationCheck?.state === 'unavailable' || notificationCheck?.detail === 'notification outbox is unavailable') {
+          alertVerificationStep = {
+            title: 'Check operator alert service',
+            detail: 'Alert delivery status is unavailable. Review host health details and confirm the StePanel control-plane database is healthy.',
+            href: '#controlPlaneDetailsToggle', label: 'Show health details', state: 'unknown',
+          };
+        } else if (alertsNotConfigured) {
+          alertVerificationStep = {
+            title: 'Set up operator alerts',
+            detail: 'Configure an email or webhook destination, then send a test alert from Security. The host health details include the required settings and restart steps.',
+            href: '#controlPlaneDetailsToggle', label: 'Show setup instructions', state: 'attention',
+          };
+        } else if (alertTest?.ready) {
+          alertVerificationStep = {
+            title: 'Verify operator alert delivery',
+            detail: alertTest.detail || 'Current alert settings passed a delivery test.',
+            href: '#security', label: 'Review alert delivery', state: 'done',
+          };
+        } else if (alertTest) {
+          alertVerificationStep = {
+            title: 'Verify operator alert delivery',
+            detail: `${alertTest.detail || 'Alert delivery has not been verified.'} Open Security and send a test alert; repeat after changing settings or when the test expires.`,
+            href: '#security', label: 'Test alert delivery', state: alertTest.state === 'unavailable' ? 'unknown' : 'next',
+          };
+        } else {
+          alertVerificationStep = {
+            title: 'Verify operator alert delivery',
+            detail: 'Alert verification status was not returned. Refresh the checklist or open Security to review alert delivery.',
+            href: '#security', label: 'Review alert delivery', state: 'unknown',
+          };
+        }
         const pendingWorkload = failed.filter(([, check]) => check?.state === 'pending_first_workload' || (
           !check?.state && /no successful backup recorded/i.test(check?.detail || '')
         ));
@@ -144,8 +187,8 @@
         const ready = readiness.operational === true && checks.length > 0 && failed.length === 0;
         const onlyPendingFirstWorkload = failed.length > 0 && blockingFailures.length === 0 && pendingWorkload.length > 0;
         notificationSetupIsOnlyHealthIssue = blockingFailures.length > 0 && blockingFailures.every(([name, check]) => (
-          name === 'operator_notifications' &&
-          check?.detail === 'no SMTP or webhook alert destination is configured'
+          (name === 'operator_notifications' && check?.detail === 'no SMTP or webhook alert destination is configured') ||
+          (name === 'operator_notification_test' && check?.state !== 'unavailable')
         ));
         const details = (onlyPendingFirstWorkload ? [] : blockingFailures).slice(0, 2).map(([name, check]) => readinessFailure(name, check));
         const alertSetupNeeded = blockingFailures.some(([name, check]) => (
@@ -171,6 +214,8 @@
         });
       }
     }
+
+    if (isAdmin && alertVerificationStep) steps.push(alertVerificationStep);
 
     if (sites === null) {
       steps.push({
