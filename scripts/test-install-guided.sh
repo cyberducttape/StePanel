@@ -26,8 +26,8 @@ cp "$repo/scripts/go-toolchain.sh" "$fake_repo/scripts/go-toolchain.sh"
 cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-grep -Fq -- '--preflight-only' "$SUDO_LOG" || {
-  echo 'Caddy build started before the selected host/package preflight' >&2
+grep -Fq -- '--package-preflight-only' "$SUDO_LOG" || {
+  echo 'Caddy build started before selected package availability was checked' >&2
   exit 1
 }
 mkdir -p "$STEPANEL_CADDY_BUILD_DIR"

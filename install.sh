@@ -18,7 +18,7 @@ UNSAFE_LAB=0
 # changing anything. --take-over-host is required before the installer stops
 # or disables a web server that was already running or enabled on this host.
 DRY_RUN=0
-PREFLIGHT_ONLY=0
+PACKAGE_PREFLIGHT_ONLY=0
 TAKE_OVER_HOST=0
 # --guided runs `stepanel setup` to collect and verify every setting, then
 # installs after an explicit confirmation. --config FILE reads settings saved
@@ -32,7 +32,7 @@ while (( $# > 0 )); do
   case $1 in
     --unsafe-lab) UNSAFE_LAB=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    --preflight-only) PREFLIGHT_ONLY=1 ;;
+    --package-preflight-only) PACKAGE_PREFLIGHT_ONLY=1 ;;
     --take-over-host) TAKE_OVER_HOST=1 ;;
     --caddy-cache)
       [[ $CADDY_CACHE_OPTION != 0 ]] || { echo "--caddy-cache and --no-caddy-cache cannot be combined ($INSTALL_USAGE)" >&2; exit 64; }
@@ -491,6 +491,15 @@ if database_version_preflight=$(install_preflight_database_version "$PKG" "$DB_E
 else
   preflight_blockers+=("$database_version_preflight")
 fi
+if (( PACKAGE_PREFLIGHT_ONLY == 1 )); then
+  if (( ${#preflight_blockers[@]} > 0 )); then
+    printf 'Package preflight cannot continue until these host requirements are resolved:\n' >&2
+    printf '  %s\n' "${preflight_blockers[@]}" >&2
+    exit 1
+  fi
+  echo 'Selected required and optional packages are available; the installer will repeat all host and package checks before making changes.'
+  exit 0
+fi
 echo "DETECTED:"
 [[ -f "$ENV_FILE" ]] && echo "  existing StePanel installation ($ENV_FILE); this run is an upgrade"
 for web_service in apache2 httpd caddy lsws; do
@@ -601,10 +610,6 @@ if (( DRY_RUN == 1 )); then
   else
     echo 'Host-plan preview complete; no host changes were made.'
   fi
-  exit 0
-fi
-if (( PREFLIGHT_ONLY == 1 )); then
-  echo 'Selected host and package preflight passed. The installer will repeat these checks immediately before making changes.'
   exit 0
 fi
 if (( GUIDED == 1 )); then
