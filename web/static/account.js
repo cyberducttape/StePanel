@@ -6,6 +6,16 @@
   const actionStatus = document.querySelector('#accountActionStatus');
   const api = window.StepanelAPI;
   const set = (id, value) => { const node = document.querySelector(`#${id}`); if (node) node.textContent = value; };
+  const openRequiredCredentialSetup = (passwordRequired, mfaRequired) => {
+    const passwordDetails = document.querySelector('#accountPasswordForm')?.closest('details');
+    const mfaDetails = document.querySelector('#accountMFASetup');
+    if (passwordRequired && passwordDetails) passwordDetails.open = true;
+    if (mfaRequired && mfaDetails) mfaDetails.open = true;
+  };
+  openRequiredCredentialSetup(
+    document.body.dataset.passwordResetRequired === 'true',
+    document.body.dataset.mfaEnrollmentRequired === 'true',
+  );
   const renderPlanResources = (data) => {
     const container = document.querySelector('#accountPlanResources');
     if (!container) return;
@@ -61,14 +71,10 @@
       markUsage(databasesBar, data.databases_percent, 'Databases used of plan limit');
       renderPlanResources(data);
       set('accountMFA', data.mfa_enabled ? 'MFA enabled' : 'MFA setup needed');
-      set('accountSecurityNote', data.password_reset_required ? 'Password update required.' : (data.mfa_enrollment_required ? 'MFA enrollment required.' : 'Credentials are scoped to this tenant.'));
-      if (data.password_reset_required || data.mfa_enrollment_required) {
-        const passwordDetails = document.querySelector('#accountPasswordForm')?.closest('details');
-        const mfaDetails = document.querySelector('#accountMFASetup');
-        if (data.password_reset_required && passwordDetails) passwordDetails.open = true;
-        if (data.mfa_enrollment_required && mfaDetails) mfaDetails.open = true;
-        if (document.body.classList.contains('customer-panel') && location.hash !== '#account') location.hash = '#account';
-      }
+      const passwordResetRequired = data.password_reset_required || document.body.dataset.passwordResetRequired === 'true';
+      const mfaEnrollmentRequired = data.mfa_enrollment_required || document.body.dataset.mfaEnrollmentRequired === 'true';
+      set('accountSecurityNote', passwordResetRequired ? 'Password update required.' : (mfaEnrollmentRequired ? 'MFA enrollment required.' : 'Credentials are scoped to this tenant.'));
+      openRequiredCredentialSetup(passwordResetRequired, mfaEnrollmentRequired);
       ['accountPasswordCurrentTOTPField', 'accountMFACurrentTOTPField'].forEach((id) => {
         const field = document.querySelector(`#${id}`);
         if (field) {

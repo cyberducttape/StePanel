@@ -78,18 +78,6 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const pageErrors = [];
   let requireSecuritySetup = false;
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  await page.route('**/api/account/me', async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    if (requireSecuritySetup) {
-      data.password_reset_required = true;
-      data.mfa_enrollment_required = true;
-    }
-    const headers = { ...response.headers() };
-    delete headers['content-length'];
-    delete headers['content-encoding'];
-    await route.fulfill({ status: response.status(), headers, body: JSON.stringify(data) });
-  });
   await page.route('**/panel', async (route) => {
     if (!requireSecuritySetup) return route.continue();
     const response = await route.fetch();
@@ -637,7 +625,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingList a').nth(0)).toHaveAttribute('href', '#account');
   await expect(page.locator('#panelOnboardingList a').nth(1)).toHaveText('Set up authenticator');
   await expect(page.locator('#panelOnboardingList a').nth(1)).toHaveAttribute('href', '#account');
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Account' }).click();
+  await expect(page.locator('#panelPrimaryAction')).toHaveText('Change password');
+  await page.locator('#panelPrimaryAction').click();
   await expect(page.locator('#account')).toBeVisible();
   await expect(page.locator('#accountPasswordForm').locator('xpath=ancestor::details[1]')).toHaveAttribute('open', '');
   await expect(page.locator('#accountMFASetup')).toHaveAttribute('open', '');
