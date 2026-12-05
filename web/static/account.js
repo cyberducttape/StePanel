@@ -339,11 +339,60 @@
   }
   const passwordForm = document.querySelector('#accountPasswordForm');
   if (passwordForm) {
-    api.bindPasswordPolicy(passwordForm.querySelector('#accountPassword'), 20, 72);
+    const passwordInput = passwordForm.querySelector('#accountPassword');
+    const generatePassword = passwordForm.querySelector('#generateAccountPassword');
+    const togglePassword = passwordForm.querySelector('#toggleAccountPassword');
+    const copyPassword = passwordForm.querySelector('#copyAccountPassword');
+    const passwordOutput = document.querySelector('#accountPasswordStatus');
+    api.bindPasswordPolicy(passwordInput, 20, 72);
+    if (generatePassword) {
+      generatePassword.disabled = !window.crypto || typeof window.crypto.getRandomValues !== 'function' || typeof window.btoa !== 'function';
+      generatePassword.title = generatePassword.disabled
+        ? 'Secure password generation is unavailable in this browser context.'
+        : 'Generate a random password in this browser.';
+      generatePassword.addEventListener('click', () => {
+        try {
+          const bytes = window.crypto.getRandomValues(new Uint8Array(24));
+          passwordInput.value = window.btoa(String.fromCharCode(...bytes));
+          passwordInput.dispatchEvent(new Event('input', { bubbles: true }));
+          passwordInput.type = 'text';
+          togglePassword.textContent = 'Hide';
+          togglePassword.setAttribute('aria-pressed', 'true');
+          copyPassword.disabled = false;
+          if (passwordOutput) passwordOutput.textContent = 'A strong password was generated. Save it in your password manager before changing your password.';
+        } catch (_) {
+          if (passwordOutput) passwordOutput.textContent = 'Could not generate a password. Enter one from your password manager instead.';
+        }
+      });
+    }
+    if (passwordInput && copyPassword) passwordInput.addEventListener('input', () => {
+      copyPassword.disabled = !passwordInput.value;
+    });
+    if (togglePassword && passwordInput) togglePassword.addEventListener('click', () => {
+      const reveal = passwordInput.type === 'password';
+      passwordInput.type = reveal ? 'text' : 'password';
+      togglePassword.textContent = reveal ? 'Hide' : 'Show';
+      togglePassword.setAttribute('aria-pressed', String(reveal));
+    });
+    if (copyPassword && passwordInput) copyPassword.addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('Clipboard access is unavailable. Show and copy the password manually.');
+        await navigator.clipboard.writeText(passwordInput.value);
+        if (passwordOutput) passwordOutput.textContent = 'Password copied. Save it in your password manager.';
+      } catch (error) {
+        if (passwordOutput) passwordOutput.textContent = error.message;
+      }
+    });
+    if (passwordForm) passwordForm.addEventListener('reset', () => window.setTimeout(() => {
+      passwordInput.type = 'password';
+      togglePassword.textContent = 'Show';
+      togglePassword.setAttribute('aria-pressed', 'false');
+      copyPassword.disabled = true;
+    }, 0));
     passwordForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = passwordForm.querySelector('button[type="submit"]');
-    const output = document.querySelector('#accountPasswordStatus');
+    const output = passwordOutput;
     button.disabled = true;
     if (output) output.textContent = 'Changing password…';
     try {
