@@ -48,12 +48,12 @@
         return 'Server alerts are not set up yet. Configure an email address or webhook so important host problems can reach you.';
       }
       if (detail.includes('delivery failure')) {
-        return `Operator alerts: ${detail}. Check the alert destination settings in /etc/ste-panel.env, then refresh this check.`;
+        return `Operator alerts: ${detail}. Update the destination with sudo stepanelctl alerts configure email or sudo stepanelctl alerts configure webhook, send a test alert in Admin → Security, then refresh this check.`;
       }
       if (detail.includes('await delivery')) {
-        return `Operator alerts: ${detail}. Check that stepanel-worker is running and can reach its configured destination, then refresh this check.`;
+        return `Operator alerts: ${detail}. Check that stepanel-worker is running and can reach its configured destination. To change the destination, run sudo stepanelctl alerts configure email or sudo stepanelctl alerts configure webhook, then refresh this check.`;
       }
-      return `${label}: ${detail || 'needs attention'}. Review alert delivery settings in /etc/ste-panel.env and verify stepanel-worker is running.`;
+      return `${label}: ${detail || 'needs attention'}. Review alert delivery in Admin → Security and verify stepanel-worker is running. To change the destination, run sudo stepanelctl alerts configure email or sudo stepanelctl alerts configure webhook.`;
     }
     const capacity = detail.match(/^(\d+) bytes free; minimum is (\d+)$/);
     if (capacity) {

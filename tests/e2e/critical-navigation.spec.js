@@ -365,13 +365,14 @@ test('first-run alert warning explains how to configure and verify delivery', as
   await expect(alertInstructions).not.toHaveAttribute('open', '');
   await alertInstructions.locator('summary').click();
   await expect(alertInstructions).toHaveAttribute('open', '');
-  await expect(alertInstructions).toContainText('STEPANEL_ALERT_EMAIL_TO');
-  await expect(alertInstructions).toContainText('STEPANEL_ALERT_WEBHOOK_SECRET');
-  await expect(alertInstructions).toContainText('Restart stepanel and stepanel-worker');
+  await expect(alertInstructions).toContainText('sudo stepanelctl alerts configure email');
+  await expect(alertInstructions).toContainText('sudo stepanelctl alerts configure webhook');
+  await expect(alertInstructions).toContainText('root-only settings file');
+  await expect(alertInstructions).toContainText('restart the panel services');
 
   alertDetail = '2 alert delivery failure(s) require attention';
   await page.locator('#refreshOnboarding').click();
-  await expect(healthStep).toContainText('Check the alert destination settings in /etc/ste-panel.env');
+  await expect(healthStep).toContainText('sudo stepanelctl alerts configure email');
 
   alertDetail = '1 alert(s) await delivery';
   await page.locator('#refreshOnboarding').click();
