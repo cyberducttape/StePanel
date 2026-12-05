@@ -62,9 +62,12 @@ add the supplied TXT record in the DNS settings for the company managing your
 domain's nameservers, then return and choose **Check TXT record**. This record
 does not change your current website, email, or nameservers. Keep the WordPress
 administrator password in your password manager; it cannot be displayed again
-after the site is created. For visitors to reach the new site, its DNS must
-also point to this host and ports 80/443 must be reachable. HTTPS certificates
-are issued automatically on Caddy after the domain points here. On Apache or
+after the site is created. For visitors to reach the new site, set its DNS A
+record to the IPv4 address your hosting provider gave you. Ask your provider
+for that address if you do not know it. Add an AAAA record only if your
+provider gave you an IPv6 address for this server. Ports 80/443 must also be
+reachable. Caddy issues HTTPS certificates automatically after the domain points
+here. On Apache or
 OpenLiteSpeed, ask your hosting provider how certificates are issued for your
 account.
 

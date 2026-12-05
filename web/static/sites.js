@@ -2770,7 +2770,7 @@
               return;
             }
             verifiedDomainKey = identity;
-            domainProofOutput.textContent = `Domain ownership verified for ${domain}. Confirm its A/AAAA records point to this server and ports 80 and 443 are reachable before creating the site.`;
+            domainProofOutput.textContent = `Domain ownership verified for ${domain}. Before creating the site, set the domain’s A record to the IPv4 address from your hosting provider. Add an AAAA record only if your provider gave you an IPv6 address for this server, and make sure ports 80 and 443 are reachable.`;
             domainClaimButton.textContent = 'Domain verified';
             updateTemplateFields();
           } catch (error) {
@@ -2945,7 +2945,7 @@
         }
         const confirmed = await confirmDangerous({
           title: `Create WordPress site ${site}?`,
-          message: `${isAdministrator ? 'StePanel will create' : 'Domain ownership is verified. StePanel will create'} a dedicated PHP-FPM pool and database for ${placement.domain}, publish its route, configure HTTPS, and create the first database-inclusive recovery point. Confirm the domain's A record points to this server, any AAAA record points to working IPv6 on this server, and inbound ports 80 and 443 are reachable. StePanel verifies TXT ownership but cannot verify public routing or firewall reachability from this form.`,
+          message: `${isAdministrator ? 'StePanel will create' : 'Domain ownership is verified. StePanel will create'} a dedicated PHP-FPM pool and database for ${placement.domain}, publish its route, configure HTTPS, and create the first database-inclusive recovery point. Set the domain’s A record to the IPv4 address from your hosting provider; add an AAAA record only if your provider gave you an IPv6 address for this server. Make sure inbound ports 80 and 443 are reachable. StePanel verifies TXT ownership but cannot verify public routing or firewall reachability from this form.`,
           confirmText: site,
           actionLabel: 'Create WordPress site',
         });
