@@ -193,6 +193,9 @@
   });
   const render = () => {
     const list = document.querySelector('#jobCenterList');
+    const hasJobDrawer = Boolean(list);
+    const role = document.body.dataset.accountRole || '';
+    const canCustomerCancel = ['owner', 'manager', 'developer'].includes(role);
     const count = document.querySelector('#jobCenterCount');
     const all = [...jobs.values()];
     // Count over every known job, not just the rows that fit on screen.
@@ -211,15 +214,25 @@
           : 'Job history could not be loaded. Check the control plane and reload this page.';
         feed.append(warning);
       }
-      visible.slice(0, 5).forEach((job) => {
+      visible.slice(0, hasJobDrawer ? 5 : 8).forEach((job) => {
         const row = document.createElement('div'); row.className = 'activity-item';
-        const link = document.createElement('button'); link.type = 'button'; link.className = 'activity-link';
-        link.addEventListener('click', () => revealJob(job.id));
+        const link = document.createElement(hasJobDrawer ? 'button' : 'div');
+        link.className = hasJobDrawer ? 'activity-link' : 'activity-link activity-static';
+        if (hasJobDrawer) {
+          link.type = 'button';
+          link.addEventListener('click', () => revealJob(job.id));
+        }
         const dot = document.createElement('span'); dot.className = `activity-dot ${job.state === 'completed' ? 'green' : job.state === 'failed' ? 'amber' : 'blue'}`; dot.setAttribute('aria-hidden', 'true');
         const text = document.createElement('div'); const strong = document.createElement('strong'); strong.textContent = job.kind; const detail = document.createElement('p'); detail.textContent = `${job.user} · ${job.state}`; text.append(strong, detail);
+        if (!hasJobDrawer) {
+          const reference = document.createElement('small'); reference.className = 'job-reference'; reference.textContent = `Reference: ${job.id}`; text.append(reference);
+          if (job.error) {
+            const error = document.createElement('small'); error.className = 'job-center-error'; error.textContent = job.error; text.append(error);
+          }
+        }
         const time = document.createElement('time'); time.className = 'activity-time'; time.dateTime = job.started_at; time.textContent = new Date(job.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
         link.append(dot, text, time); row.append(link);
-        if (isActive(job)) {
+        if (isActive(job) && (hasJobDrawer || canCustomerCancel)) {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet-action danger activity-cancel';
           button.textContent = job.cancel_requested ? 'Cancellation requested' : 'Cancel';
           button.disabled = Boolean(job.cancel_requested);

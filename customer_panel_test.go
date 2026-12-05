@@ -78,6 +78,34 @@ func TestCustomerActivityShowsJobReferenceForSupport(t *testing.T) {
 	}
 }
 
+func TestViewerCannotCancelAssignedSiteJob(t *testing.T) {
+	a, _ := newSiteFilesApp(t)
+	db, err := openControlPlaneDB(filepath.Join(t.TempDir(), "control-plane.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a.Jobs = newJobsWithDB(db, 8)
+	job, err := a.Jobs.Enqueue("site.operation", "shop", "", nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := a.Accounts.accounts["alice"]
+	viewer.Role = "viewer"
+	a.Accounts.accounts["alice"] = viewer
+	a.Auth.Accounts = a.Accounts
+	r := httptest.NewRequest(http.MethodPost, "/api/jobs/"+job.ID, nil)
+	r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice"))
+	w := httptest.NewRecorder()
+	a.jobStatus(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("viewer cancellation = %d %s, want forbidden", w.Code, w.Body)
+	}
+	if current, ok := a.Jobs.Get(job.ID); !ok || current.State != "queued" || current.Cancel {
+		t.Fatalf("viewer cancellation changed job state: found=%t job=%+v", ok, current)
+	}
+}
+
 func TestCustomerSiteCreationStateTreatsMembersAsMembersBeforePlanLookup(t *testing.T) {
 	for _, plan := range []string{"", "retired-plan", "starter"} {
 		state, _ := customerSiteCreationState(HostingAccount{Username: "alice-dev", TenantID: "alice", Role: "developer", Plan: plan})

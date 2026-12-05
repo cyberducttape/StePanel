@@ -1892,6 +1892,10 @@ func (a *App) jobStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
+		if !a.Auth.IsAdministrator(r) && !a.Auth.HasRequiredCustomerScope(r, "site:deploy") {
+			http.Error(w, "insufficient permission to cancel this job", http.StatusForbidden)
+			return
+		}
 		if !a.Auth.CSRF(r) {
 			http.Error(w, "invalid request", http.StatusForbidden)
 			return

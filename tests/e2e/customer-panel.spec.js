@@ -117,6 +117,17 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     await route.fulfill({ response, body });
   });
   await page.route('**/api/account/hosting', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(hosting) }));
+  await page.route('**/api/jobs', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ jobs: [
+      {
+        id: 'customer-activity-reference-123', kind: 'site.create', user: 'e2e-shop', state: 'failed',
+        started_at: '2026-12-04T12:00:00Z', error: 'The website setup could not be completed.',
+      },
+      { id: 'customer-active-job-456', kind: 'site.backup', user: 'e2e-shop', state: 'running', started_at: '2026-12-04T12:01:00Z' },
+    ] }),
+  }));
   await page.route('**/api/site-capabilities', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -854,6 +865,20 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   for (const [name, id] of [['Websites', '#websites'], ['Databases & backups', '#data'], ['Advanced tools', '#runtime'], ['Account', '#account'], ['Activity', '#activity']]) {
     await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name }).click();
     await expect(page.locator(id)).toBeVisible();
+    if (id === '#activity') {
+      await expect(page.locator('#jobFeed')).toContainText('Reference: customer-activity-reference-123');
+      await expect(page.locator('#jobFeed')).toContainText('The website setup could not be completed.');
+      await page.evaluate(() => {
+        document.body.dataset.accountRole = 'viewer';
+        window.StepanelJobs.render();
+      });
+      await expect(page.locator('#jobFeed .activity-cancel')).toHaveCount(0);
+      await page.evaluate(() => {
+        document.body.dataset.accountRole = 'owner';
+        window.StepanelJobs.render();
+      });
+      await expect(page.locator('#jobFeed')).not.toContainText('No recent operations');
+    }
     await checkA11y(page);
   }
   await page.route('**/api/account/me', (route) => route.fulfill({
