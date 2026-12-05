@@ -1,12 +1,22 @@
 (() => {
   'use strict';
   const form = document.querySelector('#databaseForm');
+  const databaseSubmit = form?.querySelector('button[type="submit"]');
+  const databaseLifecycleReady = Boolean(databaseSubmit && !databaseSubmit.disabled);
   const inventory = document.querySelector('#databaseInventory');
   const status = document.querySelector('#databaseStatus');
   const siteSelect = document.querySelector('#databaseSite');
   const siteStatus = document.querySelector('#databaseSiteStatus');
   const credentialResults = document.querySelector('#databaseCredentialResults');
   const api = window.StepanelAPI;
+  let siteInventoryLoaded = false;
+  let availableSiteCount = 0;
+  let siteInventoryRequest = 0;
+  const updateCreateButton = () => {
+    if (databaseSubmit) {
+      databaseSubmit.disabled = !databaseLifecycleReady || !siteInventoryLoaded || availableSiteCount === 0 || !siteSelect?.value;
+    }
+  };
   const databasePasswordAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
   const generateDatabasePassword = () => {
     if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') {
@@ -154,13 +164,14 @@
     credentialResults.prepend(panel);
     panel.focus();
   };
-  const loadSiteOptions = async () => {
+  const loadSiteOptions = async (force = false) => {
     if (!siteSelect || !form) return;
-    const submit = form.querySelector('button[type="submit"]');
-    const databaseLifecycleReady = Boolean(submit && !submit.disabled);
-    if (submit) submit.disabled = true;
+    const requestID = ++siteInventoryRequest;
+    siteInventoryLoaded = false;
+    updateCreateButton();
     try {
-      const data = await (window.StepanelInventory?.getSites() || api.get('/api/sites/overview', { cache: 'no-store' }));
+      const data = await (window.StepanelInventory?.getSites({ force }) || api.get('/api/sites/overview', { cache: 'no-store' }));
+      if (requestID !== siteInventoryRequest) return;
       const sites = Array.isArray(data.sites) ? data.sites.filter((site) => !site.deleted && typeof site.site === 'string' && site.site) : [];
       siteSelect.replaceChildren(new Option('Choose a website…', ''));
       sites.forEach((site) => {
@@ -172,14 +183,15 @@
         ? `${window.StepanelUI.plural(sites.length, 'website')} available. Choose the website that will use this database.`
         : 'No websites are available yet. Create a website before adding its database.';
       siteSelect.disabled = false;
-      if (submit) submit.disabled = !databaseLifecycleReady || sites.length === 0 || !siteSelect.value;
-      siteSelect.addEventListener('change', () => {
-        if (submit) submit.disabled = !databaseLifecycleReady || sites.length === 0 || !siteSelect.value;
-      });
+      availableSiteCount = sites.length;
+      siteInventoryLoaded = true;
+      updateCreateButton();
     } catch (error) {
+      if (requestID !== siteInventoryRequest) return;
       siteSelect.replaceChildren(new Option('Website list unavailable', ''));
       siteSelect.disabled = true;
-      if (submit) submit.disabled = true;
+      availableSiteCount = 0;
+      updateCreateButton();
       if (siteStatus) siteStatus.textContent = `Could not load websites: ${error.message}. Refresh the page after site inventory is available.`;
     }
   };
@@ -268,7 +280,7 @@
     diagnosticsRefresh.addEventListener('click', renderDiagnostics);
   }
 
-  if (!form || !inventory || !status || form.querySelector('button[type="submit"]')?.disabled) return;
+  if (!form || !inventory || !status || databaseSubmit?.disabled) return;
 
   const field = (type, name, placeholder) => {
     const input = document.createElement('input');
@@ -378,12 +390,16 @@
     } catch (error) {
       status.textContent = error.message;
     } finally {
-      button.disabled = false;
+      updateCreateButton();
     }
   });
 
   const createPassword = form.querySelector('input[name="password"]');
   if (createPassword) addPasswordControls(createPassword);
+  siteSelect?.addEventListener('change', updateCreateButton);
+  window.addEventListener('stepanel:job-completed', (event) => {
+    if (event.detail?.kind === 'site.create') loadSiteOptions(true);
+  });
 
   load().catch((error) => {
     status.textContent = error.message;

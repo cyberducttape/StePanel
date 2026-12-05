@@ -30,11 +30,12 @@ test('administrator and site workspace database lifecycle use preview and safety
     { name: 'site_db', site: 'shop', user: 'site_user', bytes: 4096, encoding: 'utf8mb4', connection_engine: 'mariadb', connection_host: 'localhost' },
     { name: 'admin_db', site: 'shop', user: 'admin_user', bytes: 8192, encoding: 'utf8mb4', connection_engine: 'mariadb', connection_host: 'localhost' },
   ];
+  const availableSites = [{ site: 'shop', routes: [], applications: [], database_count: databases.length }];
   const requests = [];
   await page.route('**/api/sites/overview**', (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname.endsWith('/shop')) return route.fulfill(json({ site: 'shop', routes: [], applications: [], proxies: [], database_count: databases.length }));
-    return route.fulfill(json({ sites: [{ site: 'shop', routes: [], applications: [], database_count: databases.length }], wordpress_provisioning: { available: false, reasons: ['The selected database engine is PostgreSQL.'] } }));
+    return route.fulfill(json({ sites: availableSites, wordpress_provisioning: { available: false, reasons: ['The selected database engine is PostgreSQL.'] } }));
   });
   await page.route('**/api/sites/suspensions', (route) => route.fulfill(json({ suspensions: [] })));
   await page.route('**/api/backups**', (route) => route.fulfill(json(new URL(route.request().url()).pathname.endsWith('/summary') ? { summaries: [] } : { backups: [] })));
@@ -168,6 +169,7 @@ test('administrator and site workspace database lifecycle use preview and safety
   await expect(createDatabaseButton).toBeDisabled();
   await expect(adminForm.getByRole('button', { name: 'Generate password' })).toBeEnabled();
   await expect(page.locator('#databaseStatus')).toContainText('Database created.');
+  await expect(createDatabaseButton).toBeDisabled();
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop', password: copiedAdminCreatePassword });
   const adminCredentials = page.locator('#databaseCredentialResults section').first();
   await expect(adminCredentials).toContainText('Database admin_new is ready');
@@ -206,4 +208,11 @@ test('administrator and site workspace database lifecycle use preview and safety
   const adminDelete = requests.find((item) => item.method === 'DELETE' && item.path.endsWith('/admin_new'));
   expect(adminDelete?.body).toMatchObject({ user: 'admin_new_user', confirm: 'DROP admin_new', preview_token: 'preview-admin_new' });
   expect(requests.some((item) => item.method === 'GET' && item.path.endsWith('/admin_new/deletion-preview'))).toBe(true);
+
+  availableSites.push({ site: 'newsite', routes: [], applications: [], database_count: 0 });
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('stepanel:job-completed', { detail: { kind: 'site.create' } })));
+  await expect(adminForm.locator('#databaseSite option[value="newsite"]')).toHaveCount(1);
+  await expect(createDatabaseButton).toBeDisabled();
+  await adminForm.getByLabel('Owning website').selectOption('newsite');
+  await expect(createDatabaseButton).toBeEnabled();
 });
