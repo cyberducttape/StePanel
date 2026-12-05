@@ -133,6 +133,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   });
   const writes = [];
   const writeRevisions = [];
+  const shopWriteRevisions = [];
   let accountMfaEnabled = false;
   const testSetupSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
   let confirmedMfaCode = '';
@@ -214,6 +215,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     if (request.method() !== 'GET') {
       writes.push(`${request.method()} ${url.pathname}${url.search}`);
       writeRevisions.push(request.headers()['if-match'] || '');
+      shopWriteRevisions.push(request.headers()['if-match'] || '');
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
     }
     if (url.pathname.endsWith('/content')) {
@@ -564,7 +566,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#fileEditorStatus')).toContainText('Saved shop.php');
   const secondShopWriteIndex = writes.lastIndexOf('PUT /api/sites/files/e2e-shop/content?path=shop.php');
   expect(secondShopWriteIndex).toBeGreaterThan(0);
-  expect(writeRevisions[secondShopWriteIndex]).toBe(`"sha256-${crypto.createHash('sha256').update(secondShopContent).digest('hex')}"`);
+  expect(shopWriteRevisions.at(-1)).toBe(`"sha256-${crypto.createHash('sha256').update(secondShopContent).digest('hex')}"`);
   await page.locator('#fileSite').selectOption('e2e-main');
   await expect(page.getByRole('button', { name: 'index.php', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'index.php', exact: true }).click();

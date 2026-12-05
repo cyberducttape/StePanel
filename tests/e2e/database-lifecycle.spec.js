@@ -90,7 +90,7 @@ test('administrator and site workspace database lifecycle use preview and safety
   await expect(newCredentials).toContainText('site_new_user');
   await expect(sitePanel.locator('#siteDatabaseStatus')).not.toContainText('Long-site-database-password-123');
   await newCredentials.getByText('Show database password').click();
-  await expect(newCredentials.locator('code')).toContainText('Long-site-database-password-123');
+  await expect(newCredentials.getByText('Long-site-database-password-123', { exact: true })).toBeVisible();
   await expect(newCredentials.getByRole('button', { name: 'Copy database password' })).toBeVisible();
 
   const sitePassword = sitePanel.getByLabel('New password for site_new');
