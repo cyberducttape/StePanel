@@ -512,6 +512,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(wordpressAdminUsername).toHaveAttribute('aria-describedby', 'siteCreateAdminUserHint');
   await expect(wordpressAdminUsername).toHaveAttribute('title', 'Use 1–60 letters, numbers, dots, dashes, or underscores.');
   await expect(page.locator('#siteCreateAdminUserHint')).toContainText('Do not use “admin”');
+  await expect(page.locator('#siteCreateAdminEmail')).toHaveAttribute('aria-describedby', 'siteCreateAdminEmailHint');
+  await expect(page.locator('#siteCreateAdminEmailHint')).toContainText('On Apache, this address is also used for the HTTPS certificate request.');
   await expect(page.locator('#wordpressCreateFields')).toContainText('Before you create this site');
   await expect(page.locator('#wordpressCreateFields')).toContainText('first backup of your website and database');
   await expect(page.locator('#wordpressCreateFields')).not.toContainText('PHP-FPM');

@@ -98,6 +98,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - WordPress setup now explains the administrator-username format and advises
   customers to avoid the common `admin` name before they submit the form. Its
   autocomplete section is separate from the StePanel customer login.
+- WordPress setup clarifies that the administrator email also supplies the
+  HTTPS certificate request on Apache hosts.
 - The customer website setup now explains the specific server requirements
   blocking WordPress, such as a PostgreSQL database selection or missing
   WP-CLI, and recommends the blank-site path while WordPress is unavailable.
