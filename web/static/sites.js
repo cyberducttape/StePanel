@@ -2038,7 +2038,7 @@
       recoveryStatus && recoveryStatus.__error ? errorState('Recovery status', recoveryStatus.__error) : recoveryStatus ? renderRecoveryStatus(recoveryStatus, ctx) : null,
       el('p', { className: 'panel-intro' }, ctx.isAdministrator
         ? 'Backups are checksummed and, when a signing key is configured, cryptographically signed and verified before they are trusted for restore.'
-        : 'Create a backup before important changes. You can test a backup on a separate site without changing the live website.'),
+        : 'Create a backup before important changes. A file check confirms the backup can be read; it does not test restoring your whole website. You can preview a restore on a separate test site without changing the live website.'),
       el('div', { className: 'workspace-panel-actions' }, [
         ctx.isAdministrator && ctx.can('site:deploy') ? ctx.button('Clone WordPress to staging', cloneToStaging) : null,
         ctx.isAdministrator && ctx.can('site:deploy') ? ctx.button('Promote staging to production', promoteFromStaging, { className: 'danger' }) : null,
@@ -2065,21 +2065,25 @@
       data.__error ? errorState('Backup inventory', data.__error) : el('ul', { className: 'resource-list' }, backups.length ? backups.map((backup) => el('li', { className: 'resource-list-item' }, [
         el('div', { className: 'item-meta' }, [
           el('strong', {}, backup.name || (backup.path || '').split('/').pop() || 'Backup'),
-          el('small', {}, backup.verified_at ? `Verified ${ctx.formatAge(backup.verified_at)}` : 'Not yet verified'),
+          el('small', {}, ctx.isAdministrator
+            ? backup.verified_at ? `Verified ${ctx.formatAge(backup.verified_at)}` : 'Not yet verified'
+            : backup.verified_at ? `File check passed ${ctx.formatAge(backup.verified_at)}` : 'File check not completed'),
         ]),
         el('div', { className: 'item-actions' }, [
           ctx.isAdministrator && ctx.can('backup:read') ? ctx.button('Verify', async () => {
             output.textContent = 'Verifying…';
             try { await ctx.postJSON('/api/backups/verify', { site, backup: backup.name || backup.path }); output.textContent = 'Backup verified.'; } catch (error) { output.textContent = error.message; }
           }) : null,
-          ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Test restore' : 'Test this backup', async () => {
-            output.textContent = 'Testing restore…';
+          ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Test restore' : 'Check backup files', async () => {
+            output.textContent = ctx.isAdministrator ? 'Testing restore…' : 'Checking backup files…';
             try {
               const result = await ctx.postJSON('/api/backups/rehearse', { site, backup: backup.name || backup.path });
               showActivityLink(
-                ctx.isAdministrator ? 'Restore test queued' : 'Restore test started. Your live site was not changed',
+                ctx.isAdministrator ? 'Restore test queued' : 'Backup file check started. Your live website was not changed',
                 result.job_id,
-                'Return to Backups to review recovery status.',
+                ctx.isAdministrator
+                  ? 'Return to Backups to review recovery status.'
+                  : 'Return to Backups to see whether the backup files could be read. This does not test restoring the website or database.',
               );
             } catch (error) { output.textContent = error.message; }
           }) : null,
