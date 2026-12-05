@@ -43,9 +43,6 @@
     };
     const label = labels[name] || name.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase());
     const detail = typeof check?.detail === 'string' ? check.detail : '';
-    if (name === 'operator_notification_test') {
-      return `${label}: ${detail || 'delivery has not been verified'}. Send a test alert from Admin → Security.`;
-    }
     if (name === 'operator_notifications') {
       if (detail.includes('no SMTP or webhook alert destination is configured')) {
         return 'Server alerts are not set up yet. Configure an email address or webhook so important host problems can reach you.';
@@ -146,7 +143,7 @@
           ? Object.entries(readiness.checks)
           : [];
         const failed = checks.filter(([, check]) => !check || !check.ready);
-        const alertTest = readiness.checks?.operator_notification_test;
+        const alertTest = readiness.operator_alert_test;
         const notificationCheck = readiness.checks?.operator_notifications;
         const alertsNotConfigured = notificationCheck?.detail === 'no SMTP or webhook alert destination is configured';
         if (notificationCheck?.state === 'unavailable' || notificationCheck?.detail === 'notification outbox is unavailable') {
@@ -161,7 +158,7 @@
             detail: 'Configure an email or webhook destination, then send a test alert from Security. The host health details include the required settings and restart steps.',
             href: '#controlPlaneDetailsToggle', label: 'Show setup instructions', state: 'attention',
           };
-        } else if (alertTest?.ready) {
+        } else if (alertTest?.complete) {
           alertVerificationStep = {
             title: 'Verify operator alert delivery',
             detail: alertTest.detail || 'Current alert settings passed a delivery test.',
@@ -171,7 +168,7 @@
           alertVerificationStep = {
             title: 'Verify operator alert delivery',
             detail: `${alertTest.detail || 'Alert delivery has not been verified.'} Open Security and send a test alert; repeat after changing settings or when the test expires.`,
-            href: '#security', label: 'Test alert delivery', state: alertTest.state === 'unavailable' ? 'unknown' : 'next',
+            href: '#security', label: 'Test alert delivery', state: alertTest.detail === 'alert delivery test status is unavailable' ? 'unknown' : 'next',
           };
         } else {
           alertVerificationStep = {
@@ -187,8 +184,8 @@
         const ready = readiness.operational === true && checks.length > 0 && failed.length === 0;
         const onlyPendingFirstWorkload = failed.length > 0 && blockingFailures.length === 0 && pendingWorkload.length > 0;
         notificationSetupIsOnlyHealthIssue = blockingFailures.length > 0 && blockingFailures.every(([name, check]) => (
-          (name === 'operator_notifications' && check?.detail === 'no SMTP or webhook alert destination is configured') ||
-          (name === 'operator_notification_test' && check?.state !== 'unavailable')
+          name === 'operator_notifications' &&
+          check?.detail === 'no SMTP or webhook alert destination is configured'
         ));
         const details = (onlyPendingFirstWorkload ? [] : blockingFailures).slice(0, 2).map(([name, check]) => readinessFailure(name, check));
         const alertSetupNeeded = blockingFailures.some(([name, check]) => (

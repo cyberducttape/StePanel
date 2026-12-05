@@ -21,7 +21,7 @@ paths:
   /api/v1/health/operational:
     get:
       summary: Operational health diagnostics
-      description: Administrator-only operational checks. They do not determine core process readiness. The response includes whether the configured operator alert destinations passed a recent delivery test.
+      description: Administrator-only operational checks. They do not determine core process readiness. The response also includes operator alert test status separately from operational readiness, so an untested destination does not make an otherwise healthy service return 503.
       security:
         - sessionCookie: []
         - bearerToken: []

@@ -136,18 +136,6 @@ func (a *App) operationalHealth(w http.ResponseWriter, r *http.Request) {
 				checks["operator_notifications"] = ReadinessCheck{Ready: true}
 			}
 		}
-		testCtx, testCancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
-		testStatus, testErr := a.Notifications.testStatus(testCtx, a.Config)
-		testCancel()
-		if testErr != nil {
-			checks["operator_notification_test"] = ReadinessCheck{Ready: false, State: ReadinessUnavailable, Detail: "alert delivery test status is unavailable"}
-		} else if testStatus.Complete {
-			checks["operator_notification_test"] = ReadinessCheck{Ready: true, Detail: testStatus.Detail}
-		} else {
-			checks["operator_notification_test"] = ReadinessCheck{Ready: false, State: ReadinessDegraded, Detail: testStatus.Detail}
-		}
-	} else {
-		checks["operator_notification_test"] = ReadinessCheck{Ready: false, State: ReadinessUnavailable, Detail: "alert delivery status store is unavailable"}
 	}
 	var offsiteCapability Capability
 	if a.Config.OffsiteTarget != "" {
@@ -184,6 +172,17 @@ func (a *App) operationalHealth(w http.ResponseWriter, r *http.Request) {
 	if a.Notifications != nil {
 		response["operator_notifications"] = notificationStatus
 	}
+	alertTestStatus := operatorNotificationTestStatus{Detail: "alert delivery status store is unavailable"}
+	if a.Notifications != nil {
+		testCtx, testCancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		var testErr error
+		alertTestStatus, testErr = a.Notifications.testStatus(testCtx, a.Config)
+		testCancel()
+		if testErr != nil {
+			alertTestStatus = operatorNotificationTestStatus{Configured: operatorAlertsConfigured(a.Config), Detail: "alert delivery test status is unavailable"}
+		}
+	}
+	response["operator_alert_test"] = alertTestStatus
 	if a.Jobs != nil && a.Jobs.db != nil {
 		checkedAt, integrityErr, checked := a.Jobs.IntegrityStatus()
 		verification := map[string]any{"checked": checked}
