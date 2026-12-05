@@ -639,7 +639,13 @@
           // the server's durable offset before treating the failure as fatal.
           let current = null;
           try { current = await api.get(`${base(context.site)}/uploads/${encodeURIComponent(session.id)}`); } catch (_) { /* report the original failure */ }
-          if (!current || current.id !== session.id || current.offset <= start) throw error;
+          if (!current) {
+            throw new Error(`${error.message} If the saved upload session is still available, choose the same file again in this website folder to resume.`);
+          }
+          if (current.id !== session.id) throw error;
+          if (current.offset <= start) {
+            throw new Error(`${error.message} The partial upload is saved; choose the same file again in this website folder to resume.`);
+          }
           session = current;
         }
       }
