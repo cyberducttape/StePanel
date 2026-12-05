@@ -77,6 +77,7 @@ func (a *App) wordpressProvisioningCapability() wordpressProvisioningCapability 
 	addReason(commandAvailable(a.Config.DBCtl), "The managed database helper is unavailable. Install or repair stepanel-dbctl.")
 	addReason(commandAvailable(a.Config.WPCLI), "WP-CLI is unavailable. Install or configure the managed WP-CLI executable.")
 	addReason(a.Config.BackupRoot != "", "The backup root is not configured. Configure verified backup storage before provisioning WordPress.")
+	addReason(a.Schedules != nil, "The backup scheduler is unavailable. Repair the backup schedule store before provisioning WordPress.")
 	if a.Config.WebServer == "apache" {
 		addReason(commandAvailable(a.Config.Certbot), "Apache WordPress provisioning requires the managed Certbot helper.")
 	}
