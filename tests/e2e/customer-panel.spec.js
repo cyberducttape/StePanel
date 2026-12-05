@@ -458,6 +458,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateDomainHint')).toContainText('without https:// or a path');
   await expect(page.locator('#siteCreateName').locator('xpath=..')).toContainText('If you do not have a domain yet');
   await expect(page.locator('#siteCreateName').locator('xpath=..')).toContainText('lowercase letters, numbers, dashes, or underscores');
+  await expect(page.locator('#siteCreateName')).toHaveAttribute('aria-describedby', 'siteCreateNameHint');
+  await expect(page.locator('#siteCreateName')).toHaveAttribute('title', 'Use lowercase letters, numbers, dashes, or underscores.');
   await page.locator('#siteCreateKind').selectOption('subdomain');
   await expect(siteDomain).toHaveJSProperty('required', true);
   await page.locator('#siteCreateKind').selectOption('');
