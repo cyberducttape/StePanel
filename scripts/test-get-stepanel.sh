@@ -8,6 +8,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 get="$ROOT_DIR/scripts/get-stepanel.sh"
 
+# A failed root-only account bootstrap must not leave its downloaded temporary
+# checkout consuming space on the host.
+grep -Fq "trap 'rm -rf -- \"\$bootstrap_dir\"' EXIT" "$get"
+grep -Fq 'trap - EXIT' "$get"
+
 if (( EUID == 0 )); then
   echo 'skipping get-stepanel test as root: the non-root paths are the ones under test'
   exit 0

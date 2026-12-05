@@ -210,9 +210,13 @@ root_handoff() {
     step "Creating the sudo account $admin_user (StePanel is built and installed from a normal account, not root)"
     local bootstrap_dir
     bootstrap_dir=$(mktemp -d)
+    # The downloaded bootstrap checkout can be large. Remove it if cloning or
+    # account creation fails as well as after a successful bootstrap.
+    trap 'rm -rf -- "$bootstrap_dir"' EXIT
     git clone --quiet --depth 1 --branch "$branch" "$repo_url" "$bootstrap_dir/StePanel"
     STEPANEL_BOOTSTRAP_USER=$admin_user bash "$bootstrap_dir/StePanel/scripts/bootstrap-root-user.sh" <"$tty"
     rm -rf -- "$bootstrap_dir"
+    trap - EXIT
   fi
 
   local home
