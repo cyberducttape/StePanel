@@ -9,6 +9,7 @@
   const isAdministrator = document.body.dataset.isAdministrator === 'true';
   const accountRole = document.body.dataset.accountRole || 'owner';
   const webserver = document.body.dataset.webserver || 'caddy';
+  const publicIPv4 = document.body.dataset.publicIpv4 || '';
   const caddyCacheStatus = document.body.dataset.caddyCacheStatus || 'unknown';
   let currentActiveSiteCount = null;
   const roleScopes = {
@@ -2870,6 +2871,23 @@
     const templateSelect = createForm.elements.template;
     const siteKindSelect = createForm.elements.kind;
     const wordpressFields = createForm.querySelector('#wordpressCreateFields');
+    if (wordpressFields && publicIPv4 && !isAdministrator) {
+      const publicIPv4Status = el('output', { role: 'status', 'aria-live': 'polite' });
+      wordpressFields.append(el('p', { className: 'import-note' }, [
+        document.createTextNode('Use this as the DNS A record value for your website: '),
+        el('code', {}, publicIPv4),
+        document.createTextNode(' '),
+        button('Copy IPv4 address', async () => {
+          try {
+            await navigator.clipboard.writeText(publicIPv4);
+            publicIPv4Status.textContent = 'IPv4 address copied.';
+          } catch (_) {
+            publicIPv4Status.textContent = 'Clipboard access is unavailable. Select and copy the address shown here.';
+          }
+        }, { className: 'quiet-action' }),
+        publicIPv4Status,
+      ]));
+    }
     const placementFields = [
       createForm.querySelector('#siteCreateAccount')?.closest('.field'),
       createForm.querySelector('#siteCreateKind')?.closest('.field'),

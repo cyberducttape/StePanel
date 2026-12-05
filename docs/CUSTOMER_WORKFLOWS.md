@@ -110,8 +110,9 @@ domain's nameservers, then return and choose **Check TXT record**. This record
 does not change your current website, email, or nameservers. Save the
 WordPress administrator password in your password manager; it cannot be shown
 again after the site is created. For visitors to reach the new site, point its
-DNS A record to the IPv4 address your hosting provider gave you. Add an AAAA
-record only if your provider gave you an IPv6 address for this server. Ports
+DNS A record to the IPv4 address shown under **Domains & SSL**, when your
+hosting provider has supplied it there; otherwise ask them for the address. Add
+an AAAA record only if your provider gave you an IPv6 address for this server. Ports
 80/443 must also be reachable. Caddy issues HTTPS certificates automatically
 after the domain points here. On Apache or OpenLiteSpeed, ask your hosting
 provider how certificates are issued for your account.

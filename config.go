@@ -18,6 +18,10 @@ import (
 
 var dbVersionPattern = regexp.MustCompile(`^(default|[0-9][0-9A-Za-z.+:~-]*)$`)
 var auditCheckpointKeyIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var nonPublicIPv4Prefixes = []string{
+	"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24",
+	"192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+}
 
 const defaultRunnerMaxImageBytes int64 = 5 << 30
 
@@ -71,6 +75,7 @@ type Config struct {
 	OffsiteObjectLock                                                             bool
 	AlertWebhookURL, AlertWebhookSecret                                           string
 	SupportURL, SupportEmail                                                      string
+	PublicIPv4                                                                    string
 	AlertEmailTo, AlertEmailFrom, AlertSMTPHost, AlertSMTPUser, AlertSMTPPassword string
 	AlertSMTPPort                                                                 int
 	TLSAlreadyTerminated                                                          bool
@@ -311,6 +316,7 @@ func LoadConfig() Config {
 	c.AlertWebhookSecret = os.Getenv("STEPANEL_ALERT_WEBHOOK_SECRET")
 	c.SupportURL = strings.TrimSpace(os.Getenv("STEPANEL_SUPPORT_URL"))
 	c.SupportEmail = strings.TrimSpace(os.Getenv("STEPANEL_SUPPORT_EMAIL"))
+	c.PublicIPv4 = strings.TrimSpace(os.Getenv("STEPANEL_PUBLIC_IPV4"))
 	c.AlertEmailTo = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_EMAIL_TO"))
 	c.AlertEmailFrom = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_EMAIL_FROM"))
 	c.AlertSMTPHost = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_SMTP_HOST"))
@@ -409,6 +415,11 @@ func ValidateConfig(c Config) error {
 	}
 	if err := validateCustomerSupportContact(c.SupportURL, c.SupportEmail); err != nil {
 		problems = append(problems, err)
+	}
+	if c.PublicIPv4 != "" {
+		if !validPublicIPv4(c.PublicIPv4) {
+			problems = append(problems, errors.New("STEPANEL_PUBLIC_IPV4 must be a public IPv4 address"))
+		}
 	}
 	if c.WorkerMode != "embedded" && c.WorkerMode != "external" {
 		problems = append(problems, errors.New("STEPANEL_WORKER_MODE must be embedded or external"))
@@ -762,6 +773,20 @@ func validateCustomerSupportContact(supportURL, supportEmail string) error {
 		}
 	}
 	return nil
+}
+
+func validPublicIPv4(value string) bool {
+	ip := net.ParseIP(value)
+	if ip == nil || ip.To4() == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, raw := range nonPublicIPv4Prefixes {
+		_, prefix, err := net.ParseCIDR(raw)
+		if err == nil && prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 // productionWPCLI is the wp-cli executable stepanel-appctl runs.

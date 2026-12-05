@@ -60,6 +60,7 @@ func TestCustomerPanelShowsConfiguredSupportLinks(t *testing.T) {
 	a := newCustomerPanelApp(t)
 	a.Config.SupportURL = "https://hosting.example.net/help"
 	a.Config.SupportEmail = "support@hosting.example.net"
+	a.Config.PublicIPv4 = "8.8.8.8"
 	w := httptest.NewRecorder()
 	a.customerPanel(w, asCustomer(httptest.NewRequest(http.MethodGet, "/panel", nil), "alice"))
 	if w.Code != http.StatusOK {
@@ -71,6 +72,10 @@ func TestCustomerPanelShowsConfiguredSupportLinks(t *testing.T) {
 		`href="mailto:support@hosting.example.net"`,
 		"Support center",
 		"Email support",
+		`data-public-ipv4="8.8.8.8"`,
+		`id="panelPublicIPv4"`,
+		"Use this IPv4 address as the value for your domain’s A record",
+		"Copy IPv4 address",
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("customer panel is missing configured support link %q", want)

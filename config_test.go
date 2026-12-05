@@ -43,6 +43,26 @@ func TestCustomerSupportContactConfiguration(t *testing.T) {
 	}
 }
 
+func TestPublicIPv4ConfigurationRejectsNonPublicAddresses(t *testing.T) {
+	t.Setenv("STEPANEL_PUBLIC_IPV4", "8.8.8.8")
+	cfg := LoadConfig()
+	if cfg.PublicIPv4 != "8.8.8.8" {
+		t.Fatalf("public IPv4 was not loaded: %q", cfg.PublicIPv4)
+	}
+	if err := ValidateConfig(cfg); err != nil {
+		t.Fatalf("valid public IPv4 rejected: %v", err)
+	}
+	for _, value := range []string{"192.0.2.10", "203.0.113.10", "100.64.0.5", "10.0.0.1", "2001:db8::1", "not-an-ip"} {
+		t.Run(value, func(t *testing.T) {
+			cfg := LoadConfig()
+			cfg.PublicIPv4 = value
+			if err := ValidateConfig(cfg); err == nil || !strings.Contains(err.Error(), "STEPANEL_PUBLIC_IPV4") {
+				t.Fatalf("non-public address %q accepted or unclear: %v", value, err)
+			}
+		})
+	}
+}
+
 func TestValidateConfigChecksOffsiteTransferDeadline(t *testing.T) {
 	t.Setenv("STEPANEL_OFFSITE_TRANSFER_TIMEOUT", "bad-duration")
 	if err := ValidateConfig(LoadConfig()); err == nil || !strings.Contains(err.Error(), "STEPANEL_OFFSITE_TRANSFER_TIMEOUT") {

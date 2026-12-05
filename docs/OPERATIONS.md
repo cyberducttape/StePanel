@@ -379,6 +379,15 @@ customers, so do not put private or customer-specific links here. Restart
 `stepanel` after changing the file. When neither is set, the panel tells
 customers to use the support channel from their signup or welcome message.
 
+### Customer DNS address
+
+If the hosting service has a stable public IPv4 address, set
+`STEPANEL_PUBLIC_IPV4` to that address in `/etc/ste-panel.env` to show
+customers the A-record value under **Domains & SSL**. Private, loopback, and
+non-IPv4 addresses are rejected. Restart `stepanel` after changing the file.
+Leave it unset when the correct address varies by domain or is not stable;
+customers will be asked to get the right value from their hosting provider.
+
 Each alert records which destinations were configured when the job entered a
 terminal state. A webhook-only installation does not wait for SMTP delivery,
 and vice versa; events created with no destinations are not unexpectedly sent

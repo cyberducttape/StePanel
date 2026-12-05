@@ -36,6 +36,17 @@
     return node;
   };
   const $ = (selector) => document.querySelector(selector);
+  $('#copyPublicIPv4')?.addEventListener('click', async () => {
+    const value = $('#publicIPv4Value')?.textContent || '';
+    const status = $('#copyPublicIPv4Status');
+    if (!status || !value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      status.textContent = 'IPv4 address copied.';
+    } catch (_) {
+      status.textContent = 'Clipboard access is unavailable. Select and copy the address shown above.';
+    }
+  });
   const workspaceLink = (site, tab, label) => el('a', { className: 'quiet-action', href: `#site=${encodeURIComponent(site)}&tab=${encodeURIComponent(tab)}` }, label);
   const kindLabel = { main: 'Main domain', addon: 'Addon domain', subdomain: 'Subdomain' };
   const formatBytes = (bytes) => {
