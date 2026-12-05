@@ -492,7 +492,7 @@
     const applicationState = apps.length || wordpress.installed ? 'attention' : 'unknown';
     const tlsProblem = tls.some((item) => ['expired', 'expiring', 'missing', 'hostname_mismatch', 'failed'].includes(item.status));
     const tlsUnknown = tls.some((item) => item.status === 'unknown') || !tls.length;
-    const tlsState = tlsProblem ? 'attention' : tlsUnknown ? 'unknown' : 'done';
+    const tlsState = routes.length === 0 ? 'next' : tlsProblem ? 'attention' : tlsUnknown ? 'unknown' : 'done';
     const recoveryState = recovery ? (recovery.confidence === 'high' || recovery.confidence === 'verified' ? 'done' : latest ? 'attention' : 'next') : 'unknown';
     const filesystemStatus = diagnostics.filesystem?.status;
     const databaseInventoryAvailable = diagnostics.database?.available;
@@ -565,14 +565,15 @@
             : 'No website application was detected yet. In Files, select this website from the Website list to upload its files, or ask your hosting provider for help getting started.';
       const customerTLSLabel = tlsState === 'done'
         ? 'Certificate looks current'
-        : tlsState === 'attention' ? 'Connection needs attention' : 'Could not confirm connection';
+        : tlsState === 'attention' ? 'Connection needs attention'
+          : tlsState === 'next' ? 'Connect a domain when ready' : 'Could not confirm connection';
       const customerTLSDetail = routes.length
         ? tlsState === 'done'
           ? `Your domain${routes.length === 1 ? '' : 's'} ${routes.map((route) => route.domain).join(', ')} ${routes.length === 1 ? 'has' : 'have'} a current certificate. Open the domain to confirm the site loads.`
           : tlsState === 'attention'
             ? 'Your domain’s secure connection needs attention. Check that it points to this server, then contact your hosting provider if the warning continues.'
             : 'The secure connection status is not available right now. Refresh later or contact your hosting provider if visitors see a browser warning.'
-        : 'No domain is connected yet. Connect your domain here, then point it to this hosting account.';
+        : 'No domain is connected yet. When you are ready, connect one here and point it to this hosting account.';
       const customerRecoveryLabel = !recovery
         ? 'Status unavailable'
         : recoveryState === 'done' ? 'Recovery checked'

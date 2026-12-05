@@ -176,6 +176,20 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       ? [{ site: 'e2e-main', domain: 'main.example.org' }]
       : [] }),
   }));
+  await page.route('**/api/sites/overview/e2e-shop', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ routes: shopRouteConfigured ? [{ site: 'e2e-shop', domain: 'shop.example.org' }] : [] }),
+  }));
+  await page.route('**/api/sites/diagnostics/e2e-shop', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ tls: [], filesystem: { status: 'observed' }, database: { available: true }, database_connectivity: { status: 'connected' }, application_database_connectivity: { status: 'not_applicable' } }),
+  }));
+  await page.route('**/api/sites/php/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"profiles":[]}' }));
+  await page.route('**/api/sites/resources/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"fpm_status":{"pools":[]}}' }));
+  await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"installed":false,"wp_cli":false}' }));
+  await page.route('**/api/deployments?site=e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"deployments":[]}' }));
   await page.route('**/api/sites/suspensions', (route) => {
     suspensionRequests += 1;
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"suspensions":[]}' });
@@ -487,6 +501,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await expect(page.locator('#siteDetail')).toContainText('An earlier backup passed an archive-level restore test, but the latest backup has not been tested.');
   await expect(page.locator('#siteDetail')).not.toContainText('A restore test has passed.');
+  connectedDomain = false;
+  await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=journey'; });
+  const unconnectedDomainStep = page.locator('#siteDetail .lifecycle-step').filter({ has: page.getByRole('heading', { name: 'Domain and secure connection' }) });
+  await expect(unconnectedDomainStep).toHaveClass(/lifecycle-step-next/);
+  await expect(unconnectedDomainStep).toContainText('Connect a domain when ready');
+  await expect(unconnectedDomainStep).toContainText('When you are ready, connect one here');
+  await expect(unconnectedDomainStep).not.toContainText('Could not confirm connection');
+  connectedDomain = true;
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   const domainTab = page.locator('#siteDetail').getByRole('tab', { name: 'Domains' });
   await domainTab.focus();
   await domainTab.press('ArrowRight');
