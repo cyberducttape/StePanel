@@ -434,16 +434,20 @@ If you hit rate limits, wait a few seconds and retry.
 
 ## Support and Escalation
 
-For issues with restore-to-staging:
+If something does not work, open **Activity** and check whether the operation
+is still running or has finished. For a failed setup, backup, restore, or
+deployment, follow the details shown there before trying the same operation
+again. If StePanel says recovery is required, stop and contact your hosting
+provider.
 
-1. Check the error message and common solutions above
-2. Review your application logs for errors
-3. Verify your backup verification status (all backups should show `archive_verified: true`)
-4. Contact support with:
-   - Your site name
-   - The backup name you're trying to restore
-   - The exact error message
-   - Your API request (with sensitive credentials redacted)
+When you contact support, include your website name, what you were trying to
+do, when it happened (including your time zone), and the exact error message
+or a screenshot. For an operation listed in **Activity**, include its job ID.
+For a domain problem, include the domain name and the company where its DNS is
+managed. Your hosting provider can tell you which additional details they need.
+
+Never send your password, authenticator code, recovery codes, API token,
+private SSH key, or database password in a support message or screenshot.
 
 ## Backup and Restore Assurance
 
