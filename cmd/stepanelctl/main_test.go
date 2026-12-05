@@ -139,6 +139,10 @@ func TestInstallationStatusAndPlanUseOperatorLabels(t *testing.T) {
 		PendingPhases:     []string{"first_login_verification", "first_website"},
 		NeedsRevalidation: []string{"public_dns", "trusted_https"},
 	}
+	checks := []installationCheck{
+		{Name: "external login", Status: "PENDING", Detail: "from a separate network, open https://panel.example.test/login, then run `sudo stepanelctl install confirm-external-login`"},
+		{Name: "trusted HTTPS and reverse proxy", Status: "PASS"},
+	}
 	var status bytes.Buffer
 	if err := printInstallationStatus(state, &status); err != nil {
 		t.Fatal(err)
@@ -153,10 +157,10 @@ func TestInstallationStatusAndPlanUseOperatorLabels(t *testing.T) {
 	}
 
 	var plan bytes.Buffer
-	if err := printInstallationPlan(state, &plan); err != nil {
+	if err := printInstallationPlan(state, checks, &plan); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Setup in progress", "Choose your hosting setup", "Test backup recovery"} {
+	for _, want := range []string{"Setup in progress", "Choose your hosting setup", "Test backup recovery", "Next steps:", "External login access (PENDING)", "sudo stepanelctl install confirm-external-login"} {
 		if !strings.Contains(plan.String(), want) {
 			t.Errorf("plan output missing %q:\n%s", want, plan.String())
 		}

@@ -209,7 +209,7 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		}
 		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
 		state = applyInstallationProgress(state, checks)
-		return printInstallationPlan(state, out)
+		return printInstallationPlan(state, checks, out)
 	case "verify":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install verify")
@@ -973,7 +973,7 @@ func printInstallationStatus(state installationState, out io.Writer) error {
 	return nil
 }
 
-func printInstallationPlan(state installationState, out io.Writer) error {
+func printInstallationPlan(state installationState, checks []installationCheck, out io.Writer) error {
 	fmt.Fprintf(out, "Installation %s · %s\n", state.InstallationID, installationStateLabel(state.State))
 	if len(state.Profile) != 0 {
 		for _, key := range []string{"os", "package_manager", "web_server", "database"} {
@@ -993,7 +993,42 @@ func printInstallationPlan(state installationState, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "%02d  %-32s %s\n", i+1, installationPhaseLabel(phase), status)
 	}
+	actions := 0
+	for _, check := range checks {
+		if check.Status == "PASS" {
+			continue
+		}
+		if actions == 0 {
+			fmt.Fprintln(out, "\nNext steps:")
+		}
+		name := installationCheckLabel(check.Name)
+		fmt.Fprintf(out, "  - %s (%s): %s\n", name, check.Status, check.Detail)
+		actions++
+	}
+	if actions == 0 {
+		fmt.Fprintln(out, "\nAll live installation checks passed.")
+	}
 	return nil
+}
+
+func installationCheckLabel(name string) string {
+	labels := map[string]string{
+		"stepanel-root-broker.service":    "Root broker",
+		"stepanel.service":                "Panel service",
+		"stepanel-worker.service":         "Backup worker service",
+		"panel readiness":                 "Panel readiness",
+		"offsite backup access":           "Offsite backup access",
+		"public DNS":                      "Public DNS",
+		"trusted HTTPS and reverse proxy": "Trusted HTTPS and reverse proxy",
+		"external login":                  installationPhaseLabel("external_login"),
+		"notification delivery":           installationPhaseLabel("notification_delivery"),
+		"first website":                   installationPhaseLabel("first_website"),
+		"recovery verification":           installationPhaseLabel("recovery_verification"),
+	}
+	if label := labels[name]; label != "" {
+		return label
+	}
+	return name
 }
 
 var installationPhaseLabels = map[string]string{
