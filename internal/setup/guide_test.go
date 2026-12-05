@@ -9,6 +9,38 @@ import (
 	"time"
 )
 
+func TestAlertSMTPHostMatchesRuntimeValidation(t *testing.T) {
+	for _, host := range []string{"smtp.example.com", "mail.provider.test", "2001:db8::1"} {
+		if err := validateAlertSMTPHost(host); err != nil {
+			t.Errorf("valid SMTP host %q rejected: %v", host, err)
+		}
+	}
+	for _, host := range []string{"", "smtp/example.com", `smtp\\example.com`, "smtp host"} {
+		if err := validateAlertSMTPHost(host); err == nil {
+			t.Errorf("invalid SMTP host %q accepted", host)
+		}
+	}
+}
+
+func TestAlertWebhookURLUsesRuntimeDestinationPolicy(t *testing.T) {
+	for _, url := range []string{"https://alerts.example.test/hook", "https://hooks.example.com/v1/stepanel"} {
+		if err := validateAlertWebhookURL(url); err != nil {
+			t.Errorf("valid webhook URL %q rejected: %v", url, err)
+		}
+	}
+	for _, url := range []string{
+		"http://alerts.example.test/hook",
+		"https://127.0.0.1/hook",
+		"https://user:pass@alerts.example.test/hook",
+		"https://localhost/hook",
+		"https://alerts.example.test/hook#fragment",
+	} {
+		if err := validateAlertWebhookURL(url); err == nil {
+			t.Errorf("runtime-invalid webhook URL %q accepted", url)
+		}
+	}
+}
+
 // script feeds lines and secrets in order, failing the test if the guide
 // asks for more input than scripted.
 type script struct {

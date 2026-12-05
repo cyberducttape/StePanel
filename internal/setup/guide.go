@@ -25,6 +25,7 @@ import (
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
 	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
+	"github.com/cyberducttape/StePanel/internal/safehttp"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -809,12 +810,7 @@ func (g *Guide) notifications(a *Answers) error {
 		if err != nil {
 			return err
 		}
-		a.AlertSMTPHost, err = g.ask("SMTP server hostname", "", func(v string) error {
-			if strings.TrimSpace(v) == "" || strings.ContainsAny(v, " \t\r\n\x00") {
-				return errors.New("enter your provider's SMTP server hostname")
-			}
-			return nil
-		})
+		a.AlertSMTPHost, err = g.ask("SMTP server hostname", "", validateAlertSMTPHost)
 		if err != nil {
 			return err
 		}
@@ -852,11 +848,7 @@ func (g *Guide) notifications(a *Answers) error {
 	case "webhook":
 		g.say("Choose this only if you already have a public HTTPS endpoint that receives StePanel alerts and verifies their signatures. Never put a webhook secret in the URL.")
 		a.AlertWebhookURL, err = g.ask("Webhook URL", "", func(v string) error {
-			u, e := url.ParseRequestURI(v)
-			if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-				return errors.New("enter a complete HTTPS URL")
-			}
-			return nil
+			return validateAlertWebhookURL(v)
 		})
 		if err != nil {
 			return err
@@ -874,10 +866,24 @@ func (g *Guide) notifications(a *Answers) error {
 	return nil
 }
 
+func validateAlertWebhookURL(value string) error {
+	if err := (safehttp.Policy{}).ValidateURL(value); err != nil {
+		return fmt.Errorf("enter a publicly reachable HTTPS webhook URL: %w", err)
+	}
+	return nil
+}
+
 func validateAlertEmail(value string) error {
 	address, err := mail.ParseAddress(value)
 	if err != nil || address.Address != value || len(value) > 254 {
 		return errors.New("enter a valid email address")
+	}
+	return nil
+}
+
+func validateAlertSMTPHost(value string) error {
+	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, " \t\r\n\x00/\\") {
+		return errors.New("enter your provider's SMTP server hostname")
 	}
 	return nil
 }

@@ -59,10 +59,13 @@ if command -v apt-get >/dev/null 2>&1; then
   # Retry transient mirror/proxy errors so a disposable-host prerequisite
   # outage does not masquerade as an installer regression.
   apt-get -o Acquire::Retries=3 update
-  apt-get -o Acquire::Retries=3 install -y rclone
+  # The real host preflight requires `ss` from iproute2. Minimal base images
+  # intentionally omit it, so install the documented host prerequisite in
+  # the disposable guest before exercising takeover and install behavior.
+  apt-get -o Acquire::Retries=3 install -y rclone iproute2
 else
   dnf install -y epel-release
-  dnf install -y rclone
+  dnf install -y rclone iproute
 fi
 
 # The post-install readiness probe now verifies offsite write/read/delete, so
