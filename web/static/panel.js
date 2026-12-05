@@ -589,6 +589,15 @@
     const resumableFileUpload = async (file, context) => {
       if (file.size > MAX_RESUMABLE_UPLOAD) throw new Error('Files larger than 100 MiB are not supported by the browser file manager.');
       if (!crypto?.subtle) throw new Error('This browser cannot verify file checksums. Use a current browser over HTTPS.');
+      const storageProbe = `stepanel-upload-probe:${Date.now()}`;
+      try {
+        sessionStorage.setItem(storageProbe, '1');
+        sessionStorage.removeItem(storageProbe);
+      } catch (_) {
+        try { sessionStorage.removeItem(storageProbe); } catch (_) { /* storage is unavailable */ }
+        revealSFTPGuide();
+        throw new Error('This browser cannot save upload progress. Allow session storage for this site or use the SFTP instructions below.');
+      }
       const digest = await sha256File(file);
       const target = join(context.path, file.name);
       const resumeKey = `stepanel-upload:${context.site}:${target}:${file.size}:${file.lastModified}`;
