@@ -686,7 +686,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelDomainRows')).not.toContainText(`/home/${testCustomer.username}/public_html`);
   await checkA11y(page);
 
-  for (const [name, id] of [['Websites', '#websites'], ['Databases & backups', '#data'], ['PHP, scheduled tasks & logs', '#runtime'], ['Account', '#account'], ['Activity', '#activity']]) {
+  for (const [name, id] of [['Websites', '#websites'], ['Databases & backups', '#data'], ['Advanced tools', '#runtime'], ['Account', '#account'], ['Activity', '#activity']]) {
     await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name }).click();
     await expect(page.locator(id)).toBeVisible();
     await checkA11y(page);
