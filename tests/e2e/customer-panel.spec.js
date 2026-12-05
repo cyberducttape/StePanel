@@ -563,7 +563,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   expect(writeRevisions).toContain(revisionB);
   const secondShopContent = '<?php echo "saved twice";\n';
   await page.locator('#fileEditorText').fill(secondShopContent);
+  const secondShopSave = page.waitForResponse((response) => {
+    const request = response.request();
+    return request.method() === 'PUT' &&
+      new URL(request.url()).pathname === '/api/sites/files/e2e-shop/content' &&
+      request.postData() === secondShopContent;
+  });
   await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await secondShopSave;
   await expect(page.locator('#fileEditorStatus')).toContainText('Saved shop.php');
   const secondShopWriteIndex = writes.lastIndexOf('PUT /api/sites/files/e2e-shop/content?path=shop.php');
   expect(secondShopWriteIndex).toBeGreaterThan(0);
