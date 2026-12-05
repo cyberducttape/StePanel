@@ -73,7 +73,7 @@ test('administrator and site workspace database lifecycle use preview and safety
   await expect(sitePanel.getByRole('heading', { name: 'Create a database' })).toBeVisible();
   await sitePanel.getByLabel('Database name').fill('site_new');
   await sitePanel.getByLabel('Database user').fill('site_new_user');
-  await sitePanel.getByLabel('Password').fill('Long-site-database-password-123');
+  await sitePanel.getByLabel('Password', { exact: true }).fill('Long-site-database-password-123');
   await sitePanel.getByRole('button', { name: 'Create database' }).click();
   await expect(sitePanel).toContainText('Database site_new created.');
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases')?.body).toMatchObject({ name: 'site_new', user: 'site_new_user', site: 'shop' });

@@ -224,6 +224,7 @@
       const wordpressAvailable = wordpressCapability?.available === true;
       const wordpressReasons = Array.isArray(wordpressCapability?.reasons) ? wordpressCapability.reasons : [];
       steps.push({
+        id: 'first_site',
         title: canCreateSite ? 'Create your first site' : isAdmin ? 'Create or migrate your first site' : 'Open your assigned site',
         detail: canCreateSite
           ? wordpressAvailable
@@ -317,7 +318,7 @@
     // proceed when health is otherwise clear (or only alerts need setup), and
     // keep unrelated host failures ahead of customer-facing work.
     if (isAdmin && sites?.length === 0 && (notificationSetupIsOnlyHealthIssue || steps.some((step) => step.title === 'Check host and job health' && step.state === 'next'))) {
-      const siteStepIndex = steps.findIndex((step) => step.title === 'Create or migrate your first site');
+      const siteStepIndex = steps.findIndex((step) => step.id === 'first_site');
       if (siteStepIndex > 0) steps.unshift(steps.splice(siteStepIndex, 1)[0]);
     }
 

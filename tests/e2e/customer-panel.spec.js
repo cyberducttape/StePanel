@@ -216,12 +216,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/panel/);
 
-  // Home for a new tenant: show the first WordPress action without scanning
-  // site, backup, or administrator-only suspension inventories.
+  // Home for a new tenant: show a supported first-site action without
+  // scanning site, backup, or administrator-only suspension inventories.
   await expect(page.getByRole('heading', { name: 'Create your first website' })).toBeVisible();
   await expect(page.locator('#panelWelcomeMessage')).toContainText('domain verification, HTTPS, and your first recovery point');
   await expect(page.locator('#panelHome')).toHaveText(`/home/${testCustomer.username}`);
-  await expect(page.locator('#panelOnboardingList')).toContainText('Create your first WordPress site');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Create your first website');
+  await expect(page.locator('#panelOnboardingList')).toContainText('WordPress setup is unavailable on this server. Create a blank PHP site instead.');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('0 of 3 essentials complete');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#websites');
   await expect(page.locator('body')).toHaveAttribute('data-site-creation-state', 'available');
@@ -244,7 +245,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#account');
   await expect(page.locator('#panelPrimaryAction')).toHaveText('Review plan usage');
   await page.reload();
-  await expect(page.locator('#panelOnboardingList')).toContainText('Create your first WordPress site');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Create your first website');
+  await expect(page.locator('#panelPrimaryAction')).toHaveText('Create blank PHP site');
 
   await expect(page.locator('#panelSiteList')).toContainText('You have no websites yet');
   await expect(page.locator('#siteOverview')).toBeEmpty();
