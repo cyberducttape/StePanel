@@ -657,6 +657,7 @@ func (g *Guide) offsite(a *Answers) error {
 	g.say("")
 	g.say("Configured rclone remotes: %s", strings.Join(remotes, ", "))
 	fallback := strings.TrimSuffix(remotes[0], ":") + ":stepanel-backups"
+	defaultTarget := fallback
 	for {
 		target, err := g.ask("Backup location (remote:path)", fallback, func(value string) error {
 			name, path, ok := strings.Cut(value, ":")
@@ -676,11 +677,34 @@ func (g *Guide) offsite(a *Answers) error {
 		g.say("  … Testing %s (writes, reads back, and deletes a small file)", target)
 		if err := g.host.ProbeOffsite(target); err != nil {
 			g.say("  ✗ The test failed: %v", err)
-			retry, err := g.confirm("Try a different location?", true)
+			action, err := g.offsiteFailureAction()
 			if err != nil {
 				return err
 			}
-			if !retry {
+			switch action {
+			case "retry":
+				fallback = target
+			case "different":
+				fallback = defaultTarget
+			case "configure":
+				if err := g.host.ConfigureRclone(); err != nil {
+					g.say("  ✗ Provider setup did not complete: %v", err)
+					continue
+				}
+				updatedRemotes, err := g.host.RcloneRemotes()
+				if err != nil || len(updatedRemotes) == 0 {
+					g.say("  ✗ No usable rclone remote is available yet. Update provider access, then choose reconnect again.")
+					continue
+				}
+				updatedConfig, err := g.host.RcloneConfigFile()
+				if err != nil {
+					g.say("  ✗ Could not locate the updated provider credentials: %v", err)
+					continue
+				}
+				remotes, g.rcloneRemotes, g.rcloneConfig = updatedRemotes, updatedRemotes, updatedConfig
+				fallback = strings.TrimSuffix(remotes[0], ":") + ":stepanel-backups"
+				defaultTarget = fallback
+			case "cancel":
 				return fmt.Errorf("offsite backup location could not be verified: %w", ErrCancelled)
 			}
 			continue
@@ -691,6 +715,29 @@ func (g *Guide) offsite(a *Answers) error {
 	}
 	a.RcloneConfig = g.rcloneConfig
 	return nil
+}
+
+func (g *Guide) offsiteFailureAction() (string, error) {
+	g.say("  Fix provider access without restarting setup, retry this location, or choose another one.")
+	for {
+		fmt.Fprint(g.out, "After fixing access: [Enter] choose another location, r retry this location, c reconnect provider, n stop setup: ")
+		value, err := g.line()
+		if err != nil {
+			return "", err
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "", "y", "yes", "different", "another":
+			return "different", nil
+		case "r", "retry":
+			return "retry", nil
+		case "c", "configure", "reconnect":
+			return "configure", nil
+		case "n", "no", "cancel", "stop":
+			return "cancel", nil
+		default:
+			g.say("  Choose Enter, r, c, or n.")
+		}
+	}
 }
 
 func (g *Guide) extras(a *Answers) error {
