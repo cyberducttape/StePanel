@@ -998,7 +998,7 @@
           table.hidden = true;
           siteSelect.disabled = true;
           toolbar.hidden = true;
-          setStatus('None of your websites are in your home directory yet, so there are no files to manage here.');
+          setStatus('No websites are available in Files yet. If you expected one here, contact your hosting provider.');
           updateSFTPGuide();
           return;
         }
