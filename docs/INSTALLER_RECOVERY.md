@@ -145,7 +145,10 @@ configuration change or a test older than 30 days requires another test.
 Hostname validation queries public DNS resolvers rather than the host's local
 resolver or `/etc/hosts`. A returned address still does not prove it points to
 this server. The HTTPS check runs from the host and validates the trusted
-certificate and login route; it cannot prove access from another network.
+certificate and login route. A login response is accepted only when it serves
+a page or redirects to the same hostname over HTTPS; redirects to another host
+or back to HTTP remain pending. The check cannot prove access from another
+network.
 When HTTPS is pending, `verify`, `status`, and `resume` include the next action
 for the selected web server: Caddy's automatic certificate prerequisites,
 Apache's `stepanel-certbot` command when installed, or the OpenLiteSpeed TLS

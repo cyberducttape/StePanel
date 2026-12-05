@@ -1331,16 +1331,37 @@ func verifyInstallation(state installationState) []installationCheck {
 		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetail(state, err.Error())})
 	} else {
 		response.Body.Close()
-		status := "PASS"
-		detail := fmt.Sprintf("trusted HTTPS login route returned HTTP %d", response.StatusCode)
-		if response.StatusCode < 200 || response.StatusCode >= 400 {
-			status = "PENDING"
-			detail = trustedHTTPSFailureDetail(state, detail)
+		if !trustedHTTPSLoginResponse(response, state.PanelHostname) {
+			detail := fmt.Sprintf("login route did not return a page or same-host HTTPS redirect (HTTP %d)", response.StatusCode)
+			checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetail(state, detail)})
+		} else {
+			detail := fmt.Sprintf("trusted HTTPS login route returned HTTP %d", response.StatusCode)
+			checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PASS", Detail: detail})
 		}
-		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: status, Detail: detail})
 	}
 	checks = append(checks, externalLoginCheck(state))
 	return checks
+}
+
+func trustedHTTPSLoginResponse(response *http.Response, hostname string) bool {
+	if response == nil {
+		return false
+	}
+	if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
+		return true
+	}
+	if response.StatusCode < http.StatusMultipleChoices || response.StatusCode >= http.StatusBadRequest {
+		return false
+	}
+	location, err := response.Location()
+	if err != nil || location == nil || location.User != nil {
+		return false
+	}
+	hostMatches := strings.EqualFold(strings.TrimSuffix(location.Hostname(), "."), strings.TrimSuffix(hostname, "."))
+	if !strings.EqualFold(location.Scheme, "https") || !hostMatches {
+		return false
+	}
+	return location.Port() == "" || location.Port() == "443"
 }
 
 func trustedHTTPSFailureDetail(state installationState, reason string) string {
