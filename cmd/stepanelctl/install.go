@@ -407,7 +407,6 @@ func verifyInstallation(state installationState) []installationCheck {
 	}
 	checks = append(checks, installationCheck{Name: "panel readiness", Status: readyStatus, Detail: readyDetail})
 	checks = append(checks, verifyOffsiteStorage(state.OffsiteTarget))
-	checks = append(checks, installationCheck{Name: "notification delivery", Status: "REVIEW", Detail: "use the operator alert test in StePanel to verify SMTP or webhook delivery"})
 	if state.PanelHostname == "" {
 		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "panel hostname is not recorded; inspect the setup configuration"})
 		checks = append(checks, installationCheck{Name: "trusted HTTPS", Status: "PENDING", Detail: "panel hostname is not recorded"})
