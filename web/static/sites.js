@@ -2827,6 +2827,7 @@
   const createForm = document.querySelector('#siteCreateForm');
   if (createForm) {
     const createStatus = createForm.querySelector('#siteCreateStatus');
+    const createButton = createForm.querySelector('button[type="submit"]');
     const templateSelect = createForm.elements.template;
     const siteKindSelect = createForm.elements.kind;
     const wordpressFields = createForm.querySelector('#wordpressCreateFields');
@@ -3074,6 +3075,7 @@
     }
     const updateTemplateFields = () => {
       const wordpress = templateSelect.value === 'wordpress';
+      if (createButton && !isAdministrator) createButton.textContent = wordpress ? 'Create WordPress site' : 'Create blank website';
       const kind = siteKindSelect?.value || '';
       const explicitAddon = kind === 'addon' || kind === 'subdomain';
       const automaticAddon = kind === '' && !isAdministrator && currentActiveSiteCount > 0;
