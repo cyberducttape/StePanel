@@ -24,9 +24,9 @@ def derive_state(records, old, source_journal):
     completed = set()
     current = "host_discovery"
     attention = False
-    profile = dict(old.get("profile", {}))
-    hostname = old.get("panel_hostname", "")
-    offsite_target = old.get("offsite_target", "")
+    profile = {}
+    hostname = ""
+    offsite_target = ""
     for _, phase, status, recovery, detail in records:
         if phase == "inventory" and status == "started":
             completed.add("host_discovery")

@@ -22,6 +22,9 @@ class InstallationStateTests(unittest.TestCase):
         old = {
             "installation_id": "prior-installation",
             "completed_phases": list(STATE_MODULE.PHASES),
+            "profile": {"web_server": "apache", "stale_option": "old"},
+            "panel_hostname": "old.example.test",
+            "offsite_target": "old-remote:bucket",
         }
 
         state = STATE_MODULE.derive_state(records, old, "new-run.tsv")
@@ -31,6 +34,12 @@ class InstallationStateTests(unittest.TestCase):
         self.assertEqual(state["completed_phases"], ["host_discovery"])
         self.assertIn("installation_transaction", state["pending_phases"])
         self.assertEqual(state["state"], "partially_configured")
+        self.assertEqual(state["profile"], {
+            "os": "ubuntu:24.04", "package_manager": "apt",
+            "web_server": "caddy", "database": "mariadb:11",
+        })
+        self.assertEqual(state["panel_hostname"], "")
+        self.assertEqual(state["offsite_target"], "")
 
     def test_preflight_and_core_readiness_do_not_claim_first_use_complete(self):
         records = [
