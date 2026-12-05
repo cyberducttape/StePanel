@@ -382,6 +382,20 @@ connection failure are not explained by it. An exact-current-source ext4 rerun
 with retained diagnostics remains required; neither run closes the repeated
 recovery, physical-host, or production quota gates.
 
+**Quota smoke timeout (2026-12-05):** The quota-enabled ext4 run
+[47488837336](https://github.com/cyberducttape/StePanel/actions/runs/47488837336)
+on source `8773c669` exited 124 when the 90-minute SSH install-smoke timeout
+expired. It had verified live user and project quotas, completed the installed
+WordPress recovery proof, and passed the preceding lifecycle checks. The
+retained output ends while the Python application start/stop lifecycle check
+is running; it contains no final guest diagnosis, so this is an incomplete
+host run rather than evidence of a specific product assertion failure. A
+successful XFS quota run had taken about 97 minutes from job start, showing
+that the 90-minute inner bound left inadequate margin. The quota workflow now
+allows 110 minutes for that install smoke and 180 minutes for the full job.
+An exact-current-source ext4 rerun is required; this does not close quota or
+recovery gates.
+
 The packaged Ubuntu smoke
 ([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))
 has since passed on the same product source (`7090024f`). Its artifact confirms
