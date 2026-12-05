@@ -12,6 +12,13 @@ const json = (body, status = 200) => ({ status, contentType: 'application/json',
 
 test('administrator and site workspace database lifecycle use preview and safety backup contracts', async ({ page }) => {
   test.skip(!enabled || !password, 'Set STEPANEL_E2E_BASE_URL and STEPANEL_E2E_PASSWORD for a disposable seeded instance');
+  await page.addInitScript(() => {
+    window.__stepanelCopiedText = '';
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (value) => { window.__stepanelCopiedText = value; } },
+    });
+  });
   await page.goto('/login');
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password', { exact: true }).fill(password);
@@ -75,7 +82,7 @@ test('administrator and site workspace database lifecycle use preview and safety
   const beforeInvalidSiteCreate = requests.length;
   await sitePanel.getByRole('button', { name: 'Create database' }).click();
   expect(requests).toHaveLength(beforeInvalidSiteCreate);
-  await sitePanel.getByRole('button', { name: 'Generate', exact: true }).click();
+  await siteCreatePassword.locator('xpath=..').getByRole('button', { name: 'Generate', exact: true }).click();
   expect(await siteCreatePassword.evaluate((input) => input.checkValidity())).toBe(true);
   expect(await siteCreatePassword.inputValue()).toHaveLength(28);
   await siteCreatePassword.fill('Long-site-database-password-123');
@@ -99,10 +106,19 @@ test('administrator and site workspace database lifecycle use preview and safety
   const beforeInvalidSiteRotation = requests.length;
   await sitePanel.locator('.resource-list-item').filter({ hasText: 'site_new' }).getByRole('button', { name: 'Rotate credentials' }).click();
   expect(requests).toHaveLength(beforeInvalidSiteRotation);
-  await sitePassword.fill('Rotated-site-database-password-456');
+  const siteDatabaseRow = sitePanel.locator('.resource-list-item').filter({ hasText: 'site_new' });
+  await siteDatabaseRow.getByRole('button', { name: 'Generate', exact: true }).click();
+  expect(await sitePassword.inputValue()).toHaveLength(28);
+  await expect(sitePassword).toHaveAttribute('type', 'text');
+  await siteDatabaseRow.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(siteDatabaseRow.getByRole('button', { name: 'Copied' })).toBeVisible();
+  const copiedSitePassword = await page.evaluate(() => window.__stepanelCopiedText);
+  expect(copiedSitePassword).toBe(await sitePassword.inputValue());
   await sitePanel.locator('.resource-list-item').filter({ hasText: 'site_new' }).getByRole('button', { name: 'Rotate credentials' }).click();
   await expect(sitePanel).toContainText('Credentials rotated for site_new');
-  expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/site_new/credentials'))?.body).toMatchObject({ user: 'site_new_user', password: 'Rotated-site-database-password-456' });
+  expect(requests.find((item) => item.method === 'PATCH' && item.path.endsWith('/site_new/credentials'))?.body).toMatchObject({ user: 'site_new_user', password: copiedSitePassword });
+  await expect(sitePassword).toHaveAttribute('type', 'password');
+  await expect(siteDatabaseRow.getByRole('button', { name: 'Copy', exact: true })).toBeDisabled();
 
   await sitePanel.getByRole('button', { name: 'Delete', exact: true }).last().click();
   const siteDialog = page.getByRole('dialog');
