@@ -826,7 +826,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#accountMFACurrentPassword').fill('a sufficiently long customer password');
   await page.locator('#accountMFACurrentTOTP').fill(totp(testCustomer.secret));
   await page.getByLabel('6-digit code from your authenticator').fill('123456');
-  await page.getByRole('button', { name: 'Verify and turn on two-step sign-in' }).click();
+  await page.getByRole('button', { name: 'Verify and replace authenticator app' }).click();
   await expect(page.locator('#accountMFAStatus')).toContainText('Authenticator saved');
   await expect(page.locator('#accountReauthenticate')).toBeVisible();
   await expect(page.locator('#accountReauthenticate a')).toHaveAttribute('href', '/login');

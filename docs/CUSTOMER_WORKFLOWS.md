@@ -38,16 +38,23 @@ own (administrators keep the operator dashboard at `/`). Its sections are:
 ## First Sign-in and Account Security
 
 If your hosting provider gave you a temporary password, sign in at the panel
-address and open **Account**. Choose a unique password between 20 and 72 UTF-8
-bytes; the form signs you out after changing it, so sign in again with the new
-password.
+address. The panel asks you to choose a new password before continuing. Use a
+unique password between 20 and 72 UTF-8 bytes; the form signs you out after
+changing it, so sign in again with the new password.
 
-Set up an authenticator before managing the account. In **Account → Set up or
-replace authenticator MFA**, show the setup QR code and scan it with an
+If the panel asks you to secure your account, open **Account → Set up two-step
+sign-in** and choose **Set up authenticator app**. Scan the QR code with an
 authenticator app. If you cannot scan the QR code, enter the displayed setup
-key in the app and keep that key private. Enter the current password and a
-fresh six-digit code from the new authenticator, then choose **Verify and save
-MFA**. Sign in again with an authenticator code.
+key in the app and keep that key private. Enter your current password and a
+fresh six-digit code from the new authenticator, then choose **Verify and turn
+on two-step sign-in**. The panel signs you out; sign in again with an
+authenticator code.
+
+If you already use an authenticator and want to switch apps, choose **Replace
+authenticator app** instead. Confirm your password and a current code from your
+existing app, then scan the new QR code and enter a fresh code from the new app.
+The confirmation button says **Verify and replace authenticator app**. The
+panel signs you out after the change.
 
 Next, open **Manage sign-in recovery codes** and generate the 10 one-time
 codes using your password and authenticator code. Save them in your password
@@ -181,8 +188,10 @@ folders and return to the root.
 - On Caddy hosting, images, stylesheets, scripts, and fonts may stay cached for
   up to one hour after an update. To publish a static file change immediately,
   use a new filename and update your page to use it. If you need to keep the
-  same filename and visitors still see the old version, ask your hosting
-  provider to clear the cache.
+  same filename, open that website's **Overview** and choose **Clear this
+  website's cache**. This clears cached files for that website's connected
+  domains only. If the control is unavailable, connect a domain or ask your
+  account owner or hosting provider for help.
 - Choose **Download** to save a file to your device. Use **Rename** to change
   a file or folder name.
 - **Delete** removes the selected item immediately. Deleting a folder also
