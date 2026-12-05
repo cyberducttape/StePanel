@@ -380,10 +380,13 @@ func Main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "hash-password" {
 		password, err := io.ReadAll(io.LimitReader(os.Stdin, 1025))
-		if err != nil || len(password) == 0 || len(password) > 1024 {
-			log.Fatal("password input must contain 1-1024 bytes")
+		if err != nil {
+			log.Fatal("could not read password input: ", err)
 		}
-		if err := passwordvalidation.Validate(string(password), 1); err != nil {
+		if len(password) > 1024 {
+			log.Fatal("password input exceeds the 1024-byte read limit")
+		}
+		if err := passwordvalidation.Validate(string(password), passwordvalidation.MinPasswordBytes); err != nil {
 			log.Fatal(err)
 		}
 		hash, err := hashPassword(string(password))

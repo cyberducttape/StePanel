@@ -556,7 +556,7 @@ func (g *Guide) administrator(a *Answers) error {
 		if err != nil {
 			return ErrCancelled
 		}
-		if err := passwordvalidation.Validate(password, 12); err != nil {
+		if err := passwordvalidation.Validate(password, passwordvalidation.MinPasswordBytes); err != nil {
 			g.say("  ✗ The password must contain 12 to 72 bytes and cannot contain NUL or line breaks.")
 			continue
 		}

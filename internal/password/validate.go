@@ -8,8 +8,12 @@ import (
 	"strings"
 )
 
-// MaxBcryptBytes is the maximum input length accepted by bcrypt.
-const MaxBcryptBytes = 72
+// MinPasswordBytes and MaxBcryptBytes are the accepted password length range.
+// Keep the lower bound shared by interactive and command-line enrollment.
+const (
+	MinPasswordBytes = 12
+	MaxBcryptBytes   = 72
+)
 
 // Validate checks a password's byte length and rejects characters that cannot
 // be safely carried through the setup and command-line interfaces.
