@@ -369,6 +369,19 @@ records the evidence. The cause remains unresolved. The smoke now also records
 curl's connection error and the application cgroup's process and memory state;
 an exact-source quota-enabled rerun is required.
 
+Subsequent quota runs narrowed but did not close this issue. The ext4 run
+[47244196316](https://github.com/cyberducttape/StePanel/actions/runs/47244196316)
+failed during its combined quota-enabled install step on source `1d5871c8`;
+the workflow result alone does not identify the failing subcheck. The XFS run
+[47249860670](https://github.com/cyberducttape/StePanel/actions/runs/47249860670)
+passed the full quota workflow on source `99b712d0`, including the installed
+app lifecycle and Python runtime checks, quota enforcement after abrupt guest
+loss, and real ENOSPC recovery. Thus the Python response failure was not
+reproduced on that XFS run, but the ext4 failure and the earlier Python
+connection failure are not explained by it. An exact-current-source ext4 rerun
+with retained diagnostics remains required; neither run closes the repeated
+recovery, physical-host, or production quota gates.
+
 The packaged Ubuntu smoke
 ([47088061839](https://github.com/cyberducttape/StePanel/actions/runs/47088061839))
 has since passed on the same product source (`7090024f`). Its artifact confirms
