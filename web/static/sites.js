@@ -3125,11 +3125,12 @@
           return;
         }
         const confirmed = await confirmDangerous({
-          title: `Create WordPress site ${site}?`,
+          title: isAdministrator ? `Create WordPress site ${site}?` : `Create WordPress site for ${placement.domain}?`,
           message: isAdministrator
             ? `StePanel will set up WordPress and its database for ${placement.domain}, connect the domain, enable HTTPS, and create the first backup of the website and database. Set the domain’s A record to the IPv4 address from your hosting provider; add an AAAA record only if your provider gave you an IPv6 address for this server. Make sure inbound ports 80 and 443 are reachable. StePanel verifies TXT ownership but cannot verify public routing or firewall reachability from this form.`
             : `StePanel will set up WordPress, its database, HTTPS, and the first backup for ${placement.domain}. Before visitors can reach the site, point the domain to the IPv4 address from your hosting provider. Add an IPv6 address only if they gave you one. Ask your hosting provider for the address or for help if the site does not open after the domain updates.`,
           confirmText: site,
+          typedConfirmation: isAdministrator,
           actionLabel: 'Create WordPress site',
         });
         if (!confirmed) return;

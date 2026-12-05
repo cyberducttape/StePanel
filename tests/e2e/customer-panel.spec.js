@@ -563,7 +563,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#siteCreateForm button[type="submit"]').click();
   const createConfirmation = page.getByRole('dialog');
   await expect(createConfirmation).toBeVisible();
-  await createConfirmation.getByLabel('Type newsite to confirm').fill('newsite');
+  await expect(createConfirmation.getByLabel('Type newsite to confirm')).toHaveCount(0);
   await createConfirmation.getByRole('button', { name: 'Create WordPress site' }).click();
   await expect(page.locator('#siteCreateStatus')).toContainText('Creating newsite: setting up your website');
   await expect(page.locator('#siteCreateStatus')).toContainText('WordPress setup is complete for newsite.example.org');
