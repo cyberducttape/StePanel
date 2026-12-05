@@ -116,6 +116,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await page.locator('#refreshOnboarding').click();
   const hostStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Check host and job health' });
   await expect(hostStep).toHaveClass(/setup-step-unknown/);
+  await expect(hostStep.locator('.setup-step-status')).toHaveText('Could not check');
   await expect(hostStep).toContainText('Health check details were not returned');
   const assertSetupActionFollowsExplanation = async () => {
     const explanation = hostStep.locator('.setup-step-copy p');
@@ -147,6 +148,22 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(firstRunSteps.nth(1)).toContainText('Create your first website, then make and verify a backup');
   await expect(primary).toHaveAttribute('href', '#sites');
   await expect(primary).toHaveText('Create WordPress site');
+
+  healthResponse = {
+    operational: false,
+    checks: { offsite_backup: { ready: false, state: 'degraded', detail: 'no offsite restore recorded' } },
+  };
+  await page.locator('#refreshOnboarding').click();
+  await expect(hostStep).toHaveClass(/setup-step-degraded/);
+  await expect(hostStep.locator('.setup-step-status')).toHaveText('Degraded');
+
+  healthResponse = {
+    operational: false,
+    checks: { broker: { ready: false, state: 'failed', detail: 'broker is unavailable' } },
+  };
+  await page.locator('#refreshOnboarding').click();
+  await expect(hostStep).toHaveClass(/setup-step-failed/);
+  await expect(hostStep.locator('.setup-step-status')).toHaveText('Failed');
 
   healthResponse = {
     operational: true,

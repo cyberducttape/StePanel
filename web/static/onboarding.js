@@ -193,7 +193,13 @@
           name === 'operator_notifications' &&
           check?.detail === 'no SMTP or webhook alert destination is configured'
         ));
-        const healthState = ready ? 'done' : onlyPendingFirstWorkload ? 'next' : failed.length ? 'attention' : checks.length ? 'attention' : 'unknown';
+        const unresolvedStates = blockingFailures.map(([, check]) => check?.state || 'failed');
+        const healthState = ready ? 'done'
+          : onlyPendingFirstWorkload ? 'next'
+            : unresolvedStates.includes('failed') ? 'failed'
+              : unresolvedStates.includes('unavailable') ? 'unknown'
+                : unresolvedStates.includes('degraded') ? 'degraded'
+                  : checks.length ? 'failed' : 'unknown';
         steps.push({
           title: 'Check host and job health',
           detail: ready
@@ -343,7 +349,17 @@
       marker.setAttribute('aria-hidden', 'true');
       const body = document.createElement('div');
       body.className = 'setup-step-copy';
-      body.append(text('strong', '', step.title), text('p', '', step.detail));
+      body.append(text('strong', '', step.title));
+      const statusLabels = {
+        attention: 'Needs attention',
+        degraded: 'Degraded',
+        failed: 'Failed',
+        unknown: 'Could not check',
+      };
+      if (statusLabels[step.state]) {
+        body.append(text('span', `setup-step-status setup-step-status-${step.state}`, statusLabels[step.state]));
+      }
+      body.append(text('p', '', step.detail));
       if (step.help) {
         const help = document.createElement('details');
         help.className = 'setup-step-help';
@@ -363,7 +379,7 @@
     });
 
     const completed = steps.filter((step) => step.state === 'done').length;
-    const attention = steps.filter((step) => step.state === 'attention' || step.state === 'unknown').length;
+    const attention = steps.filter((step) => ['attention', 'unknown', 'degraded', 'failed'].includes(step.state)).length;
     if (primaryAction) {
       const next = steps.find((step) => step.state !== 'done') || { href: '#sites', label: 'Open sites' };
       primaryAction.href = next.href;

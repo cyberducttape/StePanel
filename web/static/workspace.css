@@ -620,8 +620,15 @@ body { background: var(--panel-bg); color: var(--panel-text); }
 .setup-step-done .setup-step-marker { border-color: #a4d6c8; background: #eaf8f2; color: #19714f; }
 .setup-step-attention .setup-step-marker,
 .setup-step-unknown .setup-step-marker { border-color: #f0c98f; background: #fff7e8; color: #8a5514; }
+.setup-step-degraded .setup-step-marker { border-color: #f0c98f; background: #fff7e8; color: #8a5514; }
+.setup-step-failed .setup-step-marker { border-color: #e6aaa3; background: #fff0ee; color: #a32d22; }
 .setup-step-copy { min-width: 0; }
 .setup-step-copy strong { display: block; color: var(--panel-text); font-size: 13px; }
+.setup-step-status { display: inline-block; margin: 4px 8px 0 0; font-size: 11px; font-weight: 700; }
+.setup-step-status-attention,
+.setup-step-status-degraded,
+.setup-step-status-unknown { color: #8a5514; }
+.setup-step-status-failed { color: #a32d22; }
 .setup-step-copy p { margin-top: 4px; color: var(--panel-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .setup-step-help { margin-top: 6px; }
 .setup-step-help summary { color: var(--panel-text); cursor: pointer; font-size: 11px; font-weight: 750; }
