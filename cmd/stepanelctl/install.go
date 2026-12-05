@@ -235,6 +235,10 @@ func runInstallationCommand(args []string, base, token string, out, errOut io.Wr
 // snapshot so status, plan, and report show the stage the operator can resume
 // at now. The secret-free file stays owned and updated by the root installer.
 func applyInstallationProgress(state installationState, checks []installationCheck) installationState {
+	// This is a live view layered over the durable installer journal. Refresh
+	// its timestamp so `status` and `report` do not label new checks with the
+	// older journal-write time.
+	state.UpdatedAt = time.Now().UTC()
 	statuses := make(map[string]string, len(checks))
 	for _, check := range checks {
 		statuses[check.Name] = check.Status
