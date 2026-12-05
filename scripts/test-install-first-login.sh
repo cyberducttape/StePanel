@@ -5,6 +5,15 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=../deploy/lib/install-first-login.sh
 . "$ROOT_DIR/deploy/lib/install-first-login.sh"
 curl() {
+  local expect_noproxy=0 arg next=''
+  for arg in "$@"; do
+    if [[ $next == --noproxy ]]; then
+      [[ $arg == '*' ]] || { echo 'local verification used an unexpected proxy bypass value' >&2; return 90; }
+      expect_noproxy=1
+    fi
+    next=$arg
+  done
+  (( expect_noproxy )) || { echo 'local verification did not bypass environment proxies' >&2; return 90; }
   [[ ${CURL_FAIL:-0} != 1 ]] || return 7
   printf '%s' "${CURL_STATUS:-200}"
 }

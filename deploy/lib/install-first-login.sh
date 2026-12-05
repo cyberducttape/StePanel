@@ -52,15 +52,16 @@ install_print_verification_report() {
     # Do not follow redirects here. A redirect can point at a different host
     # or downgrade the operator to HTTP, and curl otherwise treats a 3xx as a
     # successful request. Only a direct login-page response proves this local
-    # route and (when trusted) TLS check.
+    # route and (when trusted) TLS check. Bypass inherited proxy settings so
+    # --resolve cannot accidentally test a proxy's response instead.
     if response_code=$(curl --silent --show-error --max-time 5 \
-      --resolve "$hostname:443:127.0.0.1" --output /dev/null \
+      --noproxy '*' --resolve "$hostname:443:127.0.0.1" --output /dev/null \
       --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
       [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
       route_ok=1
       trusted_ok=1
     elif response_code=$(curl --silent --max-time 5 --insecure \
-      --resolve "$hostname:443:127.0.0.1" --output /dev/null \
+      --noproxy '*' --resolve "$hostname:443:127.0.0.1" --output /dev/null \
       --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
       [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
       route_ok=1
@@ -68,7 +69,7 @@ install_print_verification_report() {
   else
     route_url="http://$hostname/login"
     if response_code=$(curl --silent --max-time 5 \
-      --resolve "$hostname:80:127.0.0.1" --output /dev/null \
+      --noproxy '*' --resolve "$hostname:80:127.0.0.1" --output /dev/null \
       --write-out '%{http_code}' "$route_url" 2>/dev/null) &&
       [[ $response_code =~ ^2[0-9][0-9]$ ]]; then
       route_ok=1
