@@ -232,7 +232,7 @@
           title: 'Connect your domain',
           detail: state === 'unknown'
             ? `Domain status for ${siteWithoutRoute.site} could not be confirmed. Review the site workspace before assuming it has no domain.`
-            : `${siteWithoutRoute.site} has no configured domain route. Connect the domain, then verify DNS and HTTPS in its workspace.`,
+            : `${siteWithoutRoute.site} is not connected to a domain yet. Connect the domain, then follow the setup steps in its workspace.`,
           href: `#site=${encodeURIComponent(siteWithoutRoute.site)}&tab=domains`,
           label: state === 'unknown' ? 'Review domain status' : 'Connect a domain',
           state,
@@ -240,10 +240,10 @@
       } else {
         const firstSite = hosting.sites[0];
         steps.push({
-          title: 'Verify DNS and HTTPS',
-          detail: 'Every website has a configured route, but this does not prove public DNS resolves or HTTPS works. Review DNS and certificate evidence in each website workspace.',
+          title: 'Check your domain connection',
+          detail: 'StePanel has connected each domain to a website, but it cannot confirm that your domain provider points visitors here or that the secure connection works for them. Open each website workspace for setup steps.',
           href: `#site=${encodeURIComponent(firstSite.site)}&tab=domains`,
-          label: 'Review DNS & HTTPS', state: 'next',
+          label: 'Check domain setup', state: 'next',
         });
       }
     }

@@ -298,7 +298,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingList')).toContainText('Open your website workspace');
   await expect(page.locator('#panelOnboardingList')).toContainText('No backup is recorded for e2e-shop');
   await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Review e2e-shop backups' })).toHaveAttribute('href', '#site=e2e-shop&tab=backups');
-  await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop has no configured domain route');
+  await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop is not connected to a domain yet');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-shop&tab=domains');
   await expect(page.locator('#panelSiteList')).toContainText('public_html');
   await expect(page.locator('#panelSiteList')).not.toContainText(`/home/${testCustomer.username}/public_html`);
@@ -332,14 +332,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   }));
   await page.locator('#panelSitesStatus').getByRole('button', { name: 'Retry' }).click();
   await expect(page.locator('#panelSitesStatus')).toBeHidden();
-  await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop has no configured domain route');
+  await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop is not connected to a domain yet');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-shop&tab=domains');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('1 of 3 essentials complete');
   shopRouteConfigured = true;
   await page.locator('#panelOnboardingRefresh').click();
-  await expect(page.locator('#panelOnboardingList')).toContainText('Verify DNS and HTTPS');
-  await expect(page.locator('#panelOnboardingList')).toContainText('does not prove public DNS resolves or HTTPS works');
-  await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Review DNS & HTTPS' })).toHaveAttribute('href', '#site=e2e-main&tab=domains');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Check your domain connection');
+  await expect(page.locator('#panelOnboardingList')).toContainText('cannot confirm that your domain provider points visitors here or that the secure connection works for them');
+  await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Check domain setup' })).toHaveAttribute('href', '#site=e2e-main&tab=domains');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-main&tab=domains');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('1 of 3 essentials complete');
   customerBackups = [
