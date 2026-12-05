@@ -611,6 +611,28 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     await checkA11y(page);
   }
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Account' }).click();
+  await expect(page.locator('#accountRecoveryCodes')).toBeVisible();
+  await page.locator('#accountRecoveryCodes summary').click();
+  const recoveryTotp = totp(testCustomer.secret);
+  await page.route('**/api/account/recovery-codes', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toMatchObject({
+      current_password: testCustomer.password,
+      current_totp: recoveryTotp,
+    });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'Cache-Control': 'no-store, private' },
+      body: JSON.stringify({ recovery_codes: Array.from({ length: 10 }, (_, index) => `recovery-code-${index + 1}`) }),
+    });
+  });
+  await page.locator('#accountRecoveryPassword').fill(testCustomer.password);
+  await page.locator('#accountRecoveryCurrentTOTP').fill(recoveryTotp);
+  await page.getByRole('button', { name: 'Generate new recovery codes' }).click();
+  await expect(page.locator('#accountRecoveryCodesList')).toContainText('recovery-code-1');
+  await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('Save them before leaving');
+  await page.unroute('**/api/account/recovery-codes');
   await page.getByText('Change account password', { exact: true }).click();
   const changedPassword = page.locator('#accountPassword');
   await changedPassword.fill('😀'.repeat(4));

@@ -73,6 +73,78 @@ func TestCustomerPasswordChangeRequiresCurrentCredentials(t *testing.T) {
 	}
 }
 
+func TestCustomerCanRegenerateRecoveryCodesWithFreshCredentials(t *testing.T) {
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
+	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
+	t.Setenv("STEPANEL_SESSION_SECRET", "12345678901234567890123456789012")
+	t.Setenv("STEPANEL_AUDIT_KEY", "abcdef0123456789abcdef0123456789")
+	t.Setenv("STEPANEL_ADMIN_TOTP_SECRET", "")
+	dir := t.TempDir()
+	store, err := OpenAccountStore(filepath.Join(dir, "accounts.json"), "account-encryption-key-123456789012")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "a sufficiently long customer password"
+	if _, err := store.Create("alice", password, testTOTPSecret, "professional", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, oldCodes, err := store.GenerateRecoveryCodes("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuth(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.Accounts = store
+	a := &App{Auth: auth, Accounts: store, Config: Config{AuditLog: filepath.Join(dir, "audit.jsonl")}}
+	secret, _ := decodeTOTPSecret(testTOTPSecret)
+	login := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=alice&password=a+sufficiently+long+customer+password&totp="+totpCode(secret, uint64(time.Now().Unix()/30))))
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginResponse := httptest.NewRecorder()
+	auth.Login(loginResponse, login)
+	if loginResponse.Code != http.StatusSeeOther {
+		t.Fatalf("login status = %d: %s", loginResponse.Code, loginResponse.Body.String())
+	}
+	cookies := loginResponse.Result().Cookies()
+	body, _ := json.Marshal(map[string]string{
+		"current_password": password,
+		"current_totp":     totpCode(secret, uint64(time.Now().Unix()/30)+1),
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/account/recovery-codes", strings.NewReader(string(body)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-CSRF-Token", csrfCookie(cookies))
+	for _, cookie := range cookies {
+		request.AddCookie(cookie)
+	}
+	response := httptest.NewRecorder()
+	auth.Require(http.HandlerFunc(a.customerRecoveryCodes)).ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("recovery code generation status = %d: %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get("Cache-Control") != "no-store, private" {
+		t.Fatalf("Cache-Control = %q, want no-store, private", response.Header().Get("Cache-Control"))
+	}
+	var result struct {
+		Codes []string `json:"recovery_codes"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Codes) != 10 {
+		t.Fatalf("generated %d codes, want 10", len(result.Codes))
+	}
+	if ok, err := store.ConsumeRecoveryCode("alice", oldCodes[0]); err != nil || ok {
+		t.Fatalf("old recovery code still worked: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.ConsumeRecoveryCode("alice", result.Codes[0]); err != nil || !ok {
+		t.Fatalf("new recovery code failed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.ConsumeRecoveryCode("alice", result.Codes[0]); err != nil || ok {
+		t.Fatalf("new recovery code was reusable: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestPlanUsageMetricsFailsWhenDatabaseInventoryIsUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "dbctl")

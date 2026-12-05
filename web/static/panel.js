@@ -137,7 +137,7 @@
     if (mfaEnrollmentRequired()) {
       steps.push({
         title: 'Set up your authenticator',
-        detail: 'Add an authenticator app and verify a code from it. Keep your recovery codes somewhere safe. Complete the required security steps to unlock account changes.',
+        detail: 'Add an authenticator app, verify a code, then create and save one-time recovery codes from Account. Complete the required security steps to unlock account changes.',
         href: '#account', label: 'Set up authenticator', state: 'next',
       });
     }

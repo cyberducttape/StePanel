@@ -148,7 +148,11 @@ matching code from the proposed authenticator before saving its seed.
 Successful changes revoke the current session; `/api/account/mfa/setup` returns
 a no-store QR and setup key that are not persisted until code verification.
 Lost-factor recovery remains an administrator-mediated flow and cannot use the
-replacement route.
+replacement route. Customers with access to their current authenticator can
+generate a replacement set of one-time recovery codes from **Account**. They
+must confirm their current password and a fresh authenticator code; the old
+set is invalidated, all sessions are revoked, and the new codes are shown only
+once.
 
 ## Site environment variables
 

@@ -368,6 +368,15 @@ paths:
         '204': {description: Password changed and session revoked}
         '403': {description: Current password or authenticator proof is incorrect}
         '429': {description: Credential reauthentication rate limit exceeded}
+  /api/v1/account/recovery-codes:
+    post:
+      summary: Replace the authenticated customer's one-time sign-in recovery codes
+      description: Requires current_password and a fresh current_totp code. Replacing codes invalidates the prior set and revokes customer sessions. The new codes are returned once in a no-store response.
+      responses:
+        '200': {description: Ten one-time recovery codes; store them securely because they cannot be retrieved again}
+        '403': {description: Customer session, CSRF proof, or current credentials are invalid}
+        '409': {description: Authenticator MFA must be enabled or another account mutation is in progress}
+        '429': {description: Credential reauthentication rate limit exceeded}
   /api/v1/account/mfa/setup:
     post:
       summary: Generate a temporary authenticator enrollment secret and QR code for the authenticated customer

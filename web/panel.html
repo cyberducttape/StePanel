@@ -173,6 +173,22 @@
             </form>
           </div>
         </details>
+        <details class="account-security" id="accountRecoveryCodes">
+          <summary>Manage sign-in recovery codes</summary>
+          <p class="import-copy">Generate 10 one-time recovery codes for signing in if you lose your authenticator. Generating a new set invalidates every code from the previous set and signs out all sessions.</p>
+          <form id="accountRecoveryCodesForm" class="token-form">
+            <div class="field"><label for="accountRecoveryPassword">Current password</label><input id="accountRecoveryPassword" name="current_password" type="password" autocomplete="current-password" required></div>
+            <div class="field" id="accountRecoveryCurrentTOTPField"><label for="accountRecoveryCurrentTOTP">Current authenticator code</label><input id="accountRecoveryCurrentTOTP" name="current_totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></div>
+            <button class="quiet-action" type="submit">Generate new recovery codes</button>
+            <output id="accountRecoveryCodesStatus" role="status" aria-live="polite"></output>
+          </form>
+          <div id="accountRecoveryCodesResult" hidden>
+            <p class="hint">Save these codes in your password manager now. They are shown once and will not be available again.</p>
+            <pre id="accountRecoveryCodesList" class="secret-display"></pre>
+            <button class="quiet-action" id="copyAccountRecoveryCodes" type="button">Copy recovery codes</button>
+            <p class="hint">All sessions have been signed out. Sign in again after saving the codes.</p>
+          </div>
+        </details>
       </section>
 
       <section class="lower-grid panel-view" id="activity" aria-labelledby="activity-heading" data-view="activity" hidden><article class="activity-card"><div class="card-heading"><div><p class="eyebrow">Your account</p><h1 id="activity-heading">Recent activity</h1></div></div><div id="jobFeed">{{ if .JobsUnavailable }}<p class="empty-state" role="status">Recent activity is temporarily unavailable. Reload this page after control-plane storage recovers.</p>{{ else }}{{ range .Jobs }}<div class="activity-item"><div class="activity-link activity-static"><span class="activity-dot {{ if eq .State "completed" }}green{{ else if eq .State "failed" }}amber{{ else }}blue{{ end }}" aria-hidden="true"></span><div><strong>{{ .Kind }}</strong><p>{{ .User }} · {{ .State }}</p></div><time class="activity-time" datetime="{{ .StartedAt.Format "2006-01-02T15:04:05Z07:00" }}">{{ .StartedAt.Format "02 Jan 15:04" }}</time></div></div>{{ else }}<p class="empty-state">No recent operations for your websites.</p>{{ end }}{{ end }}</div></article>

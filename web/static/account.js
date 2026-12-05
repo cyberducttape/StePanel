@@ -83,6 +83,14 @@
           if (input) input.required = Boolean(data.mfa_enabled);
         }
       });
+      const recoveryTOTP = document.querySelector('#accountRecoveryCurrentTOTP');
+      const recoveryTOTPField = document.querySelector('#accountRecoveryCurrentTOTPField');
+      if (recoveryTOTP && recoveryTOTPField) {
+        recoveryTOTPField.hidden = !data.mfa_enabled;
+        recoveryTOTP.required = Boolean(data.mfa_enabled);
+      }
+      const recoveryDetails = document.querySelector('#accountRecoveryCodes');
+      if (recoveryDetails) recoveryDetails.hidden = !data.mfa_enabled;
       if (team && data.role === 'owner') { team.hidden = false; loadMembers(); }
       if (status) status.textContent = data.suspended ? 'Account suspended' : 'Account active';
     } catch (error) { if (status) status.textContent = error.message; }
@@ -263,6 +271,36 @@
     finally { button.disabled = false; }
     });
   }
+  const recoveryForm = document.querySelector('#accountRecoveryCodesForm');
+  const recoveryResult = document.querySelector('#accountRecoveryCodesResult');
+  const recoveryList = document.querySelector('#accountRecoveryCodesList');
+  const recoveryOutput = document.querySelector('#accountRecoveryCodesStatus');
+  if (recoveryForm) recoveryForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = recoveryForm.querySelector('button[type="submit"]');
+    button.disabled = true;
+    if (recoveryOutput) recoveryOutput.textContent = 'Generating new recovery codes…';
+    if (recoveryResult) recoveryResult.hidden = true;
+    try {
+      const values = Object.fromEntries(new FormData(recoveryForm));
+      const data = await api.request('/api/account/recovery-codes', { method: 'POST', json: values, errorMessage: 'Could not generate recovery codes' });
+      if (!Array.isArray(data.recovery_codes) || data.recovery_codes.length !== 10) throw new Error('The recovery code response was incomplete. Check account status before trying again.');
+      recoveryList.textContent = data.recovery_codes.join('\n');
+      recoveryResult.hidden = false;
+      recoveryForm.reset();
+      if (recoveryOutput) recoveryOutput.textContent = 'New codes created. Save them before leaving this page.';
+    } catch (error) { if (recoveryOutput) recoveryOutput.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+  const copyRecoveryCodes = document.querySelector('#copyAccountRecoveryCodes');
+  if (copyRecoveryCodes) copyRecoveryCodes.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(recoveryList.textContent);
+      if (recoveryOutput) recoveryOutput.textContent = 'Recovery codes copied. Store them somewhere private.';
+    } catch (_) {
+      if (recoveryOutput) recoveryOutput.textContent = 'Copy is unavailable. Select the codes and copy them manually.';
+    }
+  });
   const mfaSetupButton = document.querySelector('#beginMFASetup');
   const mfaEnrollment = document.querySelector('#accountMFAEnrollment');
   const mfaSecretInput = document.querySelector('#accountTOTPSecret');

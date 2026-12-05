@@ -558,7 +558,7 @@ func customerCredentialSetupBlocksRequest(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/api/account/password", "/api/account/mfa/setup", "/api/account/mfa", "/api/account/sessions/revoke":
+	case "/api/account/password", "/api/account/recovery-codes", "/api/account/mfa/setup", "/api/account/mfa", "/api/account/sessions/revoke":
 		return r.Method != http.MethodPost
 	default:
 		return true

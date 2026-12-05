@@ -130,7 +130,7 @@ func TestRecoveredCustomerMustCompleteSecuritySetupBeforeMutations(t *testing.T)
 		if response, called := serve(http.MethodGet, "/api/sites", token, nil); response.Code != http.StatusForbidden || called {
 			t.Fatalf("API token bypassed credential setup = %d, called=%t: %s", response.Code, called, response.Body.String())
 		}
-		for _, path := range []string{`/api/account/password`, `/api/account/mfa/setup`, `/api/account/mfa`, `/api/account/sessions/revoke`} {
+		for _, path := range []string{`/api/account/password`, `/api/account/recovery-codes`, `/api/account/mfa/setup`, `/api/account/mfa`, `/api/account/sessions/revoke`} {
 			if response, called := serve(http.MethodPost, path, "", cookies); response.Code != http.StatusNoContent || !called {
 				t.Fatalf("credential setup request %s = %d, called=%t: %s", path, response.Code, called, response.Body.String())
 			}

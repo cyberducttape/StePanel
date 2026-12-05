@@ -2043,6 +2043,74 @@ func (a *App) customerPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *App) customerRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !a.Auth.CSRF(r) {
+		http.Error(w, "invalid request", http.StatusForbidden)
+		return
+	}
+	username := a.Auth.UsernameForRequest(r)
+	if username == "" || a.Auth.IsAdministrator(r) || a.Auth.IsAPITokenRequest(r) || a.Accounts == nil {
+		http.Error(w, "customer account required", http.StatusForbidden)
+		return
+	}
+	var input struct {
+		CurrentPassword string `json:"current_password"`
+		CurrentTOTP     string `json:"current_totp"`
+	}
+	if err := decodeJSON(w, r, 4096, &input); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	account, ok := a.Accounts.Get(username)
+	if !ok {
+		http.Error(w, "customer account not found", http.StatusNotFound)
+		return
+	}
+	if !account.MFAConfigured {
+		http.Error(w, "enable authenticator MFA before generating recovery codes", http.StatusConflict)
+		return
+	}
+	operationCtx, releaseAccountLock, lockErr := a.acquireSiteMutationLockContext(r.Context(), "account:"+username)
+	if lockErr != nil {
+		http.Error(w, "account credential mutation is busy", http.StatusConflict)
+		return
+	}
+	defer releaseAccountLock()
+	if err := operationCtx.Err(); err != nil {
+		http.Error(w, "account credential mutation cancelled because the mutation lock was lost", http.StatusConflict)
+		return
+	}
+	if !a.reauthenticateCustomer(w, r, username, input.CurrentPassword, input.CurrentTOTP) {
+		return
+	}
+	intent, err := BeginSecurityAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.recovery-codes-generated", username, "customer replaced one-time recovery codes")
+	if err != nil {
+		refuseWithoutSecurityAudit(w)
+		return
+	}
+	account, codes, err := a.Accounts.GenerateRecoveryCodes(username)
+	if err != nil {
+		intent.Failed(err.Error())
+		http.Error(w, "could not save recovery codes", http.StatusInternalServerError)
+		return
+	}
+	if err := operationCtx.Err(); err != nil {
+		http.Error(w, "account credential mutation cancelled because the mutation lock was lost", http.StatusConflict)
+		return
+	}
+	if a.Auth.sessions != nil {
+		if err := a.Auth.sessions.revokeUser(username); err != nil {
+			intent.Completed("recovery codes generated; session revocation failed: " + err.Error())
+			http.Error(w, "recovery codes saved but session revocation could not be persisted", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	intent.Completed("customer generated one-time recovery codes and sessions were revoked")
+	w.Header().Set("Cache-Control", "no-store, private")
+	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, http.StatusOK, map[string]any{"account": publicHostingAccount(account), "recovery_codes": codes})
+}
+
 func (a *App) customerMFASetup(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || !a.Auth.CSRF(r) {
 		http.Error(w, "invalid request", http.StatusForbidden)
