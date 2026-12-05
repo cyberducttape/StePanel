@@ -75,8 +75,13 @@ sudo stepanelctl install confirm-external-login
 sudo stepanelctl install acknowledge-recovery
 ```
 
-`doctor` checks local bootstrap prerequisites and marks quotas for authoritative
-host-preflight review; it does not claim quota enforcement from mount options.
+`doctor` checks local host and build commands, reports an `apt` or `dnf`
+install command for missing packages on supported distributions, and requires
+2 GiB in the configured temporary directory and 512 MiB on `/var`. The guided
+source bootstrap performs its own pre-build check before downloading Go and
+also checks free space in the checkout. `doctor` marks quota status for
+authoritative host-preflight review; it does not claim quota enforcement from
+mount options.
 `plan` combines the journal snapshot with current checks for each workflow
 phase. Before the first installation journal exists, it shows the workflow
 stages; the installer change plan remains authoritative for exact packages,

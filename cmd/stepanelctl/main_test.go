@@ -216,6 +216,48 @@ func TestExternalLoginMustBeConfirmedForFirstLoginPhase(t *testing.T) {
 	}
 }
 
+func TestInstallDoctorReportsSupportedPackageRemediation(t *testing.T) {
+	for _, test := range []struct {
+		name, id, idLike, wantManager string
+	}{
+		{name: "Ubuntu", id: "ubuntu", wantManager: "apt"},
+		{name: "RHEL derivative", id: "oracle", idLike: "fedora rhel", wantManager: "dnf"},
+		{name: "unsupported", id: "arch"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			manager, supported := installDoctorPackageManager(test.id, test.idLike)
+			if supported != (test.wantManager != "") || manager != test.wantManager {
+				t.Fatalf("package manager = %q, supported=%v; want %q", manager, supported, test.wantManager)
+			}
+		})
+	}
+
+	for _, test := range []struct{ command, manager, want string }{
+		{"python3", "apt", "python3"},
+		{"sha256sum", "dnf", "coreutils"},
+		{"findmnt", "apt", "util-linux"},
+		{"ss", "apt", "iproute2"},
+		{"ss", "dnf", "iproute"},
+		{"ss", "unknown", ""},
+	} {
+		if got := installDoctorPackage(test.command, test.manager); got != test.want {
+			t.Errorf("package for %s on %s = %q, want %q", test.command, test.manager, got, test.want)
+		}
+	}
+}
+
+func TestInstallDoctorDiskThresholdMatchesBuildPreflight(t *testing.T) {
+	if got := installDoctorMinimumSpaceMiB("/tmp", "/tmp"); got != 2048 {
+		t.Fatalf("temporary space threshold = %d MiB, want 2048", got)
+	}
+	if got := installDoctorMinimumSpaceMiB("/var", "/tmp"); got != 512 {
+		t.Fatalf("/var space threshold = %d MiB, want 512", got)
+	}
+	if got := installDoctorMinimumSpaceMiB("/var", "/var"); got != 2048 {
+		t.Fatalf("shared temporary filesystem threshold = %d MiB, want 2048", got)
+	}
+}
+
 func TestExternalLoginConfirmationIsBoundToExactHostname(t *testing.T) {
 	if !externalLoginConfirmationMatches("EXTERNAL LOGIN VERIFIED panel.example.test\n", "panel.example.test") {
 		t.Fatal("expected exact hostname confirmation to match")

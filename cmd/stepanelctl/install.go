@@ -13,8 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -67,21 +67,31 @@ type recoveryJournalSummary struct {
 
 func runInstallDoctor(out io.Writer) error {
 	checks := []installationCheck{}
+	packageManager := ""
 	if data, err := os.ReadFile("/etc/os-release"); err != nil {
 		checks = append(checks, installationCheck{Name: "Linux distribution", Status: "PENDING", Detail: err.Error()})
 	} else {
 		id := ""
+		idLike := ""
 		for _, line := range strings.Split(string(data), "\n") {
 			if strings.HasPrefix(line, "ID=") {
 				id = strings.Trim(strings.TrimPrefix(line, "ID="), "\"'")
-				break
+			}
+			if strings.HasPrefix(line, "ID_LIKE=") {
+				idLike = strings.Trim(strings.TrimPrefix(line, "ID_LIKE="), "\"'")
 			}
 		}
-		status := "PASS"
-		if !regexp.MustCompile(`^(ubuntu|debian|rocky|almalinux|fedora|rhel|centos|linuxmint)$`).MatchString(id) {
-			status = "PENDING"
+		var supported bool
+		packageManager, supported = installDoctorPackageManager(id, idLike)
+		status := "PENDING"
+		if supported {
+			status = "PASS"
 		}
-		checks = append(checks, installationCheck{Name: "Linux distribution", Status: status, Detail: id})
+		detail := id
+		if detail == "" {
+			detail = "distribution ID is missing"
+		}
+		checks = append(checks, installationCheck{Name: "Linux distribution", Status: status, Detail: detail})
 	}
 	checks = append(checks, installationCheck{Name: "CPU and architecture", Status: "PASS", Detail: fmt.Sprintf("%d logical CPUs, %s", runtime.NumCPU(), runtime.GOARCH)})
 	if meminfo, err := os.Open("/proc/meminfo"); err == nil {
@@ -101,24 +111,38 @@ func runInstallDoctor(out io.Writer) error {
 	} else {
 		checks = append(checks, installationCheck{Name: "systemd", Status: "PASS", Detail: "running system manager detected"})
 	}
-	for _, command := range []string{"git", "bash", "python3", "tar", "sha256sum", "flock", "ss"} {
+	missingPackages := map[string]struct{}{}
+	for _, command := range []string{"git", "bash", "python3", "tar", "sha256sum", "flock", "findmnt", "ss"} {
 		_, err := exec.LookPath(command)
 		status, detail := "PASS", "available"
 		if err != nil {
-			status, detail = "PENDING", "install this build/host prerequisite before guided setup"
+			status, detail = "PENDING", "not found; install before guided setup"
+			if packageName := installDoctorPackage(command, packageManager); packageName != "" {
+				missingPackages[packageName] = struct{}{}
+			}
 		}
 		checks = append(checks, installationCheck{Name: "command " + command, Status: status, Detail: detail})
 	}
 	if _, err := exec.LookPath("curl"); err != nil {
 		if _, wgetErr := exec.LookPath("wget"); wgetErr != nil {
-			checks = append(checks, installationCheck{Name: "downloader", Status: "PENDING", Detail: "install curl or wget"})
+			detail := "install curl or wget before guided setup"
+			if packageName := installDoctorPackage("curl", packageManager); packageName != "" {
+				missingPackages[packageName] = struct{}{}
+				detail = "not found; curl will be installed with the missing prerequisites below"
+			}
+			checks = append(checks, installationCheck{Name: "downloader", Status: "PENDING", Detail: detail})
 		} else {
 			checks = append(checks, installationCheck{Name: "downloader", Status: "PASS", Detail: "wget available"})
 		}
 	} else {
 		checks = append(checks, installationCheck{Name: "downloader", Status: "PASS", Detail: "curl available"})
 	}
-	for _, path := range []string{"/tmp", "/var"} {
+	tmpPath := filepath.Clean(envOr("TMPDIR", "/tmp"))
+	paths := []string{tmpPath}
+	if tmpPath != "/var" {
+		paths = append(paths, "/var")
+	}
+	for _, path := range paths {
 		var fs syscall.Statfs_t
 		if err := syscall.Statfs(path, &fs); err != nil {
 			checks = append(checks, installationCheck{Name: "free space " + path, Status: "PENDING", Detail: err.Error()})
@@ -126,10 +150,11 @@ func runInstallDoctor(out io.Writer) error {
 		}
 		availableMiB := fs.Bavail * uint64(fs.Bsize) / (1024 * 1024)
 		status := "PASS"
-		if availableMiB < 512 {
+		requiredMiB := installDoctorMinimumSpaceMiB(path, tmpPath)
+		if availableMiB < requiredMiB {
 			status = "PENDING"
 		}
-		checks = append(checks, installationCheck{Name: "free space " + path, Status: status, Detail: fmt.Sprintf("%d MiB available", availableMiB)})
+		checks = append(checks, installationCheck{Name: "free space " + path, Status: status, Detail: fmt.Sprintf("%d MiB available; %d MiB required", availableMiB, requiredMiB)})
 	}
 	for _, mount := range []string{"/var/www", "/home"} {
 		output, err := exec.Command("findmnt", "-no", "FSTYPE,OPTIONS", "-T", mount).Output()
@@ -152,6 +177,22 @@ func runInstallDoctor(out io.Writer) error {
 	for _, check := range checks {
 		fmt.Fprintf(out, "%-30s %-8s %s\n", check.Name, check.Status, check.Detail)
 	}
+	if len(missingPackages) > 0 {
+		packages := make([]string, 0, len(missingPackages))
+		for packageName := range missingPackages {
+			packages = append(packages, packageName)
+		}
+		sort.Strings(packages)
+		packageList := strings.Join(packages, " ")
+		switch packageManager {
+		case "apt":
+			fmt.Fprintf(out, "Install missing prerequisites with: sudo apt-get update && sudo apt-get install -y %s\n", packageList)
+		case "dnf":
+			fmt.Fprintf(out, "Install missing prerequisites with: sudo dnf install -y %s\n", packageList)
+		default:
+			fmt.Fprintf(out, "Install these packages with your distribution's package manager: %s\n", packageList)
+		}
+	}
 	fmt.Fprintln(out, "Package availability, enforced quotas, rclone access, and public DNS are checked in later guided stages.")
 	for _, check := range checks {
 		if check.Status == "PENDING" {
@@ -159,6 +200,42 @@ func runInstallDoctor(out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+func installDoctorPackage(command, packageManager string) string {
+	packages := map[string]map[string]string{
+		"git":       {"apt": "git", "dnf": "git"},
+		"bash":      {"apt": "bash", "dnf": "bash"},
+		"python3":   {"apt": "python3", "dnf": "python3"},
+		"tar":       {"apt": "tar", "dnf": "tar"},
+		"sha256sum": {"apt": "coreutils", "dnf": "coreutils"},
+		"flock":     {"apt": "util-linux", "dnf": "util-linux"},
+		"findmnt":   {"apt": "util-linux", "dnf": "util-linux"},
+		"ss":        {"apt": "iproute2", "dnf": "iproute"},
+		"curl":      {"apt": "curl", "dnf": "curl"},
+	}
+	return packages[command][packageManager]
+}
+
+func installDoctorPackageManager(id, idLike string) (string, bool) {
+	supported := map[string]string{
+		"ubuntu": "apt", "debian": "apt", "linuxmint": "apt",
+		"rocky": "dnf", "almalinux": "dnf", "fedora": "dnf",
+		"rhel": "dnf", "centos": "dnf",
+	}
+	for _, candidate := range append([]string{id}, strings.Fields(idLike)...) {
+		if manager, ok := supported[strings.ToLower(candidate)]; ok {
+			return manager, true
+		}
+	}
+	return "", false
+}
+
+func installDoctorMinimumSpaceMiB(path, tmpPath string) uint64 {
+	if filepath.Clean(path) == filepath.Clean(tmpPath) {
+		return 2048
+	}
+	return 512
 }
 
 func runInstallationCommand(args []string, base, token string, in io.Reader, out, errOut io.Writer) error {
