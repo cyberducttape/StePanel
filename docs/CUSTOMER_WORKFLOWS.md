@@ -66,30 +66,40 @@ and PHP run as.
 
 ## Create a Site
 
-Account owners can create a blank PHP or WordPress site within their plan. The first
-website becomes the main site in `public_html`; later ones are addon domains
-(or subdomains) and need their domain, which also names their folder. The
-site gets a PHP-FPM pool running as the account's system user and a
-placeholder page, and is assigned to your account before creation starts.
-Creation runs as a durable job. On failure, the worker attempts to remove
-partial resources; if compensation cannot finish, StePanel records a
-recovery-required journal for operator reconciliation. Check **Operations**
-before retrying a failed creation.
+For the normal browser workflow, open **Websites → Add a website**:
 
-For a first WordPress site, open **Websites → Add a website** and enter the
-domain you want to use. The panel guides you through proving domain ownership:
-add the supplied TXT record in the DNS settings for the company managing your
+1. Enter the domain you want to use. The first website is your main domain;
+   later websites are addon domains or subdomains. The selected type determines
+   how the website is arranged in your hosting account.
+2. Keep the suggested website name or choose another one. Names use lowercase
+   letters, numbers, dashes, or underscores.
+3. Choose **Blank PHP site** or **WordPress**. WordPress is available only when
+   this hosting server has its required services; if it is unavailable, the
+   form explains why and offers Blank PHP instead.
+4. Choose **Add website** and follow the job status in the panel. The first
+   website becomes the main site in `public_html`; later sites get their own
+   folder. Each site runs in its own PHP-FPM pool under your hosting account.
+
+Site creation runs as a durable job. If it fails, the worker attempts to remove
+partial resources. Check **Operations** before retrying a failed creation; if
+StePanel says recovery is required, contact your hosting provider.
+
+When you choose WordPress, the form first asks you to prove domain ownership.
+Add the supplied TXT record in the DNS settings for the company managing your
 domain's nameservers, then return and choose **Check TXT record**. This record
-does not change your current website, email, or nameservers. Keep the WordPress
-administrator password in your password manager; it cannot be displayed again
-after the site is created. For visitors to reach the new site, set its DNS A
-record to the IPv4 address your hosting provider gave you. Ask your provider
-for that address if you do not know it. Add an AAAA record only if your
-provider gave you an IPv6 address for this server. Ports 80/443 must also be
-reachable. Caddy issues HTTPS certificates automatically after the domain points
-here. On Apache or
-OpenLiteSpeed, ask your hosting provider how certificates are issued for your
-account.
+does not change your current website, email, or nameservers. Save the
+WordPress administrator password in your password manager; it cannot be shown
+again after the site is created. For visitors to reach the new site, point its
+DNS A record to the IPv4 address your hosting provider gave you. Add an AAAA
+record only if your provider gave you an IPv6 address for this server. Ports
+80/443 must also be reachable. Caddy issues HTTPS certificates automatically
+after the domain points here. On Apache or OpenLiteSpeed, ask your hosting
+provider how certificates are issued for your account.
+
+### Create a Site with the API
+
+Use the API for scripts and deployment automation. A token needs the
+`site:deploy` scope.
 
 ```bash
 curl -X POST "https://panel.example.com/api/sites" \
@@ -105,7 +115,6 @@ to create a website in its own folder; `"kind": "main"` asks for
 and later ones are addon domains.
 
 The response is `202 Accepted` with a `job_id` and a `status_url` to follow.
-An API token needs the `site:deploy` scope.
 
 - Only the account **owner** of an active (not suspended) account can create
   sites; members with other roles receive `403`.
