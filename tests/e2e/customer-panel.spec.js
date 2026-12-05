@@ -450,6 +450,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteOverview')).not.toContainText('1 database');
   const siteDomain = page.locator('#siteCreateDomain');
   await expect(siteDomain).toHaveJSProperty('required', true);
+  await expect(siteDomain).toHaveAttribute('aria-describedby', 'siteCreateDomainHint');
   await expect(page.locator('#siteCreateDomainHint')).toContainText('Required for this addon or subdomain');
   await expect(page.locator('#siteCreateDomainHint')).toContainText('without https:// or a path');
   await page.locator('#siteCreateAdvanced summary').click();

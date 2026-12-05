@@ -93,6 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   characters for customers creating a primary site before connecting a domain.
 - Site-template selectors now expose their WordPress availability guidance to
   assistive technology, including server-specific setup blockers.
+- Website address fields now expose their site-type-specific instructions to
+  assistive technology as the required or optional state changes.
 - The customer website setup now explains the specific server requirements
   blocking WordPress, such as a PostgreSQL database selection or missing
   WP-CLI, and recommends the blank-site path while WordPress is unavailable.
