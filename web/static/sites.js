@@ -2636,8 +2636,8 @@
       const summary = backupSummaries.get(site.site);
       const backup = summary?.last_verified_backup;
       const backupLabel = backupData.__error ? 'Backup status unavailable'
-        : backup ? `Last integrity-verified backup ${formatAge(backup.verified_at).toLowerCase()}`
-          : summary?.backup_count ? 'No integrity-verified backup yet' : 'No backups yet';
+        : backup ? `Latest backup passed its file check ${formatAge(backup.verified_at).toLowerCase()}`
+          : summary?.backup_count ? 'No backup has passed its file check yet' : 'No backups yet';
       const running = (site.applications || []).some((app) => app.state === 'applied' || app.state === 'running');
       const appCount = (site.applications || []).length;
       const databaseCount = `${plural(site.database_count || 0, 'database')}${site.database_inventory_stale ? ' · last known count (inventory refresh failed)' : ''}`;
