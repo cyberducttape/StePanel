@@ -813,7 +813,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#accountRecoveryCurrentTOTP').fill(recoveryTotp);
   await page.getByRole('button', { name: 'Generate new recovery codes' }).click();
   await expect(page.locator('#accountRecoveryCodesList')).toContainText('recovery-code-1');
-  await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('connection error may mean they were replaced');
+  await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('could not confirm whether they are still valid');
   await page.unroute('**/api/account/recovery-codes');
   hosting.sites = [];
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();

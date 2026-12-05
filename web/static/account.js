@@ -445,7 +445,7 @@
     } catch (error) {
       if (recoveryOutput) {
         const existingCodesNote = recoveryResult && !recoveryResult.hidden
-          ? ' Your previous codes remain visible, but a connection error may mean they were replaced.'
+          ? ' Your previous codes remain visible, but we could not confirm whether they are still valid. Sign in with your authenticator and generate another set if needed.'
           : '';
         recoveryOutput.textContent = error.message + existingCodesNote;
       }
