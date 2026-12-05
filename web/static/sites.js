@@ -1181,7 +1181,7 @@
     };
 
     const list = el('ul', { className: 'resource-list' }, routes.length ? routes.map((route) => el('li', { className: 'resource-list-item' }, [
-      el('div', { className: 'item-meta' }, [el('strong', {}, route.domain), el('small', {}, 'Active route')]),
+      el('div', { className: 'item-meta' }, [el('strong', {}, route.domain), el('small', {}, 'Connected to this website')]),
       ctx.can('site:deploy') ? el('div', { className: 'item-actions' }, [ctx.button('Remove', async () => {
         try {
           const name = vhostConfigName(site, route.domain);

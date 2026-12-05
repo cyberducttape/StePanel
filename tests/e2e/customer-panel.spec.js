@@ -382,6 +382,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(domainConfirmation.getByLabel('Type connect.example.org to confirm')).toHaveCount(0);
   await domainConfirmation.getByRole('button', { name: 'Connect domain' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Domain route reached applied state');
+  await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=backups'; });
+  await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-backups');
+  await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=domains'; });
+  await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
+  await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
   expect(connectedDomain).toBe(true);
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
