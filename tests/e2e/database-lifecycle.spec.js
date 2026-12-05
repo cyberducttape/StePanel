@@ -20,8 +20,8 @@ test('administrator and site workspace database lifecycle use preview and safety
   await expect(page).not.toHaveURL(/\/login$/);
 
   const databases = [
-    { name: 'site_db', site: 'shop', user: 'site_user', bytes: 4096, encoding: 'utf8mb4' },
-    { name: 'admin_db', site: 'shop', user: 'admin_user', bytes: 8192, encoding: 'utf8mb4' },
+    { name: 'site_db', site: 'shop', user: 'site_user', bytes: 4096, encoding: 'utf8mb4', connection_engine: 'mariadb', connection_host: 'localhost' },
+    { name: 'admin_db', site: 'shop', user: 'admin_user', bytes: 8192, encoding: 'utf8mb4', connection_engine: 'mariadb', connection_host: 'localhost' },
   ];
   const requests = [];
   await page.route('**/api/sites/overview**', (route) => {
@@ -39,8 +39,11 @@ test('administrator and site workspace database lifecycle use preview and safety
     if (pathname === '/api/databases' && request.method() === 'GET') return route.fulfill(json({ databases }));
     if (pathname === '/api/databases' && request.method() === 'POST') {
       const body = request.postDataJSON();
-      databases.push({ name: body.name, site: body.site, user: body.user, bytes: 0, encoding: 'utf8mb4' });
-      return route.fulfill(json({ created: body.name }, 201));
+      databases.push({ name: body.name, site: body.site, user: body.user, bytes: 0, encoding: 'utf8mb4', connection_engine: 'mariadb', connection_host: 'localhost' });
+      return route.fulfill(json({
+        name: body.name, site: body.site, user: body.user, encoding: 'utf8mb4',
+        connection_engine: 'mariadb', connection_host: 'localhost',
+      }, 201));
     }
     if (pathname.endsWith('/deletion-preview') && request.method() === 'GET') {
       return route.fulfill(json({
@@ -80,6 +83,15 @@ test('administrator and site workspace database lifecycle use preview and safety
   await sitePanel.getByRole('button', { name: 'Create database' }).click();
   await expect(sitePanel).toContainText('Database site_new created.');
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases')?.body).toMatchObject({ name: 'site_new', user: 'site_new_user', site: 'shop' });
+  const newCredentials = sitePanel.locator('section[aria-label="New database credentials"]');
+  await expect(newCredentials).toBeFocused();
+  await expect(newCredentials).toContainText('MariaDB');
+  await expect(newCredentials).toContainText('localhost');
+  await expect(newCredentials).toContainText('site_new_user');
+  await expect(sitePanel.locator('#siteDatabaseStatus')).not.toContainText('Long-site-database-password-123');
+  await newCredentials.getByText('Show database password').click();
+  await expect(newCredentials.locator('code')).toContainText('Long-site-database-password-123');
+  await expect(newCredentials.getByRole('button', { name: 'Copy database password' })).toBeVisible();
 
   const sitePassword = sitePanel.getByLabel('New password for site_new');
   await sitePassword.fill('😀'.repeat(20));
