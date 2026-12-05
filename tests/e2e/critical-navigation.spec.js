@@ -867,6 +867,10 @@ test('every site workspace tab passes axe with empty inventories', async ({ page
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await stubSiteInventory(page, site);
   await page.route('**/api/backups?site=e2e-empty*', (route) => route.fulfill(json({ backups: [] })));
+  await page.route('**/api/backups', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ job_id: 'e2e-first-backup' }) });
+  });
   await page.route('**/api/databases', (route) => route.fulfill(json({ databases: [] })));
   await page.route('**/api/deployments?site=e2e-empty', (route) => route.fulfill(json({ deployments: [] })));
   await page.route('**/api/workers/e2e-empty', (route) => route.fulfill(json({ workers: [] })));
@@ -877,6 +881,11 @@ test('every site workspace tab passes axe with empty inventories', async ({ page
   // list and its single explanatory entry.
   await page.getByRole('tab', { name: 'Backups' }).click();
   await expect(page.locator('#workspace-panel ul.resource-list > li.empty-state')).toHaveText('No backups yet. Create one above.');
+  await page.getByRole('button', { name: 'Create verified backup' }).click();
+  const backupStatus = page.locator('#workspace-panel > output[role="status"]');
+  await expect(backupStatus).toContainText('Backup queued (job e2e-first-backup).');
+  await expect(backupStatus.getByRole('link', { name: 'View Activity' })).toHaveAttribute('href', '#activity');
+  await expect(backupStatus).toContainText('Return to Backups after it finishes to see the result.');
 });
 
 test('navigation: cPanel migration controls render', async ({ page }) => {

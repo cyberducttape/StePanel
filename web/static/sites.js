@@ -1883,6 +1883,13 @@
     ]);
     const backups = (data.backups || []).sort((a, b) => new Date(b.created_at || b.verified_at) - new Date(a.created_at || a.verified_at));
     const output = ctx.statusOutput();
+    const showActivityLink = (message, jobID, nextStep) => {
+      output.replaceChildren(
+        document.createTextNode(`${message}${jobID ? ` (job ${jobID})` : ''}. `),
+        el('a', { href: '#activity', className: 'text-action' }, 'View Activity'),
+        document.createTextNode(` ${nextStep}`),
+      );
+    };
     const cloneToStaging = async () => {
       try {
         const [overview, inventory] = await Promise.all([
@@ -2039,9 +2046,11 @@
           output.textContent = 'Creating a verified backup…';
           try {
             const result = await ctx.postJSON('/api/backups', { site, include_databases: true });
-            output.textContent = ctx.isAdministrator
-              ? `Backup queued (job ${result.job_id}). Refresh in a moment to see it listed.`
-              : 'The backup of your website and database has started. Check Activity for progress, then return here to see it in the list.';
+            showActivityLink(
+              ctx.isAdministrator ? 'Backup queued' : 'The backup of your website and database has started',
+              result.job_id,
+              'Return to Backups after it finishes to see the result.',
+            );
           } catch (error) { output.textContent = error.message; }
         }) : null,
       ]),
@@ -2060,9 +2069,11 @@
             output.textContent = 'Rehearsing restore…';
             try {
               const result = await ctx.postJSON('/api/backups/rehearse', { site, backup: backup.name || backup.path });
-              output.textContent = ctx.isAdministrator
-                ? `Restore rehearsal queued (job ${result.job_id}). The live site was not changed.`
-                : 'Restore test started. Your live site was not changed. Check Activity for the result.';
+              showActivityLink(
+                ctx.isAdministrator ? 'Restore rehearsal queued' : 'Restore test started. Your live site was not changed',
+                result.job_id,
+                'Return to Backups to review recovery status.',
+              );
             } catch (error) { output.textContent = error.message; }
           }) : null,
           ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Restore to staging' : 'Preview files on a test site', () => restoreToStaging(backup, false)) : null,
