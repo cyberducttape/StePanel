@@ -14,6 +14,24 @@ SPEC.loader.exec_module(STATE_MODULE)
 
 
 class InstallationStateTests(unittest.TestCase):
+    def test_new_journal_does_not_inherit_completed_phases(self):
+        records = [
+            ["2026-12-05T00:00:00Z", "inventory", "started", "retained",
+             "os=ubuntu:24.04 package_manager=apt web_server=caddy database=mariadb:11"],
+        ]
+        old = {
+            "installation_id": "prior-installation",
+            "completed_phases": list(STATE_MODULE.PHASES),
+        }
+
+        state = STATE_MODULE.derive_state(records, old, "new-run.tsv")
+
+        self.assertEqual(state["installation_id"], "prior-installation")
+        self.assertEqual(state["current_phase"], "installation_profile")
+        self.assertEqual(state["completed_phases"], ["host_discovery"])
+        self.assertIn("installation_transaction", state["pending_phases"])
+        self.assertEqual(state["state"], "partially_configured")
+
     def test_preflight_and_core_readiness_do_not_claim_first_use_complete(self):
         records = [
             ["2026-12-04T00:00:00Z", "inventory", "started", "retained",

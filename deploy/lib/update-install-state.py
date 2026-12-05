@@ -18,11 +18,10 @@ PHASES = [
 
 
 def derive_state(records, old, source_journal):
-    completed = set(old.get("completed_phases", []))
-    # Older status files inferred these phases from installer preflight and
-    # the local readiness endpoint. Those claims did not prove the full phase.
-    completed.discard("storage_and_notifications")
-    completed.discard("first_login_verification")
+    # Completion belongs to the active append-only journal. Carrying phase
+    # claims forward from the previous derived snapshot can make a new install
+    # or upgrade appear further along than its current transaction.
+    completed = set()
     current = "host_discovery"
     attention = False
     profile = dict(old.get("profile", {}))
