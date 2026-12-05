@@ -778,7 +778,7 @@ func validateCustomerSupportContact(supportURL, supportEmail string) error {
 
 func validPublicIPv4(value string) bool {
 	ip := net.ParseIP(value)
-	if ip == nil || ip.To4() == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+	if ip == nil || strings.Contains(value, ":") || ip.To4() == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
 		return false
 	}
 	for _, raw := range nonPublicIPv4Prefixes {
