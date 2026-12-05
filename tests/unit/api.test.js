@@ -45,6 +45,25 @@ test('bcrypt browser password policy counts UTF-8 bytes', () => {
   assert.match(api.passwordPolicyError(`valid\npassword${'x'.repeat(12)}`, 12, 72), /NUL or newline/);
 });
 
+test('bcrypt browser form binding updates custom validity on input', () => {
+  const { api } = loadAPI(() => response(200, {}));
+  const listeners = {};
+  const input = {
+    value: 'a'.repeat(19),
+    validityMessage: '',
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+    setCustomValidity: (message) => { input.validityMessage = message; },
+  };
+  api.bindPasswordPolicy(input, 20, 72);
+  assert.match(input.validityMessage, /20–72 UTF-8 bytes/);
+  input.value = '😀'.repeat(5);
+  listeners.input();
+  assert.equal(input.validityMessage, '');
+  input.value = 'a'.repeat(73);
+  listeners.input();
+  assert.match(input.validityMessage, /20–72 UTF-8 bytes/);
+});
+
 function response(status, body, headers = {}) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return {
