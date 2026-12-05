@@ -384,8 +384,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({ sites: [
-      { site: 'e2e-main', routes: [{ site: 'e2e-main', domain: 'main.example.org' }], database_count: 1, kind: 'main' },
-      { site: 'e2e-shop', routes: shopRouteConfigured ? [{ site: 'e2e-shop', domain: 'shop.example.org' }] : [], database_count: 0, kind: 'addon' },
+      ...hosting.sites.map((site) => site.site === 'e2e-main'
+        ? { site: site.site, routes: [{ site: site.site, domain: 'main.example.org' }], database_count: 1, kind: 'main' }
+        : { site: site.site, routes: shopRouteConfigured ? [{ site: site.site, domain: 'shop.example.org' }] : [], database_count: 0, kind: 'addon' }),
+      ...(createdSite ? [{ site: createdSite.site, routes: createdSite.domain ? [{ site: createdSite.site, domain: createdSite.domain }] : [], database_count: 1, kind: 'addon' }] : []),
     ], wordpress_provisioning: { available: true, reasons: [] } }),
   }));
   await page.locator('#panelSitesStatus').getByRole('button', { name: 'Retry' }).click();
@@ -924,6 +926,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('could not confirm whether they are still valid');
   await page.unroute('**/api/account/recovery-codes');
   hosting.sites = [];
+  createdSite = null;
+  await page.reload();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await page.locator('#siteCreateTemplate').selectOption('php');
   await page.evaluate(() => { location.hash = '#home'; });
@@ -935,10 +939,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateTemplate')).toHaveValue('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toBeVisible();
 
+  await page.locator('#siteCreateAdvanced summary').click();
+  await page.locator('#siteCreateKind').selectOption('');
   await page.locator('#siteCreateTemplate').selectOption('php');
   await page.locator('#siteCreateName').fill('fresh-php');
-  await page.locator('#siteCreateDomain').fill('fresh-php.example.org');
+  await expect(page.locator('#siteCreateDomain')).toHaveJSProperty('required', false);
+  await expect(page.locator('#siteCreateDomain')).toHaveValue('');
   await page.locator('#siteCreateForm button[type="submit"]').click();
+  expect(creationBody).toMatchObject({ site: 'fresh-php', domain: '', template: 'php' });
   await expect(page.locator('#siteCreateStatus')).toContainText('fresh-php is ready.');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Open Files' })).toHaveAttribute('href', '#files');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'open Domains' })).toHaveAttribute('href', '#site=fresh-php&tab=domains');
