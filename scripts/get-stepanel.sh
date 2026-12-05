@@ -93,7 +93,12 @@ main() {
   fi
 
   command -v sudo >/dev/null 2>&1 || fail 'sudo is missing. Run this same command as root once; it will create a sudo account for you.'
-  install_packages "$family" sudo
+  if (( dry_run )); then
+    command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: sudo apt-get install -y git), then retry."
+    note '--dry-run skips package installation; the later preflight will list any missing requirements.'
+  else
+    install_packages "$family" sudo
+  fi
   [[ $dir_set == 1 ]] || dir="$HOME/StePanel"
   fetch_checkout "$repo_url" "$branch" "$dir"
   step 'Starting the guided installer'
@@ -200,13 +205,21 @@ root_handoff() {
   local family=$1 repo_url=$2 branch=$3 admin_user=$4 dir=$5 dir_set=$6
   shift 6
   local -a passthrough=("$@")
+  local dry_run=0
+  [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   [[ $admin_user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || fail 'STEPANEL_BOOTSTRAP_USER must be a simple Linux username.'
-  install_packages "$family"
+  if (( dry_run )); then
+    command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: apt-get install -y git), then retry."
+    note '--dry-run will not install packages or create a sudo account.'
+  else
+    install_packages "$family"
+  fi
   command -v runuser >/dev/null 2>&1 || fail 'runuser (util-linux) is required to continue as the new account.'
 
   if getent passwd "$admin_user" >/dev/null && id -nG "$admin_user" | tr ' ' '\n' | grep -Eqx 'sudo|wheel'; then
     step "Using the existing sudo account $admin_user"
   else
+    (( dry_run == 0 )) || fail "--dry-run needs an existing sudo account. No account was created; rerun as that account or use a normal installation to bootstrap one."
     step "Creating the sudo account $admin_user (StePanel is built and installed from a normal account, not root)"
     local bootstrap_dir
     bootstrap_dir=$(mktemp -d)
@@ -234,8 +247,6 @@ root_handoff() {
   # its extra pseudo-terminal under the installer's sudo leaves hidden
   # password prompts reading one character and echoing the rest.
   cd "$home"
-  local dry_run=0
-  [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
   exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" bash -c "set -Eeuo pipefail

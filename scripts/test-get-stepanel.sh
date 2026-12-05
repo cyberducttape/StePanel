@@ -79,21 +79,27 @@ run_get() {
 }
 mkdir -p "$tmp/home"
 
-# Fresh Ubuntu install: packages through sudo, a clone in ~/StePanel, then the
-# guided installer with the passed-through option.
+# Dry-run uses an existing user-level checkout path without installing host
+# packages, then runs the guided host-plan preview.
 log="$tmp/install.log"
 out=$(run_get "$log" "$ubuntu" --dry-run 2>&1)
-grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils rclone python3 util-linux iproute2 sudo' "$log"
+if grep -Eq 'apt-get -q (update|install)|dnf -q install' "$log"; then
+  echo '--dry-run invoked a package manager' >&2
+  exit 1
+fi
 grep -Fq "git clone --quiet --depth 1 --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
 # --dry-run only checks quotas; it never offers to change the host.
 grep -Fxq 'enable-quotas --check' "$log"
 ! grep -Fxq 'enable-quotas ' "$log"
 grep -Fq 'Starting the guided installer' <<<"$out"
+grep -Fq -- '--dry-run skips package installation' <<<"$out"
 grep -Fq 'Ubuntu 24.04' <<<"$out" && { echo 'recommended host was warned about' >&2; exit 1; }
+grep -Fq '(( dry_run == 0 )) || fail "--dry-run needs an existing sudo account.' "$get"
 
 # Rerun: a clean checkout is fast-forwarded, not recloned.
 out=$(run_get "$log" "$ubuntu" 2>&1)
+grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils rclone python3 util-linux iproute2 sudo' "$log"
 grep -Fq "git -C $tmp/home/StePanel pull --ff-only --quiet" "$log"
 ! grep -Fq 'git clone' "$log"
 grep -Fxq 'install-guided ' "$log"

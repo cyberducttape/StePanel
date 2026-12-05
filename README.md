@@ -116,6 +116,12 @@ checklist** on the overview page. Run the same command again later to upgrade.
 If setup stops partway, it says what happened and what to do next; see
 [installer recovery](docs/INSTALLER_RECOVERY.md).
 
+For a host-plan preview, add `--dry-run`. It skips automatic package
+installation and account creation (root must already have a sudo account), but
+still downloads or updates the checkout, builds local binaries, and may save
+guided settings or rclone credentials. It previews host installation changes;
+it does not make the whole bootstrap read-only.
+
 **What you need ready:** a domain name for the panel, an authenticator app for
 two-factor sign-in, and somewhere for off-site backups (any rclone remote, for
 example S3, Backblaze B2, or SFTP). StePanel also needs disk quotas, which

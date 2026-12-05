@@ -22,11 +22,16 @@ util-linux iproute2 sudo`, or the `dnf` equivalents), offers the guided
 [quota helper](#enable-quotas-on-a-typical-vps) when `/var/www` or `/home`
 lacks enforced user quotas (skipped with `--dry-run`), creates a
 `stepanel-admin` sudo account with
-[`bootstrap-root-user.sh`](../scripts/bootstrap-root-user.sh) when run as root,
+[`bootstrap-root-user.sh`](../scripts/bootstrap-root-user.sh) when run as root
+for a normal installation,
 clones or fast-forwards `~/StePanel` (a checkout with local changes is used
 untouched), and runs the [guided installer](#guided-install-from-current-source)
 below. Every host check, the change plan, and each confirmation still come from
-that installer. Options such as `--dry-run`, `--take-over-host`, and
+that installer. `--dry-run` skips automatic package installation and account
+creation; when run as root it requires an existing sudo account. It still
+downloads or updates the checkout, builds local binaries, and may save guided
+settings or rclone credentials, so it is a host-installation plan preview, not
+a read-only run of the entire bootstrap. Options such as `--take-over-host` and
 `--no-caddy-cache` are passed through, and `--dir DIR` chooses the checkout.
 Add `--preview` (`… | bash -s -- --preview`) to run the loopback-only
 [local evaluation](../README.md#local-evaluation) instead. Prefer to read the
