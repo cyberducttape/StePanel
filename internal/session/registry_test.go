@@ -414,7 +414,9 @@ func TestAddPrunesExpiredAndEvictsOldestAtCapacity(t *testing.T) {
 	now := time.Now().Unix()
 	registry.Entries["expired"] = Entry{Username: "old", Expiry: now - 1}
 	for i := 0; i < 10000; i++ {
-		registry.Entries["session-"+string(rune(i))] = Entry{Username: "user", Expiry: now + int64(i+1)}
+		// Keep every capacity fixture active even if the test crosses a Unix
+		// second boundary before Add performs its expiry prune.
+		registry.Entries["session-"+string(rune(i))] = Entry{Username: "user", Expiry: now + 3600 + int64(i+1)}
 	}
 	if err := registry.Add("new", "user", now+20000); err != nil {
 		t.Fatal(err)
