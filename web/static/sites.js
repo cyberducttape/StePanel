@@ -109,10 +109,28 @@
   // person can see (and copy) what was generated.
   const withGenerateButton = (passwordFieldNode) => {
     const input = passwordFieldNode.querySelector('input');
+    const copyButton = button('Copy', async () => {
+      try {
+        await navigator.clipboard.writeText(input.value);
+        copyButton.textContent = 'Copied';
+        window.setTimeout(() => { if (copyButton.isConnected) copyButton.textContent = 'Copy'; }, 1500);
+      } catch (_) {
+        copyButton.textContent = 'Select to copy';
+        copyButton.title = 'Clipboard access is unavailable. Select the visible password and copy it manually.';
+        window.setTimeout(() => {
+          if (!copyButton.isConnected) return;
+          copyButton.textContent = 'Copy';
+          copyButton.title = '';
+        }, 3000);
+      }
+    }, { className: 'quiet-action', dataset: { passwordCopy: 'true' }, disabled: true });
+    input.addEventListener('input', () => { copyButton.disabled = !input.value; });
     passwordFieldNode.append(button('Generate', () => {
       input.value = generateSecret();
       input.type = 'text';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     }, { className: 'quiet-action' }));
+    passwordFieldNode.append(copyButton);
     return passwordFieldNode;
   };
 
@@ -1540,6 +1558,8 @@
             await ctx.patchJSON(`/api/databases/${encodeURIComponent(db.name)}/credentials`, { user: db.user, password: password.querySelector('input').value });
             form.reset();
             password.querySelector('input').type = 'password';
+            const copyButton = password.querySelector('[data-password-copy]');
+            if (copyButton) { copyButton.disabled = true; copyButton.textContent = 'Copy'; copyButton.title = ''; }
             rotationOutput.textContent = `Credentials rotated for ${db.name}. Update the application secret now.`;
           } catch (error) { rotationOutput.textContent = error.message; }
           finally { buttonNode.disabled = false; }
