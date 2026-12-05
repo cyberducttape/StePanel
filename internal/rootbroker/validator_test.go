@@ -44,6 +44,31 @@ func TestValidateProxyCacheClearRequiresCaddy(t *testing.T) {
 	}
 }
 
+func TestValidateProxySiteCacheClear(t *testing.T) {
+	v := NewValidator("/var/www")
+	tests := []struct {
+		name string
+		req  ProxyRequest
+		ok   bool
+	}{
+		{"valid domains", ProxyRequest{Action: "cache-clear-site", Site: "demo", Domains: []string{"example.com", "www.example.com"}, WebServer: "caddy"}, true},
+		{"wrong server", ProxyRequest{Action: "cache-clear-site", Site: "demo", Domains: []string{"example.com"}, WebServer: "apache"}, false},
+		{"missing site", ProxyRequest{Action: "cache-clear-site", Domains: []string{"example.com"}, WebServer: "caddy"}, false},
+		{"missing domains", ProxyRequest{Action: "cache-clear-site", Site: "demo", WebServer: "caddy"}, false},
+		{"invalid domain", ProxyRequest{Action: "cache-clear-site", Site: "demo", Domains: []string{"example.com/.*"}, WebServer: "caddy"}, false},
+		{"duplicate domains", ProxyRequest{Action: "cache-clear-site", Site: "demo", Domains: []string{"example.com", "example.com"}, WebServer: "caddy"}, false},
+		{"too many domains", ProxyRequest{Action: "cache-clear-site", Site: "demo", Domains: make([]string, 51), WebServer: "caddy"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := v.validateProxyRequest(&tc.req)
+			if (err == nil) != tc.ok {
+				t.Fatalf("validateProxyRequest() error = %v, want valid=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestValidateSiteName(t *testing.T) {
 	v := NewValidator("/var/www")
 

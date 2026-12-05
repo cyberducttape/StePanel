@@ -992,6 +992,26 @@ func (v *Validator) validateProxyRequest(req *ProxyRequest) error {
 		if req.WebServer != "caddy" {
 			return errors.New("Caddy cache operations require the Caddy web server")
 		}
+	case "cache-clear-site":
+		if req.WebServer != "caddy" {
+			return errors.New("Caddy cache operations require the Caddy web server")
+		}
+		if err := v.ValidateSiteName(req.Site); err != nil {
+			return err
+		}
+		if len(req.Domains) == 0 || len(req.Domains) > 50 {
+			return errors.New("site cache clearing requires between 1 and 50 domains")
+		}
+		seen := make(map[string]struct{}, len(req.Domains))
+		for _, domain := range req.Domains {
+			if err := v.ValidateDomain(domain); err != nil {
+				return err
+			}
+			if _, exists := seen[domain]; exists {
+				return errors.New("site cache clearing domains must be unique")
+			}
+			seen[domain] = struct{}{}
+		}
 	default:
 		return errors.New("unsupported proxy action")
 	}

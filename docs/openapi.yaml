@@ -618,6 +618,26 @@ paths:
       x-stepanel-cli: sites list
       responses:
         '200': {description: Sites with document roots, routes, applications, and managed database counts}
+  /api/v1/sites/cache/clear:
+    post:
+      summary: Clear cached static files for one website
+      operationId: clearSiteCache
+      description: Requires site:deploy and site ownership. Clears cached images, stylesheets, scripts, and fonts for the site's managed Caddy domains without affecting other websites. The server-wide administrator cache purge remains a separate operation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [site]
+              properties:
+                site: {type: string, pattern: '^[a-z0-9_-]{1,32}$'}
+      responses:
+        '200': {description: Website cache cleared}
+        '403': {description: Authentication, tenant ownership, API scope, or CSRF requirement failed}
+        '409': {description: Caddy caching is disabled or the website has no connected domain}
+        '422': {description: Invalid site name}
+        '503': {description: Managed domains or cache service are temporarily unavailable}
   /api/v1/install/progress:
     get:
       summary: Check notification, first website, and recovery verification progress

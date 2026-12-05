@@ -98,11 +98,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let requireSecuritySetup = false;
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.route('**/panel', async (route) => {
-    if (!requireSecuritySetup) return route.continue();
     const response = await route.fetch();
-    const body = (await response.text())
-      .replace('data-password-reset-required="false"', 'data-password-reset-required="true"')
-      .replace('data-mfa-enrollment-required="false"', 'data-mfa-enrollment-required="true"');
+    let body = (await response.text()).replace(/data-caddy-cache-status="[^"]*"/, 'data-caddy-cache-status="enabled"');
+    if (requireSecuritySetup) {
+      body = body
+        .replace('data-password-reset-required="false"', 'data-password-reset-required="true"')
+        .replace('data-mfa-enrollment-required="false"', 'data-mfa-enrollment-required="true"');
+    }
     await route.fulfill({ response, body });
   });
   await page.route('**/api/account/hosting', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(hosting) }));
@@ -118,6 +120,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let backupChecklistRequests = 0;
   let suspensionRequests = 0;
   let overviewRequests = 0;
+  const siteCacheClearRequests = [];
   await page.route('**/api/sites/recovery/**', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -381,6 +384,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     body: JSON.stringify({ site: 'e2e-shop', domain: 'connect.example.org', state: 'pending', txt_name: '_stepanel.connect.example.org', txt_value: 'customer-proof-token' }),
   }));
   await page.route('**/api/sites/domains/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"verified"}' }));
+  await page.route('**/api/sites/cache/clear', (route) => {
+    siteCacheClearRequests.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"cleared"}' });
+  });
   await page.route('**/api/sites/deploy', (route) => {
     const body = route.request().postDataJSON();
     if (!body.preview_token) {
@@ -404,6 +411,12 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
   await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
   expect(connectedDomain).toBe(true);
+  await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=overview'; });
+  const clearSiteCache = page.getByRole('button', { name: 'Clear this website’s cache' });
+  await expect(clearSiteCache).toBeVisible();
+  await clearSiteCache.click();
+  await expect(page.locator('#workspace-panel')).toContainText('The cache for this website was cleared.');
+  expect(siteCacheClearRequests).toEqual([{ site: 'e2e-shop' }]);
 
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');

@@ -1006,6 +1006,7 @@ func TestBrokerProxyOperationsUseConcreteHelperContract(t *testing.T) {
 		"apply) [ \"$2\" = demo ] && [ \"$3\" = app.example.com ] && [ \"$4\" = 127.0.0.1:3000 ] ;;\n" +
 		"reload) [ \"$#\" -eq 1 ] ;;\n" +
 		"cache-clear) [ \"$#\" -eq 1 ] ;;\n" +
+		"cache-clear-site) [ \"$#\" -eq 4 ] && [ \"$2\" = demo ] && [ \"$3\" = app.example.com ] && [ \"$4\" = www.example.com ] ;;\n" +
 		"delete) [ \"$2\" = demo-app_example_com.caddy ] && { [ \"$#\" -eq 2 ] || { [ \"$#\" -eq 3 ] && [ \"$3\" = app.example.com ]; }; } ;;\n*) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -1019,6 +1020,7 @@ func TestBrokerProxyOperationsUseConcreteHelperContract(t *testing.T) {
 		{Action: "apply", Site: "demo", Domain: "app.example.com", Backend: "127.0.0.1:3000", WebServer: "caddy"},
 		{Action: "reload", WebServer: "caddy"},
 		{Action: "cache-clear", WebServer: "caddy"},
+		{Action: "cache-clear-site", Site: "demo", Domains: []string{"app.example.com", "www.example.com"}, WebServer: "caddy"},
 		{Action: "delete", Name: "demo-app_example_com.caddy", WebServer: "caddy"},
 		{Action: "delete", Name: "demo-app_example_com.caddy", Site: "demo", Domain: "app.example.com", WebServer: "caddy"},
 	}

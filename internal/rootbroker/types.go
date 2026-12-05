@@ -322,9 +322,10 @@ type VhostResponse struct {
 // --- Proxy Operations ---
 
 type ProxyRequest struct {
-	Action    string            `json:"action"` // apply, reload, delete
+	Action    string            `json:"action"` // apply, reload, delete, cache-clear, cache-clear-site
 	Site      string            `json:"site,omitempty"`
 	Domain    string            `json:"domain,omitempty"`
+	Domains   []string          `json:"domains,omitempty"`
 	Backend   string            `json:"backend,omitempty"`
 	Name      string            `json:"name,omitempty"`
 	WebServer string            `json:"webserver"`           // caddy, apache, nginx, openlitespeed (or legacy ols)

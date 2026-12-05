@@ -9,6 +9,7 @@
   const isAdministrator = document.body.dataset.isAdministrator === 'true';
   const accountRole = document.body.dataset.accountRole || 'owner';
   const webserver = document.body.dataset.webserver || 'caddy';
+  const caddyCacheStatus = document.body.dataset.caddyCacheStatus || 'unknown';
   let currentActiveSiteCount = null;
   const roleScopes = {
     developer: new Set(['site:read', 'site:deploy', 'deploy:write', 'environment:read', 'environment:write', 'logs:read', 'backup:read', 'backup:create', 'database:read', 'redis:read', 'files:read', 'files:write']),
@@ -211,6 +212,27 @@
     { id: 'security', label: 'Security', render: renderSecurityTab },
     { id: 'settings', label: 'Settings', render: renderSettingsTab },
   ];
+
+  function websiteCacheControls(site, routes, ctx) {
+    if (webserver !== 'caddy' || caddyCacheStatus !== 'enabled') return null;
+    const status = el('p', { role: 'status', 'aria-live': 'polite' }, 'Clear cached files if visitors still see an older version after you update it.');
+    return el('section', { className: 'import-note lifecycle-customer-help' }, [
+      el('strong', {}, 'Website file cache'),
+      el('p', {}, 'This clears cached images, stylesheets, scripts, and fonts for this website’s connected domains. Other websites are not affected.'),
+      ctx.can('site:deploy') && routes.length
+        ? ctx.button('Clear this website’s cache', async () => {
+          status.textContent = 'Clearing this website’s cache…';
+          try {
+            await ctx.postJSON('/api/sites/cache/clear', { site });
+            status.textContent = 'The cache for this website was cleared.';
+          } catch (error) {
+            status.textContent = error.message || 'The website cache could not be cleared.';
+          }
+        })
+        : el('p', {}, ctx.can('site:deploy') ? 'Connect a domain before clearing the website cache.' : 'Ask your account owner or hosting provider to clear the website cache.'),
+      status,
+    ]);
+  }
 
   // The open workspace's site/tab is reflected in the URL hash so a refresh,
   // a bookmark, or the browser back/forward buttons behave the way they do
@@ -811,6 +833,7 @@
       el('p', { className: 'panel-intro' }, 'A quick read on whether this site is healthy: what is deployed, when it last backed up, and what changed most recently.'),
       el('div', { className: 'workspace-panel-actions' }, [el('a', { className: 'primary-action', href: workspaceHash(site, 'journey') }, 'Open guided site workflow')]),
       grid,
+      ctx.isAdministrator ? null : websiteCacheControls(site, routes, ctx),
       incidentSection,
     );
 

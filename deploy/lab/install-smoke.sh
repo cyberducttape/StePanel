@@ -632,6 +632,9 @@ else
   archived_backup="$public_root/archives/backup.tar.gz"
   symlink_target="/var/www/sites/$site/.stepanel-caddy-outside-secret"
   symlink_path="$public_root/stepanel-outside-secret"
+  cache_isolation_site=ci-cache-isolation
+  cache_isolation_asset="/var/www/sites/$cache_isolation_site/public/stepanel-cache-isolation.css"
+  cache_isolation_route="site-${cache_isolation_site}-ci_cache_isolation_localhost.caddy"
   mkdir -p "$public_root/nested/.git" "$public_root/database" "$public_root/archives"
   printf '%s\n' 'must-not-be-served' > "$sensitive_file"
   printf '%s\n' 'nested-secret' > "$nested_env"
@@ -640,7 +643,11 @@ else
   printf '%s\n' 'backup-secret' > "$archived_backup"
   printf '%s\n' 'must-not-be-followed' > "$symlink_target"
   runuser -u "$site_user" -- ln -s ../.stepanel-caddy-outside-secret "$symlink_path"
-  trap 'rm -f "$sensitive_file" "$nested_env" "$nested_git_config" "$database_export" "$archived_backup" "$symlink_target" "$symlink_path" "$cache_asset" "$cache_headers"; if [[ -d "$activation_old_root" ]]; then rm -rf "$public_root"; mv "$activation_old_root" "$public_root"; fi; rm -f "$activation_marker"' EXIT
+  cache_isolation_cleanup() {
+    /usr/local/sbin/stepanel-vhostctl delete "$cache_isolation_route" ci-cache-isolation.localhost >/dev/null 2>&1 || true
+    /usr/local/sbin/stepanel-sitectl delete "$cache_isolation_site" >/dev/null 2>&1 || true
+  }
+  trap 'rm -f "$sensitive_file" "$nested_env" "$nested_git_config" "$database_export" "$archived_backup" "$symlink_target" "$symlink_path" "$cache_asset" "$cache_headers" "$cache_isolation_asset"; cache_isolation_cleanup; if [[ -d "$activation_old_root" ]]; then rm -rf "$public_root"; mv "$activation_old_root" "$public_root"; fi; rm -f "$activation_marker"' EXIT
   caddy_https_status() {
     local request_path=$1 status=000
     for _ in {1..15}; do
@@ -739,7 +746,19 @@ else
     echo "A public cache API request unexpectedly changed the cached asset (HTTP $cache_status, body: $cache_body)" >&2
     exit 1
   }
-  /usr/local/sbin/stepanel-proxyctl cache-clear
+  /usr/local/sbin/stepanel-sitectl prepare "$cache_isolation_site"
+  install -d -m 0755 -o "$(stat -c %U "/var/www/sites/$cache_isolation_site")" -g "$(stat -c %G "/var/www/sites/$cache_isolation_site")" "/var/www/sites/$cache_isolation_site/public"
+  printf '%s' isolated-version-one > "$cache_isolation_asset"
+  /usr/local/sbin/stepanel-sitectl seal "$cache_isolation_site"
+  apply_smoke_vhost "$cache_isolation_site" ci-cache-isolation.localhost
+  other_cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-cache-isolation.localhost:443:127.0.0.1 https://ci-cache-isolation.localhost/stepanel-cache-isolation.css)
+  [[ ${other_cache_response##*$'\n'} == 200 && ${other_cache_response%$'\n'*} == isolated-version-one ]] || {
+    echo "Caddy second-site cache fixture failed: $other_cache_response" >&2
+    exit 1
+  }
+  printf '%s' isolated-version-two > "$cache_isolation_asset"
+  /usr/local/sbin/stepanel-proxyctl cache-clear-site "$site" ci-smoke.localhost
   cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
     --resolve ci-smoke.localhost:443:127.0.0.1 https://ci-smoke.localhost/stepanel-cache-probe.css)
   cache_status=${cache_response##*$'\n'}
@@ -748,6 +767,20 @@ else
     echo "Caddy cache purge did not reveal the updated static asset (HTTP $cache_status, body: $cache_body)" >&2
     exit 1
   }
+  other_cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-cache-isolation.localhost:443:127.0.0.1 https://ci-cache-isolation.localhost/stepanel-cache-isolation.css)
+  [[ ${other_cache_response##*$'\n'} == 200 && ${other_cache_response%$'\n'*} == isolated-version-one ]] || {
+    echo "Clearing one site's cache affected another site's cached response: $other_cache_response" >&2
+    exit 1
+  }
+  /usr/local/sbin/stepanel-proxyctl cache-clear
+  other_cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
+    --resolve ci-cache-isolation.localhost:443:127.0.0.1 https://ci-cache-isolation.localhost/stepanel-cache-isolation.css)
+  [[ ${other_cache_response##*$'\n'} == 200 && ${other_cache_response%$'\n'*} == isolated-version-two ]] || {
+    echo "Global cache purge did not clear the second site's cache: $other_cache_response" >&2
+    exit 1
+  }
+  cache_isolation_cleanup
   rm -f "$cache_asset"
   [[ ! -e $activation_old_root && ! -L $activation_old_root ]] || { echo 'stale Caddy activation fixture exists' >&2; exit 1; }
   activation_uid=$(stat -c %u "$public_root")

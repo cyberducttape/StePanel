@@ -1747,6 +1747,12 @@ func (b *Broker) handleProxyRequest(ctx context.Context, req *ProxyRequest) (*Re
 			return &Response{OK: false, Error: "Caddy cache operations require the Caddy web server"}, nil
 		}
 		return b.runProxyCommand(ctx, []string{"cache-clear"}, ProxyResponse{CacheCleared: true})
+	case "cache-clear-site":
+		if req.WebServer != "caddy" {
+			return &Response{OK: false, Error: "Caddy cache operations require the Caddy web server"}, nil
+		}
+		args := append([]string{"cache-clear-site", req.Site}, req.Domains...)
+		return b.runProxyCommand(ctx, args, ProxyResponse{CacheCleared: true})
 	case "delete":
 		return b.proxyDelete(ctx, req)
 	default:

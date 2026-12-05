@@ -24,6 +24,24 @@ cache-clear)
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to clear the Caddy response cache' >&2; exit 1; }
   curl --fail --silent --show-error --max-time 10 --unix-socket /run/caddy/stepanel-admin.sock --request PURGE http://localhost/stepanel-cache-admin/souin/flush >/dev/null
   ;;
+cache-clear-site)
+  (( $# >= 3 && $# <= 52 )) || { echo 'usage: stepanel-caddy-proxyctl cache-clear-site SITE DOMAIN...' >&2; exit 64; }
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to clear the Caddy response cache' >&2; exit 1; }
+  site=$2
+  [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+  shift 2
+  domain_re='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+  declare -A seen_domains=()
+  for domain in "$@"; do
+    domain=${domain,,}
+    [[ $domain =~ $domain_re ]] || { echo 'invalid domain' >&2; exit 1; }
+    [[ ! ${seen_domains[$domain]+present} ]] || { echo 'duplicate domain' >&2; exit 1; }
+    seen_domains[$domain]=1
+    domain_pattern=${domain//./[.]}
+    key_pattern="(?i)^(GET|HEAD)-(http|https)-${domain_pattern}[.]?(:[0-9]{1,5})?-.*$"
+    curl --fail --silent --show-error --max-time 10 --unix-socket /run/caddy/stepanel-admin.sock --request PURGE --request-target "/stepanel-cache-admin/souin/${key_pattern}" http://localhost/ >/dev/null
+  done
+  ;;
 apply)
   (( $# == 4 )) || { echo 'usage: stepanel-caddy-proxyctl apply SITE DOMAIN BACKEND' >&2; exit 64; }
   site=$2; domain=${3,,}; backend=$4
@@ -59,5 +77,5 @@ delete)
     exit 1
   fi
   rm -f "$backup"; ;;
-*) echo 'usage: stepanel-caddy-proxyctl apply SITE DOMAIN BACKEND | delete NAME [DOMAIN]' >&2; exit 64;;
+*) echo 'usage: stepanel-caddy-proxyctl apply SITE DOMAIN BACKEND | delete NAME [DOMAIN] | cache-clear-site SITE DOMAIN...' >&2; exit 64;;
 esac
