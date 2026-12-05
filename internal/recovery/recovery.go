@@ -239,6 +239,36 @@ func (s *Store) LatestPassed(ctx context.Context, site string) (*Rehearsal, erro
 	return s.one(ctx, `SELECT `+rehearsalColumns+` FROM recovery_rehearsals WHERE site = ? AND outcome = 'passed' ORDER BY started_at DESC, id DESC LIMIT 1`, site)
 }
 
+// LatestPassingSites returns sites whose newest rehearsal passed. A newer
+// failed rehearsal invalidates an older passing result, matching Latest's
+// operational meaning while using one bounded database query for all sites.
+func (s *Store) LatestPassingSites(ctx context.Context) (map[string]struct{}, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT r.site FROM recovery_rehearsals AS r
+		WHERE r.outcome = 'passed' AND NOT EXISTS (
+			SELECT 1 FROM recovery_rehearsals AS newer
+			WHERE newer.site = r.site AND
+			(newer.started_at > r.started_at OR (newer.started_at = r.started_at AND newer.id > r.id))
+		)`)
+	if err != nil {
+		return nil, fmt.Errorf("list sites with a passing latest rehearsal: %w", err)
+	}
+	defer rows.Close()
+	sites := make(map[string]struct{})
+	for rows.Next() {
+		var site string
+		if err := rows.Scan(&site); err != nil {
+			return nil, fmt.Errorf("scan passing rehearsal site: %w", err)
+		}
+		if site != "" {
+			sites[site] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read passing rehearsal sites: %w", err)
+	}
+	return sites, nil
+}
+
 // LatestApplicationProofs returns a site's latest attempted application proof
 // only when that attempt passed. A newer failed attempt invalidates a previous
 // proof; archive-only rehearsals and unsupported/skipped application proofs do

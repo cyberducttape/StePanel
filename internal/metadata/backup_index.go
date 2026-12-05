@@ -186,13 +186,31 @@ func (idx *BackupIndex) OffsiteBackupEvidence(target, site, backup string) (trac
 }
 
 func (idx *BackupIndex) OffsiteSummary(target string) (OffsiteBackupSummary, error) {
+	return idx.offsiteSummary(target, "")
+}
+
+// OffsiteSummaryForSite returns replication and restore evidence for one site.
+func (idx *BackupIndex) OffsiteSummaryForSite(target, site string) (OffsiteBackupSummary, error) {
+	if site == "" {
+		return OffsiteBackupSummary{}, errors.New("site is required")
+	}
+	return idx.offsiteSummary(target, site)
+}
+
+func (idx *BackupIndex) offsiteSummary(target, site string) (OffsiteBackupSummary, error) {
 	var s OffsiteBackupSummary
 	if idx == nil || idx.db == nil {
 		return s, errors.New("backup index is unavailable")
 	}
 	hash := offsiteTargetHash(target)
 	var uploaded, restored, pending sql.NullInt64
-	err := idx.db.QueryRow(`SELECT MAX(uploaded_at),MAX(restore_verified_at),MIN(CASE WHEN uploaded_at IS NULL THEN created_at END),COUNT(*),COALESCE(SUM(CASE WHEN uploaded_at IS NULL THEN 1 ELSE 0 END),0) FROM offsite_backup_state WHERE target_hash=?`, hash).Scan(&uploaded, &restored, &pending, &s.TrackedBackups, &s.UnreplicatedBackups)
+	query := `SELECT MAX(uploaded_at),MAX(restore_verified_at),MIN(CASE WHEN uploaded_at IS NULL THEN created_at END),COUNT(*),COALESCE(SUM(CASE WHEN uploaded_at IS NULL THEN 1 ELSE 0 END),0) FROM offsite_backup_state WHERE target_hash=?`
+	args := []any{hash}
+	if site != "" {
+		query += ` AND site=?`
+		args = append(args, site)
+	}
+	err := idx.db.QueryRow(query, args...).Scan(&uploaded, &restored, &pending, &s.TrackedBackups, &s.UnreplicatedBackups)
 	if err != nil {
 		return s, err
 	}

@@ -110,7 +110,7 @@ func run(base, token string, args []string, stdin io.Reader, stdout, stderr io.W
 		return writeCompletion(args[1], stdout)
 	}
 	if args[0] == "install" {
-		return runInstallationCommand(args[1:], stdout, stderr)
+		return runInstallationCommand(args[1:], base, token, stdout, stderr)
 	}
 	c := stepanel.New(base, token)
 	ctx := context.Background()

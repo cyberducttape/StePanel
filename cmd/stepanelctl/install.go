@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/cyberducttape/StePanel/sdk/go/stepanel"
 )
 
 const installationStatePath = "/var/lib/stepanel/installation-state.json"
@@ -146,7 +148,7 @@ func runInstallDoctor(out io.Writer) error {
 	return nil
 }
 
-func runInstallationCommand(args []string, out, errOut io.Writer) error {
+func runInstallationCommand(args []string, base, token string, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintln(out, "usage: stepanelctl install doctor|plan|status|resume|verify|report")
 		return nil
@@ -166,7 +168,15 @@ func runInstallationCommand(args []string, out, errOut io.Writer) error {
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install status")
 		}
-		return printInstallationStatus(state, out)
+		if err := printInstallationStatus(state, out); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Live verification:")
+		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		for _, check := range checks {
+			fmt.Fprintf(out, "  %-30s %-8s %s\n", check.Name, check.Status, check.Detail)
+		}
+		return nil
 	case "plan":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install plan")
@@ -177,6 +187,7 @@ func runInstallationCommand(args []string, out, errOut io.Writer) error {
 			return errors.New("usage: stepanelctl install verify")
 		}
 		checks := verifyInstallation(state)
+		checks = append(checks, verifyInstallationApplicationProgress(base, token)...)
 		for _, check := range checks {
 			fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
 		}
@@ -189,6 +200,7 @@ func runInstallationCommand(args []string, out, errOut io.Writer) error {
 			return errors.New("usage: stepanelctl install resume")
 		}
 		checks := verifyInstallation(state)
+		checks = append(checks, verifyInstallationApplicationProgress(base, token)...)
 		for _, check := range checks {
 			fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
 		}
@@ -206,7 +218,7 @@ func runInstallationCommand(args []string, out, errOut io.Writer) error {
 		report := struct {
 			Installation installationState   `json:"installation"`
 			Checks       []installationCheck `json:"checks"`
-		}{state, verifyInstallation(state)}
+		}{state, append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)}
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(report)
@@ -365,6 +377,64 @@ func verifyOffsiteStorage(target string) installationCheck {
 		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "read-only remote check failed; run `sudo -v`, inspect credentials and provider access, then resume"}
 	}
 	return installationCheck{Name: "offsite backup access", Status: "PASS", Detail: "StePanel service-account credentials can access the configured remote; this read-only check does not verify upload permissions"}
+}
+
+type installationAPIProgress struct {
+	SiteCount                    int  `json:"site_count"`
+	RehearsedSiteCount           int  `json:"rehearsed_site_count"`
+	FirstWebsiteComplete         bool `json:"first_website_complete"`
+	RecoveryVerificationComplete bool `json:"recovery_verification_complete"`
+	OffsiteRestoreVerified       bool `json:"offsite_restore_verified"`
+}
+
+func verifyInstallationApplicationProgress(base, token string) []installationCheck {
+	if strings.TrimSpace(token) == "" {
+		return []installationCheck{
+			{Name: "first website", Status: "PENDING", Detail: "set STEPANEL_TOKEN to an administrator API token with admin:read scope, then resume"},
+			{Name: "recovery verification", Status: "PENDING", Detail: "a token is required to verify a website, restore rehearsal, and offsite restore"},
+		}
+	}
+	client := stepanel.New(base, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	response, err := client.Do(ctx, http.MethodGet, "/api/install/progress", nil, "", nil)
+	if err != nil {
+		return []installationCheck{
+			{Name: "first website", Status: "PENDING", Detail: "installation progress API is unavailable: " + err.Error()},
+			{Name: "recovery verification", Status: "PENDING", Detail: "installation progress API is unavailable"},
+		}
+	}
+	defer response.Body.Close()
+	if response.Status < 200 || response.Status >= 300 {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		message := fmt.Sprintf("installation progress API returned HTTP %d", response.Status)
+		if strings.TrimSpace(string(detail)) != "" {
+			message += ": " + strings.TrimSpace(string(detail))
+		}
+		return []installationCheck{
+			{Name: "first website", Status: "PENDING", Detail: message},
+			{Name: "recovery verification", Status: "PENDING", Detail: message},
+		}
+	}
+	var progress installationAPIProgress
+	if err := json.NewDecoder(io.LimitReader(response.Body, (1<<20)+1)).Decode(&progress); err != nil {
+		detail := "installation progress response could not be decoded"
+		return []installationCheck{{Name: "first website", Status: "PENDING", Detail: detail}, {Name: "recovery verification", Status: "PENDING", Detail: detail}}
+	}
+	first := installationCheck{Name: "first website", Status: "PENDING", Detail: "create the first website from the supported template list"}
+	if progress.FirstWebsiteComplete {
+		first.Status, first.Detail = "PASS", fmt.Sprintf("%d active website(s) detected", progress.SiteCount)
+	}
+	recovery := installationCheck{Name: "recovery verification", Status: "PENDING", Detail: "create and verify an offsite backup, then complete a restore rehearsal"}
+	if progress.RecoveryVerificationComplete {
+		recovery.Status = "PASS"
+		recovery.Detail = fmt.Sprintf("%d website(s) have a passing rehearsal and an offsite restore is verified", progress.RehearsedSiteCount)
+	} else if progress.SiteCount == 0 {
+		recovery.Detail = "create the first website before taking a backup and rehearsing its restore"
+	} else if !progress.OffsiteRestoreVerified {
+		recovery.Detail = "a website exists; verify an offsite restore after creating its backup"
+	}
+	return []installationCheck{first, recovery}
 }
 
 func failedChecks(checks []installationCheck) bool {

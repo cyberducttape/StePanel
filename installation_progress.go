@@ -1,0 +1,83 @@
+package stepanel
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+type installationProgressResponse struct {
+	SiteCount                    int        `json:"site_count"`
+	RehearsedSiteCount           int        `json:"rehearsed_site_count"`
+	FirstWebsiteComplete         bool       `json:"first_website_complete"`
+	RecoveryVerificationComplete bool       `json:"recovery_verification_complete"`
+	OffsiteRestoreVerified       bool       `json:"offsite_restore_verified"`
+	LastVerifiedOffsiteRestore   *time.Time `json:"last_verified_offsite_restore,omitempty"`
+	CheckedAt                    time.Time  `json:"checked_at"`
+}
+
+// installationProgress returns aggregate evidence for the final two local
+// installation phases. It is administrator-only and deliberately omits site
+// names and credentials so it is safe to combine with the public status file.
+func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
+	if !a.requireCustomerScope(w, r, "admin:read") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), overviewBuildTimeout)
+	defer cancel()
+	var sites []siteOverview
+	var err error
+	if a.MetadataCache != nil {
+		sites, err = a.MetadataCache.GetOrBuildSiteOverviews(ctx, a.buildSiteOverviewSnapshotContext)
+	} else {
+		sites, err = a.buildSiteOverviewSnapshotContext(ctx)
+	}
+	if err != nil {
+		http.Error(w, "installation site progress is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	active := make(map[string]struct{}, len(sites))
+	for _, site := range sites {
+		if site.Exists && site.Site != "" {
+			active[site.Site] = struct{}{}
+		}
+	}
+	var passed map[string]struct{}
+	if a.Recovery != nil {
+		passed, err = a.Recovery.LatestPassingSites(ctx)
+		if err != nil {
+			http.Error(w, "installation recovery progress is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	rehearsedCount := 0
+	offsiteVerified := false
+	var lastRestore *time.Time
+	for site := range active {
+		if _, ok := passed[site]; ok {
+			rehearsedCount++
+			if a.Config.OffsiteTarget == "" || a.BackupIndex == nil {
+				continue
+			}
+			summary, summaryErr := a.BackupIndex.OffsiteSummaryForSite(a.Config.OffsiteTarget, site)
+			if summaryErr != nil || summary.LastVerifiedRestore == nil {
+				continue
+			}
+			offsiteVerified = true
+			if lastRestore == nil || summary.LastVerifiedRestore.After(*lastRestore) {
+				t := *summary.LastVerifiedRestore
+				lastRestore = &t
+			}
+		}
+	}
+	recoveryComplete := len(active) > 0 && rehearsedCount > 0 && offsiteVerified
+	writeJSON(w, http.StatusOK, installationProgressResponse{
+		SiteCount:                    len(active),
+		RehearsedSiteCount:           rehearsedCount,
+		FirstWebsiteComplete:         len(active) > 0,
+		RecoveryVerificationComplete: recoveryComplete,
+		OffsiteRestoreVerified:       offsiteVerified,
+		LastVerifiedOffsiteRestore:   lastRestore,
+		CheckedAt:                    time.Now().UTC(),
+	})
+}

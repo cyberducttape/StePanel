@@ -598,6 +598,15 @@ paths:
       x-stepanel-cli: sites list
       responses:
         '200': {description: Sites with document roots, routes, applications, and managed database counts}
+  /api/v1/install/progress:
+    get:
+      summary: Check first website and recovery verification progress
+      operationId: getInstallationProgress
+      description: Administrator-only aggregate evidence. Returns counts and phase booleans without exposing site names, credentials, or backup paths.
+      responses:
+        '200': {description: Whether an active website, passing restore rehearsal, and offsite restore have been verified}
+        '403': {description: Administrator API scope is required}
+        '503': {description: Site or recovery evidence is temporarily unavailable}
   /api/v1/site-capabilities:
     get:
       summary: Report site provisioning capabilities and blockers

@@ -59,6 +59,7 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/api/sites", allowMethods(a.Auth.Require(http.HandlerFunc(a.sites)), http.MethodGet, http.MethodHead, http.MethodPost))
 	mux.Handle("/api/site-capabilities", allowMethods(a.Auth.Require(http.HandlerFunc(a.siteCapabilities)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/sites/overview", allowMethods(a.Auth.Require(http.HandlerFunc(a.siteOverviewList)), http.MethodGet, http.MethodHead))
+	mux.Handle("/api/install/progress", allowMethods(a.Auth.Require(http.HandlerFunc(a.installationProgress)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/sites/overview/", allowMethods(a.Auth.Require(http.HandlerFunc(a.siteOverviewResource)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/sites/recovery/", allowMethods(a.Auth.Require(http.HandlerFunc(a.siteRecovery)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/sites/environment/", allowMethods(a.Auth.Require(http.HandlerFunc(a.siteEnvironment)), http.MethodGet, http.MethodPut, http.MethodDelete))
