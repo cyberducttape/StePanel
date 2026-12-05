@@ -271,7 +271,7 @@ func (setupHost) ProbeOffsite(target string) error {
 // off-site copy: it is not off-site, and the sandboxed panel service
 // (ProtectSystem=strict) cannot write outside its own directories, so the
 // install would pass this root-run probe and then fail its health check.
-var errLocalFolderRemote = errors.New("this remote is a folder on this server, not off-site storage, and the panel service cannot write there; configure S3, Backblaze B2, SFTP, or another network remote with `sudo rclone config`")
+var errLocalFolderRemote = errors.New("this remote is a folder on this server, not off-site storage, and the panel service cannot write there; configure S3, Backblaze B2, SFTP, or another network remote with `rclone config` as your administrator account")
 
 // rcloneConfigDump returns `rclone config dump` output: remote name to its
 // settings, including "type".

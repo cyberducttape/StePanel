@@ -268,6 +268,11 @@ func TestSetupRefusesLocalFolderBackupRemotes(t *testing.T) {
 		if got := err != nil; got != refused {
 			t.Errorf("refuseLocalFolderRemote(%q) = %v, want refused=%v", target, err, refused)
 		}
+		if target == "offsite:/srv/backups" && err != nil {
+			if !strings.Contains(err.Error(), "rclone config` as your administrator account") || strings.Contains(err.Error(), "sudo rclone config") {
+				t.Errorf("local-folder guidance does not use the wizard's rclone account: %v", err)
+			}
+		}
 	}
 	if err := refuseLocalFolderRemote("offsite:/x", func() ([]byte, error) { return nil, errors.New("no rclone") }); err != nil {
 		t.Errorf("unreadable configuration should defer to the access probe, got %v", err)
