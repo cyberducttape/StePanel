@@ -103,6 +103,9 @@ func TestCaddyCacheDashboardMatchesConfiguredSetting(t *testing.T) {
 			if !strings.Contains(rendered.String(), tc.want) || strings.Contains(rendered.String(), tc.unwanted) {
 				t.Fatalf("cache UI does not match status=%s", tc.status)
 			}
+			if tc.status == caddyCacheEnabled && !strings.Contains(rendered.String(), "all Caddy-hosted websites on this server") {
+				t.Fatal("enabled cache UI does not disclose that clearing the cache affects every Caddy-hosted website")
+			}
 		})
 	}
 }
