@@ -24,7 +24,21 @@ func main() {
 	token := flag.String("token", os.Getenv("STEPANEL_TOKEN"), "scoped API token (prefer STEPANEL_TOKEN)")
 	flag.Usage = usage
 	flag.Parse()
-	if err := runCLI(*base, *token, flag.Args(), os.Stdin, os.Stdout, os.Stderr); err != nil {
+	args := flag.Args()
+	installURLSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "url" {
+			installURLSet = true
+		}
+	})
+	// Native installations bind the panel to loopback port 8090 behind the
+	// selected reverse proxy. Keep the general CLI default at 8080 for local
+	// development/container installs, while making install status work on the
+	// host without requiring a URL override.
+	if len(args) > 0 && args[0] == "install" && !installURLSet && strings.TrimSpace(os.Getenv("STEPANEL_URL")) == "" {
+		*base = "http://127.0.0.1:8090"
+	}
+	if err := runCLI(*base, *token, args, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
