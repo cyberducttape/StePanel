@@ -52,7 +52,7 @@ func TestPublicIPv4ConfigurationRejectsNonPublicAddresses(t *testing.T) {
 	if err := ValidateConfig(cfg); err != nil {
 		t.Fatalf("valid public IPv4 rejected: %v", err)
 	}
-	for _, value := range []string{"192.0.2.10", "203.0.113.10", "100.64.0.5", "10.0.0.1", "2001:db8::1", "not-an-ip"} {
+	for _, value := range []string{"192.0.2.10", "203.0.113.10", "100.64.0.5", "10.0.0.1", "240.0.0.1", "255.255.255.255", "2001:db8::1", "not-an-ip"} {
 		t.Run(value, func(t *testing.T) {
 			cfg := LoadConfig()
 			cfg.PublicIPv4 = value
