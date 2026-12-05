@@ -184,8 +184,10 @@ Its first six-host shard is in progress. No repetitions count toward the gate
 until the full cohort passes and every host result and diagnostic artifact is
 reviewed. The earlier cohort
 ([47252468218](https://github.com/cyberducttape/StePanel/actions/runs/47252468218))
-remains active on stale source `b7753ed25062dd79b5862000ffd3a874791db2e2`
-and does not count toward current-source certification.
+was cancelled on 2026-12-05 during repetition 11, after repetitions 1–10 had
+completed, because it used stale source
+`b7753ed25062dd79b5862000ffd3a874791db2e2`. None of its repetitions count
+toward current-source certification.
 
 The latest local repository-level production-gate run is recorded in
 [`2026-10-30-repository-production-gate-cab5cd4.md`](./lab-results/2026-10-30-repository-production-gate-cab5cd4.md)
