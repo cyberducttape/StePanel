@@ -325,6 +325,8 @@ test('first-run readiness translates storage checks into readable next steps', a
       checks: {
         backup_capacity: { ready: false, detail: '1073741824 bytes free; minimum is 5368709120' },
         import_capacity: { ready: false, detail: '2147483648 bytes free; minimum is 5368709120' },
+        job_capacity: { ready: false, detail: 'job state storage is nearly full' },
+        recovery_capacity: { ready: false, detail: 'recovery journal storage is unavailable' },
       },
     }),
   }));
@@ -336,6 +338,8 @@ test('first-run readiness translates storage checks into readable next steps', a
   await expect(healthStep).toContainText('Import staging storage: 2.0 GiB free; 5.0 GiB required.');
   await expect(healthStep).not.toContainText('1073741824');
   await expect(healthStep).not.toContainText('backup_capacity');
+  await expect(healthStep).toContainText('2 more checks need attention. Open the health details below to see the full list.');
+  await expect(healthStep.getByRole('link', { name: 'Show what needs attention' })).toHaveAttribute('href', '#controlPlaneDetailsToggle');
 });
 
 test('first-run alert warning explains how to configure and verify delivery', async ({ page }) => {

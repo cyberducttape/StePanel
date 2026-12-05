@@ -188,6 +188,7 @@
           check?.detail === 'no SMTP or webhook alert destination is configured'
         ));
         const details = (onlyPendingFirstWorkload ? [] : blockingFailures).slice(0, 2).map(([name, check]) => readinessFailure(name, check));
+        const remainingFailureCount = Math.max(0, blockingFailures.length - details.length);
         const alertSetupNeeded = blockingFailures.some(([name, check]) => (
           name === 'operator_notifications' &&
           check?.detail === 'no SMTP or webhook alert destination is configured'
@@ -202,7 +203,7 @@
                 ? 'The offsite destination is ready. Create your first website, then make and verify a backup and complete an offsite restore rehearsal.'
                 : 'The offsite destination is ready. Create and verify an offsite backup for a website, then complete an offsite restore rehearsal.'
             : details.length
-              ? details.join(' · ')
+              ? `${details.join(' · ')}${remainingFailureCount ? ` · ${remainingFailureCount} more checks need attention. Open the health details below to see the full list.` : ''}`
               : checks.length === 0
                 ? 'Health check details were not returned, so the host cannot be marked ready. Refresh or inspect the health details.'
                 : 'The readiness endpoint responded, but did not report a ready state.',
