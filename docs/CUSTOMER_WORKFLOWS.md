@@ -219,6 +219,26 @@ to change files. Viewers can read files; developers can also change them.
 The endpoints are listed under `/api/sites/files/` in the
 [OpenAPI contract](openapi.yaml).
 
+## Run a Scheduled Task
+
+An account owner, manager, or developer can add a scheduled task. Most websites
+do not need one. Add a task only when your website software tells you to run a
+command on a schedule, for example Laravel's
+`php artisan schedule:run`. If you are unsure which command to use, ask your
+developer or hosting provider before adding one; StePanel cannot determine
+what a custom command does.
+
+Open **Websites**, choose the site, then open **PHP, scheduled tasks & logs**
+and select **Tasks**. Enter a name you will recognize, the command from your
+website software, and when it should run. Choose hourly, daily, weekly, or
+monthly. Times use the server's time zone. The command runs from the website's
+main folder under that website's isolated account. It does not run as the
+server administrator.
+
+The task starts enabled. Use **History** to see whether it ran successfully,
+and **Delete** to remove a task you no longer need. A task can change your
+website or data, so check the command with your developer before saving it.
+
 ## Deploy from Git
 
 An account owner, manager, or API token with `deploy:write` can deploy an
