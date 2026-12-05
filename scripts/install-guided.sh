@@ -255,6 +255,8 @@ if [[ " ${install_args[*]} " == *' --dry-run '* ]]; then
   echo 'Dry-run: skipping the selected web-server build and previewing the host plan.'
   if (( existing_install )); then
     "$sudo_bin" ./install.sh "${install_args[@]}"
+  elif (( config_seen )); then
+    "$sudo_bin" ./install.sh "${install_args[@]}"
   else
     "$sudo_bin" ./install.sh --config "$config_path" "${install_args[@]}"
   fi

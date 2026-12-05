@@ -221,13 +221,15 @@ grep -Fq 'Starting the native upgrade.' "$tmp/existing.out"
 config_path="$tmp/operator setup.env"
 : > "$config_path"
 chmod 0600 "$config_path"
+rm -f -- "$fake_repo/caddy"
 env GO=go SUDO=sudo SUDO_LOG="$tmp/config-sudo.log" \
   SUDO_ARGV_LOG="$tmp/config-sudo-argv.log" GO_LOG="$tmp/config-go.log" \
   PATH="$fake_bin:$PATH" BUILD_ID=config-build GOTOOLCHAIN=auto \
   bash "$fake_repo/scripts/install-guided.sh" --config "$config_path" --dry-run \
   > "$tmp/config.out"
 [[ $(tail -n 4 "$tmp/config-sudo-argv.log") == "$(printf './install.sh\n--config\n%s\n--dry-run' "$config_path")" ]]
-grep -Fq 'Starting the native installer with the saved settings.' "$tmp/config.out"
+grep -Fq 'skipping the selected web-server build' "$tmp/config.out"
+[[ ! -e $fake_repo/caddy ]]
 grep -Fq 'install-host-preflight.sh' "$tmp/config-sudo.log"
 
 # Resolve relative settings against the caller's directory before the wrapper
