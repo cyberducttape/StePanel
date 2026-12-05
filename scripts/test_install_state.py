@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression checks for journal-derived installer phase claims."""
 import importlib.util
+import json
 import pathlib
 import unittest
 
@@ -14,6 +15,21 @@ SPEC.loader.exec_module(STATE_MODULE)
 
 
 class InstallationStateTests(unittest.TestCase):
+    def test_derived_status_never_includes_raw_secrets_or_journal_detail(self):
+        records = [
+            ["2026-12-05T00:00:00Z", "inventory", "started", "retained",
+             "os=ubuntu:24.04 package_manager=apt web_server=caddy database=mariadb:11 admin_password=administrator-secret"],
+            ["2026-12-05T00:01:00Z", "preflight", "complete", "retained",
+             "panel_hostname=panel.example.test offsite_target=backup:stepanel encryption_key=backup-encryption-secret"],
+        ]
+
+        encoded = json.dumps(STATE_MODULE.derive_state(records, {}, "run.tsv"))
+
+        self.assertNotIn("administrator-secret", encoded)
+        self.assertNotIn("backup-encryption-secret", encoded)
+        self.assertNotIn("admin_password", encoded)
+        self.assertNotIn("encryption_key", encoded)
+
     def test_new_journal_does_not_inherit_completed_phases(self):
         records = [
             ["2026-12-05T00:00:00Z", "inventory", "started", "retained",
