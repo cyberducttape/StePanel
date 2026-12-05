@@ -335,13 +335,11 @@ func verifyInstallation(state installationState) []installationCheck {
 		checks = append(checks, installationCheck{Name: "external login", Status: "INFO", Detail: "this command runs on the host; verify login from another network"})
 		return checks
 	}
-	dnsContext, cancelDNS := context.WithTimeout(context.Background(), 5*time.Second)
-	addresses, dnsErr := net.DefaultResolver.LookupHost(dnsContext, state.PanelHostname)
-	cancelDNS()
+	addresses, dnsErr := lookupPublicDNS(state.PanelHostname)
 	if dnsErr != nil || len(addresses) == 0 {
-		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "hostname did not resolve from this host; verify public A/AAAA records"})
+		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "hostname did not resolve through public DNS; publish A/AAAA records and ensure outbound DNS is available"})
 	} else {
-		checks = append(checks, installationCheck{Name: "public DNS", Status: "PASS", Detail: "resolves from this host; confirm answers point to this server"})
+		checks = append(checks, installationCheck{Name: "public DNS", Status: "PASS", Detail: fmt.Sprintf("public resolver returned %s; confirm these addresses point to this server", strings.Join(addresses, ", "))})
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	client := &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
@@ -359,6 +357,34 @@ func verifyInstallation(state installationState) []installationCheck {
 	}
 	checks = append(checks, installationCheck{Name: "external login", Status: "INFO", Detail: "this command runs on the host; verify login from another network"})
 	return checks
+}
+
+// lookupPublicDNS bypasses the host's resolver configuration and /etc/hosts,
+// which can make a private or not-yet-published hostname appear ready.
+func lookupPublicDNS(hostname string) ([]string, error) {
+	var lastErr error
+	for _, server := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		resolver := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				dialer := net.Dialer{Timeout: 2 * time.Second}
+				return dialer.DialContext(ctx, network, server)
+			},
+		}
+		addresses, err := resolver.LookupHost(ctx, hostname)
+		cancel()
+		if err == nil && len(addresses) > 0 {
+			return addresses, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no public DNS addresses returned")
+	}
+	return nil, lastErr
 }
 
 func verifyOffsiteStorage(target string) installationCheck {
