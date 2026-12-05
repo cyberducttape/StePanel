@@ -179,7 +179,7 @@
       steps.push({
         title: 'Create your first website',
         detail: wordpressAvailable
-          ? 'StePanel provisions the database, site-owned PHP-FPM pool, HTTPS route, security defaults, and first recovery point.'
+          ? 'StePanel installs WordPress, connects your domain, enables HTTPS, applies security settings, and creates the first backup.'
           : `WordPress is unavailable on this server. Start with a blank PHP website.${reasons.length ? ` ${reasons.join(' ')}` : ''}`,
         href: '#websites', label: wordpressAvailable ? 'Create WordPress site' : 'Create blank PHP site', state: 'next', template: wordpressAvailable ? 'wordpress' : undefined,
       });
@@ -251,7 +251,7 @@
 
     if (!backupsLoaded) {
       steps.push({
-        title: 'Check your recovery point',
+        title: 'Check your backups',
         detail: `Backup status could not be checked: ${backupsError || 'still loading'}.`,
         href: '#data', label: 'View backup status', state: 'unknown',
       });
@@ -282,7 +282,7 @@
           ? missingSummary?.backup_count
             ? `${firstMissing.site} has backups, but none passed integrity verification. Verify one before making high-risk changes.`
             : `No backup is recorded for ${firstMissing.site}. Create and verify one before making high-risk changes.`
-          : `Every assigned website has an integrity-verified backup. The newest was verified ${new Date(latest.verified_at).toLocaleString()}. This proves archive integrity, not a complete application restore.`,
+          : `Every assigned website has a backup that passed its integrity check. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This checks the backup file; it does not test restoring the full website.`,
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#data',
         label: firstMissing ? `Review ${firstMissing.site} backups` : 'Review backups',
         state: firstMissing ? 'next' : 'done',
@@ -355,7 +355,7 @@
           : 'Set up your authenticator to secure your hosting account.'
         : firstSiteSetup
           ? wordpressAvailable
-            ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first recovery point.'
+            ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first backup.'
             : 'Start with a blank PHP website. WordPress setup is not available here; contact your hosting provider if you need WordPress.'
           : !hostingLoaded || hostingError
             ? 'Website status could not be confirmed. Retry below to load your hosting details.'

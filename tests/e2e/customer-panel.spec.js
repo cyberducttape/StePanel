@@ -322,7 +322,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     { site: 'e2e-shop', verified_at: '2026-11-20T13:00:00Z' },
   ];
   await page.locator('#panelOnboardingRefresh').click();
-  await expect(page.locator('#panelOnboardingList')).toContainText('Every assigned website has an integrity-verified backup');
+  await expect(page.locator('#panelOnboardingList')).toContainText('Every assigned website has a backup that passed its integrity check');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('2 of 3 essentials complete');
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
@@ -363,6 +363,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#siteCreateTemplate').selectOption('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toBeVisible();
   await expect(page.locator('#wordpressCreateFields')).toContainText('Before you create this site');
+  await expect(page.locator('#wordpressCreateFields')).toContainText('first backup of your website and database');
+  await expect(page.locator('#wordpressCreateFields')).not.toContainText('PHP-FPM');
   await expect(page.locator('#wordpressCreateFields')).toContainText('set the A record to the IPv4 address your hosting provider gave you');
   await expect(page.locator('#wordpressCreateFields')).toContainText('ports 80 and 443');
   await expect(page.locator('#wordpressCreateFields')).toContainText('cannot verify public A/AAAA routing or firewall reachability');
