@@ -1216,7 +1216,9 @@
     ])) : [el('li', { className: 'empty-state' }, 'No domains connected yet.')]);
 
     panel.replaceChildren(
-      el('p', { className: 'panel-intro' }, 'Connect a domain to this site. You’ll add a DNS TXT record to prove you control the domain, then point its A/AAAA record at this server. StePanel does not manage DNS settings.'),
+      el('p', { className: 'panel-intro' }, ctx.isAdministrator
+        ? 'Add a domain to this website. StePanel updates its web server route; the domain provider manages where visitors are sent.'
+        : 'Connect a domain to this website. First prove you control it, then point it to your hosting account. StePanel will show you what to ask your domain provider to change.'),
       list,
     );
 
@@ -1286,11 +1288,11 @@
                   const result = await previewAndConnect(claim.domain);
                   if (!result) { output.textContent = 'Domain route change cancelled.'; return; }
                   await renderDomainsTab(site, panel, ctx);
-                  panel.prepend(el('p', { className: 'import-note', role: 'status' }, `Domain verified and connected. In your DNS settings, set the A record to the IPv4 address from your hosting provider. Add an AAAA record only if they gave you an IPv6 address for this server. DNS changes can take a little while to reach visitors.`));
+                  panel.prepend(el('p', { className: 'import-note', role: 'status' }, `Domain ownership is verified and the domain is connected here. Your domain provider still controls where visitors are sent. Set the domain’s IPv4 address to the server address from your hosting provider. If you do not have that address, ask them for the website’s IP address. Changes can take a little while to reach visitors.`));
                 } catch (error) { output.textContent = error.message; }
               },
             }, "I’ve added the record — verify and connect"),
-            el('p', {}, 'After connecting, set the domain’s A record to the IPv4 address from your hosting provider. Add an AAAA record only if they gave you an IPv6 address for this server. DNS changes can take a little while to reach visitors.'),
+            el('p', {}, 'After connecting, point your domain to the server using the IPv4 address from your hosting provider. Ask them for the address if you do not have it. Domain-provider changes can take a little while to reach visitors.'),
           );
           output.textContent = '';
         } catch (error) { output.textContent = error.message; }
