@@ -47,8 +47,12 @@ func TestAutoSuspendAccountFailureInjectionPreservesState(t *testing.T) {
 	lowered := professional
 	lowered.SiteLimit = 1
 	hostingPlans["professional"] = lowered
+	dbctl := filepath.Join(root, "dbctl")
+	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = inventory ] && exit 0\nexit 2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("STEPANEL_FAIL_AT", "suspend:before-persist")
-	app := &App{Accounts: store}
+	app := &App{Accounts: store, Config: Config{DBCtl: dbctl}}
 	if err := app.checkPlanLimits(); err == nil || !strings.Contains(err.Error(), "failure injection") {
 		t.Fatalf("checkPlanLimits error = %v, want injected failure", err)
 	}
@@ -68,7 +72,7 @@ func TestPlanLimitCheckDoesNotSuspendAccountsAtTheirLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbctl := filepath.Join(root, "dbctl")
-	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = list ] && exit 0\nexit 2\n"), 0755); err != nil {
+	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = inventory ] && exit 0\nexit 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	app := &App{Accounts: store, Config: Config{AuditLog: filepath.Join(root, "audit.jsonl"), DBCtl: dbctl}}

@@ -11,18 +11,20 @@ import (
 
 // PlanUsageMetrics shows a customer's usage against their plan limits
 type PlanUsageMetrics struct {
-	Username          string    `json:"username"`
-	Plan              string    `json:"plan"`
-	Suspended         bool      `json:"suspended"`
-	CreatedAt         time.Time `json:"created_at"`
-	SitesUsed         int       `json:"sites_used"`
-	SiteLimit         int       `json:"site_limit"`
-	SitesPercent      int       `json:"sites_percent"` // 0-100
-	DatabasesUsed     int       `json:"databases_used"`
-	DatabaseLimit     int       `json:"database_limit"`
-	DatabasesPercent  int       `json:"databases_percent"`
-	WarningThreshold  int       `json:"warning_threshold_percent"`  // 80
-	CriticalThreshold int       `json:"critical_threshold_percent"` // 95
+	Username                   string     `json:"username"`
+	Plan                       string     `json:"plan"`
+	Suspended                  bool       `json:"suspended"`
+	CreatedAt                  time.Time  `json:"created_at"`
+	SitesUsed                  int        `json:"sites_used"`
+	SiteLimit                  int        `json:"site_limit"`
+	SitesPercent               int        `json:"sites_percent"` // 0-100
+	DatabasesUsed              int        `json:"databases_used"`
+	DatabaseLimit              int        `json:"database_limit"`
+	DatabasesPercent           int        `json:"databases_percent"`
+	DatabaseInventoryStale     bool       `json:"database_inventory_stale,omitempty"`
+	DatabaseInventoryUpdatedAt *time.Time `json:"database_inventory_updated_at,omitempty"`
+	WarningThreshold           int        `json:"warning_threshold_percent"`  // 80
+	CriticalThreshold          int        `json:"critical_threshold_percent"` // 95
 }
 
 type adminAccountInventoryItem struct {
@@ -147,7 +149,7 @@ func (a *App) accountPlanStatus(w http.ResponseWriter, r *http.Request) {
 		account = tenant
 	}
 
-	metrics, err := a.planUsageMetrics(account)
+	metrics, err := a.planUsageMetrics(r.Context(), account)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -155,19 +157,40 @@ func (a *App) accountPlanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metrics)
 }
 
-func (a *App) planUsageMetrics(account HostingAccount) (PlanUsageMetrics, error) {
+func (a *App) planUsageMetrics(ctx context.Context, account HostingAccount) (PlanUsageMetrics, error) {
 	if _, exists := hostingPlans[account.Plan]; !exists {
 		return PlanUsageMetrics{}, errors.New("plan not found")
 	}
 	databasesUsed := 0
-	for _, site := range account.Sites {
-		databases, err := managedDatabasesForSite(a.Config, site)
+	var snapshot databaseInventorySnapshot
+	if len(account.Sites) > 0 {
+		var err error
+		snapshot, err = a.cachedManagedDatabaseInventorySnapshotContext(ctx)
 		if err != nil {
-			return PlanUsageMetrics{}, fmt.Errorf("database inventory unavailable for %s: %w", site, err)
+			return PlanUsageMetrics{}, fmt.Errorf("database inventory unavailable: %w", err)
 		}
-		databasesUsed += len(databases)
+		sites := make(map[string]struct{}, len(account.Sites))
+		for _, site := range account.Sites {
+			sites[site] = struct{}{}
+		}
+		for _, database := range snapshot.Items {
+			if _, ok := sites[database.Site]; ok {
+				databasesUsed++
+			}
+		}
 	}
-	return planUsageMetricsForDatabaseCount(account, databasesUsed)
+	metrics, err := planUsageMetricsForDatabaseCount(account, databasesUsed)
+	if err != nil {
+		return PlanUsageMetrics{}, err
+	}
+	if snapshot.Stale {
+		metrics.DatabaseInventoryStale = true
+		if !snapshot.Collected.IsZero() {
+			updatedAt := snapshot.Collected.UTC()
+			metrics.DatabaseInventoryUpdatedAt = &updatedAt
+		}
+	}
+	return metrics, nil
 }
 
 func planUsageMetricsForDatabaseCount(account HostingAccount, databasesUsed int) (PlanUsageMetrics, error) {
@@ -268,7 +291,7 @@ func (a *App) accountMe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "customer tenant is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	metrics, err := a.planUsageMetrics(tenant)
+	metrics, err := a.planUsageMetrics(r.Context(), tenant)
 	if err != nil {
 		http.Error(w, "account plan is unavailable", http.StatusServiceUnavailable)
 		return
@@ -622,6 +645,24 @@ func (a *App) checkPlanLimits() error {
 	warningThreshold := 80
 	criticalThreshold := 95
 
+	needsDatabaseInventory := false
+	for _, account := range accounts {
+		if _, exists := hostingPlans[account.Plan]; exists && len(account.Sites) > 0 {
+			needsDatabaseInventory = true
+			break
+		}
+	}
+	databaseCounts := make(map[string]int)
+	if needsDatabaseInventory {
+		inventory, err := managedDatabaseInventoryContext(context.Background(), a.Config)
+		if err != nil {
+			return fmt.Errorf("database inventory unavailable: %w", err)
+		}
+		for _, database := range inventory {
+			databaseCounts[database.Site]++
+		}
+	}
+
 	for _, account := range accounts {
 		plan, exists := hostingPlans[account.Plan]
 		if !exists {
@@ -653,11 +694,7 @@ func (a *App) checkPlanLimits() error {
 		// Check database limit violations
 		databasesUsed := 0
 		for _, site := range account.Sites {
-			databases, err := managedDatabasesForSite(a.Config, site)
-			if err != nil {
-				return fmt.Errorf("database inventory unavailable for account %s site %s: %w", account.Username, site, err)
-			}
-			databasesUsed += len(databases)
+			databasesUsed += databaseCounts[site]
 		}
 
 		databasesPercent := 0

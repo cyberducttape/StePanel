@@ -52,7 +52,17 @@
       set('accountSites', `${data.sites_used} / ${data.site_limit}`);
       set('accountSitesLimit', `${data.site_limit} site${data.site_limit === 1 ? '' : 's'} included · ${data.sites_percent || 0}% used`);
       set('accountDatabases', `${data.databases_used} / ${data.database_limit}`);
-      set('accountDatabasesLimit', `${data.database_limit} database${data.database_limit === 1 ? '' : 's'} included · ${data.databases_percent || 0}% used`);
+      const databaseLimit = `${data.database_limit} database${data.database_limit === 1 ? '' : 's'} included · ${data.databases_percent || 0}% used`;
+      const inventoryUpdatedAt = data.database_inventory_updated_at
+        ? new Date(data.database_inventory_updated_at).toLocaleString()
+        : '';
+      const databaseLimitNote = document.querySelector('#accountDatabasesLimit');
+      if (databaseLimitNote) {
+        databaseLimitNote.textContent = data.database_inventory_stale
+          ? `Last known count${inventoryUpdatedAt ? ` · last checked ${inventoryUpdatedAt}` : ''} · ${databaseLimit}`
+          : databaseLimit;
+        databaseLimitNote.classList.toggle('warning', Boolean(data.database_inventory_stale));
+      }
       const sitesBar = document.querySelector('#accountSitesBar');
       const databasesBar = document.querySelector('#accountDatabasesBar');
       const markUsage = (bar, percent, label) => {

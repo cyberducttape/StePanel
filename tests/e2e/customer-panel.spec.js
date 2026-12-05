@@ -720,6 +720,26 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     await expect(page.locator(id)).toBeVisible();
     await checkA11y(page);
   }
+  await page.route('**/api/account/me', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      username: testCustomer.username, role: 'owner', plan: 'professional', created_at: '2026-01-01T00:00:00Z',
+      sites_used: 1, site_limit: 5, sites_percent: 20,
+      databases_used: 3, database_limit: 10, databases_percent: 30,
+      database_inventory_stale: true, database_inventory_updated_at: '2026-12-04T12:00:00Z',
+      warning_threshold_percent: 80, critical_threshold_percent: 95,
+      cpu_percent: 200, memory_mb: 1024, disk_mb: 51200, inodes: 1000000, tasks_max: 256, redis_memory_mb: 1024,
+      mfa_enabled: false, mfa_enrollment_required: false, password_reset_required: false, suspended: false,
+    }),
+  }));
+  await page.reload();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Account' }).click();
+  await expect(page.locator('#accountDatabases')).toHaveText('3 / 10');
+  await expect(page.locator('#accountDatabasesLimit')).toContainText('Last known count · last checked');
+  await expect(page.locator('#accountDatabasesLimit')).toContainText('10 databases included · 30% used');
+  await page.unroute('**/api/account/me');
+  await page.reload();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Account' }).click();
   await page.getByText('Change account password', { exact: true }).click();
   const changedPassword = page.locator('#accountPassword');

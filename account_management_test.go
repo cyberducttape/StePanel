@@ -248,17 +248,56 @@ func TestNewCustomerCompletesPasswordAndMFASetupWithoutAdminTOTPSeed(t *testing.
 	}
 }
 
-func TestPlanUsageMetricsFailsWhenDatabaseInventoryIsUnavailable(t *testing.T) {
+func TestPlanUsageMetricsUsesOneInventorySnapshotAndMarksStaleData(t *testing.T) {
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "dbctl")
-	script := "#!/bin/sh\n[ \"$1\" = list ] || exit 2\n[ \"$2\" = first ] || { echo 'inventory offline' >&2; exit 1; }\nprintf 'first_app\\tcpmove:first\\n'\n"
+	counter := filepath.Join(dir, "calls")
+	script := "#!/bin/sh\n[ \"$1\" = inventory ] || exit 2\necho call >> '" + counter + "'\nprintf 'first_db\\tfirst\\tuser1\\t1024\\tutf8mb4\\nsecond_db\\tsecond\\tuser2\\t2048\\tutf8mb4\\n'\n"
 	if err := os.WriteFile(helper, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	a := &App{Config: Config{DBCtl: helper}}
-	_, err := a.planUsageMetrics(HostingAccount{Username: "tenant", Plan: "starter", Sites: []string{"first", "second"}})
-	if err == nil || !strings.Contains(err.Error(), "database inventory unavailable for second") {
-		t.Fatalf("planUsageMetrics error = %v, want site-specific unavailable inventory", err)
+	account := HostingAccount{Username: "tenant", Plan: "starter", Sites: []string{"first", "second"}}
+	metrics, err := a.planUsageMetrics(context.Background(), account)
+	if err != nil {
+		t.Fatalf("planUsageMetrics() error = %v", err)
+	}
+	if metrics.DatabasesUsed != 2 || metrics.DatabaseInventoryStale {
+		t.Fatalf("fresh usage metrics = %+v, want two current databases", metrics)
+	}
+
+	a.databaseInventoryMu.Lock()
+	a.databaseInventoryAt = time.Now().Add(-overviewInventoryMaxAge - time.Second)
+	a.databaseInventoryAttemptAt = time.Now()
+	a.databaseInventoryRefreshErr = "database inventory refresh failed; showing the last successful snapshot"
+	a.databaseInventoryMu.Unlock()
+	metrics, err = a.planUsageMetrics(context.Background(), account)
+	if err != nil {
+		t.Fatalf("stale planUsageMetrics() error = %v", err)
+	}
+	if metrics.DatabasesUsed != 2 || !metrics.DatabaseInventoryStale || metrics.DatabaseInventoryUpdatedAt == nil {
+		t.Fatalf("stale usage metrics = %+v, want marked last-known count and timestamp", metrics)
+	}
+	calls, err := os.ReadFile(counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(calls), "call"); got != 1 {
+		t.Fatalf("database inventory helper calls = %d, want exactly one for both sites", got)
+	}
+}
+
+func TestPlanUsageMetricsDoesNotReportZeroWhenInventoryFails(t *testing.T) {
+	helper := filepath.Join(t.TempDir(), "dbctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n[ \"$1\" = inventory ] || exit 2\necho inventory offline >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Config: Config{DBCtl: helper}}
+	_, err := a.planUsageMetrics(context.Background(), HostingAccount{
+		Username: "tenant", Plan: "starter", Sites: []string{"customer-site"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "database inventory unavailable") {
+		t.Fatalf("planUsageMetrics() error = %v, want unavailable inventory error", err)
 	}
 }
 
@@ -387,7 +426,7 @@ func TestAccountMeIsTenantScopedAndDoesNotExposeCredentials(t *testing.T) {
 	}
 	auth.Accounts = store
 	dbctl := filepath.Join(t.TempDir(), "dbctl")
-	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = list ] && exit 0\nexit 2\n"), 0755); err != nil {
+	if err := os.WriteFile(dbctl, []byte("#!/bin/sh\n[ \"$1\" = inventory ] && exit 0\nexit 2\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	a := &App{Auth: auth, Accounts: store, Config: Config{WebRoot: t.TempDir(), DBCtl: dbctl}}
