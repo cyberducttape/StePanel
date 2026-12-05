@@ -468,20 +468,11 @@ type databaseInventorySnapshot struct {
 	RefreshErr string
 }
 
-// cachedManagedDatabaseInventory serves the read-only site overview pages.
-// Every uncached inventory is a helper call (a root broker round trip in
-// production). Concurrent callers share one cancellable refresh; read-only
-// callers get a marked last-known snapshot if a refresh fails. Callers get
-// their own copy and may filter it in place.
-func (a *App) cachedManagedDatabaseInventory() ([]DatabaseResource, error) {
-	return a.cachedManagedDatabaseInventoryContext(context.Background())
-}
-
-func (a *App) cachedManagedDatabaseInventoryContext(ctx context.Context) ([]DatabaseResource, error) {
-	snapshot, err := a.cachedManagedDatabaseInventorySnapshotContext(ctx)
-	return snapshot.Items, err
-}
-
+// cachedManagedDatabaseInventorySnapshotContext serves read-only site
+// overviews and diagnostics. Every uncached inventory is a helper call (a
+// root broker round trip in production). Concurrent callers share one
+// cancellable refresh; read-only callers get a marked last-known snapshot if a
+// refresh fails. Callers get their own copy and may filter it in place.
 func (a *App) cachedManagedDatabaseInventorySnapshotContext(ctx context.Context) (databaseInventorySnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return databaseInventorySnapshot{}, err
