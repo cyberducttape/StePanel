@@ -19,6 +19,10 @@ PHASES = [
 
 def derive_state(records, old, source_journal):
     completed = set(old.get("completed_phases", []))
+    # Older status files inferred these phases from installer preflight and
+    # the local readiness endpoint. Those claims did not prove the full phase.
+    completed.discard("storage_and_notifications")
+    completed.discard("first_login_verification")
     current = "host_discovery"
     attention = False
     profile = dict(old.get("profile", {}))

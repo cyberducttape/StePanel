@@ -24,7 +24,17 @@ class InstallationStateTests(unittest.TestCase):
             ["2026-12-04T00:03:00Z", "verification", "complete", "partial", "local readiness passed"],
         ]
 
-        state = STATE_MODULE.derive_state(records, {}, "run.tsv")
+        # Upgrade a status file written by the earlier updater, which marked
+        # these phases complete based on weaker evidence.
+        old = {
+            "completed_phases": [
+                "host_discovery", "installation_profile", "dependency_preflight",
+                "administrator_enrollment", "storage_and_notifications",
+                "change_review", "installation_transaction",
+                "first_login_verification",
+            ]
+        }
+        state = STATE_MODULE.derive_state(records, old, "run.tsv")
         completed = set(state["completed_phases"])
 
         self.assertEqual(state["state"], "core_ready")
