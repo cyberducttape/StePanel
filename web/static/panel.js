@@ -130,14 +130,14 @@
     if (passwordResetRequired()) {
       steps.push({
         title: 'Choose a new password',
-        detail: 'Replace the temporary password from your hosting provider before using your account. You will need to sign in again after changing it.',
+        detail: 'Replace the temporary password from your hosting provider. You will need to sign in again after changing it.',
         href: '#account', label: 'Change password', state: 'next',
       });
     }
     if (mfaEnrollmentRequired()) {
       steps.push({
         title: 'Set up your authenticator',
-        detail: 'Add an authenticator app to your account and verify a code from it. Keep your recovery codes somewhere safe.',
+        detail: 'Add an authenticator app and verify a code from it. Keep your recovery codes somewhere safe. Complete the required security steps to unlock account changes.',
         href: '#account', label: 'Set up authenticator', state: 'next',
       });
     }

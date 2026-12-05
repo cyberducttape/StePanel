@@ -31,6 +31,113 @@ func TestLoginPageUsesCSPCompatibleAssets(t *testing.T) {
 	}
 }
 
+func TestRecoveredCustomerMustCompleteSecuritySetupBeforeMutations(t *testing.T) {
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
+	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
+	t.Setenv("STEPANEL_SESSION_SECRET", "12345678901234567890123456789012")
+	t.Setenv("STEPANEL_ADMIN_TOTP_SECRET", "")
+	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("k", 32))
+
+	dir := t.TempDir()
+	accounts, err := OpenAccountStore(filepath.Join(dir, "accounts.json"), "account-encryption-key-123456789012")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Create("alice", "a sufficiently long customer password", testTOTPSecret, "starter", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, temporaryPassword, totpSecret, _, err := accounts.RecoverCredentials("alice"); err != nil {
+		t.Fatal(err)
+	} else {
+		recovered, ok := accounts.Get("alice")
+		if !ok || bcrypt.CompareHashAndPassword([]byte(recovered.PasswordHash), []byte(temporaryPassword)) != nil {
+			t.Fatal("temporary credential was not persisted")
+		}
+		auth, err := NewAuth(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.Accounts = accounts
+		auth.AuditLog = filepath.Join(dir, "audit.jsonl")
+		tokenDB, err := openControlPlaneDB(filepath.Join(dir, "control-plane.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tokenDB.Close()
+		tokens := &apiTokenStore{db: tokenDB}
+		_, token, err := tokens.createScoped("alice", "old automation", nil, []string{"site:read"}, customerAPIScopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.apiTokens = tokens
+
+		newSession := func() []*http.Cookie {
+			account, ok := accounts.Get("alice")
+			if !ok {
+				t.Fatal("customer account was unavailable")
+			}
+			expires := time.Now().Add(time.Hour).Unix()
+			sessionID, err := randomSecret()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := auth.sessions.add(sessionID, "alice", expires); err != nil {
+				t.Fatal(err)
+			}
+			payload := strings.Join([]string{"alice", strconv.FormatInt(expires, 10), sessionID, auth.credentialFingerprintFor("alice", account.PasswordHash)}, "|")
+			value := base64.RawURLEncoding.EncodeToString([]byte(payload + "|" + auth.sign(payload)))
+			return []*http.Cookie{{Name: "stepanel_session", Value: value}}
+		}
+		cookies := newSession()
+		serve := func(method, path, bearer string, session []*http.Cookie) (*httptest.ResponseRecorder, bool) {
+			request := httptest.NewRequest(method, path, nil)
+			if bearer != "" {
+				request.Header.Set("Authorization", "Bearer "+bearer)
+			}
+			for _, cookie := range session {
+				request.AddCookie(cookie)
+			}
+			called := false
+			response := httptest.NewRecorder()
+			auth.Require(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(response, request)
+			return response, called
+		}
+
+		if response, called := serve(http.MethodGet, "/api/sites", "", cookies); response.Code != http.StatusNoContent || !called {
+			t.Fatalf("read during credential setup = %d, called=%t: %s", response.Code, called, response.Body.String())
+		}
+		if response, called := serve(http.MethodPost, "/api/sites", "", cookies); response.Code != http.StatusForbidden || called || !strings.Contains(response.Body.String(), "Complete the required account security setup") {
+			t.Fatalf("write during credential setup = %d, called=%t: %s", response.Code, called, response.Body.String())
+		}
+		if response, called := serve(http.MethodGet, "/api/sites", token, nil); response.Code != http.StatusForbidden || called {
+			t.Fatalf("API token bypassed credential setup = %d, called=%t: %s", response.Code, called, response.Body.String())
+		}
+		for _, path := range []string{`/api/account/password`, `/api/account/mfa/setup`, `/api/account/mfa`, `/api/account/sessions/revoke`} {
+			if response, called := serve(http.MethodPost, path, "", cookies); response.Code != http.StatusNoContent || !called {
+				t.Fatalf("credential setup request %s = %d, called=%t: %s", path, response.Code, called, response.Body.String())
+			}
+		}
+		if response, called := serve(http.MethodPut, "/api/account/password", "", cookies); response.Code != http.StatusForbidden || called {
+			t.Fatalf("non-POST password request bypassed setup gate = %d, called=%t: %s", response.Code, called, response.Body.String())
+		}
+
+		const newPassword = "a newly chosen customer password"
+		if _, err := accounts.SetPassword("alice", newPassword); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.SetTOTP("alice", totpSecret); err != nil {
+			t.Fatal(err)
+		}
+		cookies = newSession()
+		if response, called := serve(http.MethodPost, "/api/sites", "", cookies); response.Code != http.StatusNoContent || !called {
+			t.Fatalf("write after credential setup = %d, called=%t: %s", response.Code, called, response.Body.String())
+		}
+	}
+}
+
 func TestRecoveryActionAllowedThrottlesPerActorAfterFiveAttempts(t *testing.T) {
 	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
 	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")

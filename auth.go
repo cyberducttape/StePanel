@@ -496,6 +496,10 @@ func (a Auth) Require(next http.Handler) http.Handler {
 			r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, username))
 			r = r.WithContext(context.WithValue(r.Context(), apiTokenScopesKey{}, token.Scopes))
 			r = r.WithContext(context.WithValue(r.Context(), apiTokenIDKey{}, token.ID))
+			if a.customerCredentialSetupRequired(username) {
+				http.Error(w, customerCredentialSetupRequiredMessage, http.StatusForbidden)
+				return
+			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 				if err := SecurityAuditRequired(a.AuditLog, username, "http.request", r.URL.Path, a.ClientIP(r)); err != nil {
 					http.Error(w, "audit persistence is unavailable", 503)
@@ -517,6 +521,11 @@ func (a Auth) Require(next http.Handler) http.Handler {
 		}
 		if sessionValid {
 			a.refreshCSRFCookie(w, r)
+			username := a.UsernameForRequest(r)
+			if a.customerCredentialSetupRequired(username) && customerCredentialSetupBlocksRequest(r) {
+				http.Error(w, customerCredentialSetupRequiredMessage, http.StatusForbidden)
+				return
+			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 				if err := SecurityAuditRequired(a.AuditLog, a.AuditActor(r), "http.request", r.URL.Path, a.ClientIP(r)); err != nil {
 					http.Error(w, "audit persistence is unavailable", http.StatusServiceUnavailable)
@@ -533,6 +542,29 @@ func (a Auth) Require(next http.Handler) http.Handler {
 		}
 	})
 }
+
+const customerCredentialSetupRequiredMessage = "Complete the required account security setup in Account before making changes."
+
+func (a Auth) customerCredentialSetupRequired(username string) bool {
+	if username == "" || username == a.Username || a.Accounts == nil {
+		return false
+	}
+	account, ok := a.Accounts.Get(username)
+	return ok && (account.PasswordResetRequired || account.MFAEnrollmentRequired)
+}
+
+func customerCredentialSetupBlocksRequest(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/account/password", "/api/account/mfa/setup", "/api/account/mfa", "/api/account/sessions/revoke":
+		return r.Method != http.MethodPost
+	default:
+		return true
+	}
+}
+
 func (a Auth) CSRF(r *http.Request) bool {
 	if !a.Enabled {
 		return true
