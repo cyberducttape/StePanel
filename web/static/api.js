@@ -261,7 +261,10 @@
     validate();
     return validate;
   };
-  const DATABASE_PASSWORD_PATTERN = '[A-Za-z0-9!@#%^*_=+.,:-]{20,128}';
+  // HTML pattern uses the Unicode-aware `v` regex flag. Escape the hyphen
+  // inside the character class so browsers do not treat this pattern as
+  // invalid and silently skip client-side validation.
+  const DATABASE_PASSWORD_PATTERN = '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,128}';
 
   window.StepanelAPI = Object.freeze({
     ApiError,

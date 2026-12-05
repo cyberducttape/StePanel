@@ -73,6 +73,7 @@ test('managed database password pattern matches supported ASCII lengths', () => 
   const { api } = loadAPI(() => response(200, {}));
   const pattern = new RegExp(`^(?:${api.DATABASE_PASSWORD_PATTERN})$`);
   assert.equal(pattern.test('Abcdefghijklmnop123!'), true);
+  assert.equal(pattern.test('with-hyphen-123456789012'), true);
   assert.equal(pattern.test('😀'.repeat(20)), false);
   assert.equal(pattern.test('a'.repeat(19)), false);
   assert.equal(pattern.test('a'.repeat(129)), false);
