@@ -595,11 +595,26 @@
       let session = null;
       const previous = sessionStorage.getItem(resumeKey);
       if (previous) {
+        let candidate = null;
         try {
-          const candidate = await api.get(`${base(context.site)}/uploads/${encodeURIComponent(previous)}`);
-          if (candidate.path === target && candidate.size === file.size && candidate.sha256 === digest) session = candidate;
-          else sessionStorage.removeItem(resumeKey);
-        } catch (_) { sessionStorage.removeItem(resumeKey); }
+          candidate = await api.get(`${base(context.site)}/uploads/${encodeURIComponent(previous)}`);
+        } catch (error) {
+          if (error.status === 404) sessionStorage.removeItem(resumeKey);
+          else throw new Error(`Could not check the previous upload session. Check your connection and retry this file. ${error.message}`);
+        }
+        if (candidate) {
+          if (candidate.path === target && candidate.size === file.size && candidate.sha256 === digest) {
+            session = candidate;
+          } else {
+            // Do not leave abandoned staging data occupying one of the
+            // account's four resumable-upload slots when a file changed.
+            await api.request(`${base(context.site)}/uploads/${encodeURIComponent(previous)}`, {
+              method: 'DELETE', expectedStatus: [200, 404],
+              errorMessage: 'Could not release the previous upload session. Retry the selected file when the connection is stable.',
+            });
+            sessionStorage.removeItem(resumeKey);
+          }
+        }
       }
       if (!session) {
         session = await api.request(`${base(context.site)}/uploads`, {
