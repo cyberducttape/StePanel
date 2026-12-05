@@ -3,14 +3,17 @@ package stepanel
 import (
 	"errors"
 	"fmt"
-	"github.com/cyberducttape/StePanel/internal/audit"
 	"net"
+	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/cyberducttape/StePanel/internal/audit"
 )
 
 var dbVersionPattern = regexp.MustCompile(`^(default|[0-9][0-9A-Za-z.+:~-]*)$`)
@@ -67,6 +70,7 @@ type Config struct {
 	// copy and readiness proves object versions cannot be deleted.
 	OffsiteObjectLock                                                             bool
 	AlertWebhookURL, AlertWebhookSecret                                           string
+	SupportURL, SupportEmail                                                      string
 	AlertEmailTo, AlertEmailFrom, AlertSMTPHost, AlertSMTPUser, AlertSMTPPassword string
 	AlertSMTPPort                                                                 int
 	TLSAlreadyTerminated                                                          bool
@@ -305,6 +309,8 @@ func LoadConfig() Config {
 	c.CloudProvider = strings.ToLower(strings.TrimSpace(os.Getenv("STEPANEL_CLOUD_PROVIDER")))
 	c.AlertWebhookURL = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_WEBHOOK_URL"))
 	c.AlertWebhookSecret = os.Getenv("STEPANEL_ALERT_WEBHOOK_SECRET")
+	c.SupportURL = strings.TrimSpace(os.Getenv("STEPANEL_SUPPORT_URL"))
+	c.SupportEmail = strings.TrimSpace(os.Getenv("STEPANEL_SUPPORT_EMAIL"))
 	c.AlertEmailTo = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_EMAIL_TO"))
 	c.AlertEmailFrom = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_EMAIL_FROM"))
 	c.AlertSMTPHost = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_SMTP_HOST"))
@@ -399,6 +405,9 @@ func ValidateConfig(c Config) error {
 	}
 	var problems []error
 	if err := validateOperatorAlertConfig(c); err != nil {
+		problems = append(problems, err)
+	}
+	if err := validateCustomerSupportContact(c.SupportURL, c.SupportEmail); err != nil {
 		problems = append(problems, err)
 	}
 	if c.WorkerMode != "embedded" && c.WorkerMode != "external" {
@@ -737,6 +746,22 @@ func ValidateConfig(c Config) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+func validateCustomerSupportContact(supportURL, supportEmail string) error {
+	if supportURL != "" {
+		parsed, err := url.Parse(supportURL)
+		if err != nil || len(supportURL) > 2048 || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.ContainsAny(supportURL, "\x00\r\n") {
+			return errors.New("STEPANEL_SUPPORT_URL must be an HTTPS URL no longer than 2048 bytes and without embedded credentials")
+		}
+	}
+	if supportEmail != "" {
+		parsed, err := mail.ParseAddress(supportEmail)
+		if err != nil || len(supportEmail) > 254 || parsed.Address != supportEmail || strings.ContainsAny(supportEmail, "\x00\r\n") {
+			return errors.New("STEPANEL_SUPPORT_EMAIL must be a single email address no longer than 254 bytes")
+		}
+	}
+	return nil
 }
 
 // productionWPCLI is the wp-cli executable stepanel-appctl runs.

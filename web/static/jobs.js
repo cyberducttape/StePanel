@@ -194,8 +194,9 @@
   const render = () => {
     const list = document.querySelector('#jobCenterList');
     const hasJobDrawer = Boolean(list);
+    const isAdministrator = document.body.dataset.isAdministrator === 'true';
     const role = document.body.dataset.accountRole || '';
-    const canCustomerCancel = ['owner', 'manager', 'developer'].includes(role);
+    const canCancelJobs = isAdministrator || ['owner', 'manager', 'developer'].includes(role);
     const count = document.querySelector('#jobCenterCount');
     const all = [...jobs.values()];
     // Count over every known job, not just the rows that fit on screen.
@@ -224,7 +225,7 @@
         }
         const dot = document.createElement('span'); dot.className = `activity-dot ${job.state === 'completed' ? 'green' : job.state === 'failed' ? 'amber' : 'blue'}`; dot.setAttribute('aria-hidden', 'true');
         const text = document.createElement('div'); const strong = document.createElement('strong'); strong.textContent = job.kind; const detail = document.createElement('p'); detail.textContent = `${job.user} · ${job.state}`; text.append(strong, detail);
-        if (!hasJobDrawer) {
+        if (!isAdministrator) {
           const reference = document.createElement('small'); reference.className = 'job-reference'; reference.textContent = `Reference: ${job.id}`; text.append(reference);
           if (job.error) {
             const error = document.createElement('small'); error.className = 'job-center-error'; error.textContent = job.error; text.append(error);
@@ -232,7 +233,7 @@
         }
         const time = document.createElement('time'); time.className = 'activity-time'; time.dateTime = job.started_at; time.textContent = new Date(job.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
         link.append(dot, text, time); row.append(link);
-        if (isActive(job) && (hasJobDrawer || canCustomerCancel)) {
+        if (isActive(job) && canCancelJobs) {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet-action danger activity-cancel';
           button.textContent = job.cancel_requested ? 'Cancellation requested' : 'Cancel';
           button.disabled = Boolean(job.cancel_requested);

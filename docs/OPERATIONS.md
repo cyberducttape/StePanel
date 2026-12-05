@@ -363,6 +363,22 @@ admin-only `/api/health/operational` endpoint and Health view. Alert delivery
 degradation is not allowed to stop the panel or customer sites, but it makes
 operational health fail until delivery recovers or the outbox is resolved.
 
+### Customer support contact
+
+Optionally provide a public support destination in `/etc/ste-panel.env` so
+customers have a direct link from the bottom of their panel:
+
+```sh
+STEPANEL_SUPPORT_URL=https://hosting.example.net/support
+STEPANEL_SUPPORT_EMAIL=support@hosting.example.net
+```
+
+Either setting can be used alone. Support URLs must use HTTPS and cannot embed
+credentials; the email must be a single address. These values are shown to all
+customers, so do not put private or customer-specific links here. Restart
+`stepanel` after changing the file. When neither is set, the panel tells
+customers to use the support channel from their signup or welcome message.
+
 Each alert records which destinations were configured when the job entered a
 terminal state. A webhook-only installation does not wait for SMTP delivery,
 and vice versa; events created with no destinations are not unexpectedly sent

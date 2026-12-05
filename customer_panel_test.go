@@ -56,6 +56,28 @@ func TestCustomerPanelExplainsSitePlanLimit(t *testing.T) {
 	}
 }
 
+func TestCustomerPanelShowsConfiguredSupportLinks(t *testing.T) {
+	a := newCustomerPanelApp(t)
+	a.Config.SupportURL = "https://hosting.example.net/help"
+	a.Config.SupportEmail = "support@hosting.example.net"
+	w := httptest.NewRecorder()
+	a.customerPanel(w, asCustomer(httptest.NewRequest(http.MethodGet, "/panel", nil), "alice"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("customer panel = %d %s", w.Code, w.Body)
+	}
+	for _, want := range []string{
+		`aria-label="Hosting support"`,
+		`href="https://hosting.example.net/help"`,
+		`href="mailto:support@hosting.example.net"`,
+		"Support center",
+		"Email support",
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("customer panel is missing configured support link %q", want)
+		}
+	}
+}
+
 func TestCustomerActivityShowsJobReferenceForSupport(t *testing.T) {
 	a := newCustomerPanelApp(t)
 	db, err := openControlPlaneDB(filepath.Join(t.TempDir(), "control-plane.db"))

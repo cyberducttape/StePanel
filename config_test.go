@@ -15,6 +15,34 @@ func TestValidateConfigRejectsCollidingStateFiles(t *testing.T) {
 	}
 }
 
+func TestCustomerSupportContactConfiguration(t *testing.T) {
+	t.Setenv("STEPANEL_SUPPORT_URL", "https://hosting.example.net/help")
+	t.Setenv("STEPANEL_SUPPORT_EMAIL", "support@hosting.example.net")
+	cfg := LoadConfig()
+	if cfg.SupportURL != "https://hosting.example.net/help" || cfg.SupportEmail != "support@hosting.example.net" {
+		t.Fatalf("support contact was not loaded: url=%q email=%q", cfg.SupportURL, cfg.SupportEmail)
+	}
+	if err := ValidateConfig(cfg); err != nil {
+		t.Fatalf("valid support contact rejected: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name, url, email, want string
+	}{
+		{name: "insecure URL", url: "http://hosting.example.net/help", want: "STEPANEL_SUPPORT_URL"},
+		{name: "URL credentials", url: "https://operator:secret@hosting.example.net/help", want: "STEPANEL_SUPPORT_URL"},
+		{name: "invalid email", email: "not an email address", want: "STEPANEL_SUPPORT_EMAIL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := LoadConfig()
+			cfg.SupportURL, cfg.SupportEmail = tc.url, tc.email
+			if err := ValidateConfig(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("invalid support contact accepted or unclear: %v", err)
+			}
+		})
+	}
+}
+
 func TestValidateConfigChecksOffsiteTransferDeadline(t *testing.T) {
 	t.Setenv("STEPANEL_OFFSITE_TRANSFER_TIMEOUT", "bad-duration")
 	if err := ValidateConfig(LoadConfig()); err == nil || !strings.Contains(err.Error(), "STEPANEL_OFFSITE_TRANSFER_TIMEOUT") {

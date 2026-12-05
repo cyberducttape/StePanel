@@ -440,6 +440,10 @@ deployment, follow the details shown there before trying the same operation
 again. If StePanel says recovery is required, stop and contact your hosting
 provider.
 
+If your hosting provider has configured support details, use the **Support
+center** or **Email support** link at the bottom of the panel. If neither link
+is shown, use the support channel from your hosting signup or welcome message.
+
 When you contact support, include your website name, what you were trying to
 do, when it happened (including your time zone), and the exact error message
 or a screenshot. For an operation listed in **Activity**, include its job ID.
