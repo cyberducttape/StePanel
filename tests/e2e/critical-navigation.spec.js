@@ -225,7 +225,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
     backup: 'backup-a', outcome: 'passed', level: 'archive', duration_ms: 73000,
   };
   await page.locator('#refreshOnboarding').click();
-  const recoveryStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Create a verified recovery point' });
+  const recoveryStep = page.locator('#onboardingChecklist .setup-step').filter({ hasText: 'Make and check a backup' });
   await expect(recoveryStep).toHaveClass(/setup-step-next/);
   await expect(recoveryStep).toContainText('No backup is recorded for setup-b');
   await expect(primary).toHaveAttribute('href', '#site=setup-b&tab=backups');
@@ -249,7 +249,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
   };
   await page.locator('#refreshOnboarding').click();
   await expect(recoveryStep).toHaveClass(/setup-step-done/);
-  await expect(recoveryStep).toContainText('Every active site has an integrity-verified backup');
+  await expect(recoveryStep).toContainText('Every active site has a backup that passed its file check');
   await expect(restoreStep).toHaveClass(/setup-step-done/);
   await expect(restoreStep).toContainText('passed application-level restore proof in 42 seconds');
   await expect(restoreStep.getByRole('link', { name: 'Review restore proof' })).toHaveAttribute('href', '#site=setup-a&tab=backups');

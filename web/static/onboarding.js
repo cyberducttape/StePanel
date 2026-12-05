@@ -243,7 +243,7 @@
 
     if (backupSummaries === null) {
       steps.push({
-        title: 'Create a verified recovery point',
+        title: 'Make and check a backup',
         detail: `Backup status could not be loaded: ${message(backupsResult.reason)}.`,
         href: '#sites', label: 'View backup status', state: 'unknown',
       });
@@ -260,16 +260,16 @@
       const backupState = sites === null ? 'unknown' : missingSites.length > 0 || sites.length === 0 ? 'next' : 'done';
       const firstMissing = missingSites[0];
       steps.push({
-        title: 'Create a verified recovery point',
+        title: 'Make and check a backup',
         detail: sites === null
             ? 'Site inventory is unavailable, so backup status cannot be matched to an active site.'
           : firstMissing
             ? summariesBySite.get(firstMissing.site)?.backup_count
-              ? `${firstMissing.site} has backups, but none has passed integrity verification. Verify a backup before making high-risk changes.`
-              : `No backup is recorded for ${firstMissing.site}. Create and verify one before making high-risk changes.`
+              ? `${firstMissing.site} has backups, but none has passed its file check. Check a backup before making important changes.`
+              : `No backup is recorded for ${firstMissing.site}. Make and check one before making important changes.`
             : latest
-              ? `Every active site has an integrity-verified backup. The newest was verified ${new Date(latest.verified_at).toLocaleString()}. Archive integrity does not prove application recovery.`
-              : 'After creating a site, make an encrypted backup and confirm its integrity here.',
+              ? `Every active site has a backup that passed its file check. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This check does not test restoring the whole website.`
+              : 'After creating a site, make a backup and check that its files can be read.',
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#sites',
         label: firstMissing ? `Review ${firstMissing.site} backups` : latest ? 'Review backups' : 'Review site backups',
         state: backupState,
