@@ -775,6 +775,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByLabel('6-digit code from your authenticator').fill('123456');
   await page.getByRole('button', { name: 'Verify and save MFA' }).click();
   await expect(page.locator('#accountMFAStatus')).toContainText('MFA saved');
+  await expect(page.locator('#accountReauthenticate')).toBeVisible();
+  await expect(page.locator('#accountReauthenticate a')).toHaveAttribute('href', '/login');
   expect(confirmedMfaCode).toBe('123456');
   expect(confirmedMfaCurrentPassword).toBe('a sufficiently long customer password');
   await expect(page.locator('#accountMFASetup')).toBeHidden();
@@ -809,6 +811,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByRole('button', { name: 'Generate new recovery codes' }).click();
   await expect(page.locator('#accountRecoveryCodesList')).toContainText('recovery-code-1');
   await expect(page.locator('#accountRecoveryCodesStatus')).toContainText('Save them before leaving');
+  await expect(page.locator('#accountReauthenticate')).toBeVisible();
   await page.locator('#accountRecoveryPassword').fill(testCustomer.password);
   await page.locator('#accountRecoveryCurrentTOTP').fill(recoveryTotp);
   await page.getByRole('button', { name: 'Generate new recovery codes' }).click();

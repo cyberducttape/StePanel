@@ -6,6 +6,10 @@
   const actionStatus = document.querySelector('#accountActionStatus');
   const api = window.StepanelAPI;
   const set = (id, value) => { const node = document.querySelector(`#${id}`); if (node) node.textContent = value; };
+  const promptSignInAgain = () => {
+    const prompt = document.querySelector('#accountReauthenticate');
+    if (prompt) prompt.hidden = false;
+  };
   const openRequiredCredentialSetup = (passwordRequired, mfaRequired) => {
     const passwordDetails = document.querySelector('#accountPasswordForm')?.closest('details');
     const mfaDetails = document.querySelector('#accountMFASetup');
@@ -417,7 +421,8 @@
       const values = Object.fromEntries(new FormData(passwordForm));
       await api.request('/api/account/password', { method: 'POST', json: values, errorMessage: 'Could not change password' });
       passwordForm.reset();
-      if (output) output.textContent = 'Password changed. Sign in again with the new password.';
+      if (output) output.textContent = 'Password changed. Sign in again with your new password.';
+      promptSignInAgain();
     } catch (error) { if (output) output.textContent = error.message; }
     finally { button.disabled = false; }
     });
@@ -442,6 +447,7 @@
       recoveryResult.hidden = false;
       recoveryForm.reset();
       if (recoveryOutput) recoveryOutput.textContent = 'New codes created. Save them before leaving this page.';
+      promptSignInAgain();
     } catch (error) {
       if (recoveryOutput) {
         const existingCodesNote = recoveryResult && !recoveryResult.hidden
@@ -513,7 +519,8 @@
       if (mfaSetup) mfaSetup.hidden = true;
       set('accountMFA', 'Two-step sign-in on');
       set('accountSecurityNote', 'Authenticator confirmed for this account.');
-      if (output) output.textContent = 'Authenticator saved. Next time you sign in, enter a code from this app after your password. If you replaced an existing one, wait for its next code to appear; each 30-second code can be used only once.';
+      if (output) output.textContent = 'Authenticator saved. Sign in again and enter a code from this app after your password. If you replaced an existing one, wait for its next code to appear; each 30-second code can be used only once.';
+      promptSignInAgain();
     } catch (error) { if (output) output.textContent = error.message; }
     finally { button.disabled = false; }
   });
