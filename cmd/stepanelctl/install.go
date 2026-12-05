@@ -207,9 +207,10 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install plan")
 		}
-		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
-		state = applyInstallationProgress(state, checks)
-		return printInstallationPlan(state, checks, out)
+		return runInstallationPlan(state, func() []installationCheck {
+			checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+			return checks
+		}, out)
 	case "verify":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install verify")
@@ -971,6 +972,16 @@ func printInstallationStatus(state installationState, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Completed: %s\nPending: %s\nNeeds revalidation: %s\n", formatInstallationPhases(state.CompletedPhases), formatInstallationPhases(state.PendingPhases), formatRevalidationChecks(state.NeedsRevalidation))
 	return nil
+}
+
+func runInstallationPlan(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
+	if state.State == "requires_attention" {
+		printInstallationRecoveryGuidance(state, out)
+		return nil
+	}
+	checks := liveChecks()
+	state = applyInstallationProgress(state, checks)
+	return printInstallationPlan(state, checks, out)
 }
 
 func printInstallationPlan(state installationState, checks []installationCheck, out io.Writer) error {

@@ -80,7 +80,10 @@ host-preflight review; it does not claim quota enforcement from mount options.
 `plan` combines the journal snapshot with current checks for each workflow
 phase. Before the first installation journal exists, it shows the workflow
 stages; the installer change plan remains authoritative for exact packages,
-files, and services. `status` and `report` show the same live phase checks.
+files, and services. If a transaction stopped before commit and needs recovery
+review, `plan` prints the journal-review and saved-settings retry instructions
+without probing services or storage. `status` and `report` show the same live
+phase checks.
 `verify` runs those checks and returns an error while required checks are pending.
 For an interrupted pre-commit transaction, `resume` prints the journal-review
 and acknowledgement steps, followed by the saved-settings installer command

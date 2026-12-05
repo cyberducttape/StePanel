@@ -269,6 +269,35 @@ func TestInterruptedInstallResumeShowsAcknowledgementAndSavedRetry(t *testing.T)
 	}
 }
 
+func TestInterruptedInstallPlanShowsRecoveryWithoutLiveProbes(t *testing.T) {
+	state := installationState{
+		State:         "requires_attention",
+		SourceJournal: "20261205T071000Z-42.tsv",
+		InstallerPath: "/srv/StePanel/install.sh",
+		SettingsPath:  "/srv/StePanel/answers.env",
+	}
+	checksCalled := false
+	var output bytes.Buffer
+	if err := runInstallationPlan(state, func() []installationCheck {
+		checksCalled = true
+		return []installationCheck{{Name: "offsite backup access", Status: "PASS"}}
+	}, &output); err != nil {
+		t.Fatal(err)
+	}
+	if checksCalled {
+		t.Fatal("interrupted install plan ran live service or storage probes")
+	}
+	for _, want := range []string{
+		"20261205T071000Z-42.tsv",
+		"sudo stepanelctl install acknowledge-recovery",
+		"sudo '/srv/StePanel/install.sh' --config '/srv/StePanel/answers.env'",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("interrupted plan missing %q:\n%s", want, output.String())
+		}
+	}
+}
+
 func TestInterruptedInstallResumeExplainsRetryWithoutSavedSettings(t *testing.T) {
 	state := installationState{
 		State:         "requires_attention",
