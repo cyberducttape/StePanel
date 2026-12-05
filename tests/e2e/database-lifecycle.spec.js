@@ -103,6 +103,12 @@ test('administrator and site workspace database lifecycle use preview and safety
   expect(requests.some((item) => item.method === 'GET' && item.path.endsWith('/site_new/deletion-preview'))).toBe(true);
 
   await page.goto('/');
+  const wpressPassword = page.locator('#wpressDbPassword');
+  await wpressPassword.evaluate((input) => { input.value = '😀'.repeat(20); });
+  expect(await wpressPassword.evaluate((input) => input.checkValidity())).toBe(false);
+  await wpressPassword.evaluate((input) => { input.value = 'with-hyphen-1234567'; });
+  expect(await wpressPassword.evaluate((input) => input.checkValidity())).toBe(true);
+
   const adminTools = page.locator('#customer-admin-tools');
   await adminTools.locator(':scope > summary').click();
   const adminForm = page.locator('#databaseForm');

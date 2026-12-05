@@ -1826,7 +1826,7 @@
         if (!confirmation.confirmed) return;
         const values = confirmation.values;
         const stagingSite = values.staging_site.toLowerCase();
-        if (!/^[a-z0-9_-]{1,32}$/.test(stagingSite)) throw new Error('Staging site name must use lowercase letters, digits, dashes, or underscores.');
+        if (!/^[a-z0-9_\-]{1,32}$/.test(stagingSite)) throw new Error('Staging site name must use lowercase letters, digits, dashes, or underscores.');
         output.textContent = 'Creating an isolated staging site and PHP-FPM pool…';
         const created = await ctx.postJSON('/api/sites', {
           site: stagingSite,
@@ -2050,7 +2050,7 @@
       output,
     );
 
-    const nameField = field({ label: 'Name', name: 'name', pattern: '[A-Za-z0-9_-]{1,32}', required: true });
+    const nameField = field({ label: 'Name', name: 'name', pattern: '[A-Za-z0-9_\\-]{1,32}', required: true });
     const typeField = field({ label: 'Type', tag: 'select', name: 'type', value: 'laravel', options: WORKER_TYPES.map((t) => ({ value: t, label: t })) });
     const processesField = field({ label: 'Processes', name: 'processes', type: 'number', value: 1, min: 1, max: 64 });
     const memoryField = field({ label: 'Memory (MB)', name: 'memory_mb', type: 'number', value: 256, min: 64, max: 65536 });
@@ -2133,7 +2133,7 @@
       output,
     );
 
-    const nameField = field({ label: 'Name', name: 'name', pattern: '[A-Za-z0-9_-]{1,32}', required: true });
+    const nameField = field({ label: 'Name', name: 'name', pattern: '[A-Za-z0-9_\\-]{1,32}', required: true });
     const runtimeField = field({ label: 'Runtime', tag: 'select', name: 'runtime', value: 'shell', options: TASK_RUNTIMES.map((r) => ({ value: r, label: r })) });
     const calendarField = field({ label: 'Schedule (systemd OnCalendar)', name: 'on_calendar', value: '*-*-* *:00:00', hint: 'e.g. *-*-* *:00:00 for hourly.' });
     const commandField = field({ label: 'Command', tag: 'textarea', name: 'command', required: true, hint: 'Runs as a single shell command, e.g. php artisan schedule:run.', rows: 3 });
@@ -2220,7 +2220,7 @@
       }, { className: 'danger' })]),
     ])) : [el('li', { className: 'empty-state' }, 'No SSH keys added yet.')]);
 
-    const labelField = field({ label: 'Key label', name: 'label', pattern: '[A-Za-z0-9_.-]{1,64}', required: true });
+    const labelField = field({ label: 'Key label', name: 'label', pattern: '[A-Za-z0-9_.\\-]{1,64}', required: true });
     const keyField = field({ label: 'Public key', tag: 'textarea', name: 'public_key', required: true, hint: 'ssh-ed25519 AAAA… (DSA keys are not permitted).', rows: 3 });
     const keyForm = el('form', {
       className: 'import-form', onSubmit: async (event) => {
@@ -2682,7 +2682,7 @@
       const labels = domainInput.value.trim().toLowerCase().replace(/\.$/, '').split('.');
       if (labels[0] === 'www') labels.shift();
       const suggestion = labels[0] || '';
-      if (suggestion && /^[a-z0-9_-]{1,32}$/.test(suggestion)) {
+      if (suggestion && /^[a-z0-9_\-]{1,32}$/.test(suggestion)) {
         siteNameInput.value = suggestion;
         siteNameInput.dataset.autoSuggested = 'true';
       } else if (siteNameInput.dataset.autoSuggested === 'true') {
@@ -2707,7 +2707,7 @@
       const labels = domainInput.value.trim().toLowerCase().replace(/\.$/, '').split('.');
       if (labels[0] === 'www') labels.shift();
       const label = labels[0] || '';
-      if (label && /^[a-z0-9_-]{1,63}$/.test(label)) {
+      if (label && /^[a-z0-9_\-]{1,63}$/.test(label)) {
         siteTitleInput.value = label.split(/[-_]+/).filter(Boolean)
           .map((part) => part[0].toUpperCase() + part.slice(1)).join(' ');
         siteTitleInput.dataset.autoSuggested = 'true';

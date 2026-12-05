@@ -36,7 +36,7 @@
         const editForm = document.createElement('form'); editForm.className = 'account-edit-form';
         const plan = document.createElement('select'); plan.name = 'plan';
         ['starter', 'professional', 'agency'].forEach((value) => { const option = document.createElement('option'); option.value = value; option.textContent = value; option.selected = value === account.plan; plan.append(option); });
-        const sites = document.createElement('input'); sites.name = 'sites'; sites.value = (account.sites || []).join(', '); sites.placeholder = 'Assigned sites'; sites.pattern = '[a-z0-9_-]*(,\\s*[a-z0-9_-]+)*';
+        const sites = document.createElement('input'); sites.name = 'sites'; sites.value = (account.sites || []).join(', '); sites.placeholder = 'Assigned sites'; sites.pattern = '[a-z0-9_\\-]*(,\\s*[a-z0-9_\\-]+)*';
         const save = document.createElement('button'); save.type = 'submit'; save.className = 'quiet-action'; save.textContent = 'Save assignment';
         const output = document.createElement('output'); output.setAttribute('role', 'status');
         editForm.append(plan, sites, save, output); edit.append(editForm);
