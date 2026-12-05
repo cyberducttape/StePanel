@@ -130,7 +130,7 @@
     if (passwordResetRequired()) {
       steps.push({
         title: 'Choose a new password',
-        detail: 'Replace the temporary password from your hosting operator before using your account. You will need to sign in again after changing it.',
+        detail: 'Replace the temporary password from your hosting provider before using your account. You will need to sign in again after changing it.',
         href: '#account', label: 'Change password', state: 'next',
       });
     }
@@ -158,19 +158,19 @@
     } else if (siteCreationState() === 'limit') {
       steps.push({
         title: 'Your plan’s website limit is reached',
-        detail: `Your plan includes ${siteLimit()} website${siteLimit() === 1 ? '' : 's'}, and all slots are in use. Contact your hosting operator to review plan capacity or remove an unused website before creating another.`,
+        detail: `Your plan includes ${siteLimit()} website${siteLimit() === 1 ? '' : 's'}, and all slots are in use. Contact your hosting provider to review plan capacity or remove an unused website before creating another.`,
         href: '#account', label: 'Review plan usage', state: 'attention',
       });
     } else if (siteCreationState() === 'suspended') {
       steps.push({
         title: 'Website creation is unavailable',
-        detail: 'This hosting account is suspended. Contact your hosting operator to restore access before creating a website.',
+        detail: 'This hosting account is suspended. Contact your hosting provider to restore access before creating a website.',
         href: '#account', label: 'Review account access', state: 'attention',
       });
     } else if (siteCreationState() === 'unavailable') {
       steps.push({
         title: 'Website eligibility could not be checked',
-        detail: 'StePanel could not confirm your plan or site assignments. Refresh this page to retry; contact your hosting operator if this continues.',
+        detail: 'StePanel could not confirm your plan or site assignments. Refresh this page to retry; contact your hosting provider if this continues.',
         href: '/panel', label: 'Retry status check', state: 'unknown',
       });
     } else if ($('#siteCreateForm')) {
@@ -206,7 +206,7 @@
     } else if (!hosting.sites.length && siteCreationState() === 'suspended') {
       steps.push({
         title: 'Connect your domain',
-        detail: 'Domain and HTTPS setup will be available after the hosting operator restores account access.',
+        detail: 'Domain and HTTPS setup will be available after the hosting provider restores account access.',
         href: '#account', label: 'Review account access', state: 'next',
       });
     } else if (!hosting.sites.length && siteCreationState() === 'unavailable') {
@@ -351,12 +351,12 @@
       const wordpressAvailable = wordpressProvisioning?.available === true;
       welcomeMessage.textContent = credentialSetup
         ? passwordResetRequired()
-          ? 'Choose a new password to replace the temporary one provided by your hosting operator.'
+          ? 'Choose a new password to replace the temporary one provided by your hosting provider.'
           : 'Set up your authenticator to secure your hosting account.'
         : firstSiteSetup
           ? wordpressAvailable
             ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first recovery point.'
-            : 'Start with a blank PHP website. WordPress is not available on this server; choose another supported host configuration or contact your hosting operator.'
+            : 'Start with a blank PHP website. WordPress setup is not available here; contact your hosting provider if you need WordPress.'
           : !hostingLoaded || hostingError
             ? 'Website status could not be confirmed. Retry below to load your hosting details.'
             : welcomeMessage.dataset.returningText || welcomeMessage.textContent;
@@ -806,7 +806,7 @@
           editorStatus,
           sftpGuide && !sftpGuide.hidden
             ? 'The file is larger than 4 MiB. SFTP details are shown below.'
-            : 'The file is larger than 4 MiB. Contact your hosting administrator to arrange SFTP access.',
+            : 'The file is larger than 4 MiB. Contact your hosting provider to arrange SFTP access.',
           'error',
         );
         return;
@@ -927,7 +927,7 @@
           setStatus(
             sftpGuide && !sftpGuide.hidden
               ? `${file.name} exceeds the 100 MiB browser upload limit. SFTP details are shown below.`
-              : `${file.name} exceeds the 100 MiB browser upload limit. Contact your hosting administrator to arrange SFTP access.`,
+              : `${file.name} exceeds the 100 MiB browser upload limit. Contact your hosting provider to arrange SFTP access.`,
             'error',
           );
           return;

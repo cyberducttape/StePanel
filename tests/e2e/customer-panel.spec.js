@@ -620,7 +620,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#home'; });
   await page.reload();
   await expect(page.locator('#home-heading')).toHaveText('Secure your account first');
-  await expect(page.locator('#panelWelcomeMessage')).toContainText('temporary one provided by your hosting operator');
+  await expect(page.locator('#panelWelcomeMessage')).toContainText('temporary one provided by your hosting provider');
   await expect(page.locator('#panelOnboardingList a').nth(0)).toHaveText('Change password');
   await expect(page.locator('#panelOnboardingList a').nth(0)).toHaveAttribute('href', '#account');
   await expect(page.locator('#panelOnboardingList a').nth(1)).toHaveText('Set up authenticator');
