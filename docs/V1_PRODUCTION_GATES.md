@@ -158,6 +158,24 @@ host-level evidence, a reviewed report in [`lab-results/`](./lab-results/).
 Hand-written snapshots kept until 2026-10-27 are in
 [the evidence history](./archive/EVIDENCE_HISTORY.md).
 
+**Exact-source verification update (2026-12-05; source
+`98ff993264b07a69844cb0105d6cd55e2040e26c`):** CI integration
+([47525765381](https://github.com/cyberducttape/StePanel/actions/runs/47525765381)),
+CodeQL
+([47525765367](https://github.com/cyberducttape/StePanel/actions/runs/47525765367)),
+and documentation validation
+([47525765356](https://github.com/cyberducttape/StePanel/actions/runs/47525765356))
+passed. CI includes the full Go suite, race detection, recovery and ENOSPC
+drills, installer contracts, database restore fault injection, vulnerability
+and static analysis, container and deployment-manifest checks, and browser
+end-to-end/accessibility checks. This is repository and container evidence;
+it does not establish native host quota enforcement, repeated host recovery,
+physical power-loss recovery, production capacity, or independent security
+review. The exact-source quota-enabled Ubuntu install
+([47525775198](https://github.com/cyberducttape/StePanel/actions/runs/47525775198))
+is still running and does not count until it passes and its artifacts are
+reviewed. Production remains **NO-GO**.
+
 The latest local repository-level production-gate run is recorded in
 [`2026-10-30-repository-production-gate-cab5cd4.md`](./lab-results/2026-10-30-repository-production-gate-cab5cd4.md)
 on exact source `cab5cd41b861cd90681a04752ad260cfe8ed1419`. It passed the full
