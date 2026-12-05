@@ -522,7 +522,7 @@ func (a Auth) Require(next http.Handler) http.Handler {
 		if sessionValid {
 			a.refreshCSRFCookie(w, r)
 			username := a.UsernameForRequest(r)
-			if a.customerCredentialSetupRequired(username) && customerCredentialSetupBlocksRequest(r) {
+			if customerCredentialSetupBlocksRequest(r) && a.customerCredentialSetupRequired(username) {
 				http.Error(w, customerCredentialSetupRequiredMessage, http.StatusForbidden)
 				return
 			}
