@@ -15,6 +15,7 @@ var contractOperations = [...]Operation{
 	{ID: "collectSupportBundle", Method: "GET", Path: "/api/v1/admin/support-bundle", CLICommand: "diagnostics collect"},
 	{ID: "createSite", Method: "POST", Path: "/api/v1/sites", CLICommand: "site create"},
 	{ID: "listSites", Method: "GET", Path: "/api/v1/sites/overview", CLICommand: "sites list"},
+	{ID: "clearSiteCache", Method: "POST", Path: "/api/v1/sites/cache/clear", CLICommand: ""},
 	{ID: "getInstallationProgress", Method: "GET", Path: "/api/v1/install/progress", CLICommand: ""},
 	{ID: "getSiteCapabilities", Method: "GET", Path: "/api/v1/site-capabilities", CLICommand: ""},
 	{ID: "inspectSite", Method: "GET", Path: "/api/v1/sites/overview/", CLICommand: "site inspect"},
