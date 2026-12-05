@@ -442,8 +442,10 @@
     rows.replaceChildren(...entries.map(({ site, domain }) => el('tr', {}, [
       el('td', {}, el('strong', {}, domain)),
       el('td', {}, site.site),
-      el('td', { className: 'mono' }, site.directory || site.doc_root),
-      el('td', {}, el('div', { className: 'file-actions' }, [el('a', { href: `#site=${encodeURIComponent(site.site)}&tab=domains` }, 'Manage')])),
+      el('td', {}, el('div', { className: 'file-actions' }, [
+        el('a', { href: `#site=${encodeURIComponent(site.site)}&tab=domains` }, 'Manage domain'),
+        el('a', { href: '#files', onClick: () => fileManager.select(site.site) }, 'Manage files'),
+      ])),
     ])));
   };
 

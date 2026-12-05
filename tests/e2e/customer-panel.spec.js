@@ -682,7 +682,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelDomainGuidance')).toContainText('point it to the IP address from your hosting provider');
   await expect(page.locator('#panelDomainGuidance')).toContainText('Keep your existing email settings');
   await expect(page.locator('#panelDomainRows')).toContainText('main.example.org');
-  await expect(page.locator('#panelDomainRows')).toContainText('public_html');
+  await expect(page.locator('#panelDomainTable')).not.toContainText('Document root');
+  await expect(page.locator('#panelDomainRows').getByRole('link', { name: 'Manage files' }).first()).toHaveAttribute('href', '#files');
   await expect(page.locator('#panelDomainRows')).not.toContainText(`/home/${testCustomer.username}/public_html`);
   await checkA11y(page);
 
