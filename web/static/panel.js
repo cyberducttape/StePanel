@@ -329,8 +329,11 @@
           : welcomeHeading.dataset.returningText || welcomeHeading.textContent;
     }
     if (welcomeMessage) {
+      const wordpressAvailable = wordpressProvisioning?.available === true;
       welcomeMessage.textContent = firstSiteSetup
-        ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first recovery point.'
+        ? wordpressAvailable
+          ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first recovery point.'
+          : 'Start with a blank PHP website. WordPress is not available on this server; choose another supported host configuration or contact your hosting operator.'
         : !hostingLoaded || hostingError
           ? 'Website status could not be confirmed. Retry below to load your hosting details.'
           : welcomeMessage.dataset.returningText || welcomeMessage.textContent;
