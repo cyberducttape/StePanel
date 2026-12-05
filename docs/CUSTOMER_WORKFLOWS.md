@@ -68,17 +68,21 @@ and PHP run as.
 
 If you are the account owner, open **Websites → Add a website**:
 
-1. Enter the domain you want to use. The first website is your main domain;
-   later websites are addon domains or subdomains. The selected type determines
-   how the website is arranged in your hosting account.
+1. Choose where the website belongs. Your first website defaults to the main
+   folder and can be created before you connect a domain. Later websites
+   default to addon domains; enter a domain for their folder, or choose
+   **Subdomain**. A WordPress site uses the domain as its public hostname.
 2. Keep the suggested website name or choose another one. Names use lowercase
    letters, numbers, dashes, or underscores.
 3. Choose **Blank PHP site** or **WordPress**. WordPress is available only when
    this hosting server has its required services; if it is unavailable, the
    form explains why and offers Blank PHP instead.
 4. Choose **Add website** and follow the job status in the panel. The first
-   website becomes the main site in `public_html`; later sites get their own
-   folder. Each site runs in its own PHP-FPM pool under your hosting account.
+   blank PHP website uses `public_html`; later sites get their own folder.
+   Blank PHP creation does not connect a public domain: upload your site files,
+   then open its workspace and connect the domain. WordPress setup connects
+   the hostname as part of provisioning. Each site runs in its own PHP-FPM
+   pool under your hosting account.
 
 Site creation runs as a durable job. If it fails, the worker attempts to remove
 partial resources. Check **Operations** before retrying a failed creation; if

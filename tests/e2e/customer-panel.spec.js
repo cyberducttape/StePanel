@@ -350,6 +350,18 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingProgress')).toContainText('2 of 3 essentials complete');
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Websites' }).click();
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
+  const siteDomain = page.locator('#siteCreateDomain');
+  await expect(siteDomain).toHaveJSProperty('required', true);
+  await expect(page.locator('#siteCreateDomainHint')).toContainText('Required for this addon or subdomain');
+  await page.locator('#siteCreateAdvanced summary').click();
+  await page.locator('#siteCreateKind').selectOption('main');
+  await expect(siteDomain).toHaveJSProperty('required', false);
+  await expect(page.locator('#siteCreateDomainHint')).toContainText('does not connect a public route');
+  await page.locator('#siteCreateKind').selectOption('subdomain');
+  await expect(siteDomain).toHaveJSProperty('required', true);
+  await page.locator('#siteCreateKind').selectOption('');
+  await expect(siteDomain).toHaveJSProperty('required', true);
+  await page.locator('#siteCreateAdvanced summary').click();
   expect(backupInventoryRequests).toBe(0);
   expect(suspensionRequests).toBe(0);
   await expect(page.getByRole('link', { name: 'Customers' })).toHaveCount(0);

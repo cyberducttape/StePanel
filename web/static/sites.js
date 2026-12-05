@@ -9,6 +9,7 @@
   const isAdministrator = document.body.dataset.isAdministrator === 'true';
   const accountRole = document.body.dataset.accountRole || 'owner';
   const webserver = document.body.dataset.webserver || 'caddy';
+  let currentActiveSiteCount = null;
   const roleScopes = {
     developer: new Set(['site:read', 'site:deploy', 'deploy:write', 'environment:read', 'environment:write', 'logs:read', 'backup:read', 'backup:create', 'database:read', 'redis:read', 'files:read', 'files:write']),
     viewer: new Set(['site:read', 'environment:read', 'backup:read', 'database:read', 'redis:read', 'logs:read', 'files:read']),
@@ -2736,6 +2737,8 @@
       throw error;
     }
     const activeSites = (siteData.sites || []).filter((site) => !site.deleted);
+    currentActiveSiteCount = activeSites.length;
+    document.querySelector('#siteCreateKind')?.dispatchEvent(new Event('change', { bubbles: true }));
     const templateSelect = document.querySelector('#siteCreateTemplate');
     const wordpressCapability = siteData.wordpress_provisioning;
     if (templateSelect) {
@@ -2802,6 +2805,7 @@
   if (createForm) {
     const createStatus = createForm.querySelector('#siteCreateStatus');
     const templateSelect = createForm.elements.template;
+    const siteKindSelect = createForm.elements.kind;
     const wordpressFields = createForm.querySelector('#wordpressCreateFields');
     const placementFields = [
       createForm.querySelector('#siteCreateAccount')?.closest('.field'),
@@ -2813,6 +2817,7 @@
       advanced.append(el('summary', {}, 'Optional placement settings'), ...placementFields);
     }
     const domainInput = createForm.elements.domain;
+    const domainHint = createForm.querySelector('#siteCreateDomainHint');
     const siteNameInput = createForm.elements.site;
     const siteTitleInput = createForm.elements.title;
     const wordpressInputs = ['title', 'admin_user', 'admin_email', 'admin_password'].map((name) => createForm.elements[name]).filter(Boolean);
@@ -3046,8 +3051,19 @@
     }
     const updateTemplateFields = () => {
       const wordpress = templateSelect.value === 'wordpress';
+      const kind = siteKindSelect?.value || '';
+      const explicitAddon = kind === 'addon' || kind === 'subdomain';
+      const automaticAddon = kind === '' && !isAdministrator && currentActiveSiteCount > 0;
+      const placementNeedsDomain = explicitAddon || automaticAddon;
       if (wordpressFields) wordpressFields.hidden = !wordpress;
-      domainInput.required = wordpress;
+      domainInput.required = wordpress || placementNeedsDomain;
+      if (domainHint) {
+        domainHint.textContent = wordpress
+          ? 'WordPress uses this as its public hostname and connects it during setup. Check your domain’s DNS and server ports before creating the site.'
+          : placementNeedsDomain
+            ? 'Required for this addon or subdomain. It names the website folder; after uploading your site, connect its public route from the website workspace.'
+            : 'For a main PHP website this is optional and does not connect a public route. Addon or subdomain sites need a domain; connect the public route from the website workspace after uploading your site.';
+      }
       const collectWordPressCredentials = wordpress && (isAdministrator || verifiedDomainKey === domainIdentity());
       wordpressInputs.forEach((input) => {
         input.required = collectWordPressCredentials;
@@ -3061,6 +3077,7 @@
       templateSelect.dataset.userSelected = 'true';
     });
     templateSelect.addEventListener('change', updateTemplateFields);
+    siteKindSelect?.addEventListener('change', updateTemplateFields);
     updateTemplateFields();
     createForm.addEventListener('submit', withBusySubmit(async (event) => {
       event.preventDefault();
@@ -3118,7 +3135,7 @@
             : 'Check Backups to confirm your automatic backup schedule.';
           createStatus.textContent = `WordPress setup is complete for ${domain}. Open https://${domain} after its DNS changes have taken effect. ${httpsStatus} ${backupStatus} ${scheduleStatus}`;
         } else {
-          createStatus.textContent = `${site} is ready. Connect a domain from its workspace.`;
+          createStatus.textContent = `${site} is ready. Upload your website files from Files or SFTP. To make it available at a public hostname, open the website workspace and connect its domain.`;
         }
         createForm.reset();
         updateTemplateFields();
