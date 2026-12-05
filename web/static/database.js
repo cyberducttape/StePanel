@@ -3,6 +3,7 @@
   const form = document.querySelector('#databaseForm');
   const inventory = document.querySelector('#databaseInventory');
   const status = document.querySelector('#databaseStatus');
+  const credentialResults = document.querySelector('#databaseCredentialResults');
   const api = window.StepanelAPI;
   const databasePasswordAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
   const generateDatabasePassword = () => {
@@ -91,6 +92,65 @@
     wrapper.className = 'database-password-control';
     wrapper.append(input, actions);
     return wrapper;
+  };
+  const showCreatedCredentials = (values, created) => {
+    if (!credentialResults) return;
+    const panel = document.createElement('section');
+    panel.className = 'import-note';
+    panel.tabIndex = -1;
+    panel.setAttribute('aria-label', `New credentials for ${values.name}`);
+    const heading = document.createElement('strong');
+    heading.textContent = `Database ${values.name} is ready`;
+    const instructions = document.createElement('p');
+    instructions.textContent = 'Save these connection details in your password manager before leaving this page. The password is shown only once.';
+    const facts = document.createElement('dl');
+    facts.className = 'recovery-facts';
+    const entries = [
+      ['Database', values.name],
+      ['Database user', values.user],
+      ['Owning site', values.site],
+      ['Database engine', created?.connection_engine || 'Not reported'],
+      ['Database host', created?.connection_host || 'Not reported'],
+      ['Encoding', values.encoding || created?.encoding || 'Not reported'],
+    ];
+    for (const [label, value] of entries) {
+      const row = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const description = document.createElement('dd');
+      const code = document.createElement('code');
+      code.textContent = value;
+      description.append(code);
+      row.append(term, description);
+      facts.append(row);
+    }
+    const passwordDetails = document.createElement('details');
+    const passwordSummary = document.createElement('summary');
+    passwordSummary.textContent = 'Show database password';
+    const passwordValue = document.createElement('p');
+    const passwordCode = document.createElement('code');
+    passwordCode.textContent = values.password;
+    passwordValue.append(passwordCode);
+    passwordDetails.append(passwordSummary, passwordValue);
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'quiet-action';
+    copy.textContent = 'Copy database password';
+    const copyStatus = document.createElement('output');
+    copyStatus.setAttribute('role', 'status');
+    copyStatus.setAttribute('aria-live', 'polite');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(values.password);
+        copyStatus.textContent = 'Password copied. Save it in your password manager.';
+      } catch (_) {
+        passwordDetails.open = true;
+        copyStatus.textContent = 'Clipboard access is unavailable. Select and copy the visible password manually.';
+      }
+    });
+    panel.append(heading, instructions, facts, passwordDetails, copy, copyStatus);
+    credentialResults.prepend(panel);
+    panel.focus();
   };
   const formatBytes = (value) => {
     const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -273,11 +333,17 @@
     button.disabled = true;
     status.textContent = 'Creating database and least-privilege user…';
     try {
-      await api.post('/api/databases', Object.fromEntries(new FormData(form)));
+      const values = Object.fromEntries(new FormData(form));
+      const created = await api.post('/api/databases', values);
+      showCreatedCredentials(values, created);
       form.reset();
       resetPasswordControls(form.querySelector('input[name="password"]'));
-      await load();
-      status.textContent = 'Database created. Store the credential in the application secret manager.';
+      try {
+        await load();
+        status.textContent = 'Database created. Save the connection details shown below before leaving this page.';
+      } catch (error) {
+        status.textContent = `Database created and credentials are shown below, but the inventory could not be refreshed: ${error.message}`;
+      }
     } catch (error) {
       status.textContent = error.message;
     } finally {

@@ -167,6 +167,16 @@ test('administrator and site workspace database lifecycle use preview and safety
   await expect(adminForm.getByRole('button', { name: 'Generate password' })).toBeEnabled();
   await expect(page.locator('#databaseStatus')).toContainText('Database created.');
   expect(requests.find((item) => item.method === 'POST' && item.path === '/api/databases' && item.body?.name === 'admin_new')?.body).toMatchObject({ name: 'admin_new', user: 'admin_new_user', site: 'shop', password: copiedAdminCreatePassword });
+  const adminCredentials = page.locator('#databaseCredentialResults section').first();
+  await expect(adminCredentials).toContainText('Database admin_new is ready');
+  await expect(adminCredentials).toContainText('admin_new_user');
+  await expect(adminCredentials).toContainText('localhost');
+  await expect(adminCreatePassword).toHaveValue('');
+  await expect(adminCreatePassword).toHaveAttribute('type', 'password');
+  await adminCredentials.getByText('Show database password').click();
+  await expect(adminCredentials.getByText(copiedAdminCreatePassword, { exact: true })).toBeVisible();
+  await adminCredentials.getByRole('button', { name: 'Copy database password' }).click();
+  expect(await page.evaluate(() => window.__stepanelCopiedText)).toBe(copiedAdminCreatePassword);
 
   const adminRow = page.locator('#databaseInventory .database-record').filter({ hasText: 'admin_new' });
   const adminRotatePassword = adminRow.getByPlaceholder('New password (20–128 supported characters)');
