@@ -83,6 +83,7 @@
         const bytes = new Uint8Array(24);
         window.crypto.getRandomValues(bytes);
         password.value = window.btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        password.dispatchEvent(new Event('input', { bubbles: true }));
         if (credentialsSaved) credentialsSaved.checked = false;
         if (output) output.textContent = 'A strong password was generated. Copy it before creating the account.';
       });

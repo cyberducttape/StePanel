@@ -2875,6 +2875,7 @@
         const random = new Uint8Array(18);
         window.crypto.getRandomValues(random);
         adminPassword.value = window.btoa(String.fromCharCode(...random));
+        adminPassword.dispatchEvent(new Event('input', { bubbles: true }));
         if (createStatus) createStatus.textContent = 'A strong password was generated. Show it and save it in your password manager before creating the site.';
       });
     }
