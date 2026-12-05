@@ -3061,8 +3061,8 @@
         domainHint.textContent = wordpress
           ? 'WordPress uses this as its public hostname and connects it during setup. Check your domain’s DNS and server ports before creating the site.'
           : placementNeedsDomain
-            ? 'Required for this addon or subdomain. It names the website folder; after uploading your site, connect its public route from the website workspace.'
-            : 'For a main PHP website this is optional and does not connect a public route. Addon or subdomain sites need a domain; connect the public route from the website workspace after uploading your site.';
+            ? 'Required for this addon or subdomain. It names the website folder. After creating the site, open its Domains tab to connect the domain.'
+            : 'For a main PHP website this is optional and does not connect a domain. Addon or subdomain sites need a domain for their folder. Open the website’s Domains tab to connect a domain after creating the site.';
       }
       const collectWordPressCredentials = wordpress && (isAdministrator || verifiedDomainKey === domainIdentity());
       wordpressInputs.forEach((input) => {
@@ -3135,7 +3135,7 @@
             : 'Check Backups to confirm your automatic backup schedule.';
           createStatus.textContent = `WordPress setup is complete for ${domain}. Open https://${domain} after its DNS changes have taken effect. ${httpsStatus} ${backupStatus} ${scheduleStatus}`;
         } else {
-          createStatus.textContent = `${site} is ready. Upload your website files from Files or SFTP. To make it available at a public hostname, open the website workspace and connect its domain.`;
+          createStatus.textContent = `${site} is ready. Upload your website files from Files or SFTP. To connect a domain, open the website workspace and choose Domains.`;
         }
         createForm.reset();
         updateTemplateFields();

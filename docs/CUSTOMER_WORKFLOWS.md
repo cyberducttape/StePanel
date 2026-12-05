@@ -79,10 +79,10 @@ If you are the account owner, open **Websites → Add a website**:
    form explains why and offers Blank PHP instead.
 4. Choose **Add website** and follow the job status in the panel. The first
    blank PHP website uses `public_html`; later sites get their own folder.
-   Blank PHP creation does not connect a public domain: upload your site files,
-   then open its workspace and connect the domain. WordPress setup connects
-   the hostname as part of provisioning. Each site runs in its own PHP-FPM
-   pool under your hosting account.
+   Blank PHP creation does not connect a domain: upload your site files, then
+   open its workspace and choose **Domains** to connect one. WordPress setup
+   connects the hostname as part of provisioning. Each site runs in its own
+   PHP-FPM pool under your hosting account.
 
 Site creation runs as a durable job. If it fails, the worker attempts to remove
 partial resources. Check **Operations** before retrying a failed creation; if
@@ -127,8 +127,10 @@ The response is `202 Accepted` with a `job_id` and a `status_url` to follow.
   sites; members with other roles receive `403`.
 - A request that would exceed the plan's site limit, or uses a name that is
   already taken, receives `409`.
-- Creating a site does not publish a domain. Connect a domain afterwards; it
-  must pass domain ownership verification before the route goes live.
+- Creating a blank PHP site does not publish a domain. Open that website’s
+  **Domains** tab, add the domain, and follow the TXT ownership check before
+  pointing its A/AAAA record to this server. WordPress connects its hostname
+  during setup after domain ownership verification.
 
 The WordPress option provisions the application, site-owned database and
 PHP-FPM pool, HTTPS configuration, security defaults, and scheduled backups.

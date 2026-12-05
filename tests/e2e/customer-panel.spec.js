@@ -356,7 +356,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.locator('#siteCreateAdvanced summary').click();
   await page.locator('#siteCreateKind').selectOption('main');
   await expect(siteDomain).toHaveJSProperty('required', false);
-  await expect(page.locator('#siteCreateDomainHint')).toContainText('does not connect a public route');
+  await expect(page.locator('#siteCreateDomainHint')).toContainText('does not connect a domain');
+  await expect(page.locator('#siteCreateDomainHint')).toContainText('Domains tab');
   await page.locator('#siteCreateKind').selectOption('subdomain');
   await expect(siteDomain).toHaveJSProperty('required', true);
   await page.locator('#siteCreateKind').selectOption('');
