@@ -33,7 +33,8 @@ install_print_first_login_steps() {
       ;;
   esac
   printf '3. Sign in at https://%s with the administrator password and authenticator code you configured.\n' "$hostname"
-  printf '4. Follow the First-run checklist to resolve host health, create or migrate a website, and verify its first recovery point.\n'
+  printf '4. From another network, open https://%s/login. After it loads, record the check with: sudo stepanelctl install confirm-external-login\n' "$hostname"
+  printf '5. Follow the First-run checklist to resolve host health, create or migrate a website, and verify its first recovery point.\n'
   printf 'If a service is unavailable, inspect it with: systemctl --no-pager status stepanel.service stepanel-worker.service stepanel-root-broker.service'
   [[ -z $web_service ]] || printf ' %s' "$web_service"
   [[ -z $database_service ]] || printf ' %s' "$database_service"

@@ -11,6 +11,9 @@ caddy=$(install_print_first_login_steps panel.example.com caddy 0 caddy mariadb)
 grep -Fq 'https://panel.example.com' <<<"$caddy"
 grep -Fq 'Caddy obtains HTTPS automatically' <<<"$caddy"
 grep -Fq 'allow inbound ports 80 and 443' <<<"$caddy"
+grep -Fq 'From another network, open https://panel.example.com/login' <<<"$caddy"
+grep -Fq 'sudo stepanelctl install confirm-external-login' <<<"$caddy"
+grep -Fq '5. Follow the First-run checklist' <<<"$caddy"
 grep -Fq 'stepanel-root-broker.service caddy mariadb' <<<"$caddy"
 verification=$(install_print_verification_report panel.example.com caddy 0)
 grep -Fq 'Trusted HTTPS: PENDING' <<<"$verification"
