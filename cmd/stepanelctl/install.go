@@ -1328,18 +1328,36 @@ func verifyInstallation(state installationState) []installationCheck {
 	client := &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err = client.Get("https://" + state.PanelHostname + "/login")
 	if err != nil {
-		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: "verify DNS, ports 80/443, and certificate issuance; " + err.Error()})
+		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetail(state, err.Error())})
 	} else {
 		response.Body.Close()
 		status := "PASS"
 		detail := fmt.Sprintf("trusted HTTPS login route returned HTTP %d", response.StatusCode)
 		if response.StatusCode < 200 || response.StatusCode >= 400 {
 			status = "PENDING"
+			detail = trustedHTTPSFailureDetail(state, detail)
 		}
 		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: status, Detail: detail})
 	}
 	checks = append(checks, externalLoginCheck(state))
 	return checks
+}
+
+func trustedHTTPSFailureDetail(state installationState, reason string) string {
+	nextStep := "Check that public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
+	switch strings.ToLower(state.Profile["web_server"]) {
+	case "caddy":
+		nextStep = "Caddy requests and renews certificates automatically after public DNS points to this server and inbound ports 80 and 443 are reachable. Fix DNS or firewall access, then retry; if both are correct, inspect `sudo journalctl -u caddy --since -30m`."
+	case "apache":
+		if info, err := os.Lstat("/usr/local/sbin/stepanel-certbot"); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			nextStep = fmt.Sprintf("After public DNS points to this server and inbound ports 80 and 443 are reachable, issue the Apache certificate with `sudo stepanel-certbot %s CERTIFICATE_CONTACT_EMAIL`, then run `sudo stepanelctl install resume` again.", shellQuote(state.PanelHostname))
+		} else {
+			nextStep = "Configure trusted TLS for the Apache panel route after public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
+		}
+	case "openlitespeed":
+		nextStep = "Configure and verify trusted TLS and the reverse-proxy route for OpenLiteSpeed after public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
+	}
+	return reason + "; " + nextStep
 }
 
 func externalLoginCheck(state installationState) installationCheck {

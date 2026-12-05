@@ -146,6 +146,11 @@ Hostname validation queries public DNS resolvers rather than the host's local
 resolver or `/etc/hosts`. A returned address still does not prove it points to
 this server. The HTTPS check runs from the host and validates the trusted
 certificate and login route; it cannot prove access from another network.
+When HTTPS is pending, `verify`, `status`, and `resume` include the next action
+for the selected web server: Caddy's automatic certificate prerequisites,
+Apache's `stepanel-certbot` command when installed, or the OpenLiteSpeed TLS
+configuration step. Fix DNS, firewall, or TLS setup first, then rerun
+`sudo stepanelctl install resume`.
 Backup restore rehearsal requires separate operator verification. The CLI
 records an explicit hostname-bound operator confirmation for external login;
 it does not represent that confirmation as a network probe performed by the
