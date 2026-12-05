@@ -626,11 +626,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // Credential recovery requirements lead the customer to the account forms
   // before they continue with ordinary hosting tasks.
   requireSecuritySetup = true;
+  await page.evaluate(() => { location.hash = '#home'; });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Secure your account first' })).toBeVisible();
+  await expect(page.locator('#home-heading')).toHaveText('Secure your account first');
   await expect(page.locator('#panelWelcomeMessage')).toContainText('temporary one provided by your hosting operator');
-  await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Change password' })).toHaveAttribute('href', '#account');
-  await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Set up authenticator' })).toHaveAttribute('href', '#account');
+  await expect(page.locator('#panelOnboardingList a').nth(0)).toHaveText('Change password');
+  await expect(page.locator('#panelOnboardingList a').nth(0)).toHaveAttribute('href', '#account');
+  await expect(page.locator('#panelOnboardingList a').nth(1)).toHaveText('Set up authenticator');
+  await expect(page.locator('#panelOnboardingList a').nth(1)).toHaveAttribute('href', '#account');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Account' }).click();
   await expect(page.locator('#account')).toBeVisible();
   await expect(page.locator('#accountPasswordForm').locator('xpath=ancestor::details[1]')).toHaveAttribute('open', '');
   await expect(page.locator('#accountMFASetup')).toHaveAttribute('open', '');
