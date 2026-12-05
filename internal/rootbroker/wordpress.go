@@ -13,6 +13,7 @@ import (
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
 	stepanelhelper "github.com/cyberducttape/StePanel/internal/helper"
+	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 )
 
 const maxWordPressValue = 4096
@@ -59,7 +60,7 @@ func WordPressArgs(req *WordPressRequest) ([]string, error) {
 		if address, err := mail.ParseAddress(req.AdminEmail); err != nil || address.Address != req.AdminEmail || len(req.AdminEmail) > 254 {
 			return nil, errors.New("invalid WordPress administrator email")
 		}
-		if len(req.Secret) < 20 || len(req.Secret) > 128 || strings.ContainsAny(req.Secret, "\x00\r\n") {
+		if err := passwordvalidation.Validate(req.Secret, 20); err != nil {
 			return nil, errors.New("invalid WordPress administrator password")
 		}
 		return []string{"core", "install", "--url=" + req.URL, "--title=" + req.Title, "--admin_user=" + req.AdminUser, "--admin_email=" + req.AdminEmail, "--prompt=admin_password", "--skip-email"}, nil

@@ -63,13 +63,14 @@ func TestWordPressCoreInstallValidatesHTTPSIdentityAndKeepsPasswordOffArgv(t *te
 		}
 	}
 	for name, invalid := range map[string]WordPressRequest{
-		"http":             {Action: "core-install", URL: "http://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
-		"host-port":        {Action: "core-install", URL: "https://example.test:8443", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
-		"url-path":         {Action: "core-install", URL: "https://example.test/other", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
-		"malformed-title":  {Action: "core-install", URL: "https://example.test", Title: "\n--exec=evil", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
-		"bad-email":        {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "Admin <admin@example.test>", Secret: req.Secret},
-		"short-password":   {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: "short"},
-		"newline-password": {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: "a-strong-wordpress-password\nextra"},
+		"http":              {Action: "core-install", URL: "http://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
+		"host-port":         {Action: "core-install", URL: "https://example.test:8443", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
+		"url-path":          {Action: "core-install", URL: "https://example.test/other", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
+		"malformed-title":   {Action: "core-install", URL: "https://example.test", Title: "\n--exec=evil", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: req.Secret},
+		"bad-email":         {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "Admin <admin@example.test>", Secret: req.Secret},
+		"short-password":    {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: "short"},
+		"overlong-password": {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: strings.Repeat("a", 73)},
+		"newline-password":  {Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "admin", AdminEmail: "admin@example.test", Secret: "a-strong-wordpress-password\nextra"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := WordPressArgs(&invalid); err == nil {
