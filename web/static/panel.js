@@ -101,6 +101,16 @@
   let backupsLoaded = false;
   let backupsError = null;
 
+  const wordpressUnavailableReasons = () => Array.isArray(wordpressProvisioning?.reasons)
+    ? wordpressProvisioning.reasons.filter((reason) => typeof reason === 'string' && reason.trim())
+    : [];
+  const wordpressUnavailableMessage = () => {
+    const reasons = wordpressUnavailableReasons();
+    return reasons.length
+      ? `WordPress setup is unavailable: ${reasons.join(' ')}`
+      : 'WordPress setup is unavailable for this account right now.';
+  };
+
   const retryNotice = (message) => el('span', {}, [
     document.createTextNode(`${message} `),
     el('button', { type: 'button', className: 'quiet-action', onClick: () => {
@@ -179,7 +189,7 @@
         title: 'Create your first website',
         detail: wordpressAvailable
           ? 'StePanel installs WordPress, connects your domain, enables HTTPS, applies security settings, and creates the first backup.'
-          : 'WordPress setup is unavailable for this account right now. Start with a blank website or contact your hosting provider about WordPress.',
+          : `${wordpressUnavailableMessage()} Start with a blank website or contact your hosting provider about WordPress.`,
         href: '#websites', label: wordpressAvailable ? 'Create WordPress site' : 'Create blank website', state: 'next', template: wordpressAvailable ? 'wordpress' : undefined,
       });
     } else {
@@ -355,7 +365,7 @@
         : firstSiteSetup
           ? wordpressAvailable
             ? 'Start with WordPress. StePanel guides you through domain verification, HTTPS, and your first backup.'
-            : 'Start with a blank website. WordPress setup is unavailable for this account right now; contact your hosting provider if you need it.'
+            : `Start with a blank website. ${wordpressUnavailableMessage()} Contact your hosting provider if you need WordPress.`
           : !hostingLoaded || hostingError
             ? 'Website status could not be confirmed. Retry below to load your hosting details.'
             : welcomeMessage.dataset.returningText || welcomeMessage.textContent;
@@ -494,13 +504,13 @@
     if (wordpressOption) {
       wordpressOption.disabled = wordpressProvisioning?.available !== true;
       wordpressOption.title = wordpressOption.disabled
-        ? 'Contact your hosting provider to ask about WordPress availability for this account.'
+        ? (wordpressUnavailableReasons().join(' ') || 'Contact your hosting provider to ask about WordPress availability for this account.')
         : '';
     }
     if (capabilityStatus) {
       capabilityStatus.textContent = wordpressProvisioning?.available === true
         ? 'WordPress setup is available for this account.'
-        : 'WordPress setup is unavailable for this account right now. Choose a blank website or contact your hosting provider.';
+        : `${wordpressUnavailableMessage()} Choose a blank website or contact your hosting provider.`;
     }
     if (wordpressOption && wordpressOption.disabled && templateSelector.value === 'wordpress') {
       templateSelector.value = 'php';

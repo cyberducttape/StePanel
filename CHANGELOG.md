@@ -89,6 +89,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The customer website setup now explains the specific server requirements
+  blocking WordPress, such as a PostgreSQL database selection or missing
+  WP-CLI, and recommends the blank-site path while WordPress is unavailable.
 - Replacing an authenticator now says **Verify and replace authenticator app**
   instead of saying it will turn two-step sign-in on. The customer workflow
   guide now matches the first-sign-in steps and points customers to the

@@ -55,6 +55,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const populatedHosting = hostingFor(testCustomer.username);
   let hosting = { ...populatedHosting, sites: [] };
   let wordpressCapabilityAvailable = false;
+  const wordpressCapabilityReasons = [
+    'WordPress requires MySQL or MariaDB; the selected database engine is PostgreSQL.',
+    'WP-CLI is unavailable. Install or configure the managed WP-CLI executable.',
+  ];
 
   // Provision the customer as the administrator.
   const admin = await browser.newContext({ baseURL });
@@ -111,7 +115,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.route('**/api/site-capabilities', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ wordpress_provisioning: { available: wordpressCapabilityAvailable, reasons: [] } }),
+    body: JSON.stringify({ wordpress_provisioning: {
+      available: wordpressCapabilityAvailable,
+      reasons: wordpressCapabilityAvailable ? [] : wordpressCapabilityReasons,
+    } }),
   }));
   let customerBackups = [
     { site: 'e2e-main', verified_at: '2026-11-20T12:00:00Z' },
@@ -157,7 +164,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       ? { site: site.site, routes: [{ site: site.site, domain: 'main.example.org' }], database_count: 1, kind: 'main' }
       : { site: site.site, routes: shopRouteConfigured ? [{ site: site.site, domain: 'shop.example.org' }] : [], database_count: 0, kind: 'addon' }),
     ...(createdSite ? [{ site: createdSite.site, routes: [{ site: createdSite.site, domain: createdSite.domain }], database_count: 1, kind: 'addon' }] : []),
-    ], wordpress_provisioning: { available: true, reasons: [] } }) });
+    ], wordpress_provisioning: {
+      available: wordpressCapabilityAvailable,
+      reasons: wordpressCapabilityAvailable ? [] : wordpressCapabilityReasons,
+    } }) });
   });
   await page.route('**/api/sites/overview/e2e-main', (route) => route.fulfill({
     status: 200,
@@ -287,10 +297,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // Home for a new tenant: show a supported first-site action without
   // scanning site, backup, or administrator-only suspension inventories.
   await expect(page.getByRole('heading', { name: 'Create your first website' })).toBeVisible();
-  await expect(page.locator('#panelWelcomeMessage')).toContainText('Start with a blank website. WordPress setup is unavailable for this account right now; contact your hosting provider if you need it.');
+  await expect(page.locator('#panelWelcomeMessage')).toContainText('Start with a blank website. WordPress setup is unavailable:');
+  await expect(page.locator('#panelWelcomeMessage')).toContainText('selected database engine is PostgreSQL');
   await expect(page.locator('#panelHome')).toHaveText(`/home/${testCustomer.username}`);
   await expect(page.locator('#panelOnboardingList')).toContainText('Create your first website');
-  await expect(page.locator('#panelOnboardingList')).toContainText('WordPress setup is unavailable for this account right now. Start with a blank website');
+  await expect(page.locator('#panelOnboardingList')).toContainText('WordPress setup is unavailable:');
+  await expect(page.locator('#panelOnboardingList')).toContainText('WP-CLI is unavailable');
+  await expect(page.locator('#panelWordPressCapabilityStatus')).toContainText('selected database engine is PostgreSQL');
+  await expect(page.locator('#siteCreateTemplate option[value="wordpress"]')).toBeDisabled();
   await expect(page.locator('#panelOnboardingProgress')).toContainText('0 of 3 essentials complete');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#websites');
   await expect(page.locator('body')).toHaveAttribute('data-site-creation-state', 'available');
