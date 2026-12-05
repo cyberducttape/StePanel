@@ -1579,25 +1579,49 @@
       output,
     );
 
-    const nameField = field({ label: 'Database name', name: 'name', pattern: '[a-z0-9_]{1,63}', required: true });
-    const userField = field({ label: 'Database user', name: 'user', pattern: '[a-z][a-z0-9_]{0,31}', required: true, hint: 'Must start with a lowercase letter.' });
-    const passwordField = withGenerateButton(field({ label: 'Password', name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: '20–128 supported characters.' }));
+    const suggestedDatabasePrefix = site.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+/, '') || 'site';
+    const suggestedDatabaseUserPrefix = /^[a-z]/.test(suggestedDatabasePrefix) ? suggestedDatabasePrefix : `site_${suggestedDatabasePrefix}`;
+    const nameField = field({ label: 'Database name', name: 'name', placeholder: `${suggestedDatabasePrefix}_db`, pattern: '[a-z0-9_]{1,63}', required: true, hint: 'Use lowercase letters, numbers, or underscores. Choose a name that is not already in use.' });
+    const userField = field({ label: 'Database user', name: 'user', placeholder: `${suggestedDatabaseUserPrefix.slice(0, 24)}_user`, pattern: '[a-z][a-z0-9_]{0,31}', required: true, hint: 'Use lowercase letters, numbers, or underscores; start with a letter.' });
+    const passwordField = withGenerateButton(field({ label: 'Password', name: 'password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128, title: 'Use 20–128 characters: ASCII letters, digits, or !@#%^*_=+.,:-.', required: true, hint: 'Use 20–128 characters: English letters, numbers, and !@#%^*_=+.,:- only. Save this password when the database is created; StePanel cannot show it again later.' }));
     const createOutput = ctx.statusOutput();
     const createForm = el('form', {
       className: 'import-form', onSubmit: async (event) => {
         event.preventDefault();
         createOutput.textContent = 'Creating…';
         try {
+          const databaseName = nameField.querySelector('input').value;
+          const databaseUser = userField.querySelector('input').value;
+          const databasePassword = passwordField.querySelector('input').value;
           await ctx.postJSON('/api/databases', {
-            name: nameField.querySelector('input').value,
-            user: userField.querySelector('input').value,
+            name: databaseName,
+            user: databaseUser,
             site,
-            password: passwordField.querySelector('input').value,
+            password: databasePassword,
           });
           const targetPanel = livePanel();
           await renderDatabasesTab(site, targetPanel, ctx);
           const refreshedOutput = targetPanel.querySelector('#siteDatabaseStatus');
-          if (refreshedOutput) refreshedOutput.textContent = `Database ${nameField.querySelector('input').value} created.`;
+          if (refreshedOutput) {
+            const copyStatus = el('span', { role: 'status', 'aria-live': 'polite' });
+            refreshedOutput.replaceChildren(
+              el('p', {}, `Database ${databaseName} created. Save these details now; the password is shown only once.`),
+              el('dl', { className: 'recovery-facts' }, [
+                ['Database name', databaseName],
+                ['Database user', databaseUser],
+              ].map(([label, value]) => el('div', {}, [el('dt', {}, label), el('dd', {}, el('code', {}, value))]))),
+              el('details', {}, [el('summary', {}, 'Show database password'), el('p', {}, el('code', {}, databasePassword))]),
+              ctx.button('Copy database password', async () => {
+                try {
+                  await navigator.clipboard.writeText(databasePassword);
+                  copyStatus.textContent = 'Database password copied.';
+                } catch (_) {
+                  copyStatus.textContent = 'Clipboard access is unavailable. Open “Show database password” to select and copy it.';
+                }
+              }),
+              copyStatus,
+            );
+          }
         } catch (error) { createOutput.textContent = error.message; }
       },
     }, [nameField, userField, passwordField, el('button', { type: 'submit', className: 'primary-action' }, 'Create database'), createOutput]);
