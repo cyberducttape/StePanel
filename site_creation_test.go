@@ -67,6 +67,10 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	schedules, err := openBackupSchedules(filepath.Join(root, "backups.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	app := &App{
 		Config: Config{
 			WebRoot:      webRoot,
@@ -75,8 +79,9 @@ exit 0
 			SiteCtl:      sitectl,
 			AppCtl:       filepath.Join(root, "fake-appctl"),
 		},
-		Auth: Auth{Username: "admin"},
-		Jobs: newJobsWithDB(db, 1),
+		Auth:      Auth{Username: "admin"},
+		Jobs:      newJobsWithDB(db, 1),
+		Schedules: schedules,
 	}
 	appctl := "#!/usr/bin/env bash\necho \"$*\" >> \"" + log + "\"\n[[ \"${STEPANEL_TEST_FAIL_RESOURCE:-}\" != \"1\" || \"$1\" != \"resource-apply\" ]]\n"
 	if err := os.WriteFile(app.Config.AppCtl, []byte(appctl), 0o700); err != nil {
