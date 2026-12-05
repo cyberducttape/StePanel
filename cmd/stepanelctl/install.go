@@ -193,19 +193,9 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install status")
 		}
-		if state.State == "requires_attention" {
-			return printInterruptedInstallationStatus(state, out)
-		}
-		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
-		state = applyInstallationProgress(state, checks)
-		if err := printInstallationStatus(state, out); err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "Live verification:")
-		for _, check := range checks {
-			fmt.Fprintf(out, "  %-30s %-8s %s\n", check.Name, check.Status, check.Detail)
-		}
-		return nil
+		return runInstallationStatus(state, func() []installationCheck {
+			return append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		}, out)
 	case "plan":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install plan")
@@ -218,61 +208,25 @@ func runInstallationCommand(args []string, base, token string, in io.Reader, out
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install verify")
 		}
-		if state.State == "requires_attention" {
-			printInstallationRecoveryGuidance(state, out)
-			return errors.New("review and acknowledge the interrupted installation before running live verification")
-		}
-		checks := verifyInstallation(state)
-		checks = append(checks, verifyInstallationApplicationProgress(base, token)...)
-		for _, check := range checks {
-			fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
-		}
-		if failedChecks(checks) {
-			return errors.New("installation verification has pending or failed checks; resolve them and run `stepanelctl install resume`")
-		}
-		return nil
+		return runInstallationVerification(state, func() []installationCheck {
+			checks := verifyInstallation(state)
+			return append(checks, verifyInstallationApplicationProgress(base, token)...)
+		}, out)
 	case "resume":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install resume")
 		}
-		if state.State == "requires_attention" {
-			printInstallationRecoveryGuidance(state, out)
-			return errors.New("review and acknowledge the interrupted installation before retrying")
-		}
-		checks := verifyInstallation(state)
-		checks = append(checks, verifyInstallationApplicationProgress(base, token)...)
-		for _, check := range checks {
-			fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
-		}
-		fmt.Fprintln(out)
-		fmt.Fprintln(out, "Verification was retried without replaying package, service, or filesystem changes.")
-		if failedChecks(checks) {
-			fmt.Fprintln(out, "Fix the pending items above, then run `stepanelctl install resume` again.")
-			return errors.New("installation still has pending checks")
-		}
-		return nil
+		return runInstallationResume(state, func() []installationCheck {
+			checks := verifyInstallation(state)
+			return append(checks, verifyInstallationApplicationProgress(base, token)...)
+		}, out)
 	case "report":
 		if len(args) != 1 {
 			return errors.New("usage: stepanelctl install report")
 		}
-		if state.State == "requires_attention" {
-			report := struct {
-				Installation installationState   `json:"installation"`
-				Checks       []installationCheck `json:"checks"`
-			}{state, []installationCheck{installationRecoveryCheck(state)}}
-			encoder := json.NewEncoder(out)
-			encoder.SetIndent("", "  ")
-			return encoder.Encode(report)
-		}
-		checks := append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
-		state = applyInstallationProgress(state, checks)
-		report := struct {
-			Installation installationState   `json:"installation"`
-			Checks       []installationCheck `json:"checks"`
-		}{state, checks}
-		encoder := json.NewEncoder(out)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(report)
+		return runInstallationReport(state, func() []installationCheck {
+			return append(verifyInstallation(state), verifyInstallationApplicationProgress(base, token)...)
+		}, out)
 	default:
 		fmt.Fprintln(errOut, "usage: stepanelctl install doctor|plan|status|resume|verify|report|confirm-external-login|acknowledge-recovery")
 		return fmt.Errorf("unknown install command %q", args[0])
@@ -296,9 +250,9 @@ func printInstallationRecoveryGuidance(state installationState, out io.Writer) {
 }
 
 func installationRecoveryCheck(state installationState) installationCheck {
-	detail := "review the incomplete installation journal before running live checks"
+	detail := "review the incomplete installation journal, then run `sudo stepanelctl install acknowledge-recovery` before live checks"
 	if state.SourceJournal != "" {
-		detail = fmt.Sprintf("review %s and docs/INSTALLER_RECOVERY.md, then acknowledge the recovery decision", state.SourceJournal)
+		detail = fmt.Sprintf("review %s and docs/INSTALLER_RECOVERY.md, then run `sudo stepanelctl install acknowledge-recovery`", state.SourceJournal)
 	}
 	return installationCheck{Name: "installation recovery", Status: "PENDING", Detail: detail}
 }
@@ -1005,6 +959,72 @@ func printInstallationStatus(state installationState, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Completed: %s\nPending: %s\nNeeds revalidation: %s\n", formatInstallationPhases(state.CompletedPhases), formatInstallationPhases(state.PendingPhases), formatRevalidationChecks(state.NeedsRevalidation))
 	return nil
+}
+
+func runInstallationStatus(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
+	if state.State == "requires_attention" {
+		return printInterruptedInstallationStatus(state, out)
+	}
+	checks := liveChecks()
+	state = applyInstallationProgress(state, checks)
+	if err := printInstallationStatus(state, out); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Live verification:")
+	for _, check := range checks {
+		fmt.Fprintf(out, "  %-30s %-8s %s\n", check.Name, check.Status, check.Detail)
+	}
+	return nil
+}
+
+func runInstallationVerification(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
+	if state.State == "requires_attention" {
+		printInstallationRecoveryGuidance(state, out)
+		return errors.New("review and acknowledge the interrupted installation before running live verification")
+	}
+	checks := liveChecks()
+	for _, check := range checks {
+		fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
+	}
+	if failedChecks(checks) {
+		return errors.New("installation verification has pending or failed checks; resolve them and run `stepanelctl install resume`")
+	}
+	return nil
+}
+
+func runInstallationResume(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
+	if state.State == "requires_attention" {
+		printInstallationRecoveryGuidance(state, out)
+		return errors.New("review and acknowledge the interrupted installation before retrying")
+	}
+	checks := liveChecks()
+	for _, check := range checks {
+		fmt.Fprintf(out, "%-32s %-8s %s\n", check.Name, check.Status, check.Detail)
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "Verification was retried without replaying package, service, or filesystem changes.")
+	if failedChecks(checks) {
+		fmt.Fprintln(out, "Fix the pending items above, then run `stepanelctl install resume` again.")
+		return errors.New("installation still has pending checks")
+	}
+	return nil
+}
+
+func runInstallationReport(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
+	checks := []installationCheck(nil)
+	if state.State == "requires_attention" {
+		checks = []installationCheck{installationRecoveryCheck(state)}
+	} else {
+		checks = liveChecks()
+		state = applyInstallationProgress(state, checks)
+	}
+	report := struct {
+		Installation installationState   `json:"installation"`
+		Checks       []installationCheck `json:"checks"`
+	}{state, checks}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(report)
 }
 
 func runInstallationPlan(state installationState, liveChecks func() []installationCheck, out io.Writer) error {

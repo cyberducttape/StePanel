@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -325,8 +326,48 @@ func TestInstallationRecoveryReportCheckIsActionable(t *testing.T) {
 		State:         "requires_attention",
 		SourceJournal: "20261205T071000Z-42.tsv",
 	})
-	if check.Name != "installation recovery" || check.Status != "PENDING" || !strings.Contains(check.Detail, "acknowledge the recovery decision") {
+	if check.Name != "installation recovery" || check.Status != "PENDING" || !strings.Contains(check.Detail, "sudo stepanelctl install acknowledge-recovery") {
 		t.Fatalf("recovery report check is not actionable: %+v", check)
+	}
+}
+
+func TestInterruptedInstallDiagnosticsDoNotRunLiveProbes(t *testing.T) {
+	state := installationState{
+		InstallationID: "install-1",
+		State:          "requires_attention",
+		SourceJournal:  "20261205T071000Z-42.tsv",
+	}
+	tests := []struct {
+		name    string
+		run     func(installationState, func() []installationCheck, io.Writer) error
+		wantErr bool
+	}{
+		{name: "status", run: runInstallationStatus},
+		{name: "plan", run: runInstallationPlan},
+		{name: "verify", run: runInstallationVerification, wantErr: true},
+		{name: "resume", run: runInstallationResume, wantErr: true},
+		{name: "report", run: runInstallationReport},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			probes := 0
+			var output bytes.Buffer
+			err := test.run(state, func() []installationCheck {
+				probes++
+				return []installationCheck{{Name: "offsite backup access", Status: "PASS"}}
+			}, &output)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, test.wantErr)
+			}
+			if probes != 0 {
+				t.Fatalf("ran %d live checks before recovery acknowledgment", probes)
+			}
+			for _, want := range []string{"20261205T071000Z-42.tsv", "acknowledge-recovery"} {
+				if !strings.Contains(output.String(), want) {
+					t.Errorf("recovery output missing %q:\n%s", want, output.String())
+				}
+			}
+		})
 	}
 }
 
