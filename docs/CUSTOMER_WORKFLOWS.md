@@ -213,18 +213,49 @@ does not migrate databases or run repository-provided build scripts. Use the
 release-pipeline workflow when a separately allowlisted, sandboxed build is
 required.
 
-## Restore-to-Staging: Test Before Going Live
+## Test and Restore Backups
 
-The restore-to-staging feature lets you safely test restoring your site from a backup **before applying the restore to your production site**. This is the safest way to verify your backups actually work.
+Use a test restore to check a backup without changing your live website.
 
-### How It Works
+### Use the Backups tab
 
-1. **Create an isolated staging site** — A non-indexed route for testing, separate from your production route
-2. **Restore files and databases** — Your backup is extracted into the staging site, completely isolated from production
-3. **Test the restored site** — Browse your site at the staging domain, verify all content, run tests
-4. **Decide what to do next** — The beta workflow leaves production untouched; promotion or cleanup is an operator-managed action
+1. Open **Websites**, choose your site, and open **Backups**.
+2. To test that a backup can be restored, choose **Test this backup**. This
+   starts a restore rehearsal; your live website is not changed. Follow its
+   progress in **Activity**.
+3. To browse a separate copy, choose **Preview files on a test site** or
+   **Preview site + database on a test site**. Enter a test domain that already
+   points to this server. For a database preview, select the dump and enter a
+   new database name, user, and password. The test restore uses separate site
+   files and, when selected, a separate database.
+4. Confirm the action and follow the job in **Activity**. Wait until it
+   completes before opening the test domain. The live website is left alone.
+5. Check pages, sign-in, forms, and database-backed content on the test site.
 
-### Step-by-Step Workflow
+The backup preview is for inspection and is not linked to the guarded
+promotion workflow. If you need to put backup files or database contents back
+on your live site, contact your hosting provider; deployments publish
+application code and do not restore the database.
+
+### Clone WordPress and promote a tested copy
+
+For WordPress sites, **Backups → Advanced staging tools → Clone WordPress to a
+test site** makes a separate copy of the current site, including its database.
+The panel asks for a test site name, domain, database credentials, and Basic
+Auth credentials. The staging copy is protected with Basic Auth and noindex.
+
+After checking the copy, choose **Promote a test site to production** in
+**Advanced staging tools**. Enter the staging site name, review the promotion
+preview and recovery plan, and confirm the exact phrase shown by the panel.
+Promotion creates a safety backup before cutover and retains the previous
+production database. Check the resulting job and test the live website before
+removing either recovery copy. Staging cleanup is still handled by your
+hosting provider.
+
+### API workflow (automation)
+
+Use the API steps below from scripts. For ordinary browser use, follow the
+Backups tab instructions above.
 
 #### 1. Identify Your Backup
 
@@ -295,7 +326,12 @@ If you notice any issues, leave production unchanged and contact an administrato
 
 #### 5. Finish the Test
 
-There is no customer self-service promote or discard endpoint in the shared-hosting beta. Promotion is intentionally not exposed as a tenant action because it would replace the managed site state. Ask an administrator to review the staging result and perform any required production change.
+This API restore creates a test copy and leaves production unchanged. It does
+not create the WordPress clone relationship used by the guarded promotion
+workflow above. Do not copy the test files or database over production by hand.
+If you need to publish changes from this restore, ask your hosting provider to
+review the result and plan the production update. Contact them to remove a test
+site when you no longer need it.
 
 ### Best Practices
 

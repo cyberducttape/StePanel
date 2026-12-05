@@ -18,6 +18,13 @@
     return node;
   };
 
+  const generatedPassword = (minBytes = 20) => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
+    const bytes = new Uint8Array(Math.max(24, minBytes));
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
+  };
+
   // A typed-confirmation dialog for destructive actions. Shows the object's
   // context (what it is, what it's used by, when it was last verified)
   // instead of a bare "are you sure?" prompt. When `extraField` is given
@@ -56,9 +63,41 @@
       extraInputs[definition.name] = extraInput;
       extraInput.addEventListener('input', updateConfirmState);
       extraInput.addEventListener('change', updateConfirmState);
+      const fieldChildren = [el('label', { for: extraId }, definition.label), extraInput];
+      if (definition.type === 'password') {
+        const actions = el('div', { className: 'site-create-password-actions' });
+        const generate = el('button', {
+          type: 'button', className: 'quiet-action',
+          disabled: !window.crypto || typeof window.crypto.getRandomValues !== 'function',
+          title: 'Generate a random password in this browser.',
+          onClick: () => {
+            extraInput.value = generatedPassword(definition.minBytes || 20);
+            extraInput.type = 'text';
+            extraInput.dispatchEvent(new Event('input', { bubbles: true }));
+          },
+        }, 'Generate');
+        const copy = el('button', {
+          type: 'button', className: 'quiet-action', disabled: true,
+          onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(extraInput.value);
+              copy.textContent = 'Copied';
+            } catch (_) {
+              copy.textContent = 'Select to copy';
+              copy.title = 'Clipboard access is unavailable. Select the visible password and copy it manually.';
+            }
+          },
+        }, 'Copy');
+        extraInput.addEventListener('input', () => {
+          copy.disabled = !extraInput.value;
+          copy.textContent = 'Copy';
+          copy.title = '';
+        });
+        actions.append(generate, copy);
+        fieldChildren.push(actions);
+      }
       return el('div', { className: 'field' }, [
-        el('label', { for: extraId }, definition.label),
-        extraInput,
+        ...fieldChildren,
         definition.hint ? el('small', { className: 'hint' }, definition.hint) : null,
       ]);
     });

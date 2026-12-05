@@ -1091,21 +1091,50 @@ test('customer session hides administrator navigation', async ({ page }) => {
 });
 
 test('shared destructive confirmation requires the exact typed value', async ({ page }) => {
-  const result = page.evaluate(() => window.StepanelUI.confirmDangerous({
-    title: 'Remove demo-member?', message: 'Access is revoked immediately.',
-    facts: [['Member', 'demo-member']], confirmText: 'demo-member', actionLabel: 'Remove member',
-  }));
+  const result = page.evaluate(() => {
+    window.__stepanelCopiedText = '';
+    Object.defineProperty(window.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (value) => { window.__stepanelCopiedText = value; } },
+    });
+    return window.StepanelUI.confirmDangerous({
+      title: 'Prepare a staging copy?', message: 'The live site is not changed.',
+      confirmText: 'CREATE staging', actionLabel: 'Create staging copy',
+      extraFields: [
+        { name: 'database_password', label: 'Database password', type: 'password', pattern: window.StepanelAPI.DATABASE_PASSWORD_PATTERN, maxlength: 128 },
+        { name: 'auth_password', label: 'Basic Auth password', type: 'password', minBytes: 12, maxBytes: 72 },
+      ],
+    });
+  });
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
-  const action = dialog.getByRole('button', { name: 'Remove member' });
+  const databasePassword = dialog.getByLabel('Database password');
+  await dialog.getByRole('button', { name: 'Generate', exact: true }).first().click();
+  expect(await databasePassword.inputValue()).toHaveLength(24);
+  expect(await databasePassword.evaluate((input) => input.checkValidity())).toBe(true);
+  await databasePassword.locator('xpath=..').getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(databasePassword.locator('xpath=..').getByRole('button', { name: 'Copied' })).toBeVisible();
+  const copiedDatabasePassword = await page.evaluate(() => window.__stepanelCopiedText);
+  expect(copiedDatabasePassword).toBe(await databasePassword.inputValue());
+
+  const authPassword = dialog.getByLabel('Basic Auth password');
+  await dialog.getByRole('button', { name: 'Generate', exact: true }).nth(1).click();
+  expect(await authPassword.inputValue()).toHaveLength(24);
+  expect(await authPassword.evaluate((input) => input.checkValidity())).toBe(true);
+  await authPassword.locator('xpath=..').getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(authPassword.locator('xpath=..').getByRole('button', { name: 'Copied' })).toBeVisible();
+  const copiedAuthPassword = await page.evaluate(() => window.__stepanelCopiedText);
+  expect(copiedAuthPassword).toBe(await authPassword.inputValue());
+
+  const action = dialog.getByRole('button', { name: 'Create staging copy' });
   await expect(action).toBeDisabled();
-  await dialog.getByLabel('Type demo-member to confirm').fill('demo-membe');
+  await dialog.getByLabel('Type CREATE staging to confirm').fill('CREATE staging?');
   await expect(action).toBeDisabled();
-  await dialog.getByLabel('Type demo-member to confirm').fill('demo-member');
+  await dialog.getByLabel('Type CREATE staging to confirm').fill('CREATE staging');
   await expect(action).toBeEnabled();
   await checkA11y(page);
   await action.click();
-  expect(await result).toBe(true);
+  expect(await result).toEqual({ confirmed: true, values: { database_password: copiedDatabasePassword, auth_password: copiedAuthPassword } });
 });
 
 test('site backups tab shows a failing restore rehearsal and what it proves', async ({ page }) => {
