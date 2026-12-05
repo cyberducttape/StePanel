@@ -634,13 +634,13 @@ func TestSiteCreateEndpointPlacesSitesInAccounts(t *testing.T) {
 }
 
 func TestWordPressProvisioningCapabilityExplainsUnsupportedHost(t *testing.T) {
-	app := &App{Config: Config{DBEngine: "postgresql", WebServer: "openlitespeed"}}
+	app := &App{Config: Config{Production: true, DBEngine: "postgresql", WebServer: "openlitespeed"}}
 	capability := app.wordpressProvisioningCapability()
-	if capability.Available || len(capability.Reasons) < 8 {
+	if capability.Available || len(capability.Reasons) < 9 {
 		t.Fatalf("unsupported host capability = %+v", capability)
 	}
 	joined := strings.Join(capability.Reasons, "\n")
-	for _, reason := range []string{"MySQL or MariaDB", "OpenLiteSpeed", "site web root", "managed database helper", "WP-CLI", "backup root", "backup scheduler", "Durable route state"} {
+	for _, reason := range []string{"MySQL or MariaDB", "OpenLiteSpeed", "site web root", "managed database helper", "WP-CLI", "backup root", "backup scheduler", "capacity ledger", "Durable route state"} {
 		if !strings.Contains(joined, reason) {
 			t.Errorf("capability reasons do not explain %q: %s", reason, joined)
 		}
@@ -649,6 +649,24 @@ func TestWordPressProvisioningCapabilityExplainsUnsupportedHost(t *testing.T) {
 	app.siteCapabilities(response, httptest.NewRequest(http.MethodGet, "/api/site-capabilities", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"wordpress_provisioning":{"available":false,"reasons":[`) || !strings.Contains(response.Body.String(), "selected database engine is PostgreSQL") {
 		t.Fatalf("site capabilities response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestWordPressProvisioningCapabilityRequiresDurableCapacityLedgerInProduction(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"dbctl", "wp"} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := &App{
+		Config: Config{Production: true, DBEngine: "mariadb", WebServer: "caddy", WebRoot: root, DBCtl: filepath.Join(root, "dbctl"), WPCLI: filepath.Join(root, "wp"), BackupRoot: filepath.Join(root, "backups")},
+		Routes: &RouteStore{}, Schedules: &backupSchedules{items: map[string]BackupSchedule{}},
+	}
+	capability := app.wordpressProvisioningCapability()
+	if capability.Available || !strings.Contains(strings.Join(capability.Reasons, "\n"), "durable backup capacity ledger") {
+		t.Fatalf("production capability without ledger = %+v; want actionable capacity-ledger blocker", capability)
 	}
 }
 
