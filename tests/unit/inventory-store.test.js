@@ -44,6 +44,24 @@ test('shared inventories deduplicate in-flight reads and serve a fresh cache', a
   assert.equal(requests.length, 1);
 });
 
+test('backup readiness priorities are shared, risk-ranked, and stable', () => {
+  const { store } = loadStore();
+  const sites = ['z-pending', 'b-expired', 'a-no-backup', 'c-failed', 'd-unverified', 'e-verified', 'f-unreported']
+    .map((site) => ({ site }));
+  const summaries = [
+    { site: 'a-no-backup', backup_count: 0, verification_state: 'no_backups' },
+    { site: 'z-pending', backup_count: 1, verification_state: 'verification_pending' },
+    { site: 'b-expired', backup_count: 1, verification_state: 'verification_expired', last_verified_backup: {} },
+    { site: 'c-failed', backup_count: 1, verification_state: 'verification_failed' },
+    { site: 'd-unverified', backup_count: 1, verification_state: 'verification_pending' },
+    { site: 'e-verified', backup_count: 1, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-01T00:00:00Z' } },
+  ];
+  assert.deepEqual(
+    Array.from(store.rankBackupRisks(sites, summaries), ({ site }) => site.site),
+    ['a-no-backup', 'c-failed', 'd-unverified', 'z-pending', 'b-expired'],
+  );
+});
+
 test('completed site and backup jobs invalidate their related summaries', async () => {
   const { store, requests, listeners } = loadStore();
   const first = store.getBackupSummaries();

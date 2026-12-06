@@ -146,7 +146,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     } }),
   }));
   let customerBackups = [
-    { site: 'e2e-main', verified_at: '2026-11-20T12:00:00Z' },
+    { site: 'e2e-main', name: 'older-backup', verification_state: 'verification_pending' },
   ];
   let backupInventoryRequests = 0;
   let backupChecklistRequests = 0;
@@ -167,10 +167,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/summary')) {
       backupChecklistRequests += 1;
-      const summaries = new Map();
+      const summaries = new Map(hosting.sites.map((site) => [site.site, {
+        site: site.site, backup_count: 0, last_verified_backup: null, verification_state: 'no_backups',
+      }]));
       for (const backup of customerBackups) {
         const summary = summaries.get(backup.site) || { site: backup.site, backup_count: 0, last_verified_backup: null };
         summary.backup_count += 1;
+        summary.verification_state = backup.verification_state || (backup.verified_at ? 'verified' : 'verification_pending');
         if (!summary.last_verified_backup || Date.parse(backup.verified_at) > Date.parse(summary.last_verified_backup.verified_at)) summary.last_verified_backup = backup;
         summaries.set(backup.site, summary);
       }
@@ -427,9 +430,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Check domain setup' })).toHaveAttribute('href', '#site=e2e-main&tab=domains');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-main&tab=domains');
   await expect(page.locator('#panelOnboardingProgress')).toContainText('1 of 3 essentials complete');
+  customerBackups[0].verification_state = 'verified';
+  customerBackups[0].verified_at = '2026-11-20T12:00:00Z';
   customerBackups = [
     ...customerBackups,
-    { site: 'e2e-shop', verified_at: '2026-11-20T13:00:00Z' },
+    { site: 'e2e-shop', verified_at: '2026-11-20T13:00:00Z', verification_state: 'verified' },
   ];
   await page.locator('#panelOnboardingRefresh').click();
   await expect(page.locator('#panelOnboardingList')).toContainText('Every website has a backup that StePanel checked for readability');

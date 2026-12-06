@@ -154,6 +154,32 @@ func TestSetupDoesNotReplaceSettingsWithoutForce(t *testing.T) {
 	}
 }
 
+func TestSetupCancellationWithForcePreservesExistingSettings(t *testing.T) {
+	dir := t.TempDir()
+	output := filepath.Join(dir, "answers.env")
+	original := []byte("previous-valid-settings\n")
+	if err := os.WriteFile(output, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Stop just before administrator enrollment. An interrupted correction
+	// must never replace the last usable configuration with partial data.
+	answers := defaultSetupAnswers[:5]
+	err := runSetup([]string{"--output", output, "--force"}, scriptedInput(t, answers...), &bytes.Buffer{}, scriptedSetupHost{}, filepath.Join(dir, "missing.env"))
+	if err == nil {
+		t.Fatal("setup unexpectedly completed with truncated input")
+	}
+	if !errors.Is(err, setupguide.ErrCancelled) {
+		t.Fatalf("truncated input error = %v, want cancellation", err)
+	}
+	got, readErr := os.ReadFile(output)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != string(original) {
+		t.Fatalf("cancelled setup changed saved settings: got %q", got)
+	}
+}
+
 func TestSetupExistingFileShowsDirectInstallCommand(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "setup answers.env")

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,28 +21,49 @@ import (
 )
 
 func main() {
-	base := flag.String("url", envOr("STEPANEL_URL", "http://127.0.0.1:8080"), "StePanel base URL")
+	defaultURL := strings.TrimSpace(os.Getenv("STEPANEL_URL"))
+	if defaultURL == "" {
+		defaultURL = defaultCLIURL("/etc/ste-panel.env")
+	}
+	base := flag.String("url", defaultURL, "StePanel base URL")
 	token := flag.String("token", os.Getenv("STEPANEL_TOKEN"), "scoped API token (prefer STEPANEL_TOKEN)")
 	flag.Usage = usage
 	flag.Parse()
 	args := flag.Args()
-	installURLSet := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "url" {
-			installURLSet = true
-		}
-	})
-	// Native installations bind the panel to loopback port 8090 behind the
-	// selected reverse proxy. Keep the general CLI default at 8080 for local
-	// development/container installs, while making install status work on the
-	// host without requiring a URL override.
-	if len(args) > 0 && args[0] == "install" && !installURLSet && strings.TrimSpace(os.Getenv("STEPANEL_URL")) == "" {
-		*base = "http://127.0.0.1:8090"
-	}
+	// Native installations read their actual listener from /etc/ste-panel.env;
+	// local development retains the 8080 default. An explicit URL always wins.
 	if err := runCLI(*base, *token, args, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func defaultCLIURL(envPath string) string {
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		if _, statErr := os.Stat(envPath); statErr == nil {
+			// Native environment files contain secrets and may be unreadable to
+			// the operator account. Their presence still identifies the native
+			// installation and its standard loopback listener.
+			return "http://127.0.0.1:8090"
+		}
+		return "http://127.0.0.1:8080"
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || key != "STEPANEL_LISTEN" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		value = strings.Trim(value, "\"'")
+		_, port, err := net.SplitHostPort(value)
+		if err == nil && port != "" {
+			return "http://" + net.JoinHostPort("127.0.0.1", port)
+		}
+	}
+	// Presence of the native installation configuration establishes the
+	// installer default even if the listener key was omitted by an old release.
+	return "http://127.0.0.1:8090"
 }
 
 // runCLI treats standard flag help as successful command output. FlagSet.Parse
@@ -58,7 +80,7 @@ func runCLI(base, token string, args []string, stdin io.Reader, stdout, stderr i
 func usage() {
 	fmt.Fprintln(os.Stderr, `stepanelctl — API-contract based automation CLI
 
-Environment: STEPANEL_URL (default http://127.0.0.1:8080), STEPANEL_TOKEN
+Environment: STEPANEL_URL (native install listener when detected, otherwise http://127.0.0.1:8080), STEPANEL_TOKEN
 
 Commands:
   install doctor|plan|status|resume|verify|report|confirm-external-login|acknowledge-recovery

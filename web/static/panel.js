@@ -293,9 +293,13 @@
         .filter((backup) => siteNames.has(backup.site) && backup.verification_state === 'verified' && backup.verified_at && Number.isFinite(Date.parse(backup.verified_at)));
       const latest = verified.sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
       const verifiedSites = new Set(verified.map((backup) => backup.site));
-      const missingSites = hosting.sites.filter((site) => !verifiedSites.has(site.site));
+      const missingSites = window.StepanelInventory?.rankBackupRisks(hosting.sites, backups)
+        .map((risk) => risk.site) || hosting.sites.filter((site) => !verifiedSites.has(site.site));
+      const reportedSites = new Set(backups.map((backup) => backup.site));
+      const unreportedSites = hosting.sites.filter((site) => !reportedSites.has(site.site));
       const firstMissing = missingSites[0];
       const missingSummary = backups.find((backup) => backup.site === firstMissing?.site);
+      const backupStepState = !firstMissing && unreportedSites.length ? 'unknown' : firstMissing ? 'next' : 'done';
       steps.push({
         title: 'Make sure your website is backed up',
         detail: firstMissing
@@ -306,10 +310,12 @@
               : missingSummary?.backup_count
                 ? `${firstMissing.site} has backups, but none has a recent integrity check. Check a backup before making important changes.`
             : `No backup is recorded for ${firstMissing.site}. Create one before making important changes.`
-          : `Every website has a backup that StePanel checked for readability. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This does not test restoring the full website.`,
+          : unreportedSites.length
+            ? `Backup status was not returned for ${unreportedSites.map((site) => site.site).join(', ')}. Refresh the checklist to check again.`
+            : `Every website has a backup that StePanel checked for readability. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This does not test restoring the full website.`,
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#data',
-        label: firstMissing ? `Review ${firstMissing.site} backups` : 'Review backups',
-        state: firstMissing ? 'next' : 'done',
+        label: firstMissing ? `Review ${firstMissing.site} backups` : unreportedSites.length ? 'Refresh backup status' : 'Review backups',
+        state: backupStepState,
       });
     }
 
@@ -540,6 +546,7 @@
         site: summary.site,
         backup_count: summary.backup_count,
         verified_at: summary.last_verified_backup?.verified_at || '',
+        last_verified_backup: summary.last_verified_backup || null,
         verification_state: summary.verification_state || 'verification_pending',
       })) : [];
       backupsLoaded = true;

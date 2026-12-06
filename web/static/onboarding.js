@@ -273,14 +273,19 @@
       const latest = verified.map((summary) => summary.last_verified_backup)
         .sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
       const verifiedSites = new Set(verified.map((summary) => summary.site));
-      const missingSites = sites ? sites.filter((site) => !verifiedSites.has(site.site)) : [];
       const summariesBySite = new Map(backupSummaries.map((summary) => [summary.site, summary]));
-      const backupState = sites === null ? 'unknown' : missingSites.length > 0 || sites.length === 0 ? 'next' : 'done';
+      const unreportedSites = sites ? sites.filter((site) => !summariesBySite.has(site.site)) : [];
+      const missingSites = sites ? (window.StepanelInventory?.rankBackupRisks(sites, backupSummaries)
+        .map((risk) => risk.site) || sites.filter((site) => !verifiedSites.has(site.site))) : [];
+      const backupState = sites === null || (missingSites.length === 0 && unreportedSites.length > 0)
+        ? 'unknown' : missingSites.length > 0 || sites.length === 0 ? 'next' : 'done';
       const firstMissing = missingSites[0];
       steps.push({
         title: 'Make and check a backup',
         detail: sites === null
             ? 'Site inventory is unavailable, so backup status cannot be matched to an active site.'
+          : missingSites.length === 0 && unreportedSites.length > 0
+            ? `Backup status was not returned for ${unreportedSites.map((site) => site.site).join(', ')}. Refresh the checklist to check again.`
           : firstMissing
             ? summariesBySite.get(firstMissing.site)?.verification_state === 'verification_expired'
               ? `${firstMissing.site} has an older integrity check that is due for revalidation. Check a backup before making important changes.`
@@ -418,7 +423,23 @@
     const active = new Set(sites.map((site) => site.site));
     const fleet = fleetResult?.status === 'fulfilled' ? fleetResult.value : null;
     const recoveryEvidence = Array.isArray(fleet?.recovery_sites) ? fleet.recovery_sites : [];
-    const verified = recoveryEvidence.filter((item) => active.has(item.site) && item.backup_integrity_state === 'verified' && item.latest_backup_verified_at && Number.isFinite(Date.parse(item.latest_backup_verified_at))).length;
+    const summariesBySite = new Map((Array.isArray(backupSummaries) ? backupSummaries : []).map((item) => [item.site, item]));
+    const summaryCoverageComplete = active.size === 0 || [...active].every((site) => summariesBySite.has(site));
+    const recoveryBySite = new Map(recoveryEvidence.map((item) => [item.site, item]));
+    const recoveryCoverageComplete = active.size === 0 || [...active].every((site) => recoveryBySite.has(site));
+    const verifiedFromSummaries = Array.isArray(backupSummaries) && summaryCoverageComplete
+      ? [...active].filter((site) => {
+        const item = summariesBySite.get(site);
+        return item?.verification_state === 'verified' && item.last_verified_backup?.verified_at && Number.isFinite(Date.parse(item.last_verified_backup.verified_at));
+      }).length
+      : null;
+    const verifiedFromRecovery = recoveryCoverageComplete
+      ? [...active].filter((site) => {
+        const item = recoveryBySite.get(site);
+        return item?.backup_integrity_state === 'verified' && item.latest_backup_verified_at && Number.isFinite(Date.parse(item.latest_backup_verified_at));
+      }).length
+      : null;
+    const verified = verifiedFromSummaries ?? verifiedFromRecovery;
     const tested = fleet && Number.isInteger(fleet.application_tested_site_count) ? Math.min(fleet.application_tested_site_count, sites.length) : null;
     const newestTested = fleet && Number.isInteger(fleet.latest_backup_restore_passed_site_count) ? Math.min(fleet.latest_backup_restore_passed_site_count, sites.length) : null;
     const offsiteTested = fleet && Number.isInteger(fleet.latest_backup_offsite_restore_passed_site_count) ? Math.min(fleet.latest_backup_offsite_restore_passed_site_count, sites.length) : null;
@@ -430,7 +451,7 @@
     };
     readinessFacts.replaceChildren(
       fact('Websites', String(sites.length)),
-      fact('Latest backup integrity verified', fleet ? `${verified} of ${sites.length}` : 'Unavailable'),
+      fact('Latest backup integrity verified', verified === null ? 'Unavailable' : `${verified} of ${sites.length}`),
       fact('Latest application restore attempt passed', tested === null ? 'Unavailable' : `${tested} of ${sites.length}`),
       fact('Latest backup restore passed', newestTested === null ? 'Unavailable' : `${newestTested} of ${sites.length}`),
       fact('Latest backup restored offsite', offsiteTested === null ? 'Unavailable' : `${offsiteTested} of ${sites.length}`),
@@ -446,11 +467,16 @@
       readinessNext.replaceChildren(document.createTextNode(`Restore test status could not be checked: ${message(fleetResult?.reason)}. Refresh the status to try again.`));
       return;
     }
-    const needBackup = sites.length - verified;
+    const needBackup = verified === null ? null : sites.length - verified;
     const parts = [];
-    if (fleet && needBackup > 0) parts.push(`${needBackup} ${needBackup === 1 ? 'latest backup is' : 'latest backups are'} not integrity verified`);
+    if (needBackup === null) parts.push('Latest backup integrity evidence is unavailable');
+    else if (needBackup > 0) parts.push(`${needBackup} ${needBackup === 1 ? 'latest backup is' : 'latest backups are'} not integrity verified`);
     if (newestTested !== null && newestTested < sites.length) parts.push(`${sites.length - newestTested} ${sites.length - newestTested === 1 ? 'latest backup has' : 'latest backups have'} not passed a full restore test`);
-    if (expired > 0) parts.push(`${expired} ${expired === 1 ? 'site has' : 'sites have'} recovery evidence older than its freshness policy`);
+    if (newestTested === null) parts.push('Latest backup restore evidence is unavailable');
+    if (offsiteTested !== null && offsiteTested < sites.length) parts.push(`${sites.length - offsiteTested} ${sites.length - offsiteTested === 1 ? 'latest backup has' : 'latest backups have'} not passed an offsite restore test`);
+    if (offsiteTested === null) parts.push('Offsite restore evidence is unavailable');
+    if (expired !== null && expired > 0) parts.push(`${expired} ${expired === 1 ? 'site has' : 'sites have'} recovery evidence older than its freshness policy`);
+    if (expired === null) parts.push('Recovery evidence freshness could not be checked');
     if (parts.length === 0) parts.push('Every website has an integrity-verified latest backup, with restore evidence matching that backup and within the configured freshness policy.');
     readinessNext.replaceChildren(document.createTextNode(`${parts.join('; ')}. `), link('#backups', 'Open Backups'), document.createTextNode(' to review recovery evidence.'));
     const evidence = recoveryEvidence;

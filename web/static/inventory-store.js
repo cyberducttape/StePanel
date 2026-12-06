@@ -51,6 +51,26 @@
     }
   };
 
+  // Rank the next backup action consistently across administrator and
+  // customer onboarding. Unknown summaries stay unknown; they are never
+  // interpreted as proof that no backup exists.
+  const backupPriority = (summary) => {
+    if (!summary) return 5;
+    if (summary.verification_state === 'no_backups' || summary.backup_count === 0) return 0;
+    if (summary.verification_state === 'verification_failed') return 1;
+    if (summary.verification_state === 'verification_pending') return 2;
+    if (summary.verification_state === 'verification_expired') return 3;
+    if (summary.verification_state === 'verified' && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at))) return 4;
+    return 5;
+  };
+  const rankBackupRisks = (sites, summaries) => {
+    const bySite = new Map((Array.isArray(summaries) ? summaries : []).map((summary) => [summary.site, summary]));
+    return [...(Array.isArray(sites) ? sites : [])]
+      .map((site) => ({ site, summary: bySite.get(site.site) || null }))
+      .filter(({ summary }) => backupPriority(summary) < 4)
+      .sort((a, b) => backupPriority(a.summary) - backupPriority(b.summary) || a.site.site.localeCompare(b.site.site));
+  };
+
   window.addEventListener('stepanel:job-completed', (event) => {
     const kind = event.detail?.kind || '';
     if ([
@@ -66,6 +86,7 @@
   window.StepanelInventory = Object.freeze({
     getSites: (options) => get('sites', options),
     getBackupSummaries: (options) => get('backups', options),
+    rankBackupRisks,
     invalidate,
   });
 })();

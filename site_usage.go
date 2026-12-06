@@ -80,7 +80,8 @@ func (a *App) siteUsage(w http.ResponseWriter, r *http.Request) {
 				if result, err := accountHelperContext(r.Context(), a.Config, rootbroker.AccountRequest{Action: "usage", Account: account}); err == nil && result.Quota != nil {
 					quota["account_usage"] = map[string]any{
 						"state": "available", "mount": result.Quota.Mount,
-						"bytes_used": result.Quota.BytesUsed, "bytes_limit": result.Quota.BytesLimit,
+						"measured_at": time.Now().UTC(),
+						"bytes_used":  result.Quota.BytesUsed, "bytes_limit": result.Quota.BytesLimit,
 						"bytes_remaining": maxInt64(0, result.Quota.BytesLimit-result.Quota.BytesUsed),
 						"inodes_used":     result.Quota.InodesUsed, "inodes_limit": result.Quota.InodesLimit,
 						"inodes_remaining": maxInt64(0, result.Quota.InodesLimit-result.Quota.InodesUsed),

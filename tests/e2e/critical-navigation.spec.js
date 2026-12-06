@@ -47,10 +47,13 @@ test('first-run primary action follows the next unresolved setup step', async ({
     status: 200, contentType: 'application/json', body: JSON.stringify({ sites: currentSites, wordpress_provisioning: { available: true, reasons: [] } }),
   }));
   await page.route('**/api/backups/summary', (route) => {
-    const bySite = new Map();
+    const bySite = new Map(currentSites.map((site) => [site.site, {
+      site: site.site, backup_count: 0, last_verified_backup: null, verification_state: 'no_backups',
+    }]));
     for (const backup of currentBackups) {
       const previous = bySite.get(backup.site) || { site: backup.site, backup_count: 0, last_verified_backup: null };
       previous.backup_count += 1;
+      previous.verification_state = backup.verification_state || (backup.verified_at ? 'verified' : 'verification_pending');
       if (!previous.last_verified_backup || Date.parse(backup.verified_at) > Date.parse(previous.last_verified_backup.verified_at)) previous.last_verified_backup = backup;
       bySite.set(backup.site, previous);
     }
@@ -179,7 +182,7 @@ test('first-run primary action follows the next unresolved setup step', async ({
     operational: true,
     checks: { broker: { ready: true, detail: 'broker is ready' } },
   };
-  currentBackups = [{ site: 'setup-a', verified_at: '2026-11-20T12:00:00Z' }];
+  currentBackups = [{ site: 'setup-a', name: 'older-backup', verification_state: 'verification_pending' }];
   currentRecovery = {
     last_backup: { name: 'backup-a' },
     last_rehearsal: null,
@@ -228,8 +231,8 @@ test('first-run primary action follows the next unresolved setup step', async ({
   currentRecovery.last_rehearsal = null;
 
   currentBackups = [
-    { site: 'setup-a', verified_at: '2026-11-20T12:00:00Z' },
-    { site: 'setup-b', verified_at: '2026-11-20T13:00:00Z' },
+    { site: 'setup-a', verified_at: '2026-11-20T12:00:00Z', verification_state: 'verified' },
+    { site: 'setup-b', verified_at: '2026-11-20T13:00:00Z', verification_state: 'verified' },
   ];
   currentRecovery.last_passed_rehearsal = {
     backup: 'backup-a', outcome: 'passed', level: 'application', duration_ms: 42000,
@@ -768,7 +771,7 @@ test('site settings expose measured PHP-FPM demand and quota evidence', async ({
   await page.route('**/api/sites/environment/e2e-resource', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ environment: {} }) }));
   await page.route('**/api/sites/usage/e2e-resource', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
-    body: JSON.stringify({ bytes: 400 * 1024 * 1024, files: 1500, complete: true, quota: { enforced: true, tree_bytes: 400 * 1024 * 1024, estimated_remaining_bytes: 624 * 1024 * 1024, scope_note: 'Account quota is shared by its sites.' } }),
+    body: JSON.stringify({ bytes: 400 * 1024 * 1024, files: 1500, complete: true, quota: { enforced: true, tree_bytes: 400 * 1024 * 1024, estimated_remaining_bytes: 624 * 1024 * 1024, scope_note: 'Account quota is shared by its sites.', account_usage: { state: 'available', bytes_used: 400 * 1024 * 1024, bytes_limit: 1024 * 1024 * 1024, bytes_remaining: 624 * 1024 * 1024, inodes_used: 1500, inodes_limit: 10000, inodes_remaining: 8500, measured_at: '2026-10-29T08:00:00Z' } } }),
   }));
   await page.route('**/api/sites/resources/e2e-resource', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -793,8 +796,11 @@ test('site settings expose measured PHP-FPM demand and quota evidence', async ({
   await page.locator('#siteDetail .workspace-advanced summary').click();
   await page.getByRole('tab', { name: 'Settings' }).click();
   const panel = page.locator('#workspace-panel');
-  await expect(panel).toContainText('Filesystem quota headroom');
-  await expect(panel).toContainText('up to 624.0 MB estimated bytes remain');
+  await expect(panel).toContainText('Entire hosting account');
+  await expect(panel).toContainText('624.0 MB remaining across all websites and account files');
+  await expect(panel).toContainText('Inodes: 1,500 / 10,000 (8,500 remaining)');
+  await expect(panel).toContainText('Measured 10/29/2026');
+  await expect(panel).toContainText('Selected website');
   await expect(panel).toContainText('PHP-FPM measurements');
   await expect(panel).toContainText('current summed RSS 156.0 MB');
   await expect(panel).toContainText('sampled 10/29/2026');
@@ -1004,8 +1010,15 @@ test('navigation: deployment form renders', async ({ page }) => {
   await expect(page.locator('#deployForm')).toBeVisible();
 });
 
-test('navigation: WordPress restore form renders', async ({ page }) => {
-  await page.getByText('WordPress migration').scrollIntoViewIfNeeded();
+test('navigation: WordPress restore form renders when migration tools are unavailable', async ({ page }) => {
+  await page.route('**/api/wpress/preflight', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ready: false, requirements: { wp_cli: { ready: false, issue: 'WP-CLI is missing.', next_step: 'Contact your hosting provider.' } } }),
+  }));
+  await page.getByRole('link', { name: 'Migrations', exact: true }).click();
+  await page.getByRole('heading', { name: 'Move a WordPress site' }).scrollIntoViewIfNeeded();
+  await expect(page.locator('#wpressForm')).toBeVisible();
+  await expect(page.locator('#wpressDependencies')).toContainText('WP-CLI is missing');
   await expect(page.locator('#wpressForm')).toBeVisible();
 });
 
@@ -1295,13 +1308,17 @@ test('overview shows recovery readiness across every website, not just the first
   await page.route('**/api/sites/overview*', (route) => route.fulfill(json({ sites })));
   await page.route('**/api/backups/summary*', (route) => route.fulfill(json({
     summaries: [
-      { site: 'alpha', last_verified_backup: { verified_at: '2026-12-01T10:00:00Z' } },
-      { site: 'bravo', last_verified_backup: { verified_at: '2026-12-02T10:00:00Z' } },
-      { site: 'charlie' },
+      { site: 'alpha', backup_count: 2, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-01T10:00:00Z' } },
+      { site: 'bravo', backup_count: 2, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-02T10:00:00Z' } },
+      { site: 'charlie', backup_count: 0, verification_state: 'no_backups' },
     ],
   })));
   await page.route('**/api/install/progress', (route) => route.fulfill(json({
     site_count: 3, rehearsed_site_count: 2, application_tested_site_count: 1,
+    latest_backup_restore_passed_site_count: 1,
+    latest_backup_offsite_restore_passed_site_count: 0,
+    recovery_evidence_expired_site_count: 0,
+    recovery_sites: [{ site: 'alpha', backup_integrity_state: 'unavailable' }],
   })));
   await page.goto('/');
   const readiness = page.locator('#recoveryReadiness');
@@ -1309,9 +1326,10 @@ test('overview shows recovery readiness across every website, not just the first
   await expect(readiness.getByRole('heading', { name: 'Website recovery readiness' })).toBeVisible();
   const facts = readiness.locator('#recoveryReadinessFacts');
   await expect(facts).toContainText('Websites3');
-  await expect(facts).toContainText('Verified backups2 of 3');
-  await expect(facts).toContainText('Full restore tested1 of 3');
-  await expect(readiness.locator('#recoveryReadinessNext')).toContainText('1 website still needs a verified backup; 2 websites still need a full restore test.');
+  await expect(facts).toContainText('Latest backup integrity verified2 of 3');
+  await expect(facts).toContainText('Latest application restore attempt passed1 of 3');
+  await expect(facts).toContainText('Latest backup restore passed1 of 3');
+  await expect(readiness.locator('#recoveryReadinessNext')).toContainText('1 latest backup is not integrity verified; 2 latest backups have not passed a full restore test; 3 latest backups have not passed an offsite restore test.');
   await expect(readiness.getByRole('link', { name: 'Open Backups' })).toHaveAttribute('href', '#backups');
   await checkA11y(page);
 });
