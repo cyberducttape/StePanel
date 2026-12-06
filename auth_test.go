@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -1061,5 +1062,27 @@ func TestIsAdministratorActorAcceptsDevelopmentPrincipalOnlyInLoopbackPreview(t 
 	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
 	if actor := preview.AuditActor(r); !preview.IsAdministratorActor(actor) {
 		t.Fatalf("preview audit actor %q is not recognized as the administrator", actor)
+	}
+}
+
+// The installer proves the panel route works by fetching /login and looking
+// for two markers. If the page drifts from them, every install would report
+// its working route as broken.
+func TestLoginPageCarriesInstallerProbeMarkers(t *testing.T) {
+	script, err := os.ReadFile("deploy/lib/install-first-login.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers := regexp.MustCompile(`grep -Fq '([^']+)' "\$response_file"`).FindAllSubmatch(script, -1)
+	if len(markers) < 2 {
+		t.Fatalf("install-first-login.sh probe markers not found (got %d)", len(markers))
+	}
+	for _, totp := range []bool{true, false} {
+		page := loginPage("", totp)
+		for _, marker := range markers {
+			if !strings.Contains(page, string(marker[1])) {
+				t.Errorf("login page (totp=%v) lacks installer probe marker %q", totp, marker[1])
+			}
+		}
 	}
 }
