@@ -473,6 +473,11 @@ func deliverOperatorEmailWithTLSConfig(parent context.Context, cfg Config, alert
 	if tlsConfig.MinVersion < tls.VersionTLS12 {
 		tlsConfig.MinVersion = tls.VersionTLS12
 	}
+	from, fromErr := mail.ParseAddress(cfg.AlertEmailFrom)
+	to, toErr := mail.ParseAddress(cfg.AlertEmailTo)
+	if fromErr != nil || toErr != nil {
+		return errors.New("SMTP sender or recipient address is invalid")
+	}
 	ctx, cancel := context.WithTimeout(parent, operatorNotificationTimeout)
 	defer cancel()
 	address := net.JoinHostPort(cfg.AlertSMTPHost, strconv.Itoa(cfg.AlertSMTPPort))
@@ -500,8 +505,6 @@ func deliverOperatorEmailWithTLSConfig(parent context.Context, cfg Config, alert
 			return errors.New("SMTP authentication failed")
 		}
 	}
-	from, _ := mail.ParseAddress(cfg.AlertEmailFrom)
-	to, _ := mail.ParseAddress(cfg.AlertEmailTo)
 	if err := client.Mail(from.Address); err != nil {
 		return errors.New("SMTP sender rejected")
 	}
