@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,6 +191,119 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	}
 	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, legacyID)); err != nil || info.Size() != 0 {
 		t.Fatalf("legacy unverified data was not cleared: info=%v err=%v", info, err)
+	}
+}
+
+func TestFinalizationRetryReturnsActiveInspectionWithoutWaitingForLock(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	archive := []byte("finalized archive")
+	const id = "finalized-inspection-in-progress"
+	path := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(path, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(archive)
+	upload := cpmoveUpload{
+		ID: id, Path: path, Filename: "customer.tar.gz", Size: int64(len(archive)), SHA256: hex.EncodeToString(checksum[:]),
+		Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(), InspectionState: "pending",
+	}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveInspectionRequest{UploadID: id, Owner: "alice"})
+	job, err := jobs.Enqueue("cpmove.inspect", "alice", "inspect-finalized-upload", payload, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload.InspectionJobID = job.ID
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	lock, err := acquireCPMoveUploadLock(cfg.ImportRoot, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		app.completeCPMoveUpload(response, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads/"+id, nil), id, "alice")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		_ = lock.Close()
+		<-done
+		t.Fatal("finalization retry waited for the inspection lock instead of returning the existing job")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("finalization retry status=%d body=%s", response.Code, response.Body.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["inspection_job_id"] != job.ID {
+		t.Fatalf("retry returned inspection job %v, want %s", result["inspection_job_id"], job.ID)
+	}
+}
+
+func TestRestoreRejectsInvalidOrMissingUploadBeforeCreatingLockFiles(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Metrics: NewMetrics()}
+	for _, tc := range []struct {
+		name string
+		id   string
+		want int
+	}{
+		{name: "malformed", id: "../../outside", want: http.StatusBadRequest},
+		{name: "missing", id: "valid-but-absent-upload", want: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			for name, value := range map[string]string{"confirm": "IMPORT", "upload_id": tc.id, "username": "alice"} {
+				if err := form.WriteField(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/api/cpmove/import", &body)
+			request.Header.Set("Content-Type", form.FormDataContentType())
+			response := httptest.NewRecorder()
+			app.importBackup(response, request)
+			if response.Code != tc.want {
+				t.Fatalf("restore status=%d want=%d body=%s", response.Code, tc.want, response.Body.String())
+			}
+		})
+	}
+	for _, tc := range []struct {
+		id   string
+		want int
+	}{
+		{id: "../../outside", want: http.StatusBadRequest},
+		{id: "valid-but-absent-upload", want: http.StatusNotFound},
+	} {
+		response := httptest.NewRecorder()
+		app.completeCPMoveUpload(response, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads/"+tc.id, nil), tc.id, "alice")
+		if response.Code != tc.want {
+			t.Fatalf("finalize missing ID %q status=%d want=%d body=%s", tc.id, response.Code, tc.want, response.Body.String())
+		}
+	}
+	for _, name := range []string{cpmoveUploadLockCoordinationName, filepath.Base(cpmoveUploadLockPath(cfg.ImportRoot, "../../outside")), filepath.Base(cpmoveUploadLockPath(cfg.ImportRoot, "valid-but-absent-upload"))} {
+		if _, err := os.Stat(filepath.Join(cfg.ImportRoot, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalid/missing restore created lock artifact %q: %v", name, err)
+		}
 	}
 }
 

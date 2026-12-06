@@ -929,8 +929,70 @@ func (a *App) cpmoveUploadChunk(w http.ResponseWriter, r *http.Request) {
 // completeCPMoveUpload promotes the committed archive and schedules its
 // potentially expensive checksum and archive inspection as durable work.
 func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, owner string) {
-	coord, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, id, false)
+	if !cpmoveUploadIDPattern.MatchString(id) {
+		http.Error(w, "invalid upload ID", http.StatusBadRequest)
+		return
+	}
+	if existing, err := readCPMoveUpload(a.Config.ImportRoot, id); err == nil {
+		if existing.Owner != owner {
+			http.NotFound(w, r)
+			return
+		}
+		if existing.InspectionState == "failed" {
+			http.Error(w, existing.InspectionError, http.StatusUnprocessableEntity)
+			return
+		}
+		if info, statErr := os.Stat(existing.Path); statErr == nil && info.Mode().IsRegular() && info.Size() == existing.Size {
+			if cpmoveUploadHasCurrentInspection(existing) {
+				inspection := *existing.Inspection
+				inspection.UploadID = id
+				inspection.pathObjects = existing.PathObjects
+				response := inspection.response(id, a.Config)
+				response.Compatibility = cpmoveCompatibilityChecks(a.Config, inspection)
+				writeJSON(w, http.StatusOK, map[string]any{"upload_id": id, "complete": true, "inspection": response})
+				return
+			}
+			if existing.InspectionState == "pending" && existing.InspectionJobID != "" {
+				if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, existing.InspectionJobID); jobErr != nil {
+					http.Error(w, "archive inspection status is unavailable", http.StatusServiceUnavailable)
+					return
+				} else if active {
+					writeJSON(w, http.StatusAccepted, map[string]any{
+						"upload_id": id, "complete": true, "inspection_state": "pending",
+						"inspection_job_id": existing.InspectionJobID, "status_url": "/api/jobs/" + existing.InspectionJobID,
+					})
+					return
+				}
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		// Malformed or unsafe metadata must not cause a coordination lock to be
+		// created for a request that cannot be associated with an upload.
+		http.NotFound(w, r)
+		return
+	} else if partial, partialErr := readResumableCPMoveUpload(a.Config.ImportRoot, id); partialErr != nil || partial.Owner != owner {
+		// A first-time finalization has no completed metadata yet, so establish
+		// ownership from its durable partial-upload record before creating lock
+		// files. Repeat all state checks after acquiring the lock below.
+		http.NotFound(w, r)
+		return
+	}
+	coord, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, id, true)
 	if lockErr != nil {
+		if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
+			if existing, err := readCPMoveUpload(a.Config.ImportRoot, id); err == nil && existing.Owner == owner && existing.InspectionState == "pending" && existing.InspectionJobID != "" {
+				if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, existing.InspectionJobID); jobErr == nil && active {
+					writeJSON(w, http.StatusAccepted, map[string]any{
+						"upload_id": id, "complete": true, "inspection_state": "pending",
+						"inspection_job_id": existing.InspectionJobID, "status_url": "/api/jobs/" + existing.InspectionJobID,
+					})
+					return
+				}
+			}
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "upload finalization is active; retry shortly", http.StatusConflict)
+			return
+		}
 		http.Error(w, "upload coordination is unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -986,7 +1048,11 @@ func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, o
 			http.Error(w, "could not queue archive verification: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": id, "complete": true, "inspection_state": "pending", "inspection_job_id": job.ID})
+		if job.ID == "" {
+			http.Error(w, "archive inspection is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": id, "complete": true, "inspection_state": "pending", "inspection_job_id": job.ID, "status_url": "/api/jobs/" + job.ID})
 		return
 	}
 	partial, err := readResumableCPMoveUpload(a.Config.ImportRoot, id)
@@ -1034,7 +1100,11 @@ func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, o
 		http.Error(w, "archive was uploaded but inspection could not be queued: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": id, "complete": true, "inspection_state": "pending", "inspection_job_id": job.ID})
+	if job.ID == "" {
+		http.Error(w, "archive was uploaded but inspection is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": id, "complete": true, "inspection_state": "pending", "inspection_job_id": job.ID, "status_url": "/api/jobs/" + job.ID})
 }
 
 func statOrZero(path string) int64 {

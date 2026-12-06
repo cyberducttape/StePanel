@@ -1891,6 +1891,14 @@ func (a *App) importBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	uploadID := strings.TrimSpace(r.FormValue("upload_id"))
 	actor := a.Auth.UsernameForRequest(r)
+	if !cpmoveUploadIDPattern.MatchString(uploadID) {
+		http.Error(w, "invalid upload ID", http.StatusBadRequest)
+		return
+	}
+	if upload, err := readCPMoveUpload(a.Config.ImportRoot, uploadID); err != nil || upload.Owner != actor {
+		http.Error(w, "upload is missing, expired, or belongs to another operator", http.StatusNotFound)
+		return
+	}
 	uploadLock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, uploadID, true)
 	if lockErr != nil {
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
