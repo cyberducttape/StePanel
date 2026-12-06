@@ -55,7 +55,7 @@
     const kind = event.detail?.kind || '';
     if ([
       'site.create', 'site.operation', 'site.delete', 'site.terminate',
-      'site.suspend', 'site.resume', 'node.deployment', 'certificate.issue',
+      'site.suspend', 'site.resume', 'site.backup-restore', 'node.deployment', 'certificate.issue',
     ].includes(kind)) invalidate('sites', 'backups');
     else if ([
       'cpmove.restore', 'wordpress.restore', 'backup.restore', 'archive.import',
