@@ -317,13 +317,15 @@ if [[ $selected_web_server == caddy ]]; then
   publish_tmps=()
 fi
 
+# Saving the answers is not approval of the host change plan: the native
+# installer shows that plan and asks before it changes anything.
 if (( existing_install )); then
   echo 'Build complete. Starting the native upgrade.'
-  "$sudo_bin" ./install.sh "${install_args[@]}"
+  "$sudo_bin" ./install.sh --confirm-plan "${install_args[@]}"
 elif (( config_seen )); then
   echo 'Build complete. Starting the native installer with the saved settings.'
-  "$sudo_bin" ./install.sh "${install_args[@]}"
+  "$sudo_bin" ./install.sh --confirm-plan "${install_args[@]}"
 else
   echo 'Build complete. Starting the native installer with the collected settings.'
-  "$sudo_bin" ./install.sh --config "$config_path" "${install_args[@]}"
+  "$sudo_bin" ./install.sh --config "$config_path" --confirm-plan "${install_args[@]}"
 fi

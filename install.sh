@@ -25,9 +25,13 @@ TAKE_OVER_HOST=0
 # by `stepanel setup` (or written by hand in the same KEY="value" format).
 GUIDED=0
 SETUP_ONLY=0
+# --confirm-plan shows the host change plan for saved settings (--config) or
+# an upgrade and asks before changing anything, as --guided does. Without it
+# a --config run stays unattended, for automation.
+CONFIRM_PLAN=0
 INSTALL_PROFILE_OPTION=""
 CONFIG_FILE=""
-INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
+INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--confirm-plan] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
 CADDY_CACHE_OPTION=""
 while (( $# > 0 )); do
   case $1 in
@@ -44,6 +48,7 @@ while (( $# > 0 )); do
       CADDY_CACHE_OPTION=0; STEPANEL_CADDY_CACHE=0 ;;
     --guided) GUIDED=1 ;;
     --setup-only) SETUP_ONLY=1 ;;
+    --confirm-plan) CONFIRM_PLAN=1 ;;
     --config)
       [[ $# -ge 2 && -n $2 ]] || { echo "--config requires a file ($INSTALL_USAGE)" >&2; exit 64; }
       CONFIG_FILE=$2; shift ;;
@@ -54,6 +59,14 @@ while (( $# > 0 )); do
   shift
 done
 if [[ $EUID -ne 0 ]]; then echo "Run as root: sudo ./install.sh" >&2; exit 1; fi
+if (( CONFIRM_PLAN )) && [[ ! -t 0 || ! -t 1 ]]; then
+  echo "--confirm-plan needs an interactive terminal to ask before changing the host; omit it for unattended installs." >&2
+  exit 64
+fi
+# Ask before the takeover and before any host change: always for --guided,
+# and for saved settings or upgrades when --confirm-plan asks for it.
+CONFIRM_HOST_CHANGES=0
+if (( GUIDED || CONFIRM_PLAN )); then CONFIRM_HOST_CHANGES=1; fi
 early_host_requirements=()
 command -v python3 >/dev/null 2>&1 || early_host_requirements+=(python3)
 command -v ss >/dev/null 2>&1 || early_host_requirements+=(ss)
@@ -612,7 +625,7 @@ install_print_optional_change_plan \
 # any other web server present (for example Apache pulled in as a PHP package
 # dependency on Debian/Ubuntu) cannot be serving, since StePanel's web server
 # owns ports 80 and 443. Do not ask again.
-if (( ${#PREEXISTING_WEB_SERVICES[@]} > 0 && TAKE_OVER_HOST == 0 && GUIDED == 1 && DRY_RUN == 0 )); then
+if (( ${#PREEXISTING_WEB_SERVICES[@]} > 0 && TAKE_OVER_HOST == 0 && CONFIRM_HOST_CHANGES == 1 && DRY_RUN == 0 )); then
   echo "This server already runs: ${PREEXISTING_WEB_SERVICES[*]}."
   echo "StePanel needs ports 80 and 443, so the installer would stop and disable it."
   read -r -p "Stop and disable ${PREEXISTING_WEB_SERVICES[*]}? Only do this on a server dedicated to StePanel. [y/N]: " take_over_answer
@@ -634,11 +647,16 @@ if (( DRY_RUN == 1 )); then
   fi
   exit 0
 fi
-if (( GUIDED == 1 )); then
-  read -r -p "Install StePanel with the changes above? [y/N]: " install_answer
+if (( CONFIRM_HOST_CHANGES == 1 )); then
+  install_answer=
+  read -r -p "Install StePanel with the changes above? [y/N]: " install_answer || install_answer=
   if [[ ${install_answer,,} != y && ${install_answer,,} != yes ]]; then
-    echo "No system services were changed. Your saved settings at $CONFIG_FILE can be reused;"
-    print_install_settings_reuse_command "$CONFIG_FILE" "$ROOT_DIR/install.sh"
+    if [[ -n $CONFIG_FILE ]]; then
+      echo "Installation cancelled: no packages, services or configuration were changed. Your saved settings at $CONFIG_FILE can be reused;"
+      print_install_settings_reuse_command "$CONFIG_FILE" "$ROOT_DIR/install.sh"
+    else
+      echo "Installation cancelled: no packages, services or configuration were changed."
+    fi
     exit 0
   fi
 fi

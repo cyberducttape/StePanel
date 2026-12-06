@@ -459,6 +459,14 @@ GNU Make and a separately installed Go compiler are not required. Use the
 direct `sudo ./install.sh --config ...` commands when the matching binaries
 are already built in the checkout.
 
+Saving the setup answers does not approve the host changes. The guided script
+starts the privileged installer with `--confirm-plan`, which prints the full
+host change plan and asks `Install StePanel with the changes above?` before it
+installs packages, changes services, or promotes the settings file; answering
+no leaves the host unchanged. Add `--confirm-plan` to a direct
+`sudo ./install.sh --config ...` run to get the same question. Without it, a
+`--config` run is unattended, for automation.
+
 The setup command creates a private file owned by the user who ran it. The
 installer reads a no-follow snapshot for the host-plan preview without
 changing its owner or mode. After confirmation, it verifies that the file is
