@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -105,12 +104,29 @@ func caddyDBAdminConfigured(url string, roots []string) bool {
 	if err != nil {
 		return false
 	}
-	config := string(b)
-	if !strings.Contains(config, "path "+url+"*") || !strings.Contains(config, "forward_auth 127.0.0.1:8090") || !strings.Contains(config, "uri /database-admin-authorize") || !strings.Contains(config, "remote_ip ") || !strings.Contains(config, "php_fastcgi unix/") {
-		return false
+	return caddyDBAdminConfigText(string(b), url, roots)
+}
+
+// caddyDBAdminConfigText reports whether a panel site block carries the
+// protected database-admin route install.sh writes: the exact URL matcher,
+// the address allowlist, the panel administrator check, and the package
+// directory served under the URL. TestCaddyDBAdminDetectorMatchesInstaller
+// keeps it in step with the generator.
+func caddyDBAdminConfigText(config, url string, roots []string) bool {
+	for _, want := range []string{
+		"path " + url + " " + url + "/*",
+		"remote_ip ",
+		"forward_auth 127.0.0.1:8090",
+		"uri /database-admin-authorize",
+		"uri strip_prefix " + url,
+		"php_fastcgi unix/",
+	} {
+		if !strings.Contains(config, want) {
+			return false
+		}
 	}
 	for _, root := range roots {
-		if strings.Contains(config, "root * "+filepath.Dir(root)) {
+		if strings.Contains(config, "root * "+root+"\n") {
 			return true
 		}
 	}
