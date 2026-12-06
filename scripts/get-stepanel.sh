@@ -10,7 +10,7 @@
 #
 # What it does, in order:
 #   1. Installs the few packages the guided installer needs (git, curl, tar,
-#      rclone, python3, flock, ss) with the system package manager.
+#      python3, flock, ss), plus rclone for the production profile.
 #   2. On a server that only has root, creates a normal sudo account
 #      (stepanel-admin) through scripts/bootstrap-root-user.sh, then continues
 #      as that account. The build never runs as root.
