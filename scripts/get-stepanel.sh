@@ -4,7 +4,7 @@
 # Latest successfully tested, pre-built Beta install on a staging host:
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 #
-# Preview the interface on your own Linux machine, with no host changes:
+# Preview the interface on your own Linux machine, with no system configuration changes:
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --preview
 #
 # What it does, in order:
@@ -18,8 +18,8 @@
 #   4. Clones the explicitly selected source into ~/StePanel, or fast-forwards
 #      a matching, clean checkout there.
 #   5. Starts scripts/install-guided.sh, which checks the host, shows every
-#      change, and asks before it makes any. With --preview it starts the
-#      loopback-only preview instead.
+#      change, and asks before it makes any. With --preview it downloads and
+#      builds a local demo, without configuring system services.
 #
 # The whole script is wrapped in main so a partially downloaded copy never
 # runs, and interactive steps read from the terminal rather than the pipe.
@@ -80,7 +80,7 @@ main() {
     need_commands git || fail 'The preview needs Git. Install it with your package manager (for example: sudo apt-get install -y git), then run this command again.'
     [[ $dir_set == 1 ]] || dir="$HOME/StePanel"
     fetch_checkout "$repo_url" "$branch" "$dir"
-    step 'Starting the local preview (no host changes)'
+    step 'Starting the local preview (no system configuration changes)'
     cd "$dir"
     exec bash scripts/evaluate-local.sh
   fi
@@ -164,7 +164,7 @@ usage: get-stepanel.sh [--stable | --edge | --nightly | --source] [--preview] [-
   --edge         Use the latest successfully tested main commit with published, pre-built binaries.
   --nightly      Use the newest main commit; it may not have passed CI and may compile from source.
   --source       Use the newest main commit and explicitly compile it from source.
-  --preview      Run a loopback-only preview on this machine; changes nothing.
+  --preview      Run a loopback-only preview; downloads/builds files and creates local demo data, but does not configure system services.
   --dir DIR      Checkout location (default: ~/StePanel).
   --staging-only Required for --nightly and --source. Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
   Other options are passed to scripts/install-guided.sh.

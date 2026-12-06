@@ -162,7 +162,7 @@ func run(t *testing.T, host *fakeHost, lines []string, secrets []string) (Answer
 func TestGuideAcceptsDefaults(t *testing.T) {
 	host := newHost()
 	answers, out, err := run(t, host,
-		[]string{"", "", "", "", "123456", "", "", ""},
+		[]string{"", "", "", "", "", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -221,7 +221,7 @@ func TestStagingOnlyGuideDoesNotRequireOrConfigureOffsiteStorage(t *testing.T) {
 	host.rclone = false
 	var out bytes.Buffer
 	answers, err := NewGuideWithProfile(
-		&script{lines: []string{"", "", "", "123456", "", "", ""}, secrets: []string{password, password}},
+		&script{lines: []string{"", "", "", "", "123456", "", "", ""}, secrets: []string{password, password}},
 		&out, host, "staging-only",
 	).Run()
 	if err != nil {
@@ -333,7 +333,7 @@ func TestGuideShowsExactHostTierAndDeclinesBeforeSecrets(t *testing.T) {
 func TestGuideExplainsClockAfterRepeatedCodeFailures(t *testing.T) {
 	host := newHost()
 	_, out, err := run(t, host,
-		[]string{"", "", "", "", "111111", "222222", "333333", "123456", "", "", ""},
+		[]string{"", "", "", "", "", "111111", "222222", "333333", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +355,7 @@ func TestGuideStopsWithInstructionsWithoutRclone(t *testing.T) {
 	}
 	host = newHost()
 	host.remotes = nil
-	_, out, err = run(t, host, []string{"", "", "n"}, nil)
+	_, out, err = run(t, host, []string{"", "", "", "n"}, nil)
 	if !errors.Is(err, ErrCancelled) || !strings.Contains(out, "Configure a backup remote now?") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
@@ -371,7 +371,7 @@ func TestGuideConfiguresRcloneAfterSupportReview(t *testing.T) {
 	host := newHost()
 	host.remotes = nil
 	_, out, err := run(t, host,
-		[]string{"", "", "y", "", "", "123456", "", "", ""},
+		[]string{"", "", "", "y", "", "", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -397,7 +397,7 @@ func TestGuideCancellationExplainsRcloneConfigurationPersists(t *testing.T) {
 	host := newHost()
 	host.remotes = nil
 	_, out, err := run(t, host,
-		[]string{"", "", "y", "", "", "123456", "", "n"},
+		[]string{"", "", "", "y", "", "", "123456", "", "n"},
 		[]string{password, password})
 	if !errors.Is(err, ErrCancelled) {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -418,7 +418,7 @@ func TestGuideCancellationExplainsRcloneConfigurationPersists(t *testing.T) {
 }
 
 func TestGuideCanBeDeclined(t *testing.T) {
-	_, _, err := run(t, newHost(), []string{"", "", "", "", "", "123456", "", "n"}, []string{password, password})
+	_, _, err := run(t, newHost(), []string{"", "", "", "", "", "", "123456", "", "n"}, []string{password, password})
 	if !errors.Is(err, ErrCancelled) {
 		t.Fatalf("err = %v", err)
 	}
@@ -448,7 +448,7 @@ func TestEncodeEnvFileMatchesInstallerFormat(t *testing.T) {
 }
 
 func TestAnswersEnvIncludesEverythingTheInstallerRequires(t *testing.T) {
-	answers, _, err := run(t, newHost(), []string{"", "", "", "", "", "123456", "", "", ""}, []string{password, password})
+	answers, _, err := run(t, newHost(), []string{"", "", "", "", "", "", "123456", "", "", ""}, []string{password, password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +499,7 @@ func TestDiagnosePanelDNSExplainsEachProblem(t *testing.T) {
 				t.Errorf("%s: missing %q in:\n%s", tc.name, want, joined)
 			}
 		}
-		if !strings.Contains(joined, "issued automatically once the records point here") {
+		if !strings.Contains(joined, "certificate setup depends on the web server selected") {
 			t.Errorf("%s: no certificate guidance", tc.name)
 		}
 	}
@@ -558,7 +558,7 @@ func TestGuideContinuesWhenPanelDNSIsNotReady(t *testing.T) {
 	}
 	host = newHost()
 	host.dnsErr = errors.New("network unreachable")
-	answers, out, err = run(t, host, []string{"", "", "", "", "123456", "", "", ""}, []string{password, password})
+	answers, out, err = run(t, host, []string{"", "", "", "", "", "123456", "", "", ""}, []string{password, password})
 	if err != nil || answers.PanelHostname != "panel.example.org" || !strings.Contains(out, "Could not check public DNS for panel.example.org") {
 		t.Fatalf("unchecked DNS blocked setup: %+v, %v\n%s", answers, err, out)
 	}
@@ -571,7 +571,7 @@ func TestGuideGeneratesAdministratorPassword(t *testing.T) {
 	// The fake host's first random draw is all 0x01 bytes: every symbol is 'b'.
 	const generated = "bbbb-bbbb-bbbb-bbbb-bbbb"
 	answers, out, err := run(t, host,
-		[]string{"", "", "", "", "123456", "", "", ""},
+		[]string{"", "", "", "", "", "123456", "", "", ""},
 		[]string{"", "wrong-password", "", generated})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -589,5 +589,21 @@ func TestGuideGeneratesAdministratorPassword(t *testing.T) {
 	}
 	if len(host.hashed) != 1 {
 		t.Fatalf("hashed %d passwords, want only the confirmed one", len(host.hashed))
+	}
+}
+
+func TestGeneratedAdministratorPasswordCanBeRegenerated(t *testing.T) {
+	host := newHost()
+	var out bytes.Buffer
+	guide := NewGuide(&script{secrets: []string{"r", "cccc-cccc-cccc-cccc-cccc"}}, &out, host)
+	password, err := guide.generatedPassword()
+	if err != nil {
+		t.Fatalf("generatedPassword() error = %v", err)
+	}
+	if password != "cccc-cccc-cccc-cccc-cccc" {
+		t.Fatalf("generated password = %q, want the regenerated value", password)
+	}
+	if !strings.Contains(out.String(), "r to generate a different one") || !strings.Contains(out.String(), "A new password will be generated") {
+		t.Fatalf("regeneration instructions missing from setup output:\n%s", out.String())
 	}
 }

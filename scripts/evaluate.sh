@@ -76,14 +76,19 @@ port=$preview_port
   echo 'STEPANEL_PREVIEW_PORT must be a port number from 1024 to 65535.' >&2
   exit 64
 }
-for (( attempt = 0; attempt < 20; attempt++ )); do
-  port_in_use "$port" || break
+found_port=
+for (( attempt = 0; attempt < 20 && port <= 65535; attempt++ )); do
+  if ! port_in_use "$port"; then
+    found_port=$port
+    break
+  fi
   port=$((port + 1))
 done
-if port_in_use "$port"; then
+if [[ -z $found_port ]]; then
   echo 'Could not find a free loopback port near 8080; set STEPANEL_PREVIEW_PORT to a free port.' >&2
   exit 1
 fi
+port=$found_port
 export STEPANEL_LISTEN=127.0.0.1:$port
 url="http://127.0.0.1:$port"
 staged_pid=$(mktemp "$state_dir/.preview-pid.XXXXXX")

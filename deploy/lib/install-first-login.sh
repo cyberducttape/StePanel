@@ -104,6 +104,7 @@ install_print_public_dns_check() {
   local hostname=${1:?panel hostname is required}
   local dns_mode=${2:-direct}
   local records_a records_aaaa server_a server_aaaa record
+  local web_server=${3:-} certbot_available=${4:-0}
   local classification policy_summary
   local -a problems=()
   IFS=$'\t' read -r classification policy_summary < <(install_dns_routing_policy "$dns_mode")
@@ -154,7 +155,15 @@ install_print_public_dns_check() {
   fi
   printf '  Public DNS: ACTION NEEDED\n'
   printf '    - %s\n' "${problems[@]}"
-  printf '    HTTPS is issued automatically once the records point here and ports 80 and 443 are open; DNS changes can take up to an hour.\n'
+  case "$web_server" in
+    caddy) printf '    Caddy can obtain HTTPS after public routing reaches this server and ports 80 and 443 are forwarded. DNS caching and provider updates may take longer than expected.\n' ;;
+    apache)
+      if [[ $certbot_available == 1 ]]; then printf '    After public routing reaches this server and ports 80 and 443 are open, issue the Apache certificate with sudo stepanel-certbot. DNS caching and provider updates may take longer than expected.\n'
+      else printf '    Configure trusted TLS for Apache after DNS and port forwarding are ready. DNS caching and provider updates may take longer than expected.\n'; fi
+      ;;
+    openlitespeed) printf '    Configure a trusted certificate in OpenLiteSpeed after DNS and port forwarding are ready. DNS caching and provider updates may take longer than expected.\n' ;;
+    *) printf '    DNS is only one prerequisite. HTTPS setup depends on the selected web server; DNS caching and provider updates may take longer than expected.\n' ;;
+  esac
 }
 
 # install_print_tunnel_access HOSTNAME explains how to sign in before public
@@ -164,13 +173,13 @@ install_print_public_dns_check() {
 # cookies still work, and the traffic is encrypted by SSH.
 install_print_tunnel_access() {
   local hostname=${1:?panel hostname is required}
-  local user=${SUDO_USER:-} address
-  [[ -n $user && $user != root ]] || user=YOUR_SSH_USER
-  address=$(install_server_public_addresses A | head -n 1)
-  [[ -n $address ]] || address=$hostname
+  local user=${SUDO_USER:-EXISTING_SSH_USER} address=${STEPANEL_SSH_HOST:-}
+  [[ $user != root ]] || user=EXISTING_SSH_USER
+  if [[ -z $address ]]; then address=$(install_server_public_addresses A | head -n 1); fi
+  [[ -n $address ]] || address=SERVER_IP_OR_HOSTNAME
   printf '   Need to sign in before DNS or HTTPS is ready? From your own computer, open an SSH tunnel:\n'
-  printf '     ssh -N -L 8090:127.0.0.1:8090 %s@%s\n' "$user" "$address"
-  printf '   then open http://localhost:8090 in Chrome, Firefox or Edge. The connection is encrypted by SSH and nothing new is exposed to the internet. Close the tunnel with Ctrl-C when you are done.\n'
+  printf '     ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8090:127.0.0.1:8090 %s@%s\n' "$user" "$address"
+  printf '   Use the SSH account, key, and connection settings you already use to reach this server. If a placeholder is shown, replace it with that existing account and the server address you normally connect to; do not use the new StePanel account unless it is already your working SSH account. Then open http://localhost:8090 and sign in with your StePanel password and authenticator code. Close the tunnel with Ctrl-C when you are done.\n'
 }
 
 # Confirm that a local virtual host serves StePanel's login page, not merely a
@@ -239,8 +248,20 @@ install_print_verification_report() {
   if systemctl is-active --quiet stepanel-root-broker.service; then printf '  Root broker: PASS\n'; else printf '  Root broker: CHECK (systemctl status stepanel-root-broker.service)\n'; fi
   if systemctl is-active --quiet stepanel-worker.service; then printf '  Backup worker service: PASS\n'; else printf '  Backup worker service: CHECK (systemctl status stepanel-worker.service)\n'; fi
   if (( route_ok )); then printf '  Local reverse-proxy route: PASS (%s)\n' "$route_url"; else printf '  Local reverse-proxy route: PENDING (test %s on this host)\n' "$route_url"; fi
-  if (( trusted_ok )); then printf '  Locally trusted HTTPS: PASS (local request; external access is not tested)\n'; else printf '  Trusted HTTPS: PENDING (Caddy needs public DNS and port forwarding; Apache/OpenLiteSpeed needs TLS configured)\n'; fi
-  install_print_public_dns_check "$hostname" "$dns_mode"
+  if (( trusted_ok )); then
+    printf '  Locally trusted HTTPS: PASS (local request; external access is not tested)\n'
+  else
+    case "$web_server" in
+      caddy) printf '  Trusted HTTPS: PENDING (Caddy needs public DNS and ports 80/443 forwarded to this server)\n' ;;
+      apache)
+        if [[ $certbot_available == 1 ]]; then printf '  Trusted HTTPS: PENDING (issue the Apache certificate with sudo stepanel-certbot after DNS and port 80 are reachable)\n'
+        else printf '  Trusted HTTPS: PENDING (configure trusted TLS for Apache after DNS and port forwarding are ready)\n'; fi
+        ;;
+      openlitespeed) printf '  Trusted HTTPS: PENDING (configure and verify a trusted certificate in OpenLiteSpeed)\n' ;;
+      *) printf '  Trusted HTTPS: PENDING (configure trusted TLS for the selected web server)\n' ;;
+    esac
+  fi
+  install_print_public_dns_check "$hostname" "$dns_mode" "$web_server" "$certbot_available"
   printf '  External login accessibility: PENDING (test https://%s from another network)\n' "$hostname"
   printf 'Core installed — public access has not been verified.\n'
 }

@@ -76,10 +76,10 @@ Pick one. Each is a single command.
 
 | I want to… | Run this | What happens |
 | --- | --- | --- |
-| Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) | Builds and opens the panel on `127.0.0.1` in your browser. No sign-in, no host changes. |
+| Preview StePanel locally, no system configuration | [Run it locally](#local-evaluation) | Downloads/builds the panel and keeps disposable demo data in the checkout; does not configure system services. |
 | Try StePanel on a server | [Install on a server](#install-on-a-server) | Starts the current-source Beta on a disposable staging host after showing a bootstrap plan. |
 
-### Preview on your computer (no host changes)
+### Preview on your computer (no system configuration changes)
 
 On Linux, as your normal user:
 
@@ -87,9 +87,12 @@ On Linux, as your normal user:
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --preview
 ```
 
+The command downloads and builds StePanel, then stores disposable demo data
+under `data/.evaluation` in the checkout. It does not install packages,
+configure services, or connect to real websites, databases, or WordPress.
 The panel opens in your browser (or go to the address it prints). Press
 Ctrl-C to stop. Warnings about the web server, databases, and WordPress are
-expected in the preview: nothing real is connected.
+expected in the preview.
 
 ### Install on a server
 
@@ -217,8 +220,9 @@ Open <http://localhost:8080>. Local development uses `data/imports` and `data/ww
 
 ### Local evaluation
 
-To look around without installing services or changing a host, use the
-development server from a checkout:
+To look around without installing services or changing system configuration,
+use the development server from a checkout. It downloads/builds the app and
+creates isolated demo files under `data/.evaluation` in that checkout:
 
 Requirements: Git, Bash, and `flock` from util-linux, plus either Go 1.21 or later with automatic
 toolchain selection, or `curl`/`wget`, `tar`, and `sha256sum`. If Go is missing
@@ -237,7 +241,8 @@ If GNU Make is installed, `make evaluate` is a shorter equivalent.
 This builds with the repository's pinned Go toolchain, serves
 <http://127.0.0.1:8080> (or the next free port), and opens it in your browser
 when a desktop session is available. Set `STEPANEL_PREVIEW_PORT` to choose a
-port or `STEPANEL_PREVIEW_NO_BROWSER=1` to skip the browser. Stop it with Ctrl-C. This is a local UI and workflow
+port or `STEPANEL_PREVIEW_NO_BROWSER=1` to skip the browser. Stop it with
+Ctrl-C. This is a local UI and workflow
 evaluation only: development mode is not production-authenticated, does not
 install the root broker, web server, PHP-FPM, or database service, and does not
 establish backup recoverability. The evaluation launcher opts into a synthetic

@@ -577,7 +577,7 @@ func diagnosePanelDNS(hostname string, r DNSReport) (ok bool, problems []string)
 		}
 	}
 	if len(problems) > 0 {
-		problems = append(problems, "The HTTPS certificate is issued automatically once the records point here and ports 80 and 443 are open. DNS changes can take up to an hour to appear.")
+		problems = append(problems, "Public DNS is only one requirement: ports 80 and 443 must reach the server, and certificate setup depends on the web server selected in the next step. DNS caches and provider updates may take longer than expected.")
 	}
 	return len(problems) == 0, problems
 }
@@ -816,6 +816,7 @@ func (g *Guide) administrator(a *Answers) error {
 		return err
 	}
 	a.AdminUsername = username
+	g.say("Pause terminal or server-console recording and screen sharing before continuing. The next setup steps display your administrator password and authenticator enrollment; StePanel does not include setup output in support diagnostics.")
 	for {
 		fmt.Fprint(g.out, "Password (press Enter to generate a strong one, or type at least 12 bytes, 16+ recommended; maximum 72 bytes): ")
 		password, err := g.term.ReadSecret()
@@ -869,40 +870,49 @@ const generatedPasswordAlphabet = "abcdefghijkmnpqrstuvwxyz23456789"
 // (24 bytes with the dashes), shows it once, and has the operator type it
 // back so it is known to be saved before only its hash is kept.
 func (g *Guide) generatedPassword() (string, error) {
-	raw, err := g.host.Random(20)
-	if err != nil {
-		return "", fmt.Errorf("generate administrator password: %w", err)
-	}
-	var b strings.Builder
-	for i, value := range raw {
-		if i > 0 && i%4 == 0 {
-			b.WriteByte('-')
-		}
-		b.WriteByte(generatedPasswordAlphabet[value&31])
-	}
-	password := b.String()
-	show := func() {
-		g.say("")
-		g.say("  Your administrator password:  %s", password)
-		g.say("  Save it in your password manager now. It is not shown again or stored")
-		g.say("  in readable form; clear your terminal scrollback afterwards if others use it.")
-		g.say("")
-	}
-	show()
 	for {
-		fmt.Fprint(g.out, "Type the password to confirm you saved it (press Enter to show it again): ")
-		typed, err := g.term.ReadSecret()
-		fmt.Fprintln(g.out)
+		raw, err := g.host.Random(20)
 		if err != nil {
-			return "", ErrCancelled
+			return "", fmt.Errorf("generate administrator password: %w", err)
 		}
-		switch strings.TrimSpace(typed) {
-		case password:
-			return password, nil
-		case "":
-			show()
-		default:
-			g.say("  ✗ That does not match. Check the saved copy and type it again.")
+		var b strings.Builder
+		for i, value := range raw {
+			if i > 0 && i%4 == 0 {
+				b.WriteByte('-')
+			}
+			b.WriteByte(generatedPasswordAlphabet[value&31])
+		}
+		password := b.String()
+		show := func() {
+			g.say("")
+			g.say("  Your administrator password:  %s", password)
+			g.say("  Save it in your password manager now. It is not shown again or stored")
+			g.say("  in readable form; clear your terminal scrollback afterwards if others use it.")
+			g.say("")
+		}
+		show()
+		regenerate := false
+		for {
+			fmt.Fprint(g.out, "Type the password to confirm you saved it (Enter to show it again, r to generate a different one): ")
+			typed, err := g.term.ReadSecret()
+			fmt.Fprintln(g.out)
+			if err != nil {
+				return "", ErrCancelled
+			}
+			switch strings.TrimSpace(typed) {
+			case password:
+				return password, nil
+			case "":
+				show()
+			case "r", "R":
+				regenerate = true
+				g.say("  A new password will be generated. Save and confirm the new value.")
+			default:
+				g.say("  ✗ That does not match. Check the saved copy, or enter r for a new password.")
+			}
+			if regenerate {
+				break
+			}
 		}
 	}
 }
@@ -913,6 +923,7 @@ const totpSecretBytes = 20
 
 func (g *Guide) twoFactor(a *Answers) error {
 	g.step(5-g.stepOffset, g.totalSteps, "Two-factor sign-in")
+	g.say("Pause any session recording before scanning or copying the authenticator setup. Support diagnostics exclude the enrollment secret, but StePanel cannot control recording by your terminal, SSH client, or server provider.")
 	for {
 		clock, err := g.host.ClockStatus()
 		if err != nil {

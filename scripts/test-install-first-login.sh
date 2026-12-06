@@ -48,10 +48,12 @@ grep -Fq 'allow inbound ports 80 and 443' <<<"$caddy"
 grep -Fq 'From another network, open https://panel.example.com/login' <<<"$caddy"
 grep -Fq 'sudo stepanelctl install confirm-external-login' <<<"$caddy"
 grep -Fq '5. Follow the First-run checklist' <<<"$caddy"
-grep -Fq 'ssh -N -L 8090:127.0.0.1:8090 YOUR_SSH_USER@198.51.100.7' <<<"$caddy"
+grep -Fq 'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8090:127.0.0.1:8090 EXISTING_SSH_USER@198.51.100.7' <<<"$caddy"
 grep -Fq 'open http://localhost:8090' <<<"$caddy"
 tunnel_user=$(SUDO_USER=alice install_print_tunnel_access panel.example.com)
 grep -Fq 'alice@198.51.100.7' <<<"$tunnel_user"
+grep -Fq 'Use the SSH account, key, and connection settings you already use' <<<"$tunnel_user"
+grep -Fq 'ExitOnForwardFailure=yes' <<<"$tunnel_user"
 grep -Fq 'stepanel-root-broker.service caddy mariadb' <<<"$caddy"
 CURL_FAIL=1
 verification=$(install_print_verification_report panel.example.com caddy 0)
@@ -111,7 +113,11 @@ missing=$(dns_check)
 grep -Fq 'Public DNS: ACTION NEEDED' <<<"$missing"
 grep -Fq 'has no A record yet' <<<"$missing"
 grep -Fq 'pointing to 198.51.100.7.' <<<"$missing"
-grep -Fq 'HTTPS is issued automatically once the records point here' <<<"$missing"
+grep -Fq 'DNS is only one prerequisite. HTTPS setup depends on the selected web server' <<<"$missing"
+grep -Fq 'DNS caching and provider updates may take longer than expected' <<<"$missing"
+grep -Fq 'Caddy can obtain HTTPS after public routing reaches this server' <<<"$(install_print_public_dns_check panel.example.com direct caddy)"
+grep -Fq 'issue the Apache certificate with sudo stepanel-certbot' <<<"$(install_print_public_dns_check panel.example.com direct apache 1)"
+grep -Fq 'Configure a trusted certificate in OpenLiteSpeed' <<<"$(install_print_public_dns_check panel.example.com direct openlitespeed)"
 DNS_A=192.0.2.9
 grep -Fq 'points to 192.0.2.9, which is not this server (198.51.100.7)' <<<"$(dns_check)"
 DNS_A=198.51.100.7 DNS_AAAA=2001:db8::1

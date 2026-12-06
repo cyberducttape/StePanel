@@ -14,6 +14,8 @@ import (
 )
 
 func TestSupportBundleIsRedactedAndContainsOperationalEvidence(t *testing.T) {
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "administrator-password-secret")
+	t.Setenv("STEPANEL_ADMIN_TOTP_SECRET", "authenticator-enrollment-secret")
 	app := &App{
 		Config: Config{
 			WebServer: "caddy", DBEngine: "sqlite", DBVersion: "default", WorkerMode: "panel",
@@ -48,8 +50,10 @@ func TestSupportBundleIsRedactedAndContainsOperationalEvidence(t *testing.T) {
 		if readErr != nil {
 			t.Fatalf("read %s: %v", entry.Name, readErr)
 		}
-		if strings.Contains(string(data), "database-password") || strings.Contains(string(data), "account-key-secret") || strings.Contains(string(data), "backup-signing-secret") || strings.Contains(string(data), "environment-key-secret") || strings.Contains(string(data), "webhook-secret") {
-			t.Errorf("support bundle entry %s contains a configured secret", entry.Name)
+		for _, secret := range []string{"database-password", "account-key-secret", "backup-signing-secret", "environment-key-secret", "webhook-secret", "administrator-password-secret", "authenticator-enrollment-secret"} {
+			if strings.Contains(string(data), secret) {
+				t.Errorf("support bundle entry %s contains a configured secret", entry.Name)
+			}
 		}
 		if entry.Name == "metrics.txt" && !strings.Contains(string(data), "stepanel_http_requests_total") {
 			t.Error("metrics evidence is missing from support bundle")

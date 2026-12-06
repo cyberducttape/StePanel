@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SOURCE_ROOT=$ROOT_DIR
-grep -Fq '| Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) |' "$ROOT_DIR/README.md" || {
+grep -Fq '| Preview StePanel locally, no system configuration | [Run it locally](#local-evaluation) |' "$ROOT_DIR/README.md" || {
   echo 'README quick-start does not point local preview users to the evaluation flow' >&2
   exit 1
 }
@@ -145,6 +145,25 @@ time.sleep(60)
   }
   grep -Fq "http://$listen" "$tmp/busy-output"
 fi
+cat > "$tmp/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in
+  *'sport = :65535'*) echo 'LISTEN 0 1 127.0.0.1:65535 0.0.0.0:*' ;;
+  *'sport = :65536'*) printf 'out-of-range probe\n' > "$EVALUATION_TEST_PORT_PROBE" ;;
+esac
+EOF
+chmod 0700 "$tmp/bin/ss"
+if EVALUATION_TEST_PORT_PROBE="$tmp/out-of-range-probe" STEPANEL_PREVIEW_PORT=65535 \
+  EVALUATION_TEST_REPORT="$report" PATH="$tmp/bin:$PATH" \
+  bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/exhausted-ports" 2>&1; then
+  echo 'evaluation accepted an occupied final TCP port' >&2
+  exit 1
+fi
+grep -Fq 'Could not find a free loopback port' "$tmp/exhausted-ports"
+[[ ! -e $tmp/out-of-range-probe ]] || {
+  echo 'evaluation probed a port above 65535' >&2
+  exit 1
+}
 if STEPANEL_PREVIEW_PORT=80 bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" >"$tmp/bad-port" 2>&1; then
   echo 'privileged preview port was accepted' >&2
   exit 1
