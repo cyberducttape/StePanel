@@ -121,10 +121,10 @@ func validateExtractionLayout(stage, extracted string) error {
 func (a *App) wpressPreflight(w http.ResponseWriter, r *http.Request) {
 	checks := WPressPreflight(a.Config)
 	requirements := map[string]map[string]any{
-		"wpress_extract": {"ready": checks["wpress_extract"], "issue": "WordPress backup extraction is unavailable.", "next_step": "Ask your hosting provider to install the supported WPress extraction tool. This host has no automated repair package configured."},
-		"wp_cli": {"ready": checks["wp_cli"], "issue": "WordPress migration tools are not installed (WP-CLI is missing).", "next_step": "A server administrator can run the pinned installer from the StePanel source directory: sudo bash deploy/integrations/install-wp-cli.sh /usr/local/bin/wp"},
+		"wpress_extract":  {"ready": checks["wpress_extract"], "issue": "WordPress backup extraction is unavailable.", "next_step": "Ask your hosting provider to install the supported WPress extraction tool. This host has no automated repair package configured."},
+		"wp_cli":          {"ready": checks["wp_cli"], "issue": "WordPress migration tools are not installed (WP-CLI is missing).", "next_step": "A server administrator can run the pinned installer from the StePanel source directory: sudo bash deploy/integrations/install-wp-cli.sh /usr/local/bin/wp"},
 		"database_client": {"ready": checks["database_client"], "issue": "Database connection tools need repair.", "next_step": "Ask your hosting provider to install the MySQL or MariaDB client package and verify its connection to the configured database."},
-		"mysql_engine": {"ready": checks["mysql_engine"], "issue": "This server uses an unsupported database engine.", "next_step": "All-in-One WP Migration restore requires MySQL or MariaDB. This backup format cannot be imported into PostgreSQL."},
+		"mysql_engine":    {"ready": checks["mysql_engine"], "issue": "This server uses an unsupported database engine.", "next_step": "All-in-One WP Migration restore requires MySQL or MariaDB. This backup format cannot be imported into PostgreSQL."},
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ready": allReady(checks), "checks": checks, "requirements": requirements})
 }
