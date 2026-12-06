@@ -1,4 +1,11 @@
 /stepanel
+# Binaries the guided installer builds into the checkout, and their staging
+# files. get-stepanel.sh refuses an unclean checkout, so a retry after a
+# failed install must not see them as local changes.
+/stepanel-root
+/stepanelctl
+/caddy
+/.caddy.*
 /.stepanel*
 /bin/
 /dist/

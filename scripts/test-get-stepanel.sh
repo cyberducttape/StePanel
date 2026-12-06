@@ -204,4 +204,15 @@ grep -Fq "$command_line -s -- --edge --staging-only" "$ROOT_DIR/README.md"
 grep -Fq "$command_line -s -- --edge --staging-only" "$ROOT_DIR/docs/INSTALLATION.md"
 grep -Fq "$command_line -s -- --edge --staging-only" "$get"
 
+# The bootstrap refuses a checkout with untracked files, so everything the
+# guided installer builds into the checkout must be ignored, or rerunning the
+# advertised command after a failed install would be refused.
+guided="$ROOT_DIR/scripts/install-guided.sh"
+read -r -a built <<<"$(sed -n 's/^publish_binaries=(\(.*\))$/\1/p' "$guided")"
+(( ${#built[@]} >= 3 )) || { echo 'could not read the guided installer binaries' >&2; exit 1; }
+built+=(caddy .caddy.ABC123 .stepanel.ABC123 .stepanel-guided.lock .stepanel-guided-publish stepanel-install.env)
+for name in "${built[@]}"; do
+  git -C "$ROOT_DIR" check-ignore -q --no-index -- "$name" || { echo "guided installer output $name is not ignored by .gitignore" >&2; exit 1; }
+done
+
 echo 'one-command bootstrap contract passed'
