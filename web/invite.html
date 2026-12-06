@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Activate your StePanel account</title>
+  <link rel="stylesheet" href="/static/login.css">
+</head>
+<body>
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="inviteTitle">
+      <p class="eyebrow">StePanel hosting</p>
+      <h1 id="inviteTitle">Activate your account</h1>
+      <p class="lede">Choose a password to get started. You will set up an authenticator the first time you sign in.</p>
+      <form id="inviteForm">
+        <div class="field"><label for="invitePassword">Password</label><input id="invitePassword" name="password" type="password" autocomplete="new-password" minlength="20" maxlength="72" required><small class="hint">Use 20–72 UTF-8 bytes. A password manager can generate and save one for you.</small></div>
+        <div class="field"><label for="invitePasswordConfirm">Confirm password</label><input id="invitePasswordConfirm" type="password" autocomplete="new-password" required></div>
+        <button class="submit" type="submit">Activate account</button>
+      </form>
+      <output id="inviteStatus" role="status" aria-live="polite"></output>
+    </section>
+  </main>
+  <script src="/static/api.js"></script>
+  <script src="/static/invite.js"></script>
+</body>
+</html>

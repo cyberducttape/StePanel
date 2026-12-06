@@ -76,18 +76,24 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(adminPage.locator('#newAccountTOTP')).toHaveCount(0);
   await expect(adminPage.locator('#newAccountSites')).toHaveCount(0);
   await adminPage.locator('#newAccountUsername').fill(bootstrapUsername);
-  await adminPage.locator('#generateAccountPassword').click();
-  const bootstrapPassword = await adminPage.locator('#newAccountPassword').inputValue();
-  expect(Buffer.byteLength(bootstrapPassword)).toBeGreaterThanOrEqual(20);
-  await adminPage.locator('#accountCredentialsSaved').check();
-  await adminPage.getByRole('button', { name: 'Create customer', exact: true }).click();
-  await expect(adminPage.locator('#accountCreateStatus')).toContainText('set up an authenticator at first sign-in');
+  await adminPage.locator('#newAccountEmail').fill(`${bootstrapUsername}@example.test`);
+  await adminPage.getByRole('button', { name: 'Create invitation', exact: true }).click();
+  await expect(adminPage.locator('#accountCreateStatus')).toContainText('Send this private link');
+  const invitationURL = await adminPage.locator('#accountInviteLink a').getAttribute('href');
+  const invitationPage = await browser.newPage({ baseURL });
+  await invitationPage.goto(invitationURL);
+  const bootstrapPassword = 'e2e-bootstrap-password-at-least-20';
+  await invitationPage.locator('#invitePassword').fill(bootstrapPassword);
+  await invitationPage.locator('#invitePasswordConfirm').fill(bootstrapPassword);
+  await invitationPage.getByRole('button', { name: 'Activate account' }).click();
+  await expect(invitationPage.locator('#inviteStatus')).toContainText('Your account is ready');
+  await invitationPage.close();
   const bootstrapInventory = await (await adminPage.request.get('/api/accounts')).json();
   const bootstrapAccount = bootstrapInventory.accounts.find((account) => account.username === bootstrapUsername);
   expect(bootstrapAccount).toMatchObject({
     mfa_enabled: false,
     mfa_enrollment_required: true,
-    password_reset_required: true,
+    password_reset_required: false,
   });
   const created = await adminPage.request.post('/api/accounts', {
     headers: { 'X-CSRF-Token': csrf },

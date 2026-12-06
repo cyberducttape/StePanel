@@ -9,8 +9,11 @@ This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
 
 ## What is enforced
 
-- An administrator creates a customer account with a `starter`,
-  `professional`, or `agency` plan and explicit site assignments.
+- An administrator invites a customer with a `starter`, `professional`, or
+  `agency` plan. StePanel returns a private, single-use activation link that
+  expires after 72 hours; the operator sends it through their usual channel.
+  The customer chooses their own password, then enrolls an authenticator at
+  first sign-in. Existing websites can be assigned after security setup.
 - Every customer account has an independent bcrypt password hash and a unique
   unpadded Base32 TOTP seed of at least 160 bits. Customer MFA is always
   required, including outside production mode.
@@ -154,11 +157,9 @@ must confirm their current password and a fresh authenticator code; the old
 set is invalidated, all sessions are revoked, and the new codes are shown only
 once.
 
-New customer accounts may be created with only a temporary password. They
-must replace it and enroll their own authenticator on first sign-in before
-StePanel allows account changes or website access. Leave site assignments
-blank during setup; assign existing websites after the customer completes
-enrollment. This keeps authenticator secrets out of administrator delivery.
+An administrator can still create accounts directly through the account API,
+but the dashboard uses invitations so temporary passwords and authenticator
+secrets do not need to be generated or delivered by the operator.
 
 ## Site environment variables
 

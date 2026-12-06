@@ -72,18 +72,18 @@
       {{ end }}
       {{ if .IsAdministrator }}<details class="admin-tools" id="customer-admin-tools"><summary><span><strong>Customer &amp; database administration</strong><small>Customer accounts, databases, and server configuration</small></span></summary><section class="import-panel account-admin" id="accounts" aria-labelledby="accounts-heading">
         <div class="section-heading"><div><p class="eyebrow">Tenant administration</p><h2 id="accounts-heading">Customer accounts</h2></div><span class="account-status" id="adminAccountStatus" role="status" aria-live="polite">Loading account inventory…</span></div>
-        <p class="import-copy">Provision and suspend customer identities, review plan usage, and assign existing managed sites after customer security setup. New customers set their own password and authenticator during first sign-in.</p>
+        <p class="import-copy">Invite customers with a private activation link, suspend identities, review plan usage, and assign existing managed sites after customer security setup.</p>
         <div id="accountInventory" class="account-inventory"></div>
         <details class="account-create">
           <summary>Create customer account</summary>
           <form id="accountCreateForm" class="import-form">
             <div class="field"><label for="newAccountUsername">Customer username</label><input id="newAccountUsername" name="username" pattern="[a-z0-9_\-]{1,32}" autocomplete="off" required><small class="hint">This is the username they will use to sign in.</small></div>
-            <div class="field"><label for="newAccountPassword">Temporary password</label><input id="newAccountPassword" name="password" type="password" autocomplete="new-password" required><div class="account-credential-actions"><button class="quiet-action" id="generateAccountPassword" type="button">Generate password</button><button class="quiet-action" id="toggleAccountPassword" type="button" aria-controls="newAccountPassword" aria-pressed="false">Show</button><button class="quiet-action" id="copyAccountPassword" type="button">Copy password</button></div><small class="hint">Use 20 to 72 bytes. Generate a strong password and deliver it privately to the customer.</small></div>
+            <div class="field"><label for="newAccountEmail">Customer email</label><input id="newAccountEmail" name="email" type="email" autocomplete="email" maxlength="254" required><small class="hint">Used to identify the invitation. StePanel creates a private link for you to send.</small></div>
             <div class="field"><label for="newAccountPlan">Plan</label><select id="newAccountPlan" name="plan"><option value="starter">Starter</option><option value="professional">Professional</option><option value="agency">Agency</option></select></div>
-            <label class="check"><input id="accountCredentialsSaved" type="checkbox" required> I have copied the temporary password for private delivery.</label>
-            <p class="import-note">The temporary password is cleared after creation. At first sign-in, the customer must choose a new password and set up their own authenticator. This page does not send invitation emails.</p>
-            <button class="primary-action" type="submit">Create customer</button>
+            <p class="import-note">The single-use invitation expires after 72 hours. The customer chooses their own password, then sets up an authenticator at first sign-in. Send the private link using your usual customer communication method.</p>
+            <button class="primary-action" type="submit">Create invitation</button>
             <output id="accountCreateStatus" role="status" aria-live="polite"></output>
+            <div id="accountInviteLink" hidden></div>
           </form>
         </details>
       </section>

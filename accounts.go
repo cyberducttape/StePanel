@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"os"
 	"sort"
@@ -881,6 +883,121 @@ func (s *AccountStore) Create(username, password, totpSecret, plan string, sites
 	account.TOTPSecret = ""
 	account.RecoveryCodeHashes = nil
 	return account, nil
+}
+
+const accountInvitationLifetime = 72 * time.Hour
+
+type accountInvitation struct {
+	Username string
+	Email    string
+	Plan     string
+	Expires  time.Time
+}
+
+func invitationTokenHash(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return fmt.Sprintf("%x", digest[:])
+}
+
+func (s *AccountStore) CreateInvitation(username, email, plan, createdBy string) (string, time.Time, error) {
+	username, plan = safeUser(username), strings.ToLower(strings.TrimSpace(plan))
+	trimmedEmail := strings.TrimSpace(email)
+	parsed, err := mail.ParseAddress(trimmedEmail)
+	if username == "" || len(trimmedEmail) > 254 || err != nil || parsed.Address != trimmedEmail {
+		return "", time.Time{}, errors.New("a valid customer username and email are required")
+	}
+	if _, ok := hostingPlans[plan]; !ok {
+		return "", time.Time{}, errors.New("unknown hosting plan")
+	}
+	if s.db == nil {
+		return "", time.Time{}, errors.New("customer invitations require durable account storage")
+	}
+	token, err := randomSecret()
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("generate invitation token: %w", err)
+	}
+	now := time.Now().UTC()
+	expires := now.Add(accountInvitationLifetime)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshFromDBLocked(); err != nil {
+		return "", time.Time{}, err
+	}
+	if _, exists := s.accounts[username]; exists {
+		return "", time.Time{}, errors.New("account already exists")
+	}
+	tx, err := beginImmediate(context.Background(), s.db)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("begin invitation update: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM account_invitations WHERE expires_at <= ? AND redeemed_at IS NULL`, now.Unix()); err != nil {
+		return "", time.Time{}, fmt.Errorf("expire old account invitations: %w", err)
+	}
+	// Creating a replacement link invalidates any earlier unused link so an
+	// operator can safely resend an invitation that was lost.
+	if _, err := tx.Exec(`DELETE FROM account_invitations WHERE username=? AND redeemed_at IS NULL`, username); err != nil {
+		return "", time.Time{}, fmt.Errorf("replace pending customer invitation: %w", err)
+	}
+	_, err = tx.Exec(`INSERT INTO account_invitations (token_hash, username, email, plan, created_by, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, invitationTokenHash(token), username, parsed.Address, plan, createdBy, now.Unix(), expires.Unix())
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return "", time.Time{}, errors.New("an invitation is already pending for this username")
+		}
+		return "", time.Time{}, fmt.Errorf("save customer invitation: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", time.Time{}, fmt.Errorf("commit customer invitation: %w", err)
+	}
+	return token, expires, nil
+}
+
+func (s *AccountStore) LookupInvitation(token string) (accountInvitation, bool, error) {
+	if s.db == nil || len(token) < 32 || len(token) > 256 {
+		return accountInvitation{}, false, nil
+	}
+	var invitation accountInvitation
+	var expires int64
+	err := s.db.QueryRow(`SELECT username, email, plan, expires_at FROM account_invitations
+		WHERE token_hash=? AND redeemed_at IS NULL AND expires_at>?`, invitationTokenHash(token), time.Now().UTC().Unix()).
+		Scan(&invitation.Username, &invitation.Email, &invitation.Plan, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return accountInvitation{}, false, nil
+	}
+	if err != nil {
+		return accountInvitation{}, false, err
+	}
+	invitation.Expires = time.Unix(expires, 0).UTC()
+	return invitation, true, nil
+}
+
+func (s *AccountStore) RedeemInvitation(token string, now time.Time) (accountInvitation, error) {
+	if s.db == nil {
+		return accountInvitation{}, errors.New("customer invitations require durable account storage")
+	}
+	hash := invitationTokenHash(token)
+	var invitation accountInvitation
+	var expires int64
+	err := s.db.QueryRow(`SELECT username, email, plan, expires_at FROM account_invitations
+		WHERE token_hash=? AND redeemed_at IS NULL AND expires_at>?`, hash, now.UTC().Unix()).
+		Scan(&invitation.Username, &invitation.Email, &invitation.Plan, &expires)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return accountInvitation{}, errors.New("invitation is invalid, expired, or already used")
+		}
+		return accountInvitation{}, err
+	}
+	result, err := s.db.Exec(`UPDATE account_invitations SET redeemed_at=? WHERE token_hash=? AND redeemed_at IS NULL AND expires_at>?`, now.UTC().Unix(), hash, now.UTC().Unix())
+	if err != nil {
+		return accountInvitation{}, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count != 1 {
+		return accountInvitation{}, errors.New("invitation is invalid, expired, or already used")
+	}
+	invitation.Expires = time.Unix(expires, 0).UTC()
+	return invitation, nil
 }
 
 // CreateMember adds a login to an existing tenant without creating a second
@@ -1899,9 +2016,33 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 			TOTPSecret string   `json:"totp_secret"`
 			Plan       string   `json:"plan"`
 			Sites      []string `json:"sites"`
+			Email      string   `json:"email"`
+			Invite     bool     `json:"invite"`
 		}
 		if err := decodeJSON(w, r, 8192, &input); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if input.Invite {
+			username := safeUser(input.Username)
+			intent, err := BeginSecurityAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "hosting.account.invited", username, "single-use customer activation link")
+			if err != nil {
+				refuseWithoutSecurityAudit(w)
+				return
+			}
+			token, expires, err := a.Accounts.CreateInvitation(username, input.Email, input.Plan, a.Auth.AuditActor(r))
+			if err != nil {
+				intent.Failed(err.Error())
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+			intent.Completed("expires=" + expires.Format(time.RFC3339))
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"username":   username,
+				"email":      input.Email,
+				"expires_at": expires,
+				"invite_url": "/invite#" + token,
+			})
 			return
 		}
 		accountUsername := safeUser(input.Username)
@@ -1991,6 +2132,107 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (a *App) acceptAccountInvitation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if a.Accounts == nil {
+		http.Error(w, "customer account storage is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var input struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(w, r, 4096, &input); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	if err := passwordvalidation.Validate(input.Password, 20); err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	invitation, ok, err := a.Accounts.LookupInvitation(input.Token)
+	if err != nil {
+		http.Error(w, "unable to validate invitation", http.StatusInternalServerError)
+		return
+	}
+	if !ok {
+		http.Error(w, "invitation is invalid, expired, or already used", http.StatusGone)
+		return
+	}
+	operationCtx, releaseAccountLock, lockErr := a.acquireSiteMutationLockContext(r.Context(), "account:"+invitation.Username)
+	if lockErr != nil {
+		http.Error(w, "account activation is busy", http.StatusConflict)
+		return
+	}
+	defer releaseAccountLock()
+	if _, ok, err = a.Accounts.LookupInvitation(input.Token); err != nil {
+		http.Error(w, "unable to validate invitation", http.StatusServiceUnavailable)
+		return
+	} else if !ok {
+		http.Error(w, "invitation is invalid, expired, or already used", http.StatusGone)
+		return
+	}
+	intent, err := BeginSecurityAudit(a.Config.AuditLog, "customer invitation", "hosting.account.invitation-accepted", invitation.Username, "customer selected a password; MFA enrollment required")
+	if err != nil {
+		refuseWithoutSecurityAudit(w)
+		return
+	}
+	account, err := a.Accounts.Create(invitation.Username, input.Password, "", invitation.Plan, nil)
+	if err != nil {
+		intent.Failed(err.Error())
+		http.Error(w, "unable to activate customer account: "+err.Error(), http.StatusConflict)
+		return
+	}
+	account, err = a.Accounts.SetPassword(invitation.Username, input.Password)
+	if err != nil {
+		_ = a.Accounts.RemoveLogin(invitation.Username)
+		intent.Failed("save customer-selected password: " + err.Error())
+		http.Error(w, "unable to save the new password", http.StatusServiceUnavailable)
+		return
+	}
+	pendingResources, resourceErr := a.ensurePlanResourcesContext(operationCtx, account)
+	if resourceErr != nil || len(pendingResources) > 0 {
+		_ = a.Accounts.RemoveLogin(invitation.Username)
+		if resourceErr != nil {
+			intent.Failed("plan resources unavailable: " + resourceErr.Error())
+		} else {
+			intent.Failed("plan resources pending: " + strings.Join(pendingResources, ","))
+		}
+		http.Error(w, "account activation could not finish because plan resources are not ready; ask the hosting provider to issue a new invitation", http.StatusServiceUnavailable)
+		return
+	}
+	if err := operationCtx.Err(); err != nil {
+		_ = a.Accounts.RemoveLogin(invitation.Username)
+		intent.Failed("account activation cancelled before invitation redemption: " + err.Error())
+		http.Error(w, "account activation was cancelled; try again or ask the hosting provider for a new invitation", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err := a.Accounts.RedeemInvitation(input.Token, time.Now().UTC()); err != nil {
+		_ = a.Accounts.RemoveLogin(invitation.Username)
+		intent.Failed("consume invitation: " + err.Error())
+		http.Error(w, "invitation could not be consumed; ask the hosting provider for help", http.StatusServiceUnavailable)
+		return
+	}
+	intent.Completed("account active; customer must enroll an authenticator at first sign-in")
+	writeJSON(w, http.StatusCreated, map[string]any{"username": invitation.Username, "login_url": "/login", "mfa_enrollment_required": true})
+}
+
+func (a *App) accountInvitationPage(w http.ResponseWriter, r *http.Request) {
+	page, err := webAssets.ReadFile("web/invite.html")
+	if err != nil {
+		http.Error(w, "invitation page is unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(page)
 }
 
 func (a *App) customerPassword(w http.ResponseWriter, r *http.Request) {

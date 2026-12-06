@@ -17,9 +17,10 @@ import (
 // reaches its handler. A mutating route registered outside it must audit on
 // its own; this list is the reviewed set that does.
 var publicMutatingRoutes = map[string]string{
-	"/login":                  "audits auth.login.succeeded (fail-closed), failed, and throttled",
-	"/logout":                 "audits auth.logout",
-	"/api/sites/git-webhook/": "records the site.git-deployed intent (Class A) before deploying",
+	"/login":                            "audits auth.login.succeeded (fail-closed), failed, and throttled",
+	"/logout":                           "audits auth.logout",
+	"/api/account-invitations/activate": "only a 256-bit single-use bearer token can mutate an account; valid-token activation is audited fail-closed",
+	"/api/sites/git-webhook/":           "records the site.git-deployed intent (Class A) before deploying",
 }
 
 func TestEveryMutatingRouteIsAudited(t *testing.T) {

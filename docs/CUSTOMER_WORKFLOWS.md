@@ -37,10 +37,10 @@ own (administrators keep the operator dashboard at `/`). Its sections are:
 
 ## First Sign-in and Account Security
 
-If your hosting provider gave you a temporary password, sign in at the panel
-address. The panel asks you to choose a new password before continuing. Use a
-unique password between 20 and 72 UTF-8 bytes; the form signs you out after
-changing it, so sign in again with the new password.
+Open the private, single-use activation link from your hosting provider and
+choose a unique password between 20 and 72 UTF-8 bytes. The invitation link
+expires after 72 hours. After activation, sign in at the panel address and
+follow the prompt to set up your authenticator before managing websites.
 
 If the panel asks you to secure your account, open **Account → Set up two-step
 sign-in** and choose **Set up authenticator app**. Scan the QR code with an

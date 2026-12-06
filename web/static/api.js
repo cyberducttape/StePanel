@@ -246,10 +246,12 @@
   //   expectedStatus  status or list of statuses treated as success
   //                   (defaults to any 2xx)
   //   errorMessage    fallback message when the server gives none
-  // It resolves with the parsed JSON body ({} when empty or not JSON) and
+  //   allowEmpty      accept an empty successful body for explicitly empty
+  //                   endpoints (204/205 are empty by definition)
+  // It resolves with the parsed JSON body (or null for an allowed empty body) and
   // rejects with an ApiError.
   const request = async (url, options = {}) => {
-    const { json, csrf: withCSRF, timeout, stallTimeout, onUploadProgress, signal, expectedStatus, errorMessage, ...init } = options;
+    const { json, csrf: withCSRF, timeout, stallTimeout, onUploadProgress, signal, expectedStatus, errorMessage, allowEmpty, ...init } = options;
     init.method = (init.method || 'GET').toUpperCase();
     init.headers = { ...(init.headers || {}) };
     if (json !== undefined) {
@@ -295,18 +297,46 @@
       if (signal) signal.removeEventListener('abort', forwardAbort);
     }
 
-    let data = {};
-    let isJSON = false;
-    try { data = text ? JSON.parse(text) : {}; isJSON = Boolean(text); } catch (_) { data = {}; }
-    const requestId = response.headers.get('X-Request-ID') || data.request_id || '';
+    const contentType = response.headers.get('Content-Type') || '';
+    const isJSONContentType = /^application\/(?:[a-z0-9.+-]*\+)?json(?:\s*;|\s*$)/i.test(contentType.trim());
+    const isEmpty = text.trim() === '';
+    let data = null;
+    let parseError = '';
+    if (!isEmpty) {
+      try { data = JSON.parse(text); }
+      catch (_) { parseError = 'The server returned malformed JSON.'; }
+    }
     const expected = expectedStatus === undefined ? null : [].concat(expectedStatus);
     const ok = expected ? expected.includes(response.status) : response.ok;
-    if (ok) return data;
+    const parsedJSON = !isEmpty && !parseError;
+    const emptyAllowed = (allowEmpty === true || response.status === 204 || response.status === 205) && isEmpty;
+    if (ok) {
+      const requestId = response.headers.get('X-Request-ID') || '';
+      if (emptyAllowed) return null;
+      if (isEmpty) {
+        throw new ApiError('The server returned an empty response where JSON was expected.', { kind: 'protocol', status: response.status, requestId });
+      }
+      if (contentType && !isJSONContentType) {
+        const message = /html/i.test(contentType)
+          ? 'The server returned an HTML page instead of an API response. Check the reverse proxy or sign-in gateway.'
+          : 'The server returned an unexpected content type instead of JSON.';
+        throw new ApiError(message, { kind: 'protocol', status: response.status, requestId });
+      }
+      if (parseError) throw new ApiError(parseError, { kind: 'protocol', status: response.status, requestId });
+      return data;
+    }
 
+    const requestId = response.headers.get('X-Request-ID') || (data && typeof data === 'object' ? data.request_id : '') || '';
+    if (!isEmpty && (/html/i.test(contentType) || (isJSONContentType && parseError))) {
+      const protocolMessage = /html/i.test(contentType)
+        ? 'The server returned an HTML page instead of an API error. Check the reverse proxy or sign-in gateway.'
+        : 'The server returned malformed JSON instead of an API error.';
+      throw new ApiError(protocolMessage, { kind: 'protocol', status: response.status, requestId, data });
+    }
     const kind = kindForStatus(response.status);
     // Prefer the server's error field; plain-text bodies are shown as-is, but
     // a JSON body without an error field is not useful to an operator.
-    let message = data.error || (isJSON ? '' : text.trim()) || errorMessage || `Request failed (${response.status})`;
+    let message = (data && typeof data === 'object' && typeof data.error === 'string' ? data.error : '') || (!parsedJSON ? text.trim() : '') || errorMessage || `Request failed (${response.status})`;
     // Server errors are the ones operators escalate; give them the ID to quote.
     if (kind === 'server' && requestId) message += ` (request ID ${requestId})`;
     const error = new ApiError(message, { kind, status: response.status, requestId, data });

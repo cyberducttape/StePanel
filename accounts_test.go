@@ -328,6 +328,71 @@ func TestAccountStoreUsesDurableControlPlaneDatabase(t *testing.T) {
 	}
 }
 
+func TestAccountInvitationIsDurableExpiringAndSingleUse(t *testing.T) {
+	db := openTestControlPlane(t)
+	store, err := OpenAccountStoreDB(db, "", "account-encryption-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, expires, err := store.CreateInvitation("invitee", "invitee@example.test", "starter", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(token) < 32 || !expires.After(time.Now()) {
+		t.Fatalf("invitation token/expiry invalid: %q %v", token, expires)
+	}
+	reopened, err := OpenAccountStoreDB(db, "", "account-encryption-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invitation, ok, err := reopened.LookupInvitation(token)
+	if err != nil || !ok || invitation.Username != "invitee" || invitation.Email != "invitee@example.test" {
+		t.Fatalf("lookup invitation = %#v, %v, %v", invitation, ok, err)
+	}
+	replacement, _, err := reopened.CreateInvitation("invitee", "invitee@example.test", "starter", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.LookupInvitation(token); err != nil || ok {
+		t.Fatalf("replaced invitation remains usable: %v, %v", ok, err)
+	}
+	if _, err := reopened.RedeemInvitation(replacement, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.LookupInvitation(replacement); err != nil || ok {
+		t.Fatalf("redeemed invitation remains usable: %v, %v", ok, err)
+	}
+}
+
+func TestInvitationActivationSetsPasswordAndRequiresMFA(t *testing.T) {
+	db := openTestControlPlane(t)
+	store, err := OpenAccountStoreDB(db, "", "account-encryption-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := store.CreateInvitation("newcustomer", "newcustomer@example.test", "starter", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Accounts: store, Config: Config{AuditLog: filepath.Join(t.TempDir(), "audit.jsonl")}}
+	request := func() *httptest.ResponseRecorder {
+		body := `{"token":"` + token + `","password":"a customer selected password long enough"}`
+		recorder := httptest.NewRecorder()
+		app.acceptAccountInvitation(recorder, httptest.NewRequest(http.MethodPost, "/api/account-invitations/activate", strings.NewReader(body)))
+		return recorder
+	}
+	if response := request(); response.Code != http.StatusCreated {
+		t.Fatalf("activation status=%d body=%s", response.Code, response.Body.String())
+	}
+	account, ok := store.Get("newcustomer")
+	if !ok || account.PasswordResetRequired || !account.MFAEnrollmentRequired || account.TOTPSecret != "" {
+		t.Fatalf("activated account does not require first-login MFA correctly: %#v, found=%v", account, ok)
+	}
+	if response := request(); response.Code != http.StatusGone {
+		t.Fatalf("second activation status=%d body=%s, want 410", response.Code, response.Body.String())
+	}
+}
+
 func TestAccountStoreListWithErrorReleasesInventoryRowsBeforeLoadingPayloads(t *testing.T) {
 	databasePath := filepath.Join(t.TempDir(), "control-plane.db")
 	db, err := openControlPlaneDB(databasePath)

@@ -64,71 +64,40 @@
   };
   const form = document.querySelector('#accountCreateForm');
   if (form) {
-    const password = form.querySelector('#newAccountPassword');
-    window.StepanelAPI.bindPasswordPolicy(password, 20, 72);
     const output = document.querySelector('#accountCreateStatus');
-    const credentialsSaved = form.querySelector('#accountCredentialsSaved');
-    const randomAvailable = window.crypto && typeof window.crypto.getRandomValues === 'function';
-    const generatePassword = form.querySelector('#generateAccountPassword');
-    const togglePassword = form.querySelector('#toggleAccountPassword');
-    const copyPassword = form.querySelector('#copyAccountPassword');
-
-    if (generatePassword) {
-      generatePassword.disabled = !randomAvailable || typeof window.btoa !== 'function';
-      generatePassword.addEventListener('click', () => {
-        if (generatePassword.disabled) return;
-        const bytes = new Uint8Array(24);
-        window.crypto.getRandomValues(bytes);
-        password.value = window.btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        password.dispatchEvent(new Event('input', { bubbles: true }));
-        if (credentialsSaved) credentialsSaved.checked = false;
-        if (output) output.textContent = 'A strong password was generated. Copy it before creating the account.';
-      });
-    }
-    if (togglePassword) togglePassword.addEventListener('click', () => {
-      const reveal = password.type === 'password';
-      password.type = reveal ? 'text' : 'password';
-      togglePassword.textContent = reveal ? 'Hide' : 'Show';
-      togglePassword.setAttribute('aria-pressed', String(reveal));
-    });
-    const copySecret = async (input, label) => {
-      if (!input.value) {
-        if (output) output.textContent = `Generate or enter a ${label.toLowerCase()} first.`;
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(input.value);
-        if (output) output.textContent = 'Temporary password copied. Deliver it privately and ask the customer to save it in their password manager.';
-      } catch (_) {
-        input.focus();
-        input.select();
-        if (output) output.textContent = `Clipboard access is unavailable. The ${label.toLowerCase()} is selected; copy it manually before creating the account.`;
-      }
-    };
-    if (copyPassword) copyPassword.addEventListener('click', () => copySecret(password, 'Temporary password'));
-    password.addEventListener('input', () => {
-      if (credentialsSaved) credentialsSaved.checked = false;
-    });
-    if (form) form.addEventListener('reset', () => {
-      if (password) password.type = 'password';
-      if (togglePassword) {
-        togglePassword.textContent = 'Show';
-        togglePassword.setAttribute('aria-pressed', 'false');
-      }
-    });
+    const invitation = form.querySelector('#accountInviteLink');
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = form.querySelector('button[type="submit"]');
       button.disabled = true;
-      if (output) output.textContent = 'Creating account…';
+      invitation.hidden = true;
+      invitation.replaceChildren();
+      if (output) output.textContent = 'Creating a single-use invitation…';
       try {
         const values = Object.fromEntries(new FormData(form));
-        values.sites = (values.sites || '').split(',').map((site) => site.trim()).filter(Boolean);
-        await request('/api/accounts', { method: 'POST', json: values });
+        values.invite = true;
+        const result = await request('/api/accounts', { method: 'POST', json: values });
+        const url = new URL(result.invite_url, window.location.origin).href;
         form.reset();
-        if (output) output.textContent = 'Customer account created. The temporary password was cleared. The customer must replace it and set up an authenticator at first sign-in.';
-        await load();
+        const label = document.createElement('strong');
+        label.textContent = `Invitation for ${result.username} · expires ${new Date(result.expires_at).toLocaleString()}`;
+        const link = document.createElement('a');
+        link.href = url;
+        link.textContent = url;
+        link.className = 'invite-link';
+        link.rel = 'noreferrer';
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'quiet-action';
+        copy.textContent = 'Copy invitation link';
+        copy.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied'; }
+          catch (_) { if (output) output.textContent = 'Clipboard unavailable. Select and copy the invitation link above.'; }
+        });
+        invitation.append(label, link, copy);
+        invitation.hidden = false;
+        if (output) output.textContent = 'Send this private link to the customer. The account is created when they activate it.';
       } catch (error) {
         if (output) output.textContent = error.message;
       } finally {

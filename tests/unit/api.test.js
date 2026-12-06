@@ -162,6 +162,29 @@ test('expectedStatus accepts a non-2xx status as success', async () => {
   assert.equal((await api.get('/api/x', { expectedStatus: [200, 404] })).missing, true);
 });
 
+test('successful API responses reject malformed JSON and HTML protocol pages', async () => {
+  let api = loadAPI(() => response(200, '<html>Sign in</html>', { 'Content-Type': 'text/html' })).api;
+  await assert.rejects(api.get('/api/x'), (error) => error.kind === 'protocol' && error.status === 200 && /HTML page/.test(error.message));
+  api = loadAPI(() => response(200, '{broken', { 'Content-Type': 'application/json' })).api;
+  await assert.rejects(api.get('/api/x'), (error) => error.kind === 'protocol' && error.status === 200 && /malformed JSON/.test(error.message));
+  api = loadAPI(() => response(200, '{"ok":true}', { 'Content-Type': 'text/plain' })).api;
+  await assert.rejects(api.get('/api/x'), (error) => error.kind === 'protocol' && /content type/.test(error.message));
+  api = loadAPI(() => response(502, '<html>Proxy error</html>', { 'Content-Type': 'text/html' })).api;
+  await assert.rejects(api.get('/api/x'), (error) => error.kind === 'protocol' && error.status === 502 && /HTML page/.test(error.message));
+  api = loadAPI(() => response(500, '{bad', { 'Content-Type': 'application/json' })).api;
+  await assert.rejects(api.get('/api/x'), (error) => error.kind === 'protocol' && error.status === 500 && /malformed JSON/.test(error.message));
+});
+
+test('valid JSON null and explicitly empty responses are safe', async () => {
+  let api = loadAPI(() => response(200, 'null', { 'Content-Type': 'application/json' })).api;
+  assert.equal(await api.get('/api/x'), null);
+  api = loadAPI(() => response(200, '', { 'Content-Type': 'application/json' })).api;
+  await assert.rejects(api.get('/api/x'), (error) => error.kind === 'protocol' && /empty response/.test(error.message));
+  assert.equal(await api.get('/api/x', { allowEmpty: true }), null);
+  api = loadAPI(() => response(204, '', { 'Content-Type': 'application/json' })).api;
+  assert.equal(await api.get('/api/x'), null);
+});
+
 test('network failures, timeouts, and cancellation are distinguished', async () => {
   let api = loadAPI(() => { throw new TypeError('Failed to fetch'); }).api;
   await assert.rejects(api.get('/api/x'), (error) => error.kind === 'network');

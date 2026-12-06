@@ -13,7 +13,7 @@ import (
 // depend on a particular working directory or a separately synchronized copy
 // of the dashboard assets.
 //
-//go:embed web/index.html web/panel.html web/partials.html web/static/*
+//go:embed web/index.html web/panel.html web/invite.html web/partials.html web/static/*
 var webAssets embed.FS
 
 // loadViews parses the operator dashboard and the customer panel, each with

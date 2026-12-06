@@ -718,6 +718,21 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 			END;`)
 		return err
 	}),
+	migration.NewMigration(48, "store single-use customer invitations", func(tx *sql.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS account_invitations (
+			token_hash TEXT PRIMARY KEY,
+			username TEXT NOT NULL,
+			email TEXT NOT NULL,
+			plan TEXT NOT NULL,
+			created_by TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL,
+			redeemed_at INTEGER
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS account_invitations_pending_user_idx
+			ON account_invitations(username) WHERE redeemed_at IS NULL;`)
+		return err
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {
