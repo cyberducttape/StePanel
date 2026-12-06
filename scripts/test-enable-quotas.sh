@@ -40,17 +40,17 @@ STUB
 cat >"$tmp/bin/quotaon" <<'STUB'
 #!/usr/bin/env bash
 if [[ $1 == -p ]]; then
-  name=$(basename "$3")
-  state=off; [[ -e $Q_STATE/on.$name ]] && state=on
-  echo "user quota on /x ($3) is $state"
+  type=${2#-}; name=$(basename "$3")
+  state=off; [[ -e $Q_STATE/on.$type.$name ]] && state=on
+  echo "$type quota on /x ($3) is $state"
   exit 0
 fi
-name=$(basename "$2")
-[[ ${Q_VERIFY_FAIL:-} == 1 ]] || touch "$Q_STATE/on.$name"
+type=${1#-}; name=$(basename "$2")
+[[ ${Q_VERIFY_FAIL:-} == 1 ]] || touch "$Q_STATE/on.$type.$name"
 STUB
 cat >"$tmp/bin/quotaoff" <<'STUB'
 #!/usr/bin/env bash
-rm -f "$Q_STATE/on.$(basename "$2")"
+rm -f "$Q_STATE/on.${1#-}.$(basename "$2")"
 STUB
 printf '#!/usr/bin/env bash\necho "$*" >>"$Q_STATE/packages"\n' >"$tmp/bin/apt-get"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/modprobe"
@@ -64,8 +64,9 @@ run_case() {
   cp "$dir/fstab" "$dir/fstab.orig"
   echo 'rw,relatime' >"$dir/state/opts.www"
   echo 'rw,noatime' >"$dir/state/opts.home"
+  [[ " $* " != *'Q_INITIAL_GROUP_ON=www'* ]] || touch "$dir/state/on.g.www"
   set +e
-  env PATH="$tmp/bin:$PATH" STEPANEL_QUOTA_TEST_ROOT=1 STEPANEL_QUOTA_FSTAB="$dir/fstab" \
+  env PATH="$tmp/bin:$PATH" STEPANEL_QUOTA_TEST_ROOT=1 STEPANEL_QUOTA_FSTAB="$dir/fstab" STEPANEL_QUOTA_STATE_DIR="$dir/transactions" STEPANEL_QUOTA_LOCK_FILE="$dir/quota.lock" \
     Q_STATE="$dir/state" Q_WWW="$dir/www" Q_HOME="$dir/home" "$@" \
     bash "$ROOT_DIR/scripts/enable-quotas.sh" --yes >"$dir/out" 2>&1
   echo $? >"$dir/rc"
@@ -76,18 +77,18 @@ assert_rolled_back() {
   local dir="$tmp/$1"
   [[ $(cat "$dir/rc") == 1 ]] || fail "$1: expected exit 1, got $(cat "$dir/rc"): $(cat "$dir/out")"
   cmp -s "$dir/fstab" "$dir/fstab.orig" || fail "$1: fstab was not restored"
-  [[ ! -e $dir/state/on.www && ! -e $dir/state/on.home ]] || fail "$1: quotas left on"
+  [[ ! -e $dir/state/on.u.www && ! -e $dir/state/on.u.home && ! -e $dir/state/on.g.www && ! -e $dir/state/on.g.home ]] || fail "$1: quotas left on"
   [[ -z $(find "$dir/www" "$dir/home" -name 'aquota.*') ]] || fail "$1: quota files left behind"
   grep -q usrquota "$dir/state/opts.www" "$dir/state/opts.home" && fail "$1: a filesystem kept quota mount options"
   grep -Fq 'were left in place' "$dir/out" || fail "$1: did not say the packages stay installed"
-  grep -Fq 'back to how they were before this run' "$dir/out" || fail "$1: did not confirm a full rollback: $(cat "$dir/out")"
+  grep -Fq 'restored to its recorded pre-transaction state' "$dir/out" || fail "$1: did not confirm a full rollback: $(cat "$dir/out")"
   [[ -z $(find "$dir" -maxdepth 1 -name 'fstab.stepanel-quota.*' ! -name 'fstab.stepanel-quota-*') ]] || fail "$1: staged fstab left behind"
 }
 
 run_case success
 [[ $(cat "$tmp/success/rc") == 0 ]] || fail "success: $(cat "$tmp/success/out")"
 grep -q 'usrquota,grpquota' "$tmp/success/fstab" || fail 'success: fstab not updated'
-[[ -e $tmp/success/state/on.www && -e $tmp/success/state/on.home ]] || fail 'success: quotas not on'
+[[ -e $tmp/success/state/on.u.www && -e $tmp/success/state/on.u.home ]] || fail 'success: user quotas not on'
 
 run_case second-quotacheck Q_FAIL_QUOTACHECK=home
 assert_rolled_back second-quotacheck
@@ -98,5 +99,12 @@ assert_rolled_back second-remount
 run_case verify Q_VERIFY_FAIL=1
 assert_rolled_back verify
 grep -Fq 'do not verify' "$tmp/verify/out" || fail 'verify: reason missing'
+
+# A rollback must restore each quota type independently. Existing group quota
+# enforcement is not ours to disable while user quota setup fails.
+run_case existing-group Q_INITIAL_GROUP_ON=www Q_FAIL_QUOTACHECK=home
+[[ $(cat "$tmp/existing-group/rc") == 1 ]] || fail 'existing-group: expected setup failure'
+[[ -e $tmp/existing-group/state/on.g.www ]] || fail 'existing-group: rollback disabled pre-existing group quotas'
+[[ ! -e $tmp/existing-group/state/on.u.www && ! -e $tmp/existing-group/state/on.u.home ]] || fail 'existing-group: rollback left new user quotas active'
 
 echo 'quota setup rollback tests passed'

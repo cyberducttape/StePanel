@@ -218,12 +218,20 @@ fi
 # when they are unavailable does the build need its memory and disk check.
 prebuilt=0
 prebuilt_dir="$build_dir/prebuilt"
+prebuilt_status=0
 if (( ! preflight_failed )); then
   . "$repo_root/scripts/prebuilt-binaries.sh"
   mkdir -p -- "$prebuilt_dir"
   if stepanel_fetch_prebuilt "$repo_root" "$prebuilt_dir" "$host_arch"; then
     prebuilt=1
-  elif [[ ${STEPANEL_REQUIRE_PREBUILT:-0} == 1 ]]; then
+  else
+    prebuilt_status=$?
+  fi
+  if (( prebuilt_status == 2 )); then
+    echo 'Pre-built artifact integrity or provenance validation failed. The installer stopped without executing it or substituting a source build.' >&2
+    exit 1
+  fi
+  if (( ! prebuilt )) && [[ ${STEPANEL_REQUIRE_PREBUILT:-0} == 1 ]]; then
     echo 'The selected Edge channel requires its verified pre-built bundle, but the bundle could not be verified. Retry later or select --nightly --staging-only or --source --staging-only to build current source.' >&2
     exit 1
   fi

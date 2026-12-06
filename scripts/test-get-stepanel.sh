@@ -81,6 +81,11 @@ printf '$manager %s\n' "\$*" >> "\$GET_TEST_LOG"
 MANAGER
 done
 chmod 0755 "$stubs"/*
+cat > "$stubs/gh" <<'GH'
+#!/usr/bin/env bash
+[[ $1 == attestation && $2 == verify && $3 == --help ]]
+GH
+chmod 0755 "$stubs/gh"
 
 ubuntu="$tmp/os-ubuntu"
 printf 'ID=ubuntu\nID_LIKE=debian\nVERSION_ID="24.04"\n' > "$ubuntu"
@@ -257,6 +262,20 @@ fi
 # The real lookup trusts only the official repository.
 # shellcheck disable=SC1090
 . <(sed -n '/^prebuilt_bundle_published() {/,/^}/p' "$get")
+# A release-manifest commit lets the compatibility check find a matching
+# archive using HTTPS alone. A fresh minimal VPS need not have Git installed
+# before this check (Git is installed in the confirmed bootstrap phase).
+mkdir -p "$tmp/https-only"
+cat > "$tmp/https-only/curl" <<'CURL'
+#!/usr/bin/env bash
+exit 0
+CURL
+chmod 0755 "$tmp/https-only/curl"
+if ! STEPANEL_GET_PREBUILT='' PATH="$tmp/https-only:$base" prebuilt_bundle_published \
+    https://github.com/cyberducttape/StePanel.git main x86_64 \
+    1111111111111111111111111111111111111111; then
+  echo 'a tested Edge bundle could not be detected without preinstalled Git' >&2; exit 1
+fi
 if STEPANEL_GET_PREBUILT='' prebuilt_bundle_published https://github.com/someone/fork.git main x86_64; then
   echo 'a fork was treated as having published binaries' >&2; exit 1
 fi

@@ -128,8 +128,15 @@ sudo bash scripts/enable-quotas.sh --check  # report only, changes nothing
 `linux-modules-extra-$(uname -r)`), adds `usrquota,grpquota` to the matching
 `/etc/fstab` entries after saving a timestamped backup, verifies the edited
 file with `findmnt --verify`, remounts in place, builds the journaled quota
-files with `quotacheck`, and turns quotas on. If the remount fails it restores
-the backup. It does not handle XFS, which can only enable quotas while
+files with `quotacheck`, and turns quotas on. Before changing filesystems it
+stores a root-only recovery transaction under `/var/lib/stepanel-quota-setup`
+with the original fstab, live mount options, per-type user/group quota state,
+and existing quota databases. A failed command attempts rollback immediately;
+if the process or host stops abruptly, the next apply invocation reconciles
+that journal before starting another change. Existing quota databases are
+refreshed without `quotacheck -c` and are restored from their snapshots if the
+transaction fails. `--check` reports an interrupted transaction without
+changing it. The helper does not handle XFS, which can only enable quotas while
 mounting; it prints the manual steps instead. Project quotas for Git
 deployment still need the ext4 `project` feature, which can only be added
 offline, so follow the manual steps below for those.
@@ -225,9 +232,14 @@ matching bundle instead of installing Go and compiling. It uses the bundle
 only if:
 
 - the download is complete and matches its SHA-256 file;
+- `gh attestation verify` confirms the archive digest and the exact StePanel
+  Edge workflow identity; Edge bootstrap installs GitHub CLI from its official
+  signed package repository (the Ubuntu/Debian keyring is SHA-256 pinned);
 - it contains exactly the four expected programs, as regular files;
 - the StePanel programs record, in Go's build information, that they were
   built from this exact commit with no local changes.
+- Caddy reports the pinned `v2.11.4` version and contains the required cache
+  and Otter storage modules at their pinned versions.
 
 The `--edge` channel stops with a clear error if its bundle cannot be verified;
 it never unexpectedly falls back to a memory-intensive source build. The

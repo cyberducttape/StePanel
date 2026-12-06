@@ -9,8 +9,9 @@
 #
 # What it does, in order:
 #   1. Shows and confirms the bootstrap plan before changing the host.
-#   2. Installs the few packages the guided installer needs (git, curl, tar,
-#      python3, flock, ss), plus rclone for the production profile.
+#   2. Installs the packages the guided installer needs (git, curl, tar,
+#      python3, flock, ss), plus rclone for production and GitHub CLI for
+#      verified Edge binaries.
 #   3. On a server that only has root, creates a normal sudo account
 #      (stepanel-admin) through scripts/bootstrap-root-user.sh, then continues
 #      as that account. The build never runs as root.
@@ -33,7 +34,7 @@ main() {
   local admin_user=${STEPANEL_BOOTSTRAP_USER:-stepanel-admin}
   # Interactive steps read from the terminal, not from the curl pipe.
   tty=${STEPANEL_GET_TTY:-/dev/tty}
-  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit=''
+  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0
   local -a passthrough=()
 
   while (($#)); do
@@ -111,16 +112,22 @@ main() {
   if [[ $channel == edge ]]; then
     [[ $branch == main ]] || fail 'The --edge channel always uses the tested main-branch publication; STEPANEL_GET_BRANCH must be unset or main.'
     local host_arch=${STEPANEL_GET_ARCH:-$(uname -m)}
-    edge_commit=$(resolve_edge_commit "$repo_url" "$host_arch") ||
-      fail 'Could not resolve a tested Edge binary publication. Retry after CI publishes it, or explicitly choose --nightly --staging-only or --source --staging-only.'
     export STEPANEL_REQUIRE_PREBUILT=1
+    if command -v curl >/dev/null 2>&1; then
+      edge_commit=$(resolve_edge_commit "$repo_url" "$host_arch") ||
+        fail 'Could not resolve a tested Edge binary publication. Retry after CI publishes it, or explicitly choose --nightly --staging-only or --source --staging-only.'
+    else
+      # Minimal VPS images may lack Git and curl. Resolve the HTTPS manifest
+      # only after the operator confirms and bootstrap prerequisites install.
+      edge_pending=1
+    fi
   elif [[ $channel == source ]]; then
     export STEPANEL_BUILD_FROM_SOURCE=1
   fi
 
   # Read-only: refuse a host StePanel cannot run on before installing a
   # package, creating an account, or touching quotas.
-  check_host_compatibility "$repo_url" "$branch" "$edge_commit"
+  check_host_compatibility "$repo_url" "$branch" "$edge_commit" "$edge_pending"
 
   if (( EUID == 0 )); then
     root_handoff "$family" "$repo_url" "$branch" "$admin_user" "$dir" "$dir_set" "$channel" "$edge_commit" "${passthrough[@]}"
@@ -135,7 +142,11 @@ main() {
     command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: sudo apt-get install -y git), then retry."
     note '--dry-run skips package installation; the later preflight will list any missing requirements.'
   else
-    install_packages "$family" sudo
+    install_packages "$family" sudo "$channel"
+    if [[ $channel == edge && -z $edge_commit ]]; then
+      edge_commit=$(resolve_edge_commit "$repo_url" "${STEPANEL_GET_ARCH:-$(uname -m)}") ||
+        fail 'Could not resolve a tested Edge binary publication after installing curl. No source build was started.'
+    fi
   fi
   fetch_checkout "$repo_url" "$branch" "$dir" "$edge_commit"
   step 'Starting the guided installer'
@@ -267,7 +278,7 @@ prebuilt_bundle_published() {
 # Missing packages, quotas and swap are listed as things to prepare. Each fact
 # can be supplied by STEPANEL_GET_* for scripts/test-get-stepanel.sh.
 check_host_compatibility() {
-  local repo_url=${1:-} branch=${2:-main} expected_commit=${3:-}
+  local repo_url=${1:-} branch=${2:-main} expected_commit=${3:-} edge_pending=${4:-0}
   local -a unsupported=() prepare=()
   local arch virt mem_kib=0 swap_kib=0 key value _ free_kib fstype path existing marker prebuilt=0
   local root=${STEPANEL_GET_ROOT:-}
@@ -313,6 +324,9 @@ check_host_compatibility() {
   if prebuilt_bundle_published "$repo_url" "$branch" "$arch" "$expected_commit"; then
     prebuilt=1
     note 'Pre-built binaries are published for this version, so nothing is compiled on this server.'
+  elif [[ $edge_pending == 1 && -z $expected_commit ]]; then
+    prebuilt=1
+    note 'Edge binary and resource checks will finish after the confirmed bootstrap tools are installed; source compilation is not planned.'
   fi
 
   while IFS=': ' read -r key value _; do
@@ -376,7 +390,7 @@ Prepare this before installing:
 }
 
 bootstrap_package_names() {
-  local family=$1
+  local family=$1 channel=${2:-}
   local -a packages
   if [[ $family == apt ]]; then
     packages=(git curl tar coreutils python3 util-linux iproute2 sudo)
@@ -384,23 +398,35 @@ bootstrap_package_names() {
     packages=(git curl tar coreutils python3 util-linux iproute sudo)
   fi
   [[ " ${passthrough[*]:-} " == *' --staging-only '* ]] || packages+=(rclone)
+  [[ $channel != edge ]] || packages+=(gh)
   printf '%s\n' "${packages[*]}"
 }
 
 show_bootstrap_plan() {
   local family=$1 branch=$2 dir=$3 dry_run=$4 root_bootstrap=$5 repo_url=$6 channel=$7 commit=${8:-}
   local package_list
-  package_list=$(bootstrap_package_names "$family")
+  package_list=$(bootstrap_package_names "$family" "$channel")
   step 'Bootstrap change plan'
   case $channel in
-    edge) note "Source channel: latest tested Edge publication (${commit:0:12})" ;;
+    edge)
+      if [[ -n $commit ]]; then
+        note "Source channel: latest tested Edge publication (${commit:0:12})"
+      else
+        note 'Source channel: latest tested Edge publication (resolved after bootstrap packages are installed)'
+      fi
+      ;;
     nightly) note "Source channel: newest development snapshot (branch $branch; not necessarily CI-tested)" ;;
     source) note "Source channel: newest source snapshot (branch $branch; binaries will be compiled here)" ;;
     *) note "Source channel: $channel (branch $branch)" ;;
   esac
   note "Repository: $repo_url"
+  [[ $channel != edge ]] || note 'Edge artifact verification: install the official GitHub CLI package and its signed package source.'
   if [[ $channel == edge ]]; then
-    note "Checkout: $dir (clean official checkout pinned to tested commit ${commit:0:12})"
+    if [[ -n $commit ]]; then
+      note "Checkout: $dir (clean official checkout pinned to tested commit ${commit:0:12})"
+    else
+      note "Checkout: $dir (clean official checkout pinned after the HTTPS publication manifest is resolved)"
+    fi
   else
     note "Checkout: $dir (existing checkouts must match this remote/branch and be clean)"
   fi
@@ -477,13 +503,21 @@ verify_checkout_identity() {
 # Packages the source bootstrap and host preflight check for. Installing them
 # up front turns the most common preflight blockers into nothing to do.
 install_packages() {
-  local family=$1 runner=${2:-} package_list
-  local -a packages
-  package_list=$(bootstrap_package_names "$family")
+  local family=$1 runner=${2:-} channel=${3:-} package_list gh_key_tmp gh_repo_tmp gh_repo_contents gh_existing need_gh=0
+  local -a packages base_packages
+  package_list=$(bootstrap_package_names "$family" "$channel")
   read -r -a packages <<<"$package_list"
+  base_packages=()
+  local package
+  for package in "${packages[@]}"; do
+    [[ $package == gh ]] || base_packages+=("$package")
+  done
   local -a required=(git curl tar sha256sum python3 flock ss sudo)
   [[ " ${passthrough[*]:-} " == *' --staging-only '* ]] || required+=(rclone)
-  if need_commands "${required[@]}"; then
+  if [[ $channel == edge ]] && ! { command -v gh >/dev/null 2>&1 && gh attestation verify --help >/dev/null 2>&1; }; then
+    need_gh=1
+  fi
+  if need_commands "${required[@]}" && (( ! need_gh )); then
     step 'Required packages are already installed'
     return 0
   fi
@@ -491,9 +525,58 @@ install_packages() {
   local -a run=()
   [[ -z $runner ]] || run=("$runner")
   if [[ $family == apt ]]; then
+    if (( need_gh )); then
+      "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q update </dev/null
+      "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${base_packages[@]}" </dev/null
+    fi
+    if (( need_gh )); then
+      # Use GitHub CLI's signed package repository; the keyring itself is
+      # pinned to the published SHA-256 so HTTPS alone is not the trust root.
+      gh_key_tmp=$(mktemp "${TMPDIR:-/tmp}/stepanel-gh-key.XXXXXX")
+      trap 'rm -f -- "$gh_key_tmp"' RETURN
+      curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 30 \
+        -o "$gh_key_tmp" https://cli.github.com/packages/githubcli-archive-keyring.gpg ||
+        fail 'Could not download the GitHub CLI signing key needed to verify Edge binary provenance.'
+      echo '6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b  '"$gh_key_tmp" | sha256sum --check --status ||
+        fail 'The GitHub CLI signing key did not match its published SHA-256.'
+      gh_repo_tmp=$(mktemp "${TMPDIR:-/tmp}/stepanel-gh-repo.XXXXXX")
+      printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+        "$(dpkg --print-architecture)" > "$gh_repo_tmp"
+      gh_repo_contents=$(<"$gh_repo_tmp")
+      "${run[@]}" install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+      if "${run[@]}" test -e /etc/apt/keyrings/githubcli-archive-keyring.gpg; then
+        gh_existing=$("${run[@]}" sha256sum -- /etc/apt/keyrings/githubcli-archive-keyring.gpg | awk '{print $1}')
+        [[ $gh_existing == 6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b ]] ||
+          fail 'An existing GitHub CLI signing keyring differs from the pinned key; it was left unchanged.'
+      else
+        "${run[@]}" install -m 0644 "$gh_key_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+      fi
+      if "${run[@]}" test -e /etc/apt/sources.list.d/github-cli.list; then
+        gh_existing=$("${run[@]}" cat /etc/apt/sources.list.d/github-cli.list)
+        [[ $gh_existing == "$gh_repo_contents" ]] || fail 'An existing GitHub CLI package source differs from the expected signed source; it was left unchanged.'
+      else
+        "${run[@]}" install -m 0644 "$gh_repo_tmp" /etc/apt/sources.list.d/github-cli.list
+      fi
+      rm -f -- "$gh_repo_tmp" "$gh_key_tmp"
+      trap - RETURN
+    fi
     "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q update </dev/null
     "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${packages[@]}" </dev/null
   else
+    if (( need_gh )); then
+      "${run[@]}" dnf -q install -y "${base_packages[@]}" </dev/null
+      gh_repo_tmp=$(mktemp "${TMPDIR:-/tmp}/stepanel-gh-repo.XXXXXX")
+      curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 30 \
+        -o "$gh_repo_tmp" https://cli.github.com/packages/rpm/gh-cli.repo ||
+        fail 'Could not download the GitHub CLI repository configuration needed to verify Edge binary provenance.'
+      if "${run[@]}" test -e /etc/yum.repos.d/gh-cli.repo; then
+        gh_existing=$("${run[@]}" cat /etc/yum.repos.d/gh-cli.repo)
+        [[ $gh_existing == "$(<"$gh_repo_tmp")" ]] || fail 'An existing GitHub CLI package source differs from the expected official source; it was left unchanged.'
+      else
+        "${run[@]}" install -D -m 0644 "$gh_repo_tmp" /etc/yum.repos.d/gh-cli.repo
+      fi
+      rm -f -- "$gh_repo_tmp"
+    fi
     "${run[@]}" dnf -q install -y "${packages[@]}" </dev/null
   fi
 }
@@ -600,7 +683,11 @@ root_handoff() {
     command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: apt-get install -y git), then retry."
     note '--dry-run will not install packages or create a sudo account.'
   else
-    install_packages "$family"
+    install_packages "$family" '' "$channel"
+    if [[ $channel == edge && -z $edge_commit ]]; then
+      edge_commit=$(resolve_edge_commit "$repo_url" "${STEPANEL_GET_ARCH:-$(uname -m)}") ||
+        fail 'Could not resolve a tested Edge binary publication after installing curl. No source build was started.'
+    fi
   fi
   command -v runuser >/dev/null 2>&1 || fail 'runuser (util-linux) is required to continue as the new account.'
 
