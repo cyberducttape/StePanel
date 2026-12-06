@@ -186,7 +186,15 @@
       planButton.disabled = true; button.disabled = true; destinationToken = '';
       destinationStatus.textContent = 'Checking account ownership, site-name collisions, database support, and disk capacity…';
       try {
-        const plan = await StepanelAPI.request('/api/cpmove/plan', { method: 'POST', json: { upload_id: selectedUpload, username: user.value.trim(), restore_databases: database.checked } });
+        let plan;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          plan = await StepanelAPI.request('/api/cpmove/plan', { method: 'POST', json: { upload_id: selectedUpload, username: user.value.trim(), restore_databases: database.checked } });
+          if (plan?.inspection_state !== 'pending') break;
+          destinationStatus.textContent = 'Verifying the uploaded archive before building its destination plan…';
+          await awaitCPMoveInspection(plan);
+          if (revision !== destinationPlanRevision || selectedUpload !== uploadID) return;
+        }
+        if (plan?.inspection_state === 'pending') throw new Error('Archive verification is still running. Retry building the destination plan in a moment.');
         if (revision !== destinationPlanRevision || selectedUpload !== uploadID) return;
         destinationPlan = plan;
         renderDestinationPlan(destinationPlan);

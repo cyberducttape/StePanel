@@ -29,6 +29,17 @@ site_doc_root() {
   fi
 }
 
+json_field() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    value = json.load(source)
+for part in sys.argv[2].split("."):
+    value = value.get(part, {}) if isinstance(value, dict) else {}
+print(value if isinstance(value, str) else "")
+PY
+}
+
 generate_totp() {
 python3 - "$STEPANEL_ADMIN_TOTP_SECRET" <<'PY'
 import base64, hashlib, hmac, struct, sys, time
@@ -117,14 +128,39 @@ upload_id=$(printf '%s' "$inspect_response" | sed -n 's/.*"upload_id":"\([^"]*\)
 
 # Import requires a signed destination plan bound to the upload, account, and
 # database choice.
-plan_response=$(curl --fail --silent --show-error --max-time 30 \
-  -H "Cookie: $cookie_header" \
-  -H "X-CSRF-Token: $csrf" \
-  -H 'Content-Type: application/json' \
-  --data "{\"upload_id\":\"$upload_id\",\"username\":\"$CPMOVE_SMOKE_SITE\",\"restore_databases\":false}" \
-  "$PANEL/api/cpmove/plan")
-plan_status=$(printf '%s' "$plan_response" | sed -n 's/^{"status":"\([^"]*\)".*/\1/p')
-preview_token=$(printf '%s' "$plan_response" | sed -n 's/.*"preview_token":"\([^"]*\)".*/\1/p')
+plan_request='{"upload_id":"'"$upload_id"'","username":"'"$CPMOVE_SMOKE_SITE"'","restore_databases":false}'
+plan_http=''
+for attempt in $(seq 1 5); do
+  plan_http=$(curl --silent --show-error --max-time 30 -o "$work/plan-response.json" -w '%{http_code}' \
+    -H "Cookie: $cookie_header" \
+    -H "X-CSRF-Token: $csrf" \
+    -H 'Content-Type: application/json' \
+    --data "$plan_request" \
+    "$PANEL/api/cpmove/plan")
+  case "$plan_http" in
+    200) break ;;
+    202)
+      inspection_job=$(json_field "$work/plan-response.json" inspection_job_id)
+      [[ -n $inspection_job ]] || { echo "pending destination plan omitted inspection_job_id: $(cat "$work/plan-response.json")" >&2; exit 1; }
+      inspection_state=''
+      for _ in $(seq 1 240); do
+        curl --fail --silent --show-error --max-time 10 \
+          -H "Cookie: $cookie_header" "$PANEL/api/jobs/$inspection_job" -o "$work/inspection-job.json"
+        inspection_state=$(json_field "$work/inspection-job.json" state)
+        case "$inspection_state" in
+          completed|failed|cancelled) break ;;
+        esac
+        sleep 5
+      done
+      [[ $inspection_state == completed ]] || { echo "archive inspection job $inspection_job ended as ${inspection_state:-unknown}: $(cat "$work/inspection-job.json")" >&2; exit 1; }
+      ;;
+    *) echo "destination plan returned HTTP $plan_http: $(cat "$work/plan-response.json")" >&2; exit 1 ;;
+  esac
+done
+[[ $plan_http == 200 ]] || { echo "destination plan remained pending after inspection retries: $(cat "$work/plan-response.json")" >&2; exit 1; }
+plan_response=$(cat "$work/plan-response.json")
+plan_status=$(json_field "$work/plan-response.json" status)
+preview_token=$(json_field "$work/plan-response.json" preview_token)
 [[ $plan_status == ready && -n $preview_token ]] || { echo "destination plan is not ready: $plan_response" >&2; exit 1; }
 
 response=$(curl --fail --silent --show-error --max-time 30 \

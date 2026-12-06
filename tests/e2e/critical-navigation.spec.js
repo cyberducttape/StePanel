@@ -984,12 +984,25 @@ test('cPanel staged upload remains available after revisiting migrations', async
       dns_cutover_checklist: [], source_scan_recommended: false,
     } },
   });
-  await page.route('**/api/cpmove/plan', (route) => route.fulfill({ json: {
+  const destinationPlanRequests = new Map();
+  await page.route('**/api/cpmove/plan', (route) => {
+    const uploadId = route.request().postDataJSON().upload_id;
+    const requests = destinationPlanRequests.get(uploadId) || 0;
+    destinationPlanRequests.set(uploadId, requests + 1);
+    if (uploadId === 'saved-upload-a' && requests === 0) {
+      return route.fulfill({ status: 202, json: {
+        upload_id: uploadId, inspection_state: 'pending',
+        inspection_job_id: 'cpmove-inspection-saved-upload-a',
+        status_url: '/api/jobs/cpmove-inspection-saved-upload-a',
+      } });
+    }
+    return route.fulfill({ json: {
     status: 'ready', preview_token: `token-${route.request().postDataJSON().upload_id}`,
     target_account: 'customer', archive_bytes: 2048, expanded_bytes: 4096,
     required_free_bytes: 8192, restore_databases: true, domain_mappings: [],
     blockers: [], warnings: [], rollback_plan: [],
-  } }));
+    } });
+  });
   await page.getByRole('link', { name: 'Migrations' }).click();
   const resume = page.getByRole('button', { name: /Continue customer-backup-a\.tar\.gz/ });
   await expect(resume).toBeVisible();
@@ -1002,6 +1015,7 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await expect(importButton).toBeDisabled();
   await page.getByRole('button', { name: 'Check destination and build plan' }).click();
   await expect(importButton).toBeEnabled();
+  expect(destinationPlanRequests.get('saved-upload-a')).toBe(2);
   await page.getByRole('button', { name: /Continue customer-backup-b\.tar\.gz/ }).click();
   await inspections.advance(page, 'saved-upload-b');
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-b.tar.gz');

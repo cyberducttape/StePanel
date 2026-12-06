@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"syscall"
@@ -217,6 +218,14 @@ func cpmovePlanPreviewState(upload cpmoveUpload, plan cpmoveDestinationPlan) map
 	return map[string]any{"upload_id": upload.ID, "sha256": upload.SHA256, "size": upload.Size, "destination_plan": plan}
 }
 
+func cpmoveUploadHasCurrentInspection(upload cpmoveUpload) bool {
+	if upload.InspectionState != "ready" || upload.Inspection == nil {
+		return false
+	}
+	info, err := os.Stat(upload.Path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == upload.Size && upload.FileModTimeUnixNano == info.ModTime().UnixNano()
+}
+
 func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", 405)
@@ -255,10 +264,16 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 		lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, true)
 		if lockErr != nil {
 			if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
-				if latest, readErr := readCPMoveUpload(a.Config.ImportRoot, upload.ID); readErr == nil && latest.Owner == actor && latest.InspectionState == "pending" && latest.InspectionJobID != "" {
-					if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, latest.InspectionJobID); jobErr == nil && active {
-						writeCPMoveInspectionAccepted(w, latest.ID, latest.InspectionJobID)
+				if latest, readErr := readCPMoveUpload(a.Config.ImportRoot, upload.ID); readErr == nil && latest.Owner == actor {
+					if cpmoveUploadHasCurrentInspection(latest) {
+						a.writeCPMoveDestinationPlan(w, latest, request)
 						return
+					}
+					if latest.InspectionState == "pending" && latest.InspectionJobID != "" {
+						if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, latest.InspectionJobID); jobErr == nil && active {
+							writeCPMoveInspectionAccepted(w, latest.ID, latest.InspectionJobID)
+							return
+						}
 					}
 				}
 				w.Header().Set("Retry-After", "1")
@@ -279,15 +294,40 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, latest.InspectionError, http.StatusUnprocessableEntity)
 			return
 		}
+		if cpmoveUploadHasCurrentInspection(latest) {
+			closeErr := lock.Close()
+			if closeErr != nil {
+				http.Error(w, "could not release archive verification lock", http.StatusServiceUnavailable)
+				return
+			}
+			// Inspection may finish between the first metadata read and this
+			// locked reread. Return the real plan rather than a pending
+			// response with an empty inspection job ID.
+			a.writeCPMoveDestinationPlan(w, latest, request)
+			return
+		}
 		job, queueErr := a.ensureCPMoveInspectionJobLocked(&latest)
+		if queueErr == nil && job.ID == "" && cpmoveUploadHasCurrentInspection(latest) {
+			closeErr := lock.Close()
+			if closeErr != nil {
+				http.Error(w, "could not release archive verification lock", http.StatusServiceUnavailable)
+				return
+			}
+			a.writeCPMoveDestinationPlan(w, latest, request)
+			return
+		}
 		closeErr := lock.Close()
-		if queueErr != nil || closeErr != nil {
+		if queueErr != nil || closeErr != nil || job.ID == "" {
 			http.Error(w, "could not queue archive verification", http.StatusServiceUnavailable)
 			return
 		}
 		writeCPMoveInspectionAccepted(w, latest.ID, job.ID)
 		return
 	}
+	a.writeCPMoveDestinationPlan(w, upload, request)
+}
+
+func (a *App) writeCPMoveDestinationPlan(w http.ResponseWriter, upload cpmoveUpload, request cpmovePlanRequest) {
 	plan, err := a.makeCPMoveDestinationPlan(upload, request.User, request.RestoreDatabases)
 	if err != nil {
 		http.Error(w, "could not validate destination plan", http.StatusServiceUnavailable)

@@ -1138,6 +1138,76 @@ func TestDestinationPlanMigratesPreInspectionUploadThroughDurableJob(t *testing.
 	}
 }
 
+func TestDestinationPlanReturnsPlanForReadyInspectionInsteadOfPending(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	archivePath := makeTarGz(t, map[string]string{
+		"cpmove-alice/userdata/main":                 sampleUserdataMain,
+		"cpmove-alice/homedir/public_html/index.php": "<?php",
+	})
+	archive, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "inspection-completes-before-plan-lock"
+	path := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(path, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum, err := fileSHA256(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := cpmoveUpload{
+		ID: id, Path: path, Filename: "cpmove-alice.tar.gz", Size: int64(len(archive)), SHA256: checksum,
+		Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(),
+	}
+	archiveFile, header := openMultipartArchive(t, path, upload.Filename)
+	inspection, inspectErr := InspectCPMove(archiveFile, header)
+	closeErr := archiveFile.Close()
+	if inspectErr != nil || closeErr != nil {
+		t.Fatalf("inspect fixture: %v (close: %v)", inspectErr, closeErr)
+	}
+	applyCPMoveInspection(&upload, inspection, checksum, stat.ModTime(), "completed-inspection-job")
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	lock, err := acquireCPMoveUploadLock(cfg.ImportRoot, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := app.ensureCPMoveInspectionJobLocked(&upload)
+	if err != nil || job.ID != "" {
+		_ = lock.Close()
+		t.Fatalf("ready inspection unexpectedly queued another job: job=%+v err=%v", job, err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/cpmove/plan", strings.NewReader(`{"upload_id":"`+id+`","username":"alice"}`))
+	request.Header.Set("Content-Type", "application/json")
+	app.cpmovePlan(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("destination plan status=%d body=%s", response.Code, response.Body.String())
+	}
+	var plan cpmoveDestinationPlan
+	if err := json.Unmarshal(response.Body.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != "ready" || plan.PreviewToken == "" {
+		t.Fatalf("ready inspection did not return a signed destination plan: %+v", plan)
+	}
+}
+
 func TestStagedCPMoveUploadsAreOwnerScopedAndCanBeReinspected(t *testing.T) {
 	cfg := uploadTestConfig(t)
 	archivePath := makeTarGz(t, map[string]string{"cpmove-account/homedir/public_html/index.php": "ok"})

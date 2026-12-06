@@ -1449,6 +1449,18 @@ paths:
                 restore_databases: {type: boolean}
       responses:
         '200': {description: Ownership, site-name, database, capacity, mapping, and recovery plan; blocked plans have no confirmation token}
+        '202':
+          description: Archive inspection is queued or running; poll the returned inspection job, then submit the same destination-plan request again
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_id, inspection_state, inspection_job_id, status_url]
+                properties:
+                  upload_id: {type: string}
+                  inspection_state: {type: string, enum: [pending]}
+                  inspection_job_id: {type: string}
+                  status_url: {type: string}
         '404': {description: Upload missing, expired, or owned by another administrator}
   /api/v1/wpress/preflight:
     get:

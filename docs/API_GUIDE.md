@@ -375,11 +375,38 @@ checks site/domain conflicts, database compatibility, and capacity; when its
 `status` is `ready` it returns a short-lived `preview_token` bound to the
 archive, account, and database choice:
 
+If inspection is still pending, the endpoint returns HTTP `202` with an
+`inspection_job_id` and `status_url`. Poll that job until it completes, then
+repeat the same plan request to receive the destination plan. A `202` response
+is an inspection status, not a blocked or completed destination plan.
+
 ```sh
-token=$(curl -fsS -X POST -b cookies.txt -H "X-CSRF-Token: $csrf" \
-  -H 'Content-Type: application/json' \
-  -d '{"upload_id":"UPLOAD_ID_FROM_INSPECTION","username":"example","restore_databases":true}' \
-  "$PANEL/api/cpmove/plan" | jq -r .preview_token)
+request_plan() {
+  curl --silent --show-error -X POST -b cookies.txt \
+    -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    -d '{"upload_id":"UPLOAD_ID_FROM_INSPECTION","username":"example","restore_databases":true}' \
+    -w '\n%{http_code}' "$PANEL/api/cpmove/plan"
+}
+response=$(request_plan)
+http_status=${response##*$'\n'}
+body=${response%$'\n'*}
+if [[ $http_status == 202 ]]; then
+  inspection_job=$(jq -r .inspection_job_id <<<"$body")
+  while :; do
+    job=$(curl -fsS -b cookies.txt "$PANEL/api/jobs/$inspection_job")
+    state=$(jq -r .state <<<"$job")
+    case "$state" in
+      completed) break ;;
+      failed|cancelled) echo "Archive inspection $state: $(jq -r .error <<<"$job")" >&2; exit 1 ;;
+      *) sleep 2 ;;
+    esac
+  done
+  response=$(request_plan)
+  http_status=${response##*$'\n'}
+  body=${response%$'\n'*}
+fi
+[[ $http_status == 200 ]] || { echo "Destination plan returned HTTP $http_status: $body" >&2; exit 1; }
+token=$(jq -r .preview_token <<<"$body")
 ```
 
 Queue the cPanel restore with the same inputs and that token. The archive is
