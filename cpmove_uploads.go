@@ -1,6 +1,9 @@
 package stepanel
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -262,6 +265,11 @@ func (a *App) cpmoveUploadChunk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload chunk size or offset is invalid", http.StatusRequestEntityTooLarge)
 		return
 	}
+	expectedChunkSHA256, err := hex.DecodeString(r.Header.Get("Upload-Checksum"))
+	if err != nil || len(expectedChunkSHA256) != sha256.Size {
+		http.Error(w, "upload chunk requires a valid SHA-256 checksum", http.StatusBadRequest)
+		return
+	}
 	reservation, err := a.capacityLedger().reserve(a.Config, "cPanel resumable upload", a.Config.ImportRoot, resumableCPMoveUploadDemands(a.Config, partial.Size, offset))
 	if err != nil {
 		a.writeUploadError(w, r, err)
@@ -306,11 +314,17 @@ func (a *App) cpmoveUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, cpmoveUploadChunkBytes)
-	written, err := io.CopyN(&resumableUploadWriter{dst: file, reservation: reservation}, r.Body, r.ContentLength)
+	chunkHash := sha256.New()
+	written, err := io.CopyN(io.MultiWriter(&resumableUploadWriter{dst: file, reservation: reservation}, chunkHash), r.Body, r.ContentLength)
 	if err != nil || written != r.ContentLength {
 		// best-effort: discard a short chunk so the durable offset remains at its last complete boundary.
 		_ = file.Truncate(offset)
 		http.Error(w, "upload chunk was incomplete; retry from the reported offset", http.StatusBadRequest)
+		return
+	}
+	if !bytes.Equal(chunkHash.Sum(nil), expectedChunkSHA256) {
+		_ = file.Truncate(offset)
+		http.Error(w, "upload chunk checksum did not match; retry this chunk", http.StatusUnprocessableEntity)
 		return
 	}
 	if err := file.Sync(); err != nil {

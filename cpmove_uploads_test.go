@@ -2,6 +2,8 @@ package stepanel
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -42,9 +44,22 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	put := func(app *App, offset int, data []byte) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPut, "/api/cpmove/uploads/"+id, bytes.NewReader(data))
 		request.Header.Set("Upload-Offset", strconv.Itoa(offset))
+		sum := sha256.Sum256(data)
+		request.Header.Set("Upload-Checksum", hex.EncodeToString(sum[:]))
 		response := httptest.NewRecorder()
 		app.cpmoveUploadChunk(response, request)
 		return response
+	}
+	badChecksum := httptest.NewRequest(http.MethodPut, "/api/cpmove/uploads/"+id, bytes.NewReader(archive[:half]))
+	badChecksum.Header.Set("Upload-Offset", "0")
+	badChecksum.Header.Set("Upload-Checksum", hex.EncodeToString(make([]byte, sha256.Size)))
+	badChecksumResult := httptest.NewRecorder()
+	app.cpmoveUploadChunk(badChecksumResult, badChecksum)
+	if badChecksumResult.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad chunk checksum status=%d body=%s", badChecksumResult.Code, badChecksumResult.Body.String())
+	}
+	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, id)); err != nil || info.Size() != 0 {
+		t.Fatalf("bad chunk changed resumable offset: info=%v err=%v", info, err)
 	}
 	chunk := put(app, 0, archive[:half])
 	if chunk.Code != http.StatusOK {

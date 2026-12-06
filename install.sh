@@ -501,7 +501,9 @@ if (( UNSAFE_LAB == 0 )); then
   else
     preflight_blockers+=("$quota_preflight")
   fi
+  PROJECT_QUOTAS_ACTIVE=0
   if stepanel_project_quota_active /var/www >/dev/null 2>&1; then
+    PROJECT_QUOTAS_ACTIVE=1
     echo 'OPTIONAL HOST CAPABILITY: project quotas are active; Git deployment quotas can be enforced.'
   else
     echo 'OPTIONAL HOST CAPABILITY: project quotas are not active; Git deployments and release pipelines will be unavailable.'
@@ -682,6 +684,39 @@ if (( CONFIRM_HOST_CHANGES == 1 )); then
     fi
     exit 0
   fi
+fi
+
+# Git deployment is an explicit feature choice. Do not let an operator who
+# selected it discover only after installation that the host cannot enforce
+# its staging quota. Project-quota setup may require offline filesystem work,
+# so offer a safe pause instead of changing mount or filesystem features here.
+if [[ ${STEPANEL_GIT_DEPLOYMENTS_INTENDED:-0} == 1 && ${PROJECT_QUOTAS_ACTIVE:-0} == 0 && $UNSAFE_LAB == 0 && $DRY_RUN == 0 ]]; then
+  if [[ ! -t 0 ]]; then
+    echo 'Git deployments were selected, but enforced project quotas are unavailable. Rerun interactively to configure project quotas first, continue without Git deployments, or stop.' >&2
+    exit 1
+  fi
+  echo 'Git deployments were selected, but /var/www does not have verified project quotas.'
+  echo 'Project quota setup depends on filesystem type and may require offline filesystem preparation.'
+  git_quota_choice=
+  read -r -p 'Choose: [c] pause and configure project quotas, [n] continue without Git deployments, [s] stop installation: ' git_quota_choice || git_quota_choice=s
+  case ${git_quota_choice,,} in
+    c|configure)
+      echo 'Installation paused without host changes. Review the project-quota preparation instructions in docs/INSTALLATION.md, configure and verify project quotas, then rerun setup.'
+      exit 2
+      ;;
+    n|no)
+      STEPANEL_GIT_DEPLOYMENTS_INTENDED=0
+      echo 'Continuing without Git deployments; the feature will remain unavailable until project quotas are configured and verified.'
+      ;;
+    s|stop|'' )
+      echo 'Installation stopped before host changes.'
+      exit 0
+      ;;
+    *)
+      echo 'Choose c, n, or s. Installation stopped before host changes.' >&2
+      exit 1
+      ;;
+  esac
 fi
 
 # Promote the already-reviewed config only after preview/confirmation and

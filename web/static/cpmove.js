@@ -37,6 +37,11 @@
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
     return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
   };
+  const sha256Hex = async (blob) => {
+    if (!window.crypto?.subtle) throw new Error('Secure browser checksum support is required to upload migration archives. Open StePanel over HTTPS.');
+    const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  };
 
   const stagedSection = document.createElement('section');
   stagedSection.className = 'staged-migrations';
@@ -475,9 +480,10 @@
       for (; currentOffset < chosen.size;) {
         const end = Math.min(currentOffset + chunkSize, chosen.size);
         const chunk = chosen.slice(currentOffset, end);
+        const checksum = await sha256Hex(chunk);
         StepanelUI.setStatus(status, `Uploading backup… ${Math.floor(currentOffset * 100 / chosen.size)}% (${formatBytes(currentOffset)} of ${formatBytes(chosen.size)}). You can leave and resume this transfer later.`, 'pending');
         const result = await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, {
-          method: 'PUT', body: chunk, headers: { 'Upload-Offset': String(currentOffset) }, signal: controller.signal,
+          method: 'PUT', body: chunk, headers: { 'Upload-Offset': String(currentOffset), 'Upload-Checksum': checksum }, signal: controller.signal,
           timeout: 10 * 60 * 1000,
           onUploadProgress: (progress) => {
             const sent = Math.min(progress.loaded, chunk.size);

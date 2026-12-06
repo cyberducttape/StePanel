@@ -1144,18 +1144,22 @@ func runInstallationReport(state installationState, liveChecks func() []installa
 }
 
 type installationRecoveryReport struct {
-	Journal                  string   `json:"journal,omitempty"`
-	LatestCommittedJournal   string   `json:"latest_committed_journal,omitempty"`
-	LatestNonMutatingJournal string   `json:"latest_non_mutating_journal,omitempty"`
-	PendingRecoveryJournal   string   `json:"pending_recovery_journal,omitempty"`
-	Status                   string   `json:"status"`
-	HostChangesObserved      bool     `json:"host_changes_observed"`
-	RollbackAttempted        bool     `json:"rollback_attempted"`
-	RollbackSummary          string   `json:"rollback_summary,omitempty"`
-	Changed                  []string `json:"changed_phases,omitempty"`
-	Retained                 []string `json:"retained_or_unreverted_phases,omitempty"`
-	ManualReview             []string `json:"manual_review_phases,omitempty"`
-	NextAction               string   `json:"next_safe_action"`
+	Journal                   string   `json:"journal,omitempty"`
+	LatestCommittedJournal    string   `json:"latest_committed_journal,omitempty"`
+	LatestNonMutatingJournal  string   `json:"latest_non_mutating_journal,omitempty"`
+	PendingRecoveryJournal    string   `json:"pending_recovery_journal,omitempty"`
+	Status                    string   `json:"status"`
+	RecoveryState             string   `json:"recovery_state"`
+	Acknowledged              bool     `json:"acknowledged"`
+	ManualRemediationRequired bool     `json:"manual_remediation_required"`
+	ReadyToResume             bool     `json:"ready_to_resume"`
+	HostChangesObserved       bool     `json:"host_changes_observed"`
+	RollbackAttempted         bool     `json:"rollback_attempted"`
+	RollbackSummary           string   `json:"rollback_summary,omitempty"`
+	Changed                   []string `json:"changed_phases,omitempty"`
+	Retained                  []string `json:"retained_or_unreverted_phases,omitempty"`
+	ManualReview              []string `json:"manual_review_phases,omitempty"`
+	NextAction                string   `json:"next_safe_action"`
 }
 
 type namedRecoveryJournal struct {
@@ -1234,11 +1238,14 @@ func installationRecoveryReportForJournals(state installationState, journals ins
 	summary := selected.Summary
 	report.Journal = selected.Name
 	report.HostChangesObserved = summary.Mutation
+	report.Acknowledged = summary.Acknowledged
+	report.ManualRemediationRequired = len(summary.ManualPhases) > 0 || len(summary.RetainedPhases) > 0
 	report.RollbackAttempted = summary.RollbackAttempted
 	report.Changed = summary.ChangedPhases
 	report.Retained = summary.RetainedPhases
 	report.ManualReview = summary.ManualPhases
 	report.Status = "committed"
+	report.RecoveryState = "committed"
 	report.NextAction = "Run `sudo stepanelctl install verify`; review any retained or manual host changes listed above."
 	if summary.RollbackAttempted {
 		report.RollbackSummary = "Installer attempted to restore registered StePanel files, the control-plane database, and core service state where possible. Packages and unregistered host configuration may remain and require manual review."
@@ -1248,16 +1255,28 @@ func installationRecoveryReportForJournals(state installationState, journals ins
 		report.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md before acknowledging recovery or retrying setup."
 	} else if pending != nil {
 		report.Status = "interrupted"
-		if summary.Acknowledged {
+		if report.ManualRemediationRequired {
+			report.RecoveryState = "manual_remediation_required"
+			report.NextAction = "Complete the listed manual remediation before resuming setup; review docs/INSTALLER_RECOVERY.md and the retained changes below."
+		} else if summary.Acknowledged {
+			report.RecoveryState = "acknowledged"
+			report.ReadyToResume = true
 			report.NextAction = "The interrupted installation was acknowledged. Review its retained changes, then rerun guided setup to continue."
+		} else if summary.RollbackAttempted {
+			report.RecoveryState = "rollback_attempted"
+			report.NextAction = "Rollback was attempted. Review the listed retained changes, then acknowledge recovery before resuming setup."
 		} else {
+			report.RecoveryState = "interrupted"
 			report.NextAction = "Review the interrupted journal and docs/INSTALLER_RECOVERY.md, repair retained host changes, then run `sudo stepanelctl install acknowledge-recovery` before resuming."
 		}
 	} else if journals.Committed == nil && !summary.Mutation {
 		report.Status = "no_host_changes_recorded"
+		report.RecoveryState = "ready_to_resume"
+		report.ReadyToResume = true
 		report.NextAction = "Review the installation plan and rerun setup when ready; the available journal records no host changes."
 	} else if journals.Committed == nil && !summary.Committed {
 		report.Status = "interrupted"
+		report.RecoveryState = "interrupted"
 		report.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md, repair retained host changes, then run `sudo stepanelctl install acknowledge-recovery` before resuming."
 	}
 	return report

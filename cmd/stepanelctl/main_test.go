@@ -482,6 +482,22 @@ func TestInstallationRecoveryReportSeparatesCommittedPreviewAndInterruptedJourna
 	if report.Status != "interrupted" || report.Journal != pending.Name || report.PendingRecoveryJournal != pending.Name || report.LatestCommittedJournal != committed.Name || report.LatestNonMutatingJournal != laterPreview.Name || !report.RollbackAttempted || len(report.Retained) != 1 {
 		t.Fatalf("pending mutation and read-only preview were not reported separately: %+v", report)
 	}
+	acknowledged := &namedRecoveryJournal{
+		Name:    "20261206T140000Z.tsv",
+		Summary: recoveryJournalSummary{Mutation: true, Acknowledged: true},
+	}
+	report = installationRecoveryReportForJournals(state, installationJournalReportSnapshot{Pending: acknowledged, Latest: acknowledged})
+	if report.RecoveryState != "acknowledged" || !report.Acknowledged || !report.ReadyToResume || report.ManualRemediationRequired {
+		t.Fatalf("acknowledged recovery was not made explicit and resumable: %+v", report)
+	}
+	needsManual := &namedRecoveryJournal{
+		Name:    "20261206T150000Z.tsv",
+		Summary: recoveryJournalSummary{Mutation: true, Acknowledged: true, ManualPhases: []string{"services"}},
+	}
+	report = installationRecoveryReportForJournals(state, installationJournalReportSnapshot{Pending: needsManual, Latest: needsManual})
+	if report.RecoveryState != "manual_remediation_required" || !report.Acknowledged || !report.ManualRemediationRequired || report.ReadyToResume {
+		t.Fatalf("manual remediation requirement was not reported: %+v", report)
+	}
 	if got := pendingRecoveryJournal(installationJournalReportSnapshot{Latest: laterPreview, Committed: committed, Pending: pending}); got == nil || got.Name != pending.Name {
 		t.Fatalf("latest read-only preview hid pending mutation: %+v", got)
 	}
