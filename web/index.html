@@ -95,7 +95,7 @@
       <section class="database-admin" id="database" aria-labelledby="database-heading">
         <div class="section-heading"><div><p class="eyebrow">Database operations</p><h2 id="database-heading">{{ .Database.Engine }} management</h2></div></div>
         <div class="database-grid">
-          <div><span class="metric-label">Engine</span><strong>{{ .Database.Engine }} {{ .Database.Version }}</strong><small>{{ .Database.Host }} · {{ .Database.Service }} · {{ .Database.Status }}</small></div>
+        <div><span class="metric-label">Engine</span><strong>{{ .Database.Engine }} {{ .Database.Version }}</strong><small>{{ .Database.Host }} · {{ .Database.Service }} · {{ .Database.Status }}</small><small id="databaseReadiness" role="status" aria-live="polite">{{ .Database.ReadinessDetail }}</small></div>
           <div><span class="metric-label">Administration</span>{{ if .Database.AdminReady }}<strong>{{ .Database.AdminProduct }}</strong><small><a class="text-action" href="{{ .Database.AdminURL }}" target="_blank" rel="noopener noreferrer">Open {{ .Database.AdminProduct }} →</a></small>{{ else }}<strong>Unavailable</strong><small>{{ .Database.AdminDetail }}</small>{{ end }}</div>
           <div><span class="metric-label">Client</span><strong>{{ .Database.Client }}</strong><small>{{ if not .Database.ClientReady }}Client executable not detected · {{ end }}{{ if .Database.Local }}Local socket administration{{ else }}Remote host configured{{ end }}</small></div>
         </div>

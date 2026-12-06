@@ -876,6 +876,21 @@ install_journal_record activation started partial "enabling database and discove
 systemctl enable --now "$DB_SERVICE"
 mapfile -t FPM_UNITS < <(systemctl list-unit-files --type=service --no-legend 'php*-fpm.service' 'php-fpm.service' 2>/dev/null | awk '{print $1}')
 (( ${#FPM_UNITS[@]} > 0 )) || { echo 'No PHP-FPM systemd service was found after installation.' >&2; exit 1; }
+if [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "caddy" ]]; then
+  DB_ADMIN_FPM_UNIT=${FPM_UNITS[0]}
+  if [[ "$PKG" == "apt" && "$DB_ADMIN_FPM_UNIT" =~ ^php([0-9]+\.[0-9]+)-fpm\.service$ ]]; then
+    DB_ADMIN_POOL_DIR="/etc/php/${BASH_REMATCH[1]}/fpm/pool.d"
+    DB_ADMIN_FPM_USER=www-data
+  elif [[ "$PKG" == "dnf" && "$DB_ADMIN_FPM_UNIT" == "php-fpm.service" ]]; then
+    DB_ADMIN_POOL_DIR=/etc/php-fpm.d
+    DB_ADMIN_FPM_USER=apache
+  else
+    echo "Cannot identify the PHP-FPM pool directory for $DB_ADMIN_FPM_UNIT; refusing to expose database administration through Caddy." >&2
+    exit 1
+  fi
+  DB_ADMIN_POOL="$DB_ADMIN_POOL_DIR/stepanel-db-admin.conf"
+  DB_ADMIN_SOCKET="$PHP_SOCKET_ROOT/stepanel-db-admin.sock"
+fi
 systemctl enable --now "${FPM_UNITS[@]}"
 DB_LOCAL_HELPER=0
 if [[ -z "$DB_USER" ]]; then
@@ -1272,6 +1287,8 @@ if [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "apache" && "$PKG" == "apt"
   managed_targets+=(/etc/apache2/stepanel-panel/db-admin.conf /etc/apache2/conf-enabled/phpmyadmin.conf /etc/apache2/conf-enabled/phppgadmin.conf)
 elif [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "apache" ]]; then
   managed_targets+=(/etc/httpd/stepanel-panel/db-admin.conf)
+elif [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "caddy" ]]; then
+  managed_targets+=("$DB_ADMIN_POOL")
 fi
 if [[ "$WEB_SERVER" == "apache" && "$PKG" == "apt" ]]; then
   managed_targets+=(/etc/apache2/sites-available/stepanel.conf /etc/apache2/sites-enabled/stepanel.conf /etc/apache2/conf-enabled/stepanel-proxy.conf)
@@ -1475,6 +1492,30 @@ if [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "apache" ]]; then
     a2disconf phppgadmin >/dev/null 2>&1 || true
   fi
 fi
+if [[ "$INSTALL_DB_ADMIN" == "1" && "$WEB_SERVER" == "caddy" ]]; then
+  install -d -m 0755 -o root -g root "$DB_ADMIN_POOL_DIR"
+  cat > "$INSTALL_TXN/stepanel-db-admin-pool.conf" <<EOF
+; Managed by StePanel. Dedicated, bounded PHP-FPM pool for database administration.
+[stepanel-db-admin]
+user = $DB_ADMIN_FPM_USER
+group = $DB_ADMIN_FPM_USER
+listen = $DB_ADMIN_SOCKET
+listen.owner = caddy
+listen.group = caddy
+listen.mode = 0660
+pm = ondemand
+pm.max_children = 4
+pm.process_idle_timeout = 10s
+pm.max_requests = 200
+request_terminate_timeout = 120s
+clear_env = yes
+security.limit_extensions = .php
+php_admin_value[open_basedir] = $DB_ADMIN_PATH:/usr/share/php:/usr/share/javascript:/etc/phpmyadmin:/etc/phpMyAdmin:/etc/phppgadmin:/var/lib/php:/tmp
+EOF
+  install -m 0644 -o root -g root "$INSTALL_TXN/stepanel-db-admin-pool.conf" "$DB_ADMIN_POOL"
+  systemctl restart "$DB_ADMIN_FPM_UNIT"
+  [[ -S "$DB_ADMIN_SOCKET" ]] || { echo "The dedicated database-admin PHP-FPM pool did not create $DB_ADMIN_SOCKET." >&2; exit 1; }
+fi
 if [[ "$WEB_SERVER" == "caddy" ]]; then
   install -d -m 0755 /etc/caddy/stepanel.d
   getent passwd caddy >/dev/null 2>&1 || { echo 'The Caddy service account is unavailable.' >&2; exit 1; }
@@ -1540,7 +1581,19 @@ EOF
     chown root:root "$temp_caddyfile"
     mv -f "$temp_caddyfile" /etc/caddy/Caddyfile
   fi
-  printf '%s\n' "$PANEL_HOSTNAME {" $'\treverse_proxy 127.0.0.1:8090' '}' > /etc/caddy/stepanel.d/panel.caddy
+  if [[ "$INSTALL_DB_ADMIN" == "1" ]]; then
+    {
+      printf '%s {\n\troute {\n'
+      printf '\t\t@dbadmin_allowed {\n\t\t\tpath %s*\n\t\t\tremote_ip %s\n\t\t}\n' "$DB_ADMIN_URL" "$DB_ADMIN_ALLOW"
+      printf '\t\thandle @dbadmin_allowed {\n'
+      printf '\t\t\tforward_auth 127.0.0.1:8090 {\n\t\t\t\turi /database-admin-authorize\n\t\t\t}\n'
+      printf '\t\t\troot * %s\n\t\t\tphp_fastcgi unix/%s\n\t\t\tfile_server\n\t\t}\n' "$(dirname -- "$DB_ADMIN_PATH")" "$DB_ADMIN_SOCKET"
+      printf '\t\thandle %s* { respond "Forbidden" 403 }\n' "$DB_ADMIN_URL"
+      printf '\t}\n\treverse_proxy 127.0.0.1:8090\n}\n'
+    } > /etc/caddy/stepanel.d/panel.caddy
+  else
+    printf '%s\n' "$PANEL_HOSTNAME {" $'\treverse_proxy 127.0.0.1:8090' '}' > /etc/caddy/stepanel.d/panel.caddy
+  fi
   if [[ ! -f /etc/caddy/Caddyfile ]]; then
     printf 'import /etc/caddy/stepanel.d/*.caddy\n' > /etc/caddy/Caddyfile
   elif ! grep -Fqx 'import /etc/caddy/stepanel.d/*.caddy' /etc/caddy/Caddyfile; then

@@ -895,23 +895,21 @@ systems.
 
 Set `STEPANEL_INSTALL_DB_ADMIN=1` to install the matching browser management
 tool: phpMyAdmin for MySQL/MariaDB or phpPgAdmin for PostgreSQL. The dashboard
-shows the selected engine, version, service state, client, and a link when the
-package and Apache PHP integration are present. For Caddy or OpenLiteSpeed,
-install the package but configure its PHP route in that webserver separately;
-StePanel intentionally does not generate an unreviewed PHP proxy route.
-These tools have their own authentication and must be protected with HTTPS
-plus an IP allowlist, VPN, or equivalent access control; the StePanel session
-does not authenticate them.
+shows the selected engine, version, service state, client, and a link when a
+protected route is configured. Apache uses an IP-restricted route. Caddy uses
+PHP-FPM on the panel hostname and requires both a StePanel administrator
+session and the configured IP allowlist. The database tool still requires
+its own database credentials.
 
-The installer generates an Apache `Require ip` policy restricted to loopback
-by default. The security dashboard reports that the managed file is detected,
-but marks effective enforcement unverified because Apache authorization
-depends on scope, inheritance, and authorization-combination rules. Verify the
-effective policy with requests from both an allowed and a denied client before
-relying on remote access restrictions. Set
+The installer restricts database administration to loopback by default. The
+security dashboard reports the managed Apache or Caddy configuration and
+marks effective enforcement unverified. Verify the effective policy with
+requests from both an allowed and a denied client before relying on remote
+access restrictions. Set
 `STEPANEL_DB_ADMIN_ALLOW` to a space- or comma-separated list of trusted IP
 addresses or CIDR networks only when remote browser access is required. The
-installer validates the values and Apache configuration before service reload.
+installer validates the values and selected webserver configuration before
+service reload.
 Prefer a VPN or management network; never expose either administrator to the
 public internet solely because it has its own login form.
 The generated Alias is included only inside the StePanel virtual host; Debian

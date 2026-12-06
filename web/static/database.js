@@ -2,11 +2,12 @@
   'use strict';
   const form = document.querySelector('#databaseForm');
   const databaseSubmit = form?.querySelector('button[type="submit"]');
-  const databaseLifecycleReady = Boolean(databaseSubmit && !databaseSubmit.disabled);
+  let databaseLifecycleReady = Boolean(databaseSubmit && !databaseSubmit.disabled);
   const inventory = document.querySelector('#databaseInventory');
   const status = document.querySelector('#databaseStatus');
   const siteSelect = document.querySelector('#databaseSite');
   const siteStatus = document.querySelector('#databaseSiteStatus');
+  const readinessStatus = document.querySelector('#databaseReadiness');
   const credentialResults = document.querySelector('#databaseCredentialResults');
   const api = window.StepanelAPI;
   let siteInventoryLoaded = false;
@@ -16,6 +17,22 @@
     if (databaseSubmit) {
       databaseSubmit.disabled = !databaseLifecycleReady || !siteInventoryLoaded || availableSiteCount === 0 || !siteSelect?.value;
     }
+  };
+  const refreshDatabaseReadiness = async () => {
+    if (!databaseSubmit || !api) return;
+    databaseLifecycleReady = false;
+    updateCreateButton();
+    if (readinessStatus) readinessStatus.textContent = 'Checking the database service and managed credentials…';
+    try {
+      const result = await api.get('/api/database', { cache: 'no-store', timeout: 15000 });
+      const database = result.database || {};
+      databaseLifecycleReady = database.lifecycle_ready === true && database.readiness_state === 'ready';
+      if (readinessStatus) readinessStatus.textContent = database.readiness_detail || 'Database readiness could not be confirmed.';
+    } catch (error) {
+      databaseLifecycleReady = false;
+      if (readinessStatus) readinessStatus.textContent = `Database readiness check failed: ${error.message}. Database changes are disabled until the check succeeds.`;
+    }
+    updateCreateButton();
   };
   const databasePasswordAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%^*_=+.,:-';
   const generateDatabasePassword = () => {
@@ -272,6 +289,7 @@
       } finally {
         diagnosticsLoading = false;
         diagnosticsRefresh.disabled = false;
+        refreshDatabaseReadiness();
       }
     };
     diagnostics.addEventListener('toggle', () => {
@@ -280,7 +298,7 @@
     diagnosticsRefresh.addEventListener('click', renderDiagnostics);
   }
 
-  if (!form || !inventory || !status || databaseSubmit?.disabled) return;
+  if (!form || !inventory || !status) return;
 
   const field = (type, name, placeholder) => {
     const input = document.createElement('input');
@@ -404,5 +422,6 @@
   load().catch((error) => {
     status.textContent = error.message;
   });
+  refreshDatabaseReadiness();
   loadSiteOptions();
 })();

@@ -309,7 +309,8 @@ func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
 	clientIP := a.ClientIP(r)
 	if a.loginLimiter != nil && !a.loginLimiter.Allow(clientIP) {
 		TelemetryAudit(a.AuditLog, "unknown", "auth.login.throttled", clientIP, "login rate limit exceeded")
-		http.Error(w, "too many login attempts", http.StatusTooManyRequests)
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginAttemptWindow.Seconds())))
+		a.loginFailure(w, r, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts. Wait 15 minutes before trying again. If you still cannot sign in, contact your hosting provider.", int(loginAttemptWindow.Seconds()))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -321,7 +322,8 @@ func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
 	accountKey := loginAccountLimiterKey(clientIP, username)
 	if a.loginAccountLimiter != nil && !a.loginAccountLimiter.Allow(accountKey) {
 		TelemetryAudit(a.AuditLog, "unknown", "auth.login.throttled", clientIP, "account login rate limit exceeded")
-		http.Error(w, "too many login attempts", http.StatusTooManyRequests)
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginAttemptWindow.Seconds())))
+		a.loginFailure(w, r, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts. Wait 15 minutes before trying again. If you still cannot sign in, contact your hosting provider.", int(loginAttemptWindow.Seconds()))
 		return
 	}
 	passwordHash, knownAccount := a.passwordHashFor(username)
@@ -356,9 +358,7 @@ func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
 			actor = "unknown"
 		}
 		TelemetryAudit(a.AuditLog, actor, "auth.login.failed", clientIP, "invalid credentials")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(loginPage("Invalid credentials", true)))
+		a.loginFailure(w, r, http.StatusUnauthorized, "invalid_credentials", "Invalid username, password, or authenticator code.", 0)
 		return
 	}
 	// Refund this attempt from the client-wide bucket without forgiving any
@@ -370,26 +370,49 @@ func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
 		a.loginAccountLimiter.Reset(accountKey)
 	}
 	if err := SecurityAuditRequired(a.AuditLog, username, "auth.login.succeeded", clientIP, "session issued"); err != nil {
-		http.Error(w, "audit persistence is unavailable", http.StatusServiceUnavailable)
+		a.loginFailure(w, r, http.StatusServiceUnavailable, "security_audit_unavailable", "Sign in is temporarily unavailable while security records are being saved. Wait a few minutes and try again. If it continues, contact your hosting provider with the support reference shown below.", 60)
 		return
 	}
 	expiry := time.Now().Add(12 * time.Hour).Unix()
 	sessionID, err := randomSecret()
 	if err != nil {
-		http.Error(w, "could not create a secure session", http.StatusInternalServerError)
+		a.loginFailure(w, r, http.StatusInternalServerError, "session_creation_failed", "StePanel could not start a secure sign-in session. Please try again; if the problem continues, contact your hosting provider with the support reference shown below.", 0)
 		return
 	}
 	payload := username + "|" + strconv.FormatInt(expiry, 10) + "|" + sessionID + "|" + a.credentialFingerprintFor(username, passwordHash)
 	token := payload + "|" + a.sign(payload)
 	if a.sessions != nil {
 		if err := a.sessions.add(sessionID, username, expiry); err != nil {
-			http.Error(w, "session persistence is unavailable", http.StatusServiceUnavailable)
+			a.loginFailure(w, r, http.StatusServiceUnavailable, "session_persistence_unavailable", "Sign in is temporarily unavailable because the session service could not save your session. Wait a few minutes and try again. If it continues, contact your hosting provider with the support reference shown below.", 60)
 			return
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: "stepanel_session", Value: base64.RawURLEncoding.EncodeToString([]byte(token)), Path: "/", Expires: time.Unix(expiry, 0), HttpOnly: true, Secure: a.SecureCookies, SameSite: http.SameSiteStrictMode})
 	a.setCSRFCookie(w, a.csrfTokenFor(sessionID), expiry)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a Auth) loginFailure(w http.ResponseWriter, r *http.Request, status int, code, message string, retryAfter int) {
+	requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+	w.Header().Set("Cache-Control", "no-store")
+	if retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") || strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		writeJSON(w, status, map[string]any{
+			"error": message, "error_code": code, "request_id": requestID,
+			"retry_after_seconds": retryAfter,
+		})
+		return
+	}
+	if requestID != "" && status >= http.StatusInternalServerError {
+		message += " Support reference: " + requestID + "."
+	} else if status >= http.StatusInternalServerError {
+		message += " Contact your hosting provider and mention when this happened."
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(loginPage(message, true)))
 }
 
 // csrfTokenFor derives a session's CSRF token from its session identity.

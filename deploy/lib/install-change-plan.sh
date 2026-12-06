@@ -14,8 +14,10 @@ install_print_optional_change_plan() {
   if [[ $db_admin == 1 ]]; then
     if [[ $web_server == apache ]]; then
       printf '  INSTALL database-admin web application and expose it through an Apache route restricted to configured IP/CIDR addresses\n'
+    elif [[ $web_server == caddy ]]; then
+      printf '  INSTALL database-admin web application, a bounded PHP-FPM pool, and a Caddy route protected by panel administrator authorization and the configured IP/CIDR allowlist\n'
     else
-      printf '  INSTALL database-admin package only; no web route is configured for %s\n' "$web_server"
+      printf '  INSTALL database-admin package only; no supported web route is configured for %s\n' "$web_server"
     fi
   fi
   if [[ $mail == 1 ]]; then

@@ -139,7 +139,17 @@ func fail2banSecurityCheck(services map[string]string) SecurityCheck {
 }
 
 func databaseAdminSecurityCheck(database DatabaseAdmin) SecurityCheck {
+	if database.AdminReady && database.AdminInstalled && database.AdminURL != "" && caddyDBAdminConfigured(database.AdminURL, databaseAdminRoots(database.Engine)) {
+		return SecurityCheck{Name: database.AdminProduct + " access policy", Status: "unverified", Severity: "high", ConfigurationStatus: "detected", EnforcementStatus: "unverified", Detail: "A StePanel-managed Caddy route with panel administrator authorization and an address allowlist was detected. Runtime requests from allowed and disallowed addresses are required to verify effective access restriction."}
+	}
 	return databaseAdminSecurityCheckAt(database, apacheDBAdminConfig())
+}
+
+func databaseAdminRoots(engine string) []string {
+	if engine == "postgresql" {
+		return []string{"/usr/share/phppgadmin", "/usr/share/phpPgAdmin"}
+	}
+	return []string{"/usr/share/phpmyadmin", "/usr/share/phpMyAdmin"}
 }
 
 func databaseAdminSecurityCheckAt(database DatabaseAdmin, config string) SecurityCheck {

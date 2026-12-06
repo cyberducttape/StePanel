@@ -115,15 +115,17 @@ RPM from that stream.
 
 `STEPANEL_INSTALL_DB_ADMIN=1` installs phpMyAdmin for MySQL/MariaDB or
 phpPgAdmin for PostgreSQL. On Apache, StePanel writes a dedicated Alias and
-Directory policy. Access defaults to loopback only and is expanded solely by
+Directory policy. On Caddy, it writes a PHP-FPM route on the panel hostname
+that requires both a StePanel administrator session and the configured
+address allowlist. Access defaults to loopback only and is expanded solely by
 `STEPANEL_DB_ADMIN_ALLOW`. Values must be literal IP addresses or CIDR
 networks; hostnames and arbitrary Apache directives are rejected.
 
 The database administrator has its own authentication boundary. A StePanel
-session does not sign a user into phpMyAdmin or phpPgAdmin. Keep the route
-behind HTTPS and a VPN or management network. For Caddy and OpenLiteSpeed, the
-package can be installed but the PHP route must be reviewed and configured by
-the operator before the dashboard reports it ready.
+session does not sign a user into phpMyAdmin or phpPgAdmin; each tool still
+requires its own database credentials. Keep the route behind HTTPS and a VPN
+or management network. OpenLiteSpeed still requires an operator-managed PHP
+route before the dashboard reports it ready.
 
 ## Verification and troubleshooting
 

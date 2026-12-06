@@ -18,6 +18,9 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/readyz", allowMethods(http.HandlerFunc(a.readyz), http.MethodGet, http.MethodHead))
 	mux.Handle("/static/", allowMethods(http.StripPrefix("/static/", http.FileServer(http.FS(staticAssets))), http.MethodGet, http.MethodHead))
 	mux.Handle("/login", allowMethods(http.HandlerFunc(a.Auth.Login), http.MethodGet, http.MethodPost))
+	mux.Handle("/database-admin-authorize", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})), http.MethodGet, http.MethodHead))
 	mux.Handle("/invite", allowMethods(http.HandlerFunc(a.accountInvitationPage), http.MethodGet, http.MethodHead))
 	mux.Handle("/logout", allowMethods(http.HandlerFunc(a.Auth.Logout), http.MethodPost))
 	mux.Handle("/", allowMethods(a.Auth.Require(http.HandlerFunc(a.dashboard)), http.MethodGet, http.MethodHead))
