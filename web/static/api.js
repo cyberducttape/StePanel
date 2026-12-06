@@ -57,6 +57,86 @@
     }
   };
 
+  const operationKeys = new Map();
+  const operationSlot = async (url, value) => {
+    const redact = (item) => {
+      if (item instanceof FormData) {
+        return [...item.entries()].map(([name, entry]) => [name, /password|secret|token|credential|private.?key|api.?key|_key$/i.test(name)
+          ? '[sensitive]'
+          : typeof File !== 'undefined' && entry instanceof File ? { name: entry.name, size: entry.size, modified: entry.lastModified } : entry]);
+      }
+      if (Array.isArray(item)) return item.map(redact);
+      if (item && typeof item === 'object') {
+        return Object.fromEntries(Object.keys(item).sort().map((key) => [key,
+          /password|secret|token|credential|private.?key|api.?key|_key$/i.test(key) ? '[sensitive]' : redact(item[key]),
+        ]));
+      }
+      return item;
+    };
+    // Keep the CSRF token in the digest input so retries are isolated to the
+    // authenticated session without writing the token into sessionStorage's
+    // visible key names.
+    const input = `${csrf()}\n${url}\n${JSON.stringify(redact(value))}`;
+    let digest = '';
+    try {
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+      digest = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    } catch (_) {
+      // The fallback stays local to this page and stores no request data.
+      let hash = 2166136261;
+      for (let i = 0; i < input.length; i += 1) hash = Math.imul(hash ^ input.charCodeAt(i), 16777619);
+      digest = (hash >>> 0).toString(16);
+    }
+    return `stepanel:operation:${digest}`;
+  };
+  const operationKeyFor = async (url, value) => {
+    const slot = await operationSlot(url, value);
+    try {
+      let key = sessionStorage.getItem(slot);
+      if (!key) {
+        key = crypto.randomUUID ? crypto.randomUUID().replaceAll('-', '') : `${Date.now()}${Math.random().toString(36).slice(2)}`;
+        sessionStorage.setItem(slot, key);
+      }
+      operationKeys.set(slot, key);
+      return { slot, key };
+    } catch (_) {
+      let key = operationKeys.get(slot);
+      if (!key) {
+        key = crypto.randomUUID ? crypto.randomUUID().replaceAll('-', '') : `${Date.now()}${Math.random().toString(36).slice(2)}`;
+        operationKeys.set(slot, key);
+      }
+      return { slot, key };
+    }
+  };
+  const clearOperationKey = async (url, value) => {
+    const slot = await operationSlot(url, value);
+    operationKeys.delete(slot);
+    try { sessionStorage.removeItem(slot); } catch (_) { /* storage is optional */ }
+  };
+  const postOperation = async (url, value, options = {}) => {
+    const { slot, key } = await operationKeyFor(url, value);
+    const headers = { ...(options.headers || {}), 'Idempotency-Key': key };
+    const payload = value instanceof FormData || value instanceof Blob ? { body: value } : { json: value };
+    try {
+      const data = await request(url, { ...options, ...payload, headers, method: 'POST' });
+      return {
+        data,
+        clear: async () => {
+          operationKeys.delete(slot);
+          try { sessionStorage.removeItem(slot); } catch (_) { /* storage is optional */ }
+        },
+      };
+    } catch (error) {
+      // Client validation errors prove that no durable operation was accepted.
+      // Keep conflicts and network/server errors retryable with the same key.
+      if (error.status >= 400 && error.status < 500 && error.status !== 409) {
+        operationKeys.delete(slot);
+        try { sessionStorage.removeItem(slot); } catch (_) { /* storage is optional */ }
+      }
+      throw error;
+    }
+  };
+
   const kindForStatus = (status) => {
     if (status === 400 || status === 422) return 'validation';
     if (status === 401) return 'unauthorized';
@@ -270,6 +350,9 @@
     ApiError,
     csrf,
     request,
+    postOperation,
+    operationKeyFor,
+    clearOperationKey,
     get: (url, options = {}) => request(url, { ...options, method: 'GET' }),
     post: withMethod('POST'),
     put: withMethod('PUT'),

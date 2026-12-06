@@ -444,6 +444,21 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     body: JSON.stringify({ site: 'e2e-shop', domain: 'connect.example.org', state: 'pending', txt_name: '_stepanel.connect.example.org', txt_value: 'customer-proof-token' }),
   }));
   await page.route('**/api/sites/domains/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"verified"}' }));
+  await page.route('**/api/sites/domain-connection/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      site: 'e2e-shop', domain: 'connect.example.org', collected_at: '2026-12-05T12:00:00Z',
+      http_url: 'http://connect.example.org', https_url: 'https://connect.example.org',
+      checks: [
+        { key: 'ownership', label: 'Domain ownership', status: 'ready', detail: 'TXT proof recorded.' },
+        { key: 'ipv4', label: 'IPv4 address', status: 'attention', expected: '198.51.100.20', records: ['203.0.113.8'], detail: 'Update the A record.' },
+        { key: 'ipv6', label: 'IPv6 address', status: 'attention', records: ['2001:db8::8'], detail: 'Confirm or remove the AAAA record.' },
+        { key: 'http', label: 'Public HTTP connection', status: 'not_tested', detail: 'No independent external probe is configured.' },
+        { key: 'https', label: 'HTTPS certificate', status: 'not_tested', detail: 'Test from outside this server.' },
+      ],
+    }),
+  }));
   await page.route('**/api/sites/cache/clear', (route) => {
     siteCacheClearRequests.push(route.request().postDataJSON());
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"cleared"}' });
@@ -470,6 +485,12 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=domains'; });
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
   await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
+  await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('IPv4 address');
+  await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
+  await expect(page.locator('#workspace-panel')).toContainText('Confirm or remove the AAAA record.');
+  await expect(page.locator('#workspace-panel')).toContainText('Not checked externally');
+  await expect(page.getByRole('link', { name: 'Open HTTP test' })).toHaveAttribute('href', 'http://connect.example.org');
   expect(connectedDomain).toBe(true);
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=overview'; });
   const clearSiteCache = page.getByRole('button', { name: 'Clear this website’s cache' });

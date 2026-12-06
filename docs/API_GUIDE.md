@@ -259,6 +259,7 @@ Common site resources:
 | `GET`/`POST`/`PUT` | `/api/sites/php/{site}` | PHP-FPM runtime profile; POST previews include the theoretical aggregate PHP memory ceiling and any available measured worker RSS evidence before applying |
 | `GET`/`POST`/`PUT` | `/api/sites/resources/{site}` | CPU, memory, I/O, task, and PHP-worker limits plus observed cgroup usage and private PHP-FPM counters; POST previews changes and PUT requires its current preview token |
 | `GET` | `/api/sites/usage/{site}` | Bounded site-tree bytes/files/directories and an explicitly estimated account-quota upper bound when a quota is configured |
+| `GET` | `/api/sites/domain-connection/{site}?domain=example.com` | Check recorded ownership, DNS answers seen by this host, and local Apache certificate metadata; public HTTP/HTTPS reachability is reported as unverified |
 | `POST` | `/api/sites/files/{site}/uploads` | Start a tenant-bound resumable upload with size, SHA-256, and storage admission checks |
 | `GET`/`PUT`/`DELETE` | `/api/sites/files/{site}/uploads/{uploadID}` | Read durable offset, append the next chunk, or cancel the upload |
 | `POST` | `/api/sites/files/{site}/uploads/{uploadID}/complete` | Verify the full checksum and atomically publish the file |

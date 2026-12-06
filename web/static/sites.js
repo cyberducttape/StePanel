@@ -35,10 +35,12 @@
   // result, or throw its error, so callers read like a synchronous request.
   // The job keeps running if this page is closed; Activity shows it.
   const runOperation = async (path, body, onQueued) => {
-    const queued = await postJSON(path, body);
-    if (!queued || !queued.job_id) return queued;
+    const operation = await api.postOperation(path, body);
+    const queued = operation.data;
+    if (!queued || !queued.job_id) { await operation.clear(); return queued; }
     if (onQueued) onQueued(queued.job_id);
     const job = await window.StepanelJobs.wait(queued.job_id);
+    await operation.clear();
     if (job.state === 'completed') return job.output || {};
     throw new Error(job.error || `The operation was ${job.state}.`);
   };
@@ -1219,6 +1221,7 @@
 
     const list = el('ul', { className: 'resource-list' }, routes.length ? routes.map((route) => el('li', { className: 'resource-list-item' }, [
       el('div', { className: 'item-meta' }, [el('strong', {}, route.domain), el('small', {}, 'Connected to this website')]),
+      renderDomainConnectionCheck(site, route.domain, ctx),
       ctx.can('site:deploy') ? el('div', { className: 'item-actions' }, [ctx.button('Remove', async () => {
         try {
           const name = vhostConfigName(site, route.domain);
@@ -1339,6 +1342,60 @@
       },
     }, [domainInput, claimButton, claimOutput, output]);
     panel.append(claimForm);
+  }
+
+  function renderDomainConnectionCheck(site, domain, ctx) {
+    const details = el('details', { className: 'domain-connection-wizard' });
+    const summary = el('summary', {}, 'Check domain connection');
+    const content = el('div', { className: 'domain-connection-content' });
+    const results = el('div', { className: 'domain-connection-results' });
+    const statusLabel = (status) => ({
+      ready: 'Ready', attention: 'Needs a change', pending: 'Waiting for DNS',
+      unknown: 'Can’t confirm', not_tested: 'Not checked externally',
+      not_applicable: 'Not applicable', valid: 'Certificate present',
+      missing: 'Certificate missing', expired: 'Certificate expired',
+      hostname_mismatch: 'Certificate name mismatch',
+    }[status] || String(status || 'Unknown').replaceAll('_', ' '));
+    const checkButton = ctx.button('Check DNS and TLS setup', async () => {
+      checkButton.disabled = true;
+      checkButton.textContent = 'Checking…';
+      results.replaceChildren(el('p', { role: 'status' }, 'Checking the DNS records seen by this server and its local certificate inventory…'));
+      try {
+        const result = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(domain)}`);
+        const checks = (result.checks || []).map((check) => el('article', {
+          className: `domain-connection-check ${['ready', 'valid'].includes(check.status) ? 'ready' : ['attention', 'expired', 'hostname_mismatch', 'missing'].includes(check.status) ? 'attention' : 'unknown'}`,
+        }, [
+          el('div', { className: 'domain-connection-check-heading' }, [
+            el('strong', {}, check.label), el('span', {}, statusLabel(check.status)),
+          ]),
+          el('p', {}, check.detail || 'No additional details were returned.'),
+          check.expected ? el('small', {}, `Expected: ${check.expected}`) : null,
+          (check.records || []).length ? el('small', {}, `DNS records seen by this server: ${check.records.join(', ')}`) : null,
+        ]));
+        results.replaceChildren(
+          el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate.`),
+          ...checks,
+          el('div', { className: 'domain-connection-tests' }, [
+            el('strong', {}, 'Test from your browser'),
+            el('p', {}, 'These links test from your current network, not from an independent monitoring service. If either link does not load, contact your hosting provider and ask them to check the domain’s A/AAAA records and inbound ports 80 and 443.'),
+            el('a', { href: result.http_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTP test'),
+            el('a', { href: result.https_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTPS test'),
+          ]),
+        );
+        details.open = true;
+      } catch (error) {
+        results.replaceChildren(el('p', { className: 'error-state', role: 'alert' }, `Domain checks could not be loaded: ${error.message || 'request failed'}`));
+        details.open = true;
+      } finally {
+        if (checkButton.isConnected) {
+          checkButton.disabled = false;
+          checkButton.textContent = 'Refresh domain checks';
+        }
+      }
+    });
+    content.append(checkButton, results);
+    details.append(summary, content);
+    return details;
   }
 
   // ---------------------------------------------------------------------
@@ -1967,20 +2024,13 @@
         const stagingSite = values.staging_site.toLowerCase();
         if (!/^[a-z0-9_\-]{1,32}$/.test(stagingSite)) throw new Error('Staging site name must use lowercase letters, digits, dashes, or underscores.');
         output.textContent = 'Creating an isolated staging site and PHP-FPM pool…';
-        const created = await ctx.postJSON('/api/sites', {
+        const created = await ctx.runOperation('/api/sites', {
           site: stagingSite,
           template: 'php',
           account: overview.account || '',
           kind: overview.account ? 'addon' : '',
           domain: values.domain.toLowerCase(),
-        });
-        let siteJob;
-        for (let attempt = 0; attempt < 120; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          siteJob = await ctx.getJSON(`/api/jobs/${encodeURIComponent(created.job_id)}`);
-          if (['completed', 'failed', 'cancelled', 'dead-letter'].includes(siteJob.state)) break;
-        }
-        if (!siteJob || siteJob.state !== 'completed') throw new Error(siteJob?.error || `Staging site setup is still running (${created.job_id}).`);
+        }, (jobID) => showActivityLink('Staging site setup started', jobID, 'The same operation can be safely resumed if this page loses its connection.'));
         output.textContent = 'Copying WordPress files and cloning the database into the isolated staging account…';
         const result = await ctx.runOperation('/api/staging', {
           source: site,
@@ -2092,12 +2142,14 @@
         ctx.can('backup:create') ? ctx.button(ctx.isAdministrator ? 'Create verified backup' : 'Create backup now', async () => {
           output.textContent = 'Creating a verified backup…';
           try {
-            const result = await ctx.postJSON('/api/backups', { site, include_databases: true });
-            showActivityLink(
-              ctx.isAdministrator ? 'Backup queued' : 'The backup of your website and database has started',
-              result.job_id,
-              'Return to Backups after it finishes to see the result.',
-            );
+            await ctx.runOperation('/api/backups', { site, include_databases: true }, (jobID) => {
+              showActivityLink(
+                ctx.isAdministrator ? 'Backup queued' : 'The backup of your website and database has started',
+                jobID,
+                'Return to Backups after it finishes to see the result.',
+              );
+            });
+            output.textContent = 'Backup completed. Refresh Backups to review the verified result.';
           } catch (error) { output.textContent = error.message; }
         }) : null,
       ]),
@@ -2117,14 +2169,16 @@
           ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Test restore' : 'Check backup files', async () => {
             output.textContent = ctx.isAdministrator ? 'Testing restore…' : 'Checking backup files…';
             try {
-              const result = await ctx.postJSON('/api/backups/rehearse', { site, backup: backup.name || backup.path });
-              showActivityLink(
-                ctx.isAdministrator ? 'Restore test queued' : 'Backup file check started. Your live website was not changed',
-                result.job_id,
-                ctx.isAdministrator
-                  ? 'Return to Backups to review recovery status.'
-                  : 'Return to Backups to see whether the backup files could be read. This does not test restoring the website or database.',
-              );
+              await ctx.runOperation('/api/backups/rehearse', { site, backup: backup.name || backup.path }, (jobID) => {
+                showActivityLink(
+                  ctx.isAdministrator ? 'Restore test queued' : 'Backup file check started. Your live website was not changed',
+                  jobID,
+                  ctx.isAdministrator
+                    ? 'Return to Backups to review recovery status.'
+                    : 'Return to Backups to see whether the backup files could be read. This does not test restoring the website or database.',
+                );
+              });
+              output.textContent = 'Backup check completed. Refresh Backups to review recovery status.';
             } catch (error) { output.textContent = error.message; }
           }) : null,
           ctx.can('backup:restore') ? ctx.button(ctx.isAdministrator ? 'Restore to staging' : 'Preview files on a test site', () => restoreToStaging(backup, false)) : null,
@@ -3193,14 +3247,16 @@
         if (!confirmed) return;
       }
       createStatus.textContent = `Queuing ${site}…`;
-      let queued;
+      let queued = null;
       try {
-        queued = await postJSON('/api/sites', { site, template, ...placement, ...wordpress });
+        const operation = await api.postOperation('/api/sites', { site, template, ...placement, ...wordpress });
+        queued = operation.data;
         createStatus.textContent = `Creating ${site}: setting up your website…`;
         // Use the shared durable-job waiter: it reconciles events against the
         // authoritative API and retries transient status-read failures. A
         // status outage must never make an accepted create look rejected.
         const job = await window.StepanelJobs.wait(queued.job_id);
+        await operation.clear();
         if (job.state !== 'completed') {
           const activityHref = isAdministrator ? '#jobs' : '#activity';
           const activityLabel = isAdministrator ? 'Recent jobs' : 'Activity';
@@ -3256,7 +3312,7 @@
             if (!filesReady) createStatus.append(document.createTextNode(' Files could not be refreshed for this website yet. Reload the page before uploading files.'));
           }
           await refreshGrid();
-          openWorkspace(site, 'journey');
+          openWorkspace(site, template === 'wordpress' ? 'domains' : 'journey');
         } catch (error) {
           createStatus.append(document.createTextNode(` The site was created, but its list could not refresh: ${error.message}`));
         }

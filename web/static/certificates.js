@@ -28,9 +28,11 @@
         actionLabel: 'Queue certificate issuance',
       });
       if (!confirmed) { StepanelUI.setStatus(status, 'Certificate request cancelled.'); return; }
-      const data = await StepanelForms.submitJSON('/api/certificates/issue', { ...body, preview_token: preview.preview_token });
+      const operation = await StepanelForms.submitOperationJSON('/api/certificates/issue', { ...body, preview_token: preview.preview_token });
+      const data = operation.data;
       StepanelUI.setStatus(status, 'Certificate request queued; follow it in Operations.', 'pending');
       const job = await StepanelJobs.wait(data.job_id);
+      await operation.clear();
       if (job.state === 'completed') {
         const result = job.result || {};
         const checks = Array.isArray(result.checks) ? result.checks.join('; ') : 'No certificate verification evidence was returned.';

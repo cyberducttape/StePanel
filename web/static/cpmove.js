@@ -257,21 +257,19 @@
         const payload = { source_ssh_host: host.value.trim(), source_ssh_port: Number(port.value || 22), source_ssh_user: username.value.trim() || 'root', source_ssh_known_hosts: knownInput.value.trim() };
         if (key.value) payload.source_ssh_key = btoa(unescape(encodeURIComponent(key.value)));
         key.value = '';
-        const queued = await StepanelAPI.request('/api/admin/migration-doctor', { method: 'POST', json: payload });
+        const operation = await StepanelAPI.postOperation('/api/admin/migration-doctor', payload);
         payload.source_ssh_key = undefined;
-        let response;
-        for (let attempt = 0; attempt < 150; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          response = await StepanelAPI.request(`/api/admin/migration-doctor/status?job_id=${encodeURIComponent(queued.job_id)}`);
-          if (['completed', 'failed', 'dead-letter'].includes(response.state)) break;
-        }
-        if (!response || response.state !== 'completed' || !response.analysis) throw new Error(response?.error || 'Source scan did not complete before the 5-minute wait ended. Check Operations for its status.');
-        report.source_scan = response.analysis;
-        if (currentPreview) currentPreview.source_scan = response.analysis;
+        const queued = operation.data;
+        const job = await StepanelJobs.wait(queued.job_id);
+        await operation.clear();
+        const analysis = job.output?.analysis;
+        if (job.state !== 'completed' || !analysis) throw new Error(job.error || `Source scan ${job.state}. Check Operations before retrying.`);
+        report.source_scan = analysis;
+        if (currentPreview) currentPreview.source_scan = analysis;
         preview.querySelectorAll('.migration-report-downloads').forEach((downloads) => downloads.remove());
         scanOutput.replaceChildren();
-        renderTable(scanOutput, 'Live source comparison', response.analysis.readiness_checks || [], [['status', 'Status'], ['category', 'Area'], ['title', 'Finding'], ['detail', 'Evidence']]);
-        const summary = document.createElement('p'); summary.textContent = `Scan completed ${response.analysis.source?.scan_time ? new Date(response.analysis.source.scan_time).toLocaleString() : ''}. ${response.analysis.blockers?.length || 0} blocker(s), ${response.analysis.warnings?.length || 0} warning(s).`; scanOutput.prepend(summary);
+        renderTable(scanOutput, 'Live source comparison', analysis.readiness_checks || [], [['status', 'Status'], ['category', 'Area'], ['title', 'Finding'], ['detail', 'Evidence']]);
+        const summary = document.createElement('p'); summary.textContent = `Scan completed ${analysis.source?.scan_time ? new Date(analysis.source.scan_time).toLocaleString() : ''}. ${analysis.blockers?.length || 0} blocker(s), ${analysis.warnings?.length || 0} warning(s).`; scanOutput.prepend(summary);
         addReportDownloads(report, scanOutput);
         scanStatus.textContent = 'Source compatibility scan completed. Review the findings and download the updated evidence.';
       } catch (error) { scanStatus.textContent = error.message; }
@@ -389,9 +387,11 @@
     body.delete('backup'); body.append('upload_id', uploadID);
     body.append('destination_preview_token', destinationToken);
     try {
-      const data = await StepanelAPI.request('/api/cpmove/import', { method: 'POST', body });
+      const operation = await StepanelAPI.postOperation('/api/cpmove/import', body);
+      const data = operation.data;
       StepanelUI.setStatus(result, 'Import queued; follow it in Operations.', 'pending');
       const job = await StepanelJobs.wait(data.job_id);
+      await operation.clear();
       const value = job.result || {};
       if (job.state === 'completed' && value.user) {
         try {

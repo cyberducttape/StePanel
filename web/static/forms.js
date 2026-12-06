@@ -7,5 +7,6 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(value),
     }),
+    submitOperationJSON: (url, value) => api().postOperation(url, value),
   });
 })();

@@ -758,6 +758,16 @@ paths:
     get:
       summary: Measure bounded regular-file usage for a site without following symlinks
       responses: {'200': {description: Bytes, file count, directory count and completeness}}
+  /api/v1/sites/domain-connection/:
+    get:
+      summary: Check a connected domain's recorded ownership, DNS answers, and local Apache certificate metadata
+      description: DNS answers come from this host's resolver. Public HTTP/HTTPS reachability is explicitly not verified; customers must test from their network or use an independent probe.
+      parameters:
+        - {name: domain, in: query, required: true, schema: {type: string, format: hostname}}
+      responses:
+        '200': {description: Per-prerequisite domain connection checks and browser test URLs}
+        '403': {description: Site is not accessible to the caller}
+        '404': {description: Domain is not connected to the site}
   /api/v1/sites/diagnostics/:
     get:
       summary: Correlate site-scoped database, filesystem, quota and TLS evidence

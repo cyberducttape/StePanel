@@ -556,6 +556,11 @@ func (a *App) migrationDoctor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "source_ssh_key requires STEPANEL_ACCOUNT_KEY so the durable job can encrypt it", http.StatusUnprocessableEntity)
 		return
 	}
+	operationKey, err := requestOperationKey(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
 
 	// Start analysis job
 	jobPayload, err := json.Marshal(req)
@@ -564,7 +569,7 @@ func (a *App) migrationDoctor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := a.Jobs.Enqueue("migration.analysis", "", "", jobPayload, 1)
+	job, _, err := a.Jobs.EnqueueIdempotent("migration.analysis", a.administratorJobOwner(), operationKey, jobPayload, 1)
 	if err != nil {
 		writeJobEnqueueError(w, err, "could not create analysis job: "+err.Error())
 		return

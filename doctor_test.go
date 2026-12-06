@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,5 +96,43 @@ func TestDeploymentModeReadinessDistinguishesContainerPackaging(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
 	if check := checkDeploymentModeReadiness(); !strings.HasPrefix(check.Message, "Kubernetes deployment") {
 		t.Fatalf("Kubernetes deployment check = %+v", check)
+	}
+}
+
+func TestMigrationDoctorQueuesDurableJobForAdministratorAndSupportsRetry(t *testing.T) {
+	jobs, err := OpenDurableJobs(filepath.Join(t.TempDir(), "control.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = jobs.Close() })
+	app := &App{Jobs: jobs, Auth: Auth{Username: "admin"}}
+	call := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/admin/migration-doctor", strings.NewReader(`{"source_ssh_host":"source.example.com"}`))
+		request.Header.Set("Idempotency-Key", "source-scan-one")
+		request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, "admin"))
+		response := httptest.NewRecorder()
+		app.migrationDoctor(response, request)
+		return response
+	}
+	first := call()
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("migration analysis enqueue = %d: %s", first.Code, first.Body.String())
+	}
+	var accepted struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &accepted); err != nil || accepted.JobID == "" {
+		t.Fatalf("accepted job response = %s (%v)", first.Body.String(), err)
+	}
+	job, ok, err := jobs.GetWithError(accepted.JobID)
+	if err != nil || !ok || job.User != "admin" || job.Kind != "migration.analysis" {
+		t.Fatalf("queued migration job = %+v, found=%v, err=%v", job, ok, err)
+	}
+	second := call()
+	var replay struct {
+		JobID string `json:"job_id"`
+	}
+	if second.Code != http.StatusAccepted || json.Unmarshal(second.Body.Bytes(), &replay) != nil || replay.JobID != accepted.JobID {
+		t.Fatalf("idempotent retry = %d %s, want original job %s", second.Code, second.Body.String(), accepted.JobID)
 	}
 }

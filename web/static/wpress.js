@@ -48,8 +48,8 @@
       const archive = body.get('backup');
       body.delete('backup');
       if (archive) body.append('backup', archive);
-      const data = await StepanelAPI.request('/api/wpress/import', {
-        method: 'POST', body, signal: controller.signal,
+      const operation = await StepanelAPI.postOperation('/api/wpress/import', body, {
+        signal: controller.signal,
         onUploadProgress: (progress) => {
           if (progress.complete) {
             StepanelUI.setStatus(status, 'Upload received; validating archive…', 'pending');
@@ -60,13 +60,20 @@
           }
         },
       });
+      const data = operation.data;
       StepanelUI.setStatus(status, 'Restore queued; follow it in Operations.', 'pending');
       const job = await StepanelJobs.wait(data.job_id);
+      await operation.clear();
       if (job.state === 'completed') StepanelUI.setStatus(status, 'WordPress restore completed; verify the site before switching traffic.', 'success');
       else throw new Error(job.error || 'WordPress restore failed');
     } catch (error) {
-      if (error.kind === 'aborted') StepanelUI.setStatus(status, 'Upload cancelled. Submit again to retry.', 'warning');
-      else StepanelUI.setStatus(status, `${error.message} Submit again to retry.`, 'error');
+      if (error.kind === 'aborted') {
+        StepanelUI.setStatus(status, 'Upload cancelled. If the restore was accepted, check Operations before submitting it again.', 'warning');
+      } else if (!error.status || error.status === 409 || error.status >= 500) {
+        StepanelUI.setStatus(status, `${error.message} Check Operations before retrying; the server may already have accepted the restore.`, 'error');
+      } else {
+        StepanelUI.setStatus(status, `${error.message} Correct the problem, then submit again.`, 'error');
+      }
     } finally {
       if (upload === controller) {
         upload = null;
