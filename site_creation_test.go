@@ -692,3 +692,25 @@ func TestWordPressProvisioningCapabilityAvailableWithRequiredHostFeatures(t *tes
 		t.Fatalf("supported host capability = %+v", capability)
 	}
 }
+
+func TestSiteCreationRefusesOptionLikeNames(t *testing.T) {
+	f := newSiteCreationFixture(t, "")
+	accounts, err := OpenAccountStore(filepath.Join(f.root, "accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Create("customer", "a sufficiently long customer password", testTOTPSecret, "starter", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.app.Accounts = accounts
+	f.app.Auth.Accounts = accounts
+	for _, name := range []string{"-x", "--help", "-rf"} {
+		request := httptest.NewRequest(http.MethodPost, "/api/sites", strings.NewReader(`{"site":"`+name+`","template":"php"}`))
+		request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, "customer"))
+		response := httptest.NewRecorder()
+		f.app.siteCreate(response, request)
+		if response.Code != http.StatusUnprocessableEntity {
+			t.Errorf("site %q: status = %d, body = %s; want 422", name, response.Code, response.Body.String())
+		}
+	}
+}

@@ -399,7 +399,9 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Site = strings.TrimSpace(input.Site)
-	if !validSiteName(input.Site) || safeUser(input.Site) != input.Site {
+	// A new name must not start with "-": a helper or tool that received it
+	// as a bare argument would read it as an option.
+	if !validSiteName(input.Site) || safeUser(input.Site) != input.Site || strings.HasPrefix(input.Site, "-") {
 		http.Error(w, "invalid site name", http.StatusUnprocessableEntity)
 		return
 	}
