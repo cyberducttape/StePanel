@@ -485,6 +485,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=domains'; });
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
   await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
+  await page.getByText('Check domain connection').click();
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('IPv4 address');
   await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
