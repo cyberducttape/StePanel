@@ -209,7 +209,7 @@ canonical_repo_url() {
 }
 
 verify_checkout_identity() {
-  local dir=$1 repo_url=$2 branch=$3 remote_url active_branch upstream changes divergence ahead behind
+  local dir=$1 repo_url=$2 branch=$3 remote_url active_branch upstream changes divergence ahead
   [[ -d $dir && ! -L $dir && -d $dir/.git && -f $dir/go.mod ]] ||
     fail "$dir is not a supported StePanel Git checkout. Use --dir with a fresh directory."
   grep -Fq 'module github.com/cyberducttape/StePanel' "$dir/go.mod" ||
@@ -228,7 +228,7 @@ verify_checkout_identity() {
     fail "$dir tracks $upstream instead of origin/$branch; use --dir with a separate checkout."
   divergence=$(git -C "$dir" rev-list --left-right --count HEAD..."$upstream" 2>/dev/null) ||
     fail "Could not compare $dir with $upstream; use --dir with a fresh checkout."
-  read -r ahead behind <<<"$divergence"
+  read -r ahead _ <<<"$divergence"
   [[ $ahead == 0 ]] ||
     fail "$dir contains $ahead local commit(s) not in $upstream. Preserve them and use --dir with a separate clean checkout."
   changes=$(git -C "$dir" status --porcelain --untracked-files=all) ||

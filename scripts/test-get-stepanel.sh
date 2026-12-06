@@ -200,8 +200,8 @@ grep -Fq 'needs a terminal' <<<"$out"
 
 # The README and installation guide advertise the same command.
 command_line='curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash'
-grep -Fq 'bash -s -- --edge --staging-only' "$ROOT_DIR/README.md"
-grep -Fq 'bash -s -- --edge --staging-only' "$ROOT_DIR/docs/INSTALLATION.md"
-grep -Fq 'bash -s -- --edge --staging-only' "$get"
+grep -Fq "$command_line -s -- --edge --staging-only" "$ROOT_DIR/README.md"
+grep -Fq "$command_line -s -- --edge --staging-only" "$ROOT_DIR/docs/INSTALLATION.md"
+grep -Fq "$command_line -s -- --edge --staging-only" "$get"
 
 echo 'one-command bootstrap contract passed'
