@@ -15,8 +15,10 @@
 #      saving a timestamped backup next to it;
 #   3. remounts each filesystem in place, builds its quota files with
 #      quotacheck, and turns quotas on.
-# If the edited fstab does not verify or a remount fails, the backup is put
-# back and nothing else is changed. XFS and other filesystems are reported
+# If any step after the package install fails, including the final check,
+# the fstab and mount changes made so far are undone newest first, and any
+# that cannot be undone are listed. Installed packages are left in place.
+# XFS and other filesystems are reported
 # with the manual steps instead, because they cannot enable quotas without
 # an unmount or reboot.
 set -Eeuo pipefail
@@ -34,7 +36,9 @@ case ${1:-} in
   *) echo 'usage: enable-quotas.sh [--check | --yes]' >&2; exit 64 ;;
 esac
 (( $# <= 1 )) || { echo 'usage: enable-quotas.sh [--check | --yes]' >&2; exit 64; }
-(( EUID == 0 )) || { echo 'Run this with sudo: it inspects and may change mounted filesystems.' >&2; exit 1; }
+# STEPANEL_QUOTA_TEST_ROOT lets scripts/test-enable-quotas.sh drive this with
+# stubbed system commands; it grants nothing a non-root user lacks.
+(( EUID == 0 )) || [[ ${STEPANEL_QUOTA_TEST_ROOT:-} == 1 ]] || { echo 'Run this with sudo: it inspects and may change mounted filesystems.' >&2; exit 1; }
 
 # shellcheck source=../deploy/integrations/stepanel-quota-state.sh
 . "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh"
@@ -141,7 +145,8 @@ while IFS=$'\t' read -r _ target before after; do
   echo "  - change the $target options in $FSTAB: $before -> $after"
   echo "    then remount $target in place and turn quotas on"
 done <<<"$plan"
-echo "  - keep a backup of $FSTAB and restore it if anything fails"
+echo "  - keep a backup of $FSTAB; if a later step fails, undo the fstab and mount"
+echo "    changes made so far (the installed packages stay installed)"
 echo 'Running sites keep running; no reboot is needed.'
 if [[ $mode == apply ]]; then
   read -r -p 'Enable disk quotas now? [y/N]: ' answer
@@ -157,11 +162,61 @@ modprobe quota_v2 2>/dev/null || true # best-effort: built-in modules need no lo
 
 backup="$FSTAB.stepanel-quota-$(date -u +%Y%m%d%H%M%S)"
 cp -p -- "$FSTAB" "$backup"
+staged=
+fstab_changed=0
+remounted=()
+quota_enabled=()
+created_quota_files=()
 restore_fstab() {
-  cp -p -- "$backup" "$FSTAB.stepanel-restore"
-  mv -f -- "$FSTAB.stepanel-restore" "$FSTAB"
-  echo "Restored $FSTAB from $backup." >&2
+  cp -p -- "$backup" "$FSTAB.stepanel-restore" && mv -f -- "$FSTAB.stepanel-restore" "$FSTAB"
 }
+
+# Undo the changes made so far, newest first, and report plainly anything that
+# could not be undone. The packages installed above stay installed.
+rollback_quota_changes() {
+  local reason=$1 index target file
+  local -a outstanding=()
+  trap - ERR
+  set +e
+  echo "$reason" >&2
+  echo 'Undoing the quota changes made so far...' >&2
+  [[ -z $staged ]] || rm -f -- "$staged"
+  for (( index = ${#quota_enabled[@]} - 1; index >= 0; index-- )); do
+    target=${quota_enabled[index]}
+    quotaoff -ug "$target" >/dev/null 2>&1 # verified just below
+    if stepanel_user_quota_active "$target" >/dev/null 2>&1; then
+      outstanding+=("user quotas are still on for $target; turn them off with: quotaoff -ug $target")
+    fi
+  done
+  for file in "${created_quota_files[@]}"; do
+    rm -f -- "$file" || outstanding+=("could not remove the quota file $file")
+  done
+  if (( fstab_changed )); then
+    if restore_fstab; then
+      echo "Restored $FSTAB from $backup." >&2
+    else
+      outstanding+=("could not restore $FSTAB; copy $backup over it")
+    fi
+  fi
+  for (( index = ${#remounted[@]} - 1; index >= 0; index-- )); do
+    target=${remounted[index]}
+    if ! mount -o remount "$target" >/dev/null 2>&1; then
+      outstanding+=("could not remount $target; it keeps quota mount options until the next reboot")
+    elif [[ $(findmnt -no OPTIONS -T "$target" 2>/dev/null) =~ (^|,)(usrquota|grpquota)(,|$) ]]; then
+      outstanding+=("$target keeps its quota mount options until it is unmounted or the server reboots; $FSTAB no longer requests them")
+    fi
+  done
+  echo "The installed packages (${packages[*]}) were left in place." >&2
+  if (( ${#outstanding[@]} )); then
+    echo 'Not undone; check these by hand:' >&2
+    printf '  - %s\n' "${outstanding[@]}" >&2
+  else
+    echo "$FSTAB and the mounts are back to how they were before this run." >&2
+  fi
+  echo "See $DOCS. (fstab backup: $backup)" >&2
+  exit 1
+}
+trap 'rollback_quota_changes "A quota setup step failed (line $LINENO)."' ERR
 
 staged=$(mktemp "$FSTAB.stepanel-quota.XXXXXX")
 python3 - "$FSTAB" "$staged" "$plan" <<'PY'
@@ -189,20 +244,25 @@ if ! findmnt --verify --tab-file "$staged" >/dev/null 2>&1; then
   exit 1
 fi
 mv -f -- "$staged" "$FSTAB"
+staged=
+fstab_changed=1
 sync -f "$FSTAB" 2>/dev/null || sync
 
 while IFS=$'\t' read -r _ target _ _; do
   if ! mount -o remount "$target"; then
-    restore_fstab
-    mount -o remount "$target" || true # best-effort: return to the original options
-    echo "Remounting $target with quotas failed; nothing else was changed." >&2
-    exit 1
+    rollback_quota_changes "Remounting $target with quotas failed."
   fi
+  remounted+=("$target")
+  for file in "$target/aquota.user" "$target/aquota.group"; do
+    [[ -e $file ]] || created_quota_files+=("$file")
+  done
   quotacheck -cugm "$target"
+  quota_enabled+=("$target")
   quotaon -ug "$target" 2>/dev/null || true # best-effort: already on is fine; verified below
 done <<<"$plan"
 
 if quota_ready; then
+  trap - ERR
   echo "Disk quotas: ready. User quotas are enforced on /var/www and /home. (fstab backup: $backup)"
   echo 'Git deployments additionally need project quotas, which ext4 can only add offline; the installer explains this and everything else works without them.'
   exit 0
@@ -210,5 +270,4 @@ fi
 for path in "${paths[@]}"; do
   stepanel_user_quota_active "$path" || true # best-effort: print why for the operator
 done
-echo "Quotas were configured but do not verify yet. See $DOCS. (fstab backup: $backup)" >&2
-exit 1
+rollback_quota_changes 'Quotas were configured but do not verify.'
