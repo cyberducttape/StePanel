@@ -508,6 +508,10 @@ for source deployments. It uses a scoped bearer token from `STEPANEL_TOKEN`. It 
 same API operations as the dashboard; the server remains authoritative for
 permissions, capacity admission, confirmation, and durable job state.
 
+Run without `STEPANEL_TOKEN`, `sudo stepanelctl doctor` checks only the
+host's installation, services and local routes, and explains how to create a
+token for the full readiness report; `doctor --json` requires a token.
+
 ```sh
 stepanelctl doctor --production
 stepanelctl doctor --json

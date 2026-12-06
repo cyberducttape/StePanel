@@ -396,7 +396,11 @@ operator API client. Source builds create it with `make build`. Set
 `STEPANEL_URL` and `STEPANEL_TOKEN` to use read-only inspection and
 state-changing workflows such as site creation, backup/restore, migration,
 and provisioning. `doctor` prints a readable checklist with each check's
-result, diagnostic message, and next step; add `--json` for scripts. Other inspection
+result, diagnostic message, and next step; add `--json` for scripts. Without
+`STEPANEL_TOKEN` (for example on a server you just installed), `sudo
+stepanelctl doctor` checks the host's installation, services and local routes
+instead, and says how to create the read-only token the full report needs.
+Other inspection
 commands return JSON:
 
 ```sh

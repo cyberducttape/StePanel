@@ -64,6 +64,7 @@ Commands:
   install doctor|plan|status|resume|verify|report|confirm-external-login|acknowledge-recovery
   alerts configure email|webhook | alerts clear
   status | doctor [--production] [--json] | capabilities
+    (doctor without STEPANEL_TOKEN checks this host's installation only)
   sites list | site inspect NAME | site create --site NAME [--template php|wordpress]
   backup list [--site NAME] | backup create --site NAME [--include-databases] [--wait]
   restore files|database|staging ... (live restores require exact confirmation)
@@ -129,6 +130,9 @@ func run(base, token string, args []string, stdin io.Reader, stdout, stderr io.W
 	}
 	if args[0] == "alerts" {
 		return runAlertsCommand(args[1:], stdin, stdout, stderr)
+	}
+	if args[0] == "doctor" && strings.TrimSpace(token) == "" && !helpRequested(args[1:]) {
+		return doctorWithoutToken(args[1:], stdout)
 	}
 	c := stepanel.New(base, token)
 	ctx := context.Background()
@@ -552,6 +556,44 @@ type readinessCheck struct {
 	Severity    string `json:"severity"`
 	Message     string `json:"message,omitempty"`
 	Remediation string `json:"remediation,omitempty"`
+}
+
+func helpRequested(args []string) bool {
+	for _, arg := range args {
+		if arg == "-h" || arg == "-help" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+// hostDoctor runs the checks that need no API token: installation state,
+// services and local routes. It is a variable so tests do not touch the host.
+var hostDoctor = func(out io.Writer) error {
+	state, err := readInstallationState()
+	if err != nil {
+		return err
+	}
+	return runInstallationStatus(state, func() []installationCheck {
+		return append(verifyInstallation(state), verifyInstallationApplicationProgress("", "")...)
+	}, out)
+}
+
+// doctorWithoutToken is what a fresh server gets: no API token exists yet,
+// so calling the readiness API would only fail with an authentication or
+// connection error. Run the host checks instead and say how to get the
+// full report.
+func doctorWithoutToken(args []string, out io.Writer) error {
+	for _, arg := range args {
+		if arg == "--json" || arg == "-json" {
+			return errors.New("stepanelctl doctor --json reads the panel's readiness report and needs STEPANEL_TOKEN set to an administrator API token with admin:read scope (create one in the panel under Security → Temporary read-only API access). For host checks without a token, run: sudo stepanelctl doctor")
+		}
+	}
+	fmt.Fprintln(out, "No STEPANEL_TOKEN is set, so this checks this host's installation only.")
+	fmt.Fprintln(out, "For the panel's full readiness report, create a read-only token in the panel under Security → Temporary read-only API access, then run:")
+	fmt.Fprintln(out, "  STEPANEL_URL=http://127.0.0.1:8090 STEPANEL_TOKEN=... stepanelctl doctor")
+	fmt.Fprintln(out)
+	return hostDoctor(out)
 }
 
 func doctor(c *stepanel.Client, ctx context.Context, args []string, out, errOut io.Writer) error {

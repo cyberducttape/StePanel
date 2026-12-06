@@ -665,3 +665,32 @@ func TestVerifyOffsiteStorageRefusesOptionLikeTargets(t *testing.T) {
 		}
 	}
 }
+
+// A fresh server has no API token: doctor runs the host checks and explains
+// how to get the full report instead of failing to reach the API.
+func TestDoctorWithoutTokenRunsHostChecks(t *testing.T) {
+	previous := hostDoctor
+	t.Cleanup(func() { hostDoctor = previous })
+	ran := false
+	hostDoctor = func(out io.Writer) error {
+		ran = true
+		_, err := io.WriteString(out, "Live verification:\n")
+		return err
+	}
+	var output, errorsOut bytes.Buffer
+	if err := run("http://127.0.0.1:1", "", []string{"doctor"}, strings.NewReader(""), &output, &errorsOut); err != nil {
+		t.Fatalf("doctor without token = %v\n%s", err, output.String())
+	}
+	if !ran || !strings.Contains(output.String(), "No STEPANEL_TOKEN is set") || !strings.Contains(output.String(), "Temporary read-only API access") || !strings.Contains(output.String(), "Live verification:") {
+		t.Fatalf("doctor without token output:\n%s", output.String())
+	}
+	ran = false
+	output.Reset()
+	err := run("http://127.0.0.1:1", "", []string{"doctor", "--json"}, strings.NewReader(""), &output, &errorsOut)
+	if err == nil || !strings.Contains(err.Error(), "needs STEPANEL_TOKEN") || ran {
+		t.Fatalf("doctor --json without token = %v, host checks ran = %v", err, ran)
+	}
+	if err := run("http://127.0.0.1:1", "", []string{"doctor", "--help"}, strings.NewReader(""), &output, &errorsOut); err != nil || ran {
+		t.Fatalf("doctor --help without token = %v, host checks ran = %v", err, ran)
+	}
+}
