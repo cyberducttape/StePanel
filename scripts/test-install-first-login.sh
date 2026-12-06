@@ -30,6 +30,16 @@ curl() {
   printf '%s' "${CURL_STATUS:-200}"
 }
 systemctl() { return 3; }
+# DNS and interface addresses are stubbed so the contract never depends on
+# the network or this machine's addresses.
+DNS_A='' DNS_AAAA='' DNS_FAIL=0 SERVER_A='198.51.100.7' SERVER_AAAA=''
+install_dns_records() {
+  [[ $DNS_FAIL != 1 ]] || return 1
+  if [[ $2 == A ]]; then [[ -z $DNS_A ]] || printf '%s\n' "$DNS_A"; else [[ -z $DNS_AAAA ]] || printf '%s\n' "$DNS_AAAA"; fi
+}
+install_server_public_addresses() {
+  if [[ $1 == A ]]; then [[ -z $SERVER_A ]] || printf '%s\n' "$SERVER_A"; else [[ -z $SERVER_AAAA ]] || printf '%s\n' "$SERVER_AAAA"; fi
+}
 
 caddy=$(install_print_first_login_steps panel.example.com caddy 0 caddy mariadb)
 grep -Fq 'https://panel.example.com' <<<"$caddy"
@@ -38,12 +48,16 @@ grep -Fq 'allow inbound ports 80 and 443' <<<"$caddy"
 grep -Fq 'From another network, open https://panel.example.com/login' <<<"$caddy"
 grep -Fq 'sudo stepanelctl install confirm-external-login' <<<"$caddy"
 grep -Fq '5. Follow the First-run checklist' <<<"$caddy"
+grep -Fq 'ssh -N -L 8090:127.0.0.1:8090 YOUR_SSH_USER@198.51.100.7' <<<"$caddy"
+grep -Fq 'open http://localhost:8090' <<<"$caddy"
+tunnel_user=$(SUDO_USER=alice install_print_tunnel_access panel.example.com)
+grep -Fq 'alice@198.51.100.7' <<<"$tunnel_user"
 grep -Fq 'stepanel-root-broker.service caddy mariadb' <<<"$caddy"
 CURL_FAIL=1
 verification=$(install_print_verification_report panel.example.com caddy 0)
 unset CURL_FAIL
 grep -Fq 'Trusted HTTPS: PENDING' <<<"$verification"
-grep -Fq 'Public DNS: PENDING' <<<"$verification"
+grep -Fq 'Public DNS: ACTION NEEDED' <<<"$verification"
 grep -Fq 'External login accessibility: PENDING' <<<"$verification"
 grep -Fq 'public access has not been verified' <<<"$verification"
 ! grep -Fq 'external access is verified' <<<"$verification"
@@ -86,3 +100,29 @@ ols=$(install_print_first_login_steps panel.example.com openlitespeed 0 lsws mar
 grep -Fq 'Configure and verify HTTPS for panel.example.com in openlitespeed' <<<"$ols"
 
 echo 'installer first-login guidance contract passed'
+
+# Public DNS diagnosis: each problem gets a plain fix, and DNS that cannot be
+# queried stays PENDING rather than claiming a result.
+dns_check() { install_print_public_dns_check panel.example.com; }
+DNS_FAIL=1
+grep -Fq 'Public DNS: PENDING (could not query public DNS' <<<"$(dns_check)"
+DNS_FAIL=0
+missing=$(dns_check)
+grep -Fq 'Public DNS: ACTION NEEDED' <<<"$missing"
+grep -Fq 'has no A record yet' <<<"$missing"
+grep -Fq 'pointing to 198.51.100.7.' <<<"$missing"
+grep -Fq 'HTTPS is issued automatically once the records point here' <<<"$missing"
+DNS_A=192.0.2.9
+grep -Fq 'points to 192.0.2.9, which is not this server (198.51.100.7)' <<<"$(dns_check)"
+DNS_A=198.51.100.7 DNS_AAAA=2001:db8::1
+grep -Fq 'has an AAAA (IPv6) record, 2001:db8::1, but this server has no public IPv6 address' <<<"$(dns_check)"
+SERVER_AAAA=2001:db8::2
+grep -Fq 'stale AAAA (IPv6) record, 2001:db8::1' <<<"$(dns_check)"
+DNS_AAAA=2001:db8::2
+ready=$(dns_check)
+grep -Fq 'Public DNS: PASS (panel.example.com resolves to this server)' <<<"$ready"
+! grep -Fq 'ACTION NEEDED' <<<"$ready"
+SERVER_A='' DNS_AAAA='' SERVER_AAAA=''
+grep -Fq 'may be behind NAT' <<<"$(dns_check)"
+echo "install first-login DNS diagnosis contract passed"
+

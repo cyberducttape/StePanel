@@ -324,9 +324,13 @@ The guided path has four phases:
    `/var/lib/ste-panel/credentials/rclone/rclone.conf`, owned by the StePanel
    service account with mode `0600` so OAuth token refreshes can be persisted.
    The credential directory is mode `0700`; `/root` is not made readable to
-   StePanel. The wizard checks hostname format only, not public DNS or firewall
-   reachability. Verify public A/AAAA records and inbound ports 80/443 before
-   expecting trusted HTTPS. SMTP or HTTPS webhook alerts can be configured in
+   StePanel. The wizard looks the panel hostname up in public DNS (asking
+   1.1.1.1 or 8.8.8.8 directly, so `/etc/hosts` cannot hide a missing record)
+   and compares the answer with this server's public addresses. A missing A
+   record, an A record pointing at another machine, or a stale AAAA record is
+   explained with the fix; you can check again, enter another name, or
+   continue and fix DNS later. It does not test the firewall: allow inbound
+   ports 80 and 443 before expecting trusted HTTPS. SMTP or HTTPS webhook alerts can be configured in
    the wizard; if skipped, operational health reports them as pending.
 4. **Install.** The native installer repeats the preflight before making host
    changes and shows its change plan. It asks before adopting or stopping any
@@ -355,9 +359,11 @@ The installer places the API automation client at
 manual use. See the [API guide](API_GUIDE.md) for token setup and commands.
 
 After core readiness succeeds, the installer prints a separate verification
-report. Its local reverse-proxy and local TLS checks do not prove public DNS or
-external connectivity. DNS resolution and login from another network remain
-pending until you verify them yourself.
+report. Its local reverse-proxy and local TLS checks do not prove external
+connectivity. Its **Public DNS** line queries public resolvers with `dig`
+and reports PASS, ACTION NEEDED (with the fix for each wrong or missing
+record), or PENDING when DNS could not be queried from the host. Login from
+another network remains pending until you verify it yourself.
 
 #### Configure operator alerts after installation
 
@@ -520,6 +526,23 @@ if Certbot integration was installed, issue the first certificate with
 `sudo stepanel-certbot panel.example.com you@example.com`; otherwise configure
 trusted TLS termination before signing in. OpenLiteSpeed needs its TLS
 termination configured before login. Secure cookies are mandatory.
+
+### Sign in before DNS or HTTPS is ready
+
+The panel listens only on `127.0.0.1:8090` on the server. To use it while
+DNS propagates or before a certificate exists, open an SSH tunnel from your
+own computer instead of exposing that port:
+
+```bash
+ssh -N -L 8090:127.0.0.1:8090 your-ssh-user@SERVER_PUBLIC_IP
+```
+
+Then open `http://localhost:8090` in Chrome, Firefox or Edge and sign in as
+usual. The traffic is encrypted by SSH, and these browsers treat
+`http://localhost` as a secure context, so the panel's Secure session
+cookies keep working; Safari does not, so use another browser for the
+tunnel. The installer prints this command with the detected address. Close
+the tunnel with Ctrl-C when public HTTPS works.
 
 Sign in with the administrator credentials and authenticator code. The
 overview's **First-run checklist**

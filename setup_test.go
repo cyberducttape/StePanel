@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	setupguide "github.com/cyberducttape/StePanel/internal/setup"
 )
 
 func TestSetupHelpIsSuccessful(t *testing.T) {
@@ -34,7 +36,12 @@ func (scriptedSetupHost) RcloneRemotes() ([]string, error)             { return 
 func (scriptedSetupHost) RcloneConfigFile() (string, error) {
 	return "/root/.config/rclone/rclone.conf", nil
 }
-func (scriptedSetupHost) ConfigureRclone() error    { return nil }
+func (scriptedSetupHost) ConfigureRclone() error { return nil }
+
+// PanelDNS never queries the network in tests: the panel name points here.
+func (scriptedSetupHost) PanelDNS(string) (setupguide.DNSReport, error) {
+	return setupguide.DNSReport{IPv4: []string{"198.51.100.7"}, ServerIPv4: []string{"198.51.100.7"}}, nil
+}
 func (scriptedSetupHost) ProbeOffsite(string) error { return nil }
 func (scriptedSetupHost) SupportTier(webServer, dbEngine string) (string, error) {
 	return "RECOMMENDED BETA PROFILE: Ubuntu 24.04 + " + webServer + " + " + dbEngine, nil

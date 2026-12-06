@@ -32,6 +32,7 @@ install_print_first_login_steps() {
       printf '2. Configure and verify HTTPS for %s in %s before login; then open https://%s.\n' "$hostname" "$web_server" "$hostname"
       ;;
   esac
+  install_print_tunnel_access "$hostname"
   printf '3. Sign in at https://%s with the administrator password and authenticator code you configured.\n' "$hostname"
   printf '4. From another network, open https://%s/login. After it loads, record the check with: sudo stepanelctl install confirm-external-login\n' "$hostname"
   printf '5. Follow the First-run checklist to resolve host health, create or migrate a website, and verify its first recovery point.\n'
@@ -39,6 +40,100 @@ install_print_first_login_steps() {
   [[ -z $web_service ]] || printf ' %s' "$web_service"
   [[ -z $database_service ]] || printf ' %s' "$database_service"
   printf '\nKeep /etc/ste-panel.env and your installer settings backed up securely; the backup encryption key is required for recovery.\n'
+}
+
+# install_dns_records HOSTNAME TYPE prints the public A or AAAA records for
+# HOSTNAME, one per line. It asks public resolvers directly so /etc/hosts
+# cannot make an unpublished name look ready. It fails when DNS could not be
+# queried at all (no dig, or no answer from any resolver); an empty answer
+# is success.
+install_dns_records() {
+  local hostname=$1 type=$2 resolver output
+  command -v dig >/dev/null 2>&1 || return 2
+  for resolver in 1.1.1.1 8.8.8.8; do
+    if output=$(dig +short +time=2 +tries=1 "@$resolver" "$hostname" "$type" 2>/dev/null); then
+      # +short also prints CNAME targets; keep only addresses.
+      grep -E '^[0-9a-fA-F:.]+$' <<<"$output" | grep -E '[.:]' || true
+      return 0
+    fi
+  done
+  return 1
+}
+
+# install_server_public_addresses TYPE prints this server's public IPv4 (A)
+# or IPv6 (AAAA) addresses from its network interfaces, plus the configured
+# STEPANEL_PUBLIC_IPV4 for hosts behind one-to-one NAT.
+install_server_public_addresses() {
+  local type=$1
+  if [[ $type == A ]]; then
+    [[ -z ${STEPANEL_PUBLIC_IPV4:-} ]] || printf '%s\n' "$STEPANEL_PUBLIC_IPV4"
+    ip -o -4 addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' |
+      grep -Ev '^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)' || true
+  else
+    ip -o -6 addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' |
+      grep -Eiv '^(f[cd]|2001:db8:)' || true
+  fi
+}
+
+# install_print_public_dns_check HOSTNAME prints one "Public DNS" line, then
+# a plain fix for each problem: no record, an A record pointing elsewhere,
+# or an AAAA record when IPv6 visitors would reach another machine.
+install_print_public_dns_check() {
+  local hostname=${1:?panel hostname is required}
+  local records_a records_aaaa server_a server_aaaa record
+  local -a problems=()
+  if ! records_a=$(install_dns_records "$hostname" A) || ! records_aaaa=$(install_dns_records "$hostname" AAAA); then
+    printf '  Public DNS: PENDING (could not query public DNS from this host; verify %s resolves to this server)\n' "$hostname"
+    return 0
+  fi
+  server_a=$(install_server_public_addresses A | sort -u)
+  server_aaaa=$(install_server_public_addresses AAAA | sort -u)
+  if [[ -z $records_a && -z $records_aaaa ]]; then
+    local target='this server'\''s public IPv4 address'
+    [[ -z $server_a ]] || target=${server_a//$'\n'/ or }
+    problems+=("$hostname has no A record yet. At your DNS provider, create an A record for $hostname pointing to $target.")
+  elif [[ -n $records_a ]]; then
+    if [[ -z $server_a ]]; then
+      problems+=("$hostname points to ${records_a//$'\n'/, }, but this server's public IPv4 address is unknown (it may be behind NAT). Confirm that is its public address, or set STEPANEL_PUBLIC_IPV4.")
+    else
+      while IFS= read -r record; do
+        grep -Fxq -- "$record" <<<"$server_a" ||
+          problems+=("$hostname points to $record, which is not this server (${server_a//$'\n'/, }). Change the A record and remove any others.")
+      done <<<"$records_a"
+    fi
+  fi
+  if [[ -n $records_aaaa ]]; then
+    while IFS= read -r record; do
+      if [[ -z $server_aaaa ]]; then
+        problems+=("$hostname has an AAAA (IPv6) record, $record, but this server has no public IPv6 address. Remove it: IPv6 visitors and certificate checks would reach another machine.")
+      elif ! grep -Fixq -- "$record" <<<"$server_aaaa"; then
+        problems+=("$hostname has a stale AAAA (IPv6) record, $record; this server's IPv6 address is ${server_aaaa//$'\n'/, }. Update or remove it.")
+      fi
+    done <<<"$records_aaaa"
+  fi
+  if (( ${#problems[@]} == 0 )); then
+    printf '  Public DNS: PASS (%s resolves to this server)\n' "$hostname"
+    return 0
+  fi
+  printf '  Public DNS: ACTION NEEDED\n'
+  printf '    - %s\n' "${problems[@]}"
+  printf '    HTTPS is issued automatically once the records point here and ports 80 and 443 are open; DNS changes can take up to an hour.\n'
+}
+
+# install_print_tunnel_access HOSTNAME explains how to sign in before public
+# DNS and HTTPS are ready, without opening the panel to the internet: an SSH
+# tunnel to the loopback-only panel listener. Browsers treat
+# http://localhost as a secure context, so the panel's Secure session
+# cookies still work, and the traffic is encrypted by SSH.
+install_print_tunnel_access() {
+  local hostname=${1:?panel hostname is required}
+  local user=${SUDO_USER:-} address
+  [[ -n $user && $user != root ]] || user=YOUR_SSH_USER
+  address=$(install_server_public_addresses A | head -n 1)
+  [[ -n $address ]] || address=$hostname
+  printf '   Need to sign in before DNS or HTTPS is ready? From your own computer, open an SSH tunnel:\n'
+  printf '     ssh -N -L 8090:127.0.0.1:8090 %s@%s\n' "$user" "$address"
+  printf '   then open http://localhost:8090 in Chrome, Firefox or Edge. The connection is encrypted by SSH and nothing new is exposed to the internet. Close the tunnel with Ctrl-C when you are done.\n'
 }
 
 # Confirm that a local virtual host serves StePanel's login page, not merely a
@@ -107,7 +202,7 @@ install_print_verification_report() {
   if systemctl is-active --quiet stepanel-worker.service; then printf '  Backup worker service: PASS\n'; else printf '  Backup worker service: CHECK (systemctl status stepanel-worker.service)\n'; fi
   if (( route_ok )); then printf '  Local reverse-proxy route: PASS (%s)\n' "$route_url"; else printf '  Local reverse-proxy route: PENDING (test %s on this host)\n' "$route_url"; fi
   if (( trusted_ok )); then printf '  Locally trusted HTTPS: PASS (local request; external access is not tested)\n'; else printf '  Trusted HTTPS: PENDING (Caddy needs public DNS; Apache/OpenLiteSpeed needs TLS configured)\n'; fi
-  printf '  Public DNS: PENDING (verify %s resolves to this server)\n' "$hostname"
+  install_print_public_dns_check "$hostname"
   printf '  External login accessibility: PENDING (test https://%s from another network)\n' "$hostname"
   printf 'Core installed — public access has not been verified.\n'
 }

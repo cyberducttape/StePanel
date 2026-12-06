@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -332,6 +333,61 @@ func (setupHost) SSHClientIP() string {
 		return ""
 	}
 	return fields[0]
+}
+
+// PanelDNS asks public resolvers directly, so /etc/hosts or a local resolver
+// cannot make an unpublished name look ready, and lists the public addresses
+// on this server's own interfaces to compare against.
+func (setupHost) PanelDNS(hostname string) (setupguide.DNSReport, error) {
+	var report setupguide.DNSReport
+	var ips []net.IP
+	var lastErr error
+	found := false
+	for _, server := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
+		resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			dialer := net.Dialer{Timeout: 2 * time.Second}
+			return dialer.DialContext(ctx, network, server)
+		}}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		addresses, err := resolver.LookupIP(ctx, "ip", hostname)
+		cancel()
+		var dnsErr *net.DNSError
+		if err == nil || (errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
+			ips, found = addresses, true
+			break
+		}
+		lastErr = err
+	}
+	if !found {
+		return report, lastErr
+	}
+	for _, ip := range ips {
+		if ip.To4() != nil {
+			report.IPv4 = append(report.IPv4, ip.String())
+		} else {
+			report.IPv6 = append(report.IPv6, ip.String())
+		}
+	}
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return report, nil
+	}
+	_, documentation, _ := net.ParseCIDR("2001:db8::/32")
+	for _, address := range addresses {
+		network, ok := address.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := network.IP
+		if ip.To4() != nil {
+			if validPublicIPv4(ip.String()) {
+				report.ServerIPv4 = append(report.ServerIPv4, ip.String())
+			}
+		} else if ip.IsGlobalUnicast() && !ip.IsPrivate() && !documentation.Contains(ip) {
+			report.ServerIPv6 = append(report.ServerIPv6, ip.String())
+		}
+	}
+	return report, nil
 }
 
 func (setupHost) SupportTier(webServer, dbEngine string) (string, error) {

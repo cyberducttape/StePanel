@@ -80,6 +80,9 @@ type fakeHost struct {
 	supportErr   error
 	configureErr error
 	configures   int
+	dns          map[string]DNSReport
+	dnsErr       error
+	dnsChecks    []string
 }
 
 func (h *fakeHost) HashPassword(password string) (string, error) {
@@ -112,6 +115,18 @@ func (h *fakeHost) ProbeOffsite(target string) error {
 	return h.probeErrors[target]
 }
 func (h *fakeHost) SSHClientIP() string { return "203.0.113.10" }
+
+// PanelDNS reports every name as pointing here unless a test sets dns.
+func (h *fakeHost) PanelDNS(hostname string) (DNSReport, error) {
+	h.dnsChecks = append(h.dnsChecks, hostname)
+	if h.dnsErr != nil {
+		return DNSReport{}, h.dnsErr
+	}
+	if report, ok := h.dns[hostname]; ok {
+		return report, nil
+	}
+	return DNSReport{IPv4: []string{"198.51.100.7"}, ServerIPv4: []string{"198.51.100.7"}}, nil
+}
 func (h *fakeHost) SupportTier(webServer, dbEngine string) (string, error) {
 	h.events = append(h.events, "support-tier")
 	if h.supportErr != nil {
@@ -456,5 +471,94 @@ func TestAnswersEnvIncludesEverythingTheInstallerRequires(t *testing.T) {
 			t.Errorf("%s repeats %s", name, other)
 		}
 		seen[env[name]] = name
+	}
+}
+
+func TestDiagnosePanelDNSExplainsEachProblem(t *testing.T) {
+	server := DNSReport{ServerIPv4: []string{"198.51.100.7"}}
+	cases := []struct {
+		name   string
+		report DNSReport
+		want   []string
+	}{
+		{"missing", server, []string{"has no public A or AAAA record yet", "pointing to 198.51.100.7"}},
+		{"wrong A", DNSReport{IPv4: []string{"192.0.2.9"}, ServerIPv4: server.ServerIPv4}, []string{"points to 192.0.2.9, which is not this server (198.51.100.7)", "Change its A record to 198.51.100.7"}},
+		{"stale AAAA without server IPv6", DNSReport{IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::1"}, ServerIPv4: server.ServerIPv4}, []string{"has an AAAA (IPv6) record, 2001:db8::1, but this server has no public IPv6 address", "Remove that AAAA record"}},
+		{"stale AAAA", DNSReport{IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::1"}, ServerIPv4: server.ServerIPv4, ServerIPv6: []string{"2001:db8::2"}}, []string{"has a stale AAAA (IPv6) record, 2001:db8::1", "IPv6 address is 2001:db8::2"}},
+		{"behind NAT", DNSReport{IPv4: []string{"192.0.2.9"}}, []string{"no public IPv4 address on its own network interfaces", "check that 192.0.2.9 is the public address"}},
+	}
+	for _, tc := range cases {
+		ok, problems := diagnosePanelDNS("panel.example.org", tc.report)
+		joined := strings.Join(problems, "\n")
+		if ok {
+			t.Errorf("%s: reported ready", tc.name)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(joined, want) {
+				t.Errorf("%s: missing %q in:\n%s", tc.name, want, joined)
+			}
+		}
+		if !strings.Contains(joined, "issued automatically once the records point here") {
+			t.Errorf("%s: no certificate guidance", tc.name)
+		}
+	}
+	if ok, problems := diagnosePanelDNS("panel.example.org", DNSReport{IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::2"}, ServerIPv4: []string{"198.51.100.7"}, ServerIPv6: []string{"2001:db8::2"}}); !ok {
+		t.Fatalf("matching records reported problems: %v", problems)
+	}
+}
+
+// The machine's own name is not suggested when it does not reach this
+// server, and a name with DNS problems is explained before it is kept.
+func TestGuideChecksPanelDNSAndLetsTheOperatorChooseAnotherName(t *testing.T) {
+	host := newHost()
+	host.dns = map[string]DNSReport{
+		"panel.example.org": {ServerIPv4: []string{"198.51.100.7"}},
+		"stale.example.org": {IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::1"}, ServerIPv4: []string{"198.51.100.7"}},
+	}
+	answers, out, err := run(t, host,
+		[]string{"stale.example.org", "e", "good.example.org", "", "", "", "123456", "", "", ""},
+		[]string{password, password})
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if strings.Contains(out, "Panel hostname [panel.example.org]") {
+		t.Fatalf("suggested a machine name that does not reach this server:\n%s", out)
+	}
+	for _, want := range []string{
+		"stale.example.org does not reach this server yet",
+		"has an AAAA (IPv6) record, 2001:db8::1",
+		"[Enter] continue with this name, r check again, e enter another name",
+		"good.example.org points to this server in public DNS",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("transcript missing %q", want)
+		}
+	}
+	if answers.PanelHostname != "good.example.org" {
+		t.Fatalf("panel hostname = %q", answers.PanelHostname)
+	}
+}
+
+// DNS that is not ready yet, or cannot be checked, never blocks setup.
+func TestGuideContinuesWhenPanelDNSIsNotReady(t *testing.T) {
+	host := newHost()
+	host.dns = map[string]DNSReport{"later.example.org": {ServerIPv4: []string{"198.51.100.7"}}}
+	answers, out, err := run(t, host,
+		[]string{"later.example.org", "r", "", "", "", "", "123456", "", "", ""},
+		[]string{password, password})
+	if err != nil || answers.PanelHostname != "later.example.org" {
+		t.Fatalf("answers = %+v, err = %v\n%s", answers, err, out)
+	}
+	if checks := strings.Count(strings.Join(host.dnsChecks, ","), "later.example.org"); checks != 2 {
+		t.Fatalf("'r' did not check DNS again: %v", host.dnsChecks)
+	}
+	if !strings.Contains(out, "stepanelctl install verify") {
+		t.Fatalf("no follow-up guidance when continuing:\n%s", out)
+	}
+	host = newHost()
+	host.dnsErr = errors.New("network unreachable")
+	answers, out, err = run(t, host, []string{"", "", "", "", "123456", "", "", ""}, []string{password, password})
+	if err != nil || answers.PanelHostname != "panel.example.org" || !strings.Contains(out, "Could not check public DNS for panel.example.org") {
+		t.Fatalf("unchecked DNS blocked setup: %+v, %v\n%s", answers, err, out)
 	}
 }

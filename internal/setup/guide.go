@@ -54,6 +54,10 @@ type Host interface {
 	ProbeOffsite(target string) error
 	// SSHClientIP suggests a trusted management address; it may be empty.
 	SSHClientIP() string
+	// PanelDNS looks up hostname's public A and AAAA records and this
+	// server's own public addresses. It is diagnostic only: an error means
+	// DNS could not be checked, never that setup must stop.
+	PanelDNS(hostname string) (DNSReport, error)
 	// SupportTier reports installed-host evidence for this exact platform and
 	// the selected web-server/database combination.
 	SupportTier(webServer, dbEngine string) (string, error)
@@ -480,26 +484,140 @@ func (g *Guide) ensureOffsiteRemote() error {
 	return nil
 }
 
+// DNSReport is what public DNS says about the panel hostname, and the public
+// addresses this server has on its own network interfaces.
+type DNSReport struct {
+	IPv4, IPv6             []string
+	ServerIPv4, ServerIPv6 []string
+}
+
+// diagnosePanelDNS explains, in plain steps, why hostname would not reach
+// this server yet. ok is true when every public record points here.
+func diagnosePanelDNS(hostname string, r DNSReport) (ok bool, problems []string) {
+	contains := func(list []string, value string) bool {
+		for _, item := range list {
+			if item == value {
+				return true
+			}
+		}
+		return false
+	}
+	foreign := func(records, server []string) []string {
+		var out []string
+		for _, record := range records {
+			if !contains(server, record) {
+				out = append(out, record)
+			}
+		}
+		return out
+	}
+	serverIPv4 := "this server's public IPv4 address"
+	if len(r.ServerIPv4) > 0 {
+		serverIPv4 = strings.Join(r.ServerIPv4, " or ")
+	}
+	switch {
+	case len(r.IPv4) == 0 && len(r.IPv6) == 0:
+		problems = append(problems, fmt.Sprintf("%s has no public A or AAAA record yet. At your DNS provider, create an A record for %s pointing to %s.", hostname, hostname, serverIPv4))
+	case len(r.IPv4) == 0 && len(r.ServerIPv6) == 0:
+		problems = append(problems, fmt.Sprintf("%s has no A record, so IPv4 visitors cannot reach it. Create an A record pointing to %s.", hostname, serverIPv4))
+	case len(r.ServerIPv4) == 0 && len(r.IPv4) > 0:
+		problems = append(problems, fmt.Sprintf("%s points to %s. This server has no public IPv4 address on its own network interfaces (it may be behind NAT), so this cannot be confirmed here: check that %s is the public address your provider gave this server.", hostname, strings.Join(r.IPv4, ", "), strings.Join(r.IPv4, ", ")))
+	default:
+		if wrong := foreign(r.IPv4, r.ServerIPv4); len(wrong) > 0 {
+			problems = append(problems, fmt.Sprintf("%s points to %s, which is not this server (%s). Change its A record to %s and remove any others.", hostname, strings.Join(wrong, ", "), strings.Join(r.ServerIPv4, ", "), serverIPv4))
+		}
+	}
+	if len(r.IPv6) > 0 {
+		if len(r.ServerIPv6) == 0 {
+			problems = append(problems, fmt.Sprintf("%s has an AAAA (IPv6) record, %s, but this server has no public IPv6 address. Remove that AAAA record: IPv6 visitors and certificate checks would go to another machine.", hostname, strings.Join(r.IPv6, ", ")))
+		} else if wrong := foreign(r.IPv6, r.ServerIPv6); len(wrong) > 0 {
+			problems = append(problems, fmt.Sprintf("%s has a stale AAAA (IPv6) record, %s; this server's IPv6 address is %s. Update or remove it, or IPv6 visitors and certificate checks reach another machine.", hostname, strings.Join(wrong, ", "), strings.Join(r.ServerIPv6, ", ")))
+		}
+	}
+	if len(problems) > 0 {
+		problems = append(problems, "The HTTPS certificate is issued automatically once the records point here and ports 80 and 443 are open. DNS changes can take up to an hour to appear.")
+	}
+	return len(problems) == 0, problems
+}
+
 func (g *Guide) panelAddress(a *Answers) error {
 	g.step(1, g.totalSteps, "Panel address")
 	g.say("The name you will open in a browser, for example panel.yourcompany.com.")
-	g.say("Its DNS record must point at this server so HTTPS can be set up.")
-	g.say("This checks format only. Before first login, confirm public A/AAAA records point here and ports 80 and 443 are reachable; certificate issuance remains pending until then.")
+	g.say("Its DNS record must point at this server so HTTPS can be set up. The")
+	g.say("name is checked against public DNS; a record that is not ready yet does")
+	g.say("not stop setup, but sign-in over HTTPS waits until it is.")
 	fallback := strings.ToLower(g.host.Hostname())
 	if !domainname.Valid(fallback) {
 		fallback = ""
-	}
-	value, err := g.ask("Panel hostname", fallback, func(value string) error {
-		if err := domainname.Validate(value); err != nil {
-			return fmt.Errorf("%v (use a full name like panel.example.org)", err)
+	} else if report, err := g.host.PanelDNS(fallback); err == nil {
+		// Suggest the machine's own name only when it already reaches this
+		// server; a provider-assigned name often belongs to someone else.
+		if ok, _ := diagnosePanelDNS(fallback, report); !ok {
+			fallback = ""
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
-	a.PanelHostname = strings.ToLower(value)
-	return nil
+	for {
+		value, err := g.ask("Panel hostname", fallback, func(value string) error {
+			if err := domainname.Validate(value); err != nil {
+				return fmt.Errorf("%v (use a full name like panel.example.org)", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		hostname := strings.ToLower(value)
+		accepted, err := g.checkPanelDNS(hostname)
+		if err != nil {
+			return err
+		}
+		if accepted {
+			a.PanelHostname = hostname
+			return nil
+		}
+		fallback = ""
+	}
+}
+
+// checkPanelDNS reports what public DNS says about hostname. It returns true
+// to keep the name (DNS is ready, could not be checked, or the operator
+// continues anyway) and false to enter another one.
+func (g *Guide) checkPanelDNS(hostname string) (bool, error) {
+	for {
+		report, err := g.host.PanelDNS(hostname)
+		if err != nil {
+			g.say("  ! Could not check public DNS for %s (%v). Make sure an A record points to this server before signing in.", hostname, err)
+			return true, nil
+		}
+		ok, problems := diagnosePanelDNS(hostname, report)
+		if ok {
+			g.say("  ✓ %s points to this server in public DNS.", hostname)
+			return true, nil
+		}
+		g.say("  ! %s does not reach this server yet:", hostname)
+		for _, problem := range problems {
+			g.say("    - %s", problem)
+		}
+		for {
+			fmt.Fprint(g.out, "[Enter] continue with this name, r check again, e enter another name: ")
+			answer, err := g.line()
+			if err != nil {
+				return false, err
+			}
+			switch strings.ToLower(strings.TrimSpace(answer)) {
+			case "", "c", "continue":
+				g.say("  Continuing. Run `sudo stepanelctl install verify` after updating DNS to check again.")
+				return true, nil
+			case "r", "retry", "check":
+			case "e", "edit", "change":
+				return false, nil
+			default:
+				g.say("  Choose Enter, r, or e.")
+				continue
+			}
+			break
+		}
+	}
 }
 
 var webServers = []choice{
