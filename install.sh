@@ -1513,7 +1513,10 @@ security.limit_extensions = .php
 php_admin_value[open_basedir] = $DB_ADMIN_PATH:/usr/share/php:/usr/share/javascript:/etc/phpmyadmin:/etc/phpMyAdmin:/etc/phppgadmin:/var/lib/php:/tmp
 EOF
   install -m 0644 -o root -g root "$INSTALL_TXN/stepanel-db-admin-pool.conf" "$DB_ADMIN_POOL"
-  systemctl restart "$DB_ADMIN_FPM_UNIT"
+  # Every site's pool runs in this master: reload it gracefully instead of
+  # cutting off in-flight requests, then wait for the new pool's socket.
+  systemctl reload-or-restart "$DB_ADMIN_FPM_UNIT"
+  for _ in {1..50}; do [[ -S "$DB_ADMIN_SOCKET" ]] && break; sleep 0.1; done
   [[ -S "$DB_ADMIN_SOCKET" ]] || { echo "The dedicated database-admin PHP-FPM pool did not create $DB_ADMIN_SOCKET." >&2; exit 1; }
 fi
 if [[ "$WEB_SERVER" == "caddy" ]]; then
@@ -1583,12 +1586,17 @@ EOF
   fi
   if [[ "$INSTALL_DB_ADMIN" == "1" ]]; then
     {
-      printf '%s {\n\troute {\n'
-      printf '\t\t@dbadmin_allowed {\n\t\t\tpath %s*\n\t\t\tremote_ip %s\n\t\t}\n' "$DB_ADMIN_URL" "$DB_ADMIN_ALLOW"
+      # Match the URL itself and paths below it only (not /phpmyadminX), and
+      # serve the package directory under any configured URL, as Apache's
+      # Alias does. forward_auth runs before PHP: Caddy orders it first.
+      printf '%s {\n\troute {\n' "$PANEL_HOSTNAME"
+      printf '\t\t@dbadmin_allowed {\n\t\t\tpath %s %s/*\n\t\t\tremote_ip %s\n\t\t}\n' "$DB_ADMIN_URL" "$DB_ADMIN_URL" "$DB_ADMIN_ALLOW"
       printf '\t\thandle @dbadmin_allowed {\n'
       printf '\t\t\tforward_auth 127.0.0.1:8090 {\n\t\t\t\turi /database-admin-authorize\n\t\t\t}\n'
-      printf '\t\t\troot * %s\n\t\t\tphp_fastcgi unix/%s\n\t\t\tfile_server\n\t\t}\n' "$(dirname -- "$DB_ADMIN_PATH")" "$DB_ADMIN_SOCKET"
-      printf '\t\thandle %s* { respond "Forbidden" 403 }\n' "$DB_ADMIN_URL"
+      printf '\t\t\tredir %s %s/ 308\n\t\t\turi strip_prefix %s\n' "$DB_ADMIN_URL" "$DB_ADMIN_URL" "$DB_ADMIN_URL"
+      printf '\t\t\troot * %s\n\t\t\tphp_fastcgi unix/%s\n\t\t\tfile_server\n\t\t}\n' "$DB_ADMIN_PATH" "$DB_ADMIN_SOCKET"
+      printf '\t\t@dbadmin_path path %s %s/*\n' "$DB_ADMIN_URL" "$DB_ADMIN_URL"
+      printf '\t\thandle @dbadmin_path {\n\t\t\trespond "Forbidden" 403\n\t\t}\n'
       printf '\t}\n\treverse_proxy 127.0.0.1:8090\n}\n'
     } > /etc/caddy/stepanel.d/panel.caddy
   else

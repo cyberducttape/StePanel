@@ -23,7 +23,7 @@ if grep -Fq 'Certbot' <<<"$activated"; then
   exit 1
 fi
 apache_only=$(install_print_optional_change_plan caddy 1 0 DetectionOnly 0 0 0 0 0 0 0 0 20.18.0)
-grep -Fq 'no web route is configured for caddy' <<<"$apache_only"
+grep -Fq 'Caddy route protected by panel administrator authorization' <<<"$apache_only"
 
 none=$(install_print_optional_change_plan caddy 0 0 DetectionOnly 0 0 0 0 0 0 0 0 20.18.0)
 [[ $none == '  No optional integrations selected' ]]
