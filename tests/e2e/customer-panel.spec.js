@@ -86,7 +86,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await invitationPage.locator('#invitePassword').fill(bootstrapPassword);
   await invitationPage.locator('#invitePasswordConfirm').fill(bootstrapPassword);
   await invitationPage.getByRole('button', { name: 'Activate account' }).click();
-  await expect(invitationPage.locator('#inviteStatus')).toContainText('Your account is ready');
+  await expect(invitationPage.locator('#inviteStatus')).toContainText(`Your account (${bootstrapUsername}) is ready`);
   await invitationPage.close();
   const bootstrapInventory = await (await adminPage.request.get('/api/accounts')).json();
   const bootstrapAccount = bootstrapInventory.accounts.find((account) => account.username === bootstrapUsername);

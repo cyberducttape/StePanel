@@ -39,6 +39,9 @@ test('administrator and site workspace database lifecycle use preview and safety
   });
   await page.route('**/api/sites/suspensions', (route) => route.fulfill(json({ suspensions: [] })));
   await page.route('**/api/backups**', (route) => route.fulfill(json(new URL(route.request().url()).pathname.endsWith('/summary') ? { summaries: [] } : { backups: [] })));
+  // The dashboard enables database changes only after this readiness check
+  // reports a ready service; the browser test has no real database helper.
+  await page.route('**/api/database', (route) => route.fulfill(json({ database: { engine: 'postgresql', lifecycle_ready: true, readiness_state: 'ready', readiness_detail: 'The database service and managed credentials are ready.' } })));
   await page.route('**/api/databases**', async (route) => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
@@ -142,11 +145,8 @@ test('administrator and site workspace database lifecycle use preview and safety
   const adminTools = page.locator('#customer-admin-tools');
   await adminTools.locator(':scope > summary').click();
   const adminForm = page.locator('#databaseForm');
-  // The real host correctly disables writes without a managed database
-  // helper. This contract mocks that helper, so activate the UI and reload
-  // the script that intentionally declined to initialize the disabled form.
-  await adminForm.locator('button[type="submit"]').evaluate((button) => { button.disabled = false; });
-  await page.addScriptTag({ url: new URL('/static/database.js', page.url()).href });
+  // The real host disables writes until /api/database reports a ready
+  // database service; the readiness mock above makes this form usable.
   await adminForm.getByLabel('Database name').fill('admin_new');
   await adminForm.getByLabel('Database user').fill('admin_new_user');
   const createDatabaseButton = adminForm.getByRole('button', { name: 'Create database' });
