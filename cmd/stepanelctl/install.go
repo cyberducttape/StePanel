@@ -1466,13 +1466,17 @@ func verifyInstallationOffsiteStorage(state installationState) installationCheck
 }
 
 type installationAPIProgress struct {
-	SiteCount                    int    `json:"site_count"`
-	RehearsedSiteCount           int    `json:"rehearsed_site_count"`
-	FirstWebsiteComplete         bool   `json:"first_website_complete"`
-	RecoveryVerificationComplete bool   `json:"recovery_verification_complete"`
-	OffsiteRestoreVerified       bool   `json:"offsite_restore_verified"`
-	NotificationTestComplete     bool   `json:"notification_test_complete"`
-	NotificationTestDetail       string `json:"notification_test_detail"`
+	SiteCount                                 int    `json:"site_count"`
+	RehearsedSiteCount                        int    `json:"rehearsed_site_count"`
+	ApplicationTestedSiteCount                int    `json:"application_tested_site_count"`
+	LatestBackupRestorePassedSiteCount        int    `json:"latest_backup_restore_passed_site_count"`
+	LatestBackupOffsiteRestorePassedSiteCount int    `json:"latest_backup_offsite_restore_passed_site_count"`
+	RecoveryEvidenceExpiredSiteCount          int    `json:"recovery_evidence_expired_site_count"`
+	FirstWebsiteComplete                      bool   `json:"first_website_complete"`
+	RecoveryVerificationComplete              bool   `json:"recovery_verification_complete"`
+	OffsiteRestoreVerified                    bool   `json:"offsite_restore_verified"`
+	NotificationTestComplete                  bool   `json:"notification_test_complete"`
+	NotificationTestDetail                    string `json:"notification_test_detail"`
 }
 
 func verifyInstallationApplicationProgress(base, token string) []installationCheck {
@@ -1526,8 +1530,12 @@ func verifyInstallationApplicationProgress(base, token string) []installationChe
 		recovery.Detail = fmt.Sprintf("%d website(s) have a passing rehearsal and an offsite restore is verified", progress.RehearsedSiteCount)
 	} else if progress.SiteCount == 0 {
 		recovery.Detail = "create the first website before taking a backup and rehearsing its restore"
-	} else if !progress.OffsiteRestoreVerified {
-		recovery.Detail = "a website exists; verify an offsite restore after creating its backup"
+	} else if progress.LatestBackupRestorePassedSiteCount < progress.SiteCount {
+		recovery.Detail = fmt.Sprintf("%d of %d latest backups have passed a full application restore; restore tests of older backups do not verify the newest recovery point", progress.LatestBackupRestorePassedSiteCount, progress.SiteCount)
+	} else if progress.RecoveryEvidenceExpiredSiteCount > 0 {
+		recovery.Detail = fmt.Sprintf("recovery evidence is expired for %d website(s); refresh backup verification and restore tests", progress.RecoveryEvidenceExpiredSiteCount)
+	} else if progress.LatestBackupOffsiteRestorePassedSiteCount < progress.SiteCount {
+		recovery.Detail = fmt.Sprintf("%d of %d latest backups have a verified offsite restore", progress.LatestBackupOffsiteRestorePassedSiteCount, progress.SiteCount)
 	}
 	return []installationCheck{notification, first, recovery}
 }

@@ -10,12 +10,21 @@ install_print_first_login_steps() {
   local web_service=${4:-}
   local database_service=${5:-}
   local contact_email=${6:-}
+  local dns_mode=${7:-direct}
 
   printf '\nNext steps to open StePanel:\n'
-  printf '1. Point the A record for %s to this server. Add an AAAA record only if this host accepts public IPv6 traffic, and allow inbound ports 80 and 443.\n' "$hostname"
+  case "$dns_mode" in
+    proxy) printf '1. Configure your CDN or reverse proxy to forward %s to this server on ports 80 and 443. Public DNS may resolve to the proxy rather than this host.\n' "$hostname" ;;
+    nat) printf '1. Configure your NAT gateway or load balancer to forward %s on ports 80 and 443 to this server. Public DNS may resolve to the gateway rather than this host.\n' "$hostname" ;;
+    *) printf '1. Point the A record for %s to this server. Add an AAAA record only if this host accepts public IPv6 traffic, and allow inbound ports 80 and 443.\n' "$hostname" ;;
+  esac
   case "$web_server" in
     caddy)
-      printf '2. Once public DNS resolves to this server, Caddy obtains HTTPS automatically. Open https://%s.\n' "$hostname"
+      if [[ $dns_mode == direct ]]; then
+        printf '2. Once public DNS resolves to this server and ports 80/443 are reachable, Caddy obtains HTTPS automatically. Open https://%s.\n' "$hostname"
+      else
+        printf '2. Once your proxy or gateway forwards public HTTPS traffic to Caddy and ports 80/443 are reachable, Caddy obtains HTTPS automatically. Open https://%s.\n' "$hostname"
+      fi
       ;;
     apache)
       if [[ $certbot_available == 1 ]]; then
@@ -80,10 +89,25 @@ install_server_public_addresses() {
 # or an AAAA record when IPv6 visitors would reach another machine.
 install_print_public_dns_check() {
   local hostname=${1:?panel hostname is required}
+  local dns_mode=${2:-direct}
   local records_a records_aaaa server_a server_aaaa record
   local -a problems=()
   if ! records_a=$(install_dns_records "$hostname" A) || ! records_aaaa=$(install_dns_records "$hostname" AAAA); then
-    printf '  Public DNS: PENDING (could not query public DNS from this host; verify %s resolves to this server)\n' "$hostname"
+    if [[ $dns_mode == direct ]]; then
+      printf '  Public DNS: PENDING (could not query public DNS from this host; verify %s resolves to this server)\n' "$hostname"
+    else
+      printf '  Public DNS: PENDING (could not query public DNS from this host; verify the %s routing and forwarding configuration)\n' "$dns_mode"
+    fi
+    return 0
+  fi
+  if [[ $dns_mode == proxy || $dns_mode == nat ]]; then
+    if [[ -z $records_a && -z $records_aaaa ]]; then
+      printf '  Public DNS: ACTION NEEDED (%s has no public A or AAAA record; configure it at the CDN, load balancer, or DNS provider)\n' "$hostname"
+    elif [[ $dns_mode == proxy ]]; then
+      printf '  Public DNS: UNCONFIRMED (DNS resolves; verify the CDN/reverse-proxy origin and forwarding to this host)\n'
+    else
+      printf '  Public DNS: UNCONFIRMED (DNS resolves; verify NAT/load-balancer forwarding to this host)\n'
+    fi
     return 0
   fi
   server_a=$(install_server_public_addresses A | sort -u)
@@ -175,6 +199,7 @@ install_print_verification_report() {
   local hostname=${1:?panel hostname is required}
   local web_server=${2:?web server is required}
   local certbot_available=${3:-0}
+  local dns_mode=${4:-direct}
   local route_url route_ok=0 trusted_ok=0
 
   if [[ $web_server == caddy || ( $web_server == apache && $certbot_available == 1 ) ]]; then
@@ -201,8 +226,8 @@ install_print_verification_report() {
   if systemctl is-active --quiet stepanel-root-broker.service; then printf '  Root broker: PASS\n'; else printf '  Root broker: CHECK (systemctl status stepanel-root-broker.service)\n'; fi
   if systemctl is-active --quiet stepanel-worker.service; then printf '  Backup worker service: PASS\n'; else printf '  Backup worker service: CHECK (systemctl status stepanel-worker.service)\n'; fi
   if (( route_ok )); then printf '  Local reverse-proxy route: PASS (%s)\n' "$route_url"; else printf '  Local reverse-proxy route: PENDING (test %s on this host)\n' "$route_url"; fi
-  if (( trusted_ok )); then printf '  Locally trusted HTTPS: PASS (local request; external access is not tested)\n'; else printf '  Trusted HTTPS: PENDING (Caddy needs public DNS; Apache/OpenLiteSpeed needs TLS configured)\n'; fi
-  install_print_public_dns_check "$hostname"
+  if (( trusted_ok )); then printf '  Locally trusted HTTPS: PASS (local request; external access is not tested)\n'; else printf '  Trusted HTTPS: PENDING (Caddy needs public DNS and port forwarding; Apache/OpenLiteSpeed needs TLS configured)\n'; fi
+  install_print_public_dns_check "$hostname" "$dns_mode"
   printf '  External login accessibility: PENDING (test https://%s from another network)\n' "$hostname"
   printf 'Core installed — public access has not been verified.\n'
 }

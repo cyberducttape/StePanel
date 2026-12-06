@@ -254,7 +254,7 @@ func TestGuideRepromptsInvalidAnswers(t *testing.T) {
 	host.probeErrors["b2:bad"] = errors.New("access denied")
 	answers, out, err := run(t, host,
 		[]string{
-			"localhost", "not a host", "Panel.Example.COM", // hostname: two rejections
+			"1", "localhost", "not a host", "Panel.Example.COM", // direct DNS, then hostname: two rejections
 			"custom",           // choose individual components
 			"9", "apache", "n", // web server: invalid choice, then apache without certificates
 			"3", "y", // PostgreSQL by number, acknowledge matrix warning
@@ -517,7 +517,7 @@ func TestGuideChecksPanelDNSAndLetsTheOperatorChooseAnotherName(t *testing.T) {
 		"stale.example.org": {IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::1"}, ServerIPv4: []string{"198.51.100.7"}},
 	}
 	answers, out, err := run(t, host,
-		[]string{"stale.example.org", "e", "good.example.org", "", "", "", "123456", "", "", ""},
+		[]string{"1", "stale.example.org", "e", "good.example.org", "", "", "", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -526,7 +526,7 @@ func TestGuideChecksPanelDNSAndLetsTheOperatorChooseAnotherName(t *testing.T) {
 		t.Fatalf("suggested a machine name that does not reach this server:\n%s", out)
 	}
 	for _, want := range []string{
-		"stale.example.org does not reach this server yet",
+		"stale.example.org does not appear to point directly to this server yet",
 		"has an AAAA (IPv6) record, 2001:db8::1",
 		"[Enter] continue with this name, r check again, e enter another name",
 		"good.example.org points to this server in public DNS",
@@ -545,7 +545,7 @@ func TestGuideContinuesWhenPanelDNSIsNotReady(t *testing.T) {
 	host := newHost()
 	host.dns = map[string]DNSReport{"later.example.org": {ServerIPv4: []string{"198.51.100.7"}}}
 	answers, out, err := run(t, host,
-		[]string{"later.example.org", "r", "", "", "", "", "123456", "", "", ""},
+		[]string{"1", "later.example.org", "r", "", "", "", "", "123456", "", "", ""},
 		[]string{password, password})
 	if err != nil || answers.PanelHostname != "later.example.org" {
 		t.Fatalf("answers = %+v, err = %v\n%s", answers, err, out)

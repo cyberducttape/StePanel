@@ -287,6 +287,23 @@ func siteCreationRequestDigest(actor string, fields ...string) string {
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
+// scopedSiteCreationOperationKey prevents one tenant from using another
+// tenant's idempotency key to replay or inspect that tenant's job. The
+// durable queue still uses the site as its owner; only the idempotency key
+// is scoped to the authenticated actor and tenant.
+func scopedSiteCreationOperationKey(actor, tenant, key string) string {
+	if key == "" {
+		return ""
+	}
+	digest := sha256.New()
+	_, _ = digest.Write([]byte("stepanel-site-create-idempotency-v1"))
+	for _, field := range []string{actor, tenant, key} {
+		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write([]byte(field))
+	}
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
 // replaySiteCreation answers a retried Idempotency-Key with the job it
 // queued. It reports whether it wrote a response.
 func (a *App) replaySiteCreation(w http.ResponseWriter, site, operationKey, digest, adminPassword string) bool {
@@ -392,6 +409,10 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
+	// Idempotency keys are client input, never authorization credentials.
+	// Bind them to the caller and tenant before any replay/conflict lookup.
+	tenantID, _ := a.requesterTenant(r)
+	operationKey = scopedSiteCreationOperationKey(actor, tenantID, operationKey)
 	var input struct {
 		Site     string `json:"site"`
 		Template string `json:"template"`

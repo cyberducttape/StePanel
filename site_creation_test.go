@@ -263,6 +263,43 @@ func TestCustomerSiteCreationRetryReturnsExistingJob(t *testing.T) {
 	}
 }
 
+func TestSiteCreationIdempotencyKeyIsScopedToTenant(t *testing.T) {
+	f := newSiteCreationFixture(t, "")
+	accounts, err := OpenAccountStore(filepath.Join(f.root, "accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, username := range []string{"tenant-one", "tenant-two"} {
+		if _, err := accounts.Create(username, "a sufficiently long customer password", testTOTPSecret, "starter", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.app.Accounts, f.app.Auth.Accounts = accounts, accounts
+	create := func(username string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/sites", strings.NewReader(`{"site":"shared-name","template":"php"}`))
+		request.Header.Set("Idempotency-Key", "same-client-supplied-key")
+		request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, username))
+		response := httptest.NewRecorder()
+		f.app.siteCreate(response, request)
+		return response
+	}
+	first := create("tenant-one")
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("first tenant status = %d, body = %s", first.Code, first.Body.String())
+	}
+	var firstPayload map[string]string
+	if err := json.Unmarshal(first.Body.Bytes(), &firstPayload); err != nil {
+		t.Fatal(err)
+	}
+	if firstPayload["job_id"] == "" {
+		t.Fatalf("first tenant response lacks a job id: %s", first.Body.String())
+	}
+	second := create("tenant-two")
+	if strings.Contains(second.Body.String(), firstPayload["job_id"]) || strings.Contains(second.Body.String(), "/api/jobs/"+firstPayload["job_id"]) {
+		t.Fatalf("second tenant received first tenant's job metadata: %s", second.Body.String())
+	}
+}
+
 // A failure after the helper prepared the site removes everything this job
 // created: the published tree, the account and site root (through the
 // helper's delete), and the staging tree.

@@ -115,9 +115,13 @@ After confirmation, it:
    installs. The panel labels this server **STAGING ONLY** and warns every
    operator and customer not to use it for production data.
 
-When it finishes it prints your sign-in address. Point your hostname's DNS at
-the server, open ports 80 and 443, sign in, and follow the **First-run
-checklist** on the overview page. Re-running with `--edge` follows the latest
+When it finishes it prints your sign-in address. During setup, choose whether
+your hostname points directly to this server or reaches it through a CDN,
+reverse proxy, NAT gateway, or load balancer. Direct DNS can be compared with
+the server's addresses; proxy and gateway routing is reported as unconfirmed
+until you check its forwarding rules. Allow ports 80 and 443 through the
+relevant firewall, sign in, and follow the **First-run checklist** on the
+overview page. Re-running with `--edge` follows the latest
 tested binary publication and pins that checkout. If setup stops partway, it
 says what happened and what to do next; see
 [installer recovery](docs/INSTALLER_RECOVERY.md).

@@ -652,14 +652,14 @@ offer_quotas() {
 # A fresh VPS often has only root. Install the packages, create a normal sudo
 # account with the existing bootstrap helper, and continue there: the build
 # and installer must not run as root.
-# sudo_account_usable succeeds when USER can actually pass sudo: a usable
-# password (passwd -S reports P, or PS on RHEL-family systems) or a
-# passwordless sudo rule. Group membership alone does not prove either.
+# Test sudo as the target identity, so both effective sudoers authorization
+# and authentication/PAM/account state are exercised. sudo -v prompts on the
+# controlling terminal when this account needs its password; NOPASSWD rules
+# pass without prompting.
 sudo_account_usable() {
-  local user=$1 status
-  status=$(passwd -S "$user" 2>/dev/null | { read -r _ value _ || true; printf '%s' "${value:-}"; })
-  [[ $status == P || $status == PS ]] && return 0
-  sudo -n -l -U "$user" 2>/dev/null | grep -Eq 'NOPASSWD: *ALL'
+  local user=$1
+  runuser -u "$user" -- sudo -v || return 1
+  runuser -u "$user" -- sudo -n /usr/bin/id -u 2>/dev/null | grep -qx '0'
 }
 
 root_handoff() {
@@ -684,31 +684,23 @@ root_handoff() {
     note '--dry-run will not install packages or create a sudo account.'
   else
     install_packages "$family" '' "$channel"
-    if [[ $channel == edge && -z $edge_commit ]]; then
-      edge_commit=$(resolve_edge_commit "$repo_url" "${STEPANEL_GET_ARCH:-$(uname -m)}") ||
-        fail 'Could not resolve a tested Edge binary publication after installing curl. No source build was started.'
-    fi
   fi
   command -v runuser >/dev/null 2>&1 || fail 'runuser (util-linux) is required to continue as the new account.'
 
-  if getent passwd "$admin_user" >/dev/null && id -nG "$admin_user" | tr ' ' '\n' | grep -Eqx 'sudo|wheel'; then
+  if getent passwd "$admin_user" >/dev/null; then
+    step "Checking sudo access for $admin_user"
+    note "Enter this account's password if sudo asks for it; the installer will not change the password or sudoers rules."
     if ! sudo_account_usable "$admin_user"; then
-      # A locked or passwordless account in the sudo group would fail every
-      # sudo prompt later. Its password is the operator's: ask before
-      # replacing it, and never change it during a dry run.
-      note "The existing account $admin_user is in the sudo group but cannot pass sudo: its password is locked or empty and it has no passwordless sudo rule."
-      (( dry_run == 0 )) || fail "Nothing was changed. Set a password for $admin_user (passwd $admin_user) or choose another account with STEPANEL_BOOTSTRAP_USER, then rerun."
-      local reset_answer=''
-      read -r -p "Set a new password for $admin_user now? This replaces its current login password. [y/N]: " reset_answer <"$tty" || reset_answer=
-      [[ ${reset_answer,,} == y || ${reset_answer,,} == yes ]] ||
-        fail "The password of $admin_user was not changed. Set it with: passwd $admin_user, or choose another account with STEPANEL_BOOTSTRAP_USER, then rerun."
-      passwd "$admin_user" <"$tty" || fail "The password of $admin_user was not set."
-      sudo_account_usable "$admin_user" || fail "$admin_user still cannot pass sudo; check its account with: passwd -S $admin_user"
+      fail "The existing account $admin_user did not pass an authenticated sudo check. Grant it sudo authorization and confirm its account/PAM policy, then rerun; no password or sudoers change was made."
     fi
-    step "Using the existing sudo account $admin_user"
+    step "Using the verified sudo account $admin_user"
   else
     (( dry_run == 0 )) || fail "--dry-run needs an existing sudo account. No account was created; rerun as that account or use a normal installation to bootstrap one."
     step "Creating the sudo account $admin_user (StePanel is built and installed from a normal account, not root)"
+    if [[ $channel == edge && -z $edge_commit ]]; then
+      edge_commit=$(resolve_edge_commit "$repo_url" "${STEPANEL_GET_ARCH:-$(uname -m)}") ||
+        fail 'Could not resolve a tested Edge binary publication. No source build was started.'
+    fi
     local bootstrap_dir
     bootstrap_dir=$(mktemp -d)
     # The downloaded bootstrap checkout can be large. Remove it if cloning or
@@ -723,6 +715,14 @@ root_handoff() {
     STEPANEL_BOOTSTRAP_USER=$admin_user bash "$bootstrap_dir/StePanel/scripts/bootstrap-root-user.sh" <"$tty"
     rm -rf -- "$bootstrap_dir"
     trap - EXIT
+    sudo_account_usable "$admin_user" || fail "$admin_user could not authenticate and run a privileged command through sudo. Check sudoers and account/PAM restrictions."
+  fi
+
+  # For an existing account, prove sudo authorization and authentication
+  # before resolving release metadata or fetching/building application code.
+  if [[ $channel == edge && -z $edge_commit ]]; then
+    edge_commit=$(resolve_edge_commit "$repo_url" "${STEPANEL_GET_ARCH:-$(uname -m)}") ||
+      fail 'Could not resolve a tested Edge binary publication. No source build was started.'
   fi
 
   local home

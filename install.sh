@@ -275,6 +275,7 @@ WEB_SERVER="${STEPANEL_WEBSERVER:-}"
 WPRESS_EXTRACT="${STEPANEL_WPRESS_EXTRACT:-/usr/local/bin/wpress-extract}"
 WPCLI="${STEPANEL_WPCLI:-/usr/local/bin/wp}"
 PANEL_HOSTNAME="${STEPANEL_PANEL_HOSTNAME:-}"
+DNS_MODE="${STEPANEL_DNS_MODE:-direct}"
 STAGE_RETENTION_HOURS="${STEPANEL_STAGE_RETENTION_HOURS:-168}"
 MIN_FREE_BYTES="${STEPANEL_MIN_FREE_BYTES:-1073741824}"
 REQUIRE_OFFSITE_BACKUP="${STEPANEL_REQUIRE_OFFSITE_BACKUP:-0}"
@@ -358,6 +359,7 @@ if [[ "$WEB_SERVER" == "openlitespeed" && "$INSTALL_TLS" == "1" ]]; then echo 'S
 if [[ "$WEB_SERVER" == "openlitespeed" && "$INSTALL_MODSEC" == "1" ]]; then echo 'STEPANEL_INSTALL_MODSEC is currently supported only with Apache.' >&2; exit 1; fi
 if [[ "$WEB_SERVER" == "caddy" && "$INSTALL_MODSEC" == "1" ]]; then echo 'STEPANEL_INSTALL_MODSEC is currently supported only with Apache.' >&2; exit 1; fi
 if ! "$ROOT_DIR/stepanel" validate-domain "$PANEL_HOSTNAME"; then echo "Set STEPANEL_PANEL_HOSTNAME to a valid fully qualified domain name (for example panel.example.org). The setup guide and installer use the same validator." >&2; exit 1; fi
+case "$DNS_MODE" in direct|proxy|nat) ;; *) echo "STEPANEL_DNS_MODE must be direct, proxy, or nat." >&2; exit 1 ;; esac
 if [[ "$ADMIN_PASSWORD" == *$'\n'* || "$ADMIN_PASSWORD" == *$'\r'* || "$SESSION_SECRET" == *$'\n'* || "$SESSION_SECRET" == *$'\r'* || "$DB_PASSWORD" == *$'\n'* || "$DB_PASSWORD" == *$'\r'* ]]; then echo "Credentials may not contain newlines." >&2; exit 1; fi
 if [[ "$DB_HOST" == *$'\n'* || "$DB_HOST" == *$'\r'* ]]; then echo "STEPANEL_DB_HOST may not contain newlines." >&2; exit 1; fi
 if [[ -n "$DB_USER" && ! "$DB_USER" =~ ^[A-Za-z0-9_]{1,32}$ ]]; then echo "STEPANEL_DB_USER must contain only letters, numbers, and underscores." >&2; exit 1; fi
@@ -1794,6 +1796,7 @@ TXN_TEMPS+=("$env_tmp")
   # must stay while that history is retained.
   if [[ -n "${STEPANEL_AUDIT_PREVIOUS_KEYS:-}" ]]; then write_env STEPANEL_AUDIT_PREVIOUS_KEYS "$STEPANEL_AUDIT_PREVIOUS_KEYS"; fi
   write_env STEPANEL_PANEL_HOSTNAME "$PANEL_HOSTNAME"
+  write_env STEPANEL_DNS_MODE "$DNS_MODE"
   write_env STEPANEL_DB_ENGINE "$DB_ENGINE"
   write_env STEPANEL_DB_VERSION "$DB_VERSION"
   write_env STEPANEL_DB_ADMIN_URL "$DB_ADMIN_URL"
@@ -2204,8 +2207,8 @@ echo "StePanel installed with $WEB_SERVER and $DB_ENGINE ($DB_VERSION). Verify s
 if [[ "$INSTALL_PROFILE" == "staging-only" ]]; then
   echo 'STAGING ONLY: this host has no offsite backup readiness and must not host customer production data. Install a separate production host with verified offsite storage.'
 fi
-install_print_verification_report "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)"
-install_print_first_login_steps "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$APACHE_SERVICE" "$DB_SERVICE" "${STEPANEL_ALERT_EMAIL_TO:-}"
+install_print_verification_report "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$DNS_MODE"
+install_print_first_login_steps "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$APACHE_SERVICE" "$DB_SERVICE" "${STEPANEL_ALERT_EMAIL_TO:-}" "$DNS_MODE"
 echo 'Optional integration status (independent of core panel readiness):'
 case $WPCLI_STATUS in
   installed) echo "  INSTALLED: WP-CLI for WordPress site creation ($WPCLI)" ;;

@@ -274,7 +274,23 @@ func (s *Store) LatestPassingSites(ctx context.Context) (map[string]struct{}, er
 // proof; archive-only rehearsals and unsupported/skipped application proofs do
 // not count as attempts.
 func (s *Store) LatestApplicationProofs(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.site, r.finished_at
+	details, err := s.LatestApplicationProofDetails(ctx)
+	if err != nil {
+		return nil, err
+	}
+	proofs := make(map[string]time.Time, len(details))
+	for site, rehearsal := range details {
+		proofs[site] = rehearsal.FinishedAt
+	}
+	return proofs, nil
+}
+
+// LatestApplicationProofDetails returns the latest attempted application
+// restore for each site only when that attempt passed. The backup identity is
+// retained so fleet summaries can distinguish historical proof from proof of
+// the newest recovery point.
+func (s *Store) LatestApplicationProofDetails(ctx context.Context) (map[string]Rehearsal, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+rehearsalColumns+`
 		FROM recovery_rehearsals AS r
 		WHERE r.application_attempted=1 AND r.level='application' AND r.outcome='passed'
 		AND NOT EXISTS (
@@ -286,15 +302,14 @@ func (s *Store) LatestApplicationProofs(ctx context.Context) (map[string]time.Ti
 		return nil, fmt.Errorf("list latest application recovery proofs: %w", err)
 	}
 	defer rows.Close()
-	proofs := make(map[string]time.Time)
+	proofs := make(map[string]Rehearsal)
 	for rows.Next() {
-		var site string
-		var finished int64
-		if err := rows.Scan(&site, &finished); err != nil {
+		rehearsal, err := scanRehearsal(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan latest application recovery proof: %w", err)
 		}
-		if site != "" && finished > 0 {
-			proofs[site] = time.Unix(0, finished).UTC()
+		if rehearsal.Site != "" && !rehearsal.FinishedAt.IsZero() {
+			proofs[rehearsal.Site] = rehearsal
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -33,8 +33,15 @@ type BackupResult = backup.BackupResult
 type SiteBackupSummary struct {
 	Site               string               `json:"site"`
 	BackupCount        int                  `json:"backup_count"`
+	LatestBackup       *BackupBrief         `json:"latest_backup,omitempty"`
 	LastVerifiedBackup *VerifiedBackupBrief `json:"last_verified_backup,omitempty"`
 	VerificationState  string               `json:"verification_state"`
+}
+
+type BackupBrief struct {
+	Name       string     `json:"name"`
+	CreatedAt  time.Time  `json:"created_at"`
+	VerifiedAt *time.Time `json:"verified_at,omitempty"`
 }
 
 type VerifiedBackupBrief struct {
@@ -1636,6 +1643,14 @@ func latestBackupSummariesForSites(root string, sites []SiteCapability, signingK
 			}
 			summary := summariesBySite[site]
 			summary.BackupCount++
+			if summary.LatestBackup == nil || manifest.CreatedAt.After(summary.LatestBackup.CreatedAt) {
+				var verifiedAt *time.Time
+				if !manifest.VerifiedAt.IsZero() {
+					verified := manifest.VerifiedAt
+					verifiedAt = &verified
+				}
+				summary.LatestBackup = &BackupBrief{Name: entry.Name(), CreatedAt: manifest.CreatedAt, VerifiedAt: verifiedAt}
+			}
 			if !manifest.VerifiedAt.IsZero() {
 				archivePath, pathErr := safePath(path, manifest.Archive)
 				if pathErr != nil {
@@ -1676,6 +1691,30 @@ func latestBackupSummariesForSites(root string, sites []SiteCapability, signingK
 		summary.LastVerifiedBackup = &VerifiedBackupBrief{
 			Name: filepath.Base(candidate.path), CreatedAt: manifest.CreatedAt, VerifiedAt: manifest.VerifiedAt,
 		}
+	}
+	for site, summary := range summariesBySite {
+		if summary.LatestBackup == nil {
+			continue
+		}
+		if summary.LatestBackup.VerifiedAt == nil {
+			summary.VerificationState = "verification_pending"
+			continue
+		}
+		state := "verification_failed"
+		for _, candidate := range candidates {
+			if candidate.site != site || filepath.Base(candidate.path) != summary.LatestBackup.Name {
+				continue
+			}
+			info, statErr := os.Stat(candidate.archive)
+			state = "verified"
+			if statErr != nil || !info.Mode().IsRegular() || info.Size() != candidate.bytes || info.ModTime().After(*summary.LatestBackup.VerifiedAt) {
+				state = "verification_failed"
+			} else if time.Since(*summary.LatestBackup.VerifiedAt) > 30*24*time.Hour {
+				state = "verification_expired"
+			}
+			break
+		}
+		summary.VerificationState = state
 	}
 	result := make([]SiteBackupSummary, 0, len(summariesBySite))
 	seen := make(map[string]bool, len(summariesBySite))

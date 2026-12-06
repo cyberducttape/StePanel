@@ -81,6 +81,7 @@ type Terminal interface {
 type Answers struct {
 	InstallProfile     string
 	PanelHostname      string
+	DNSMode            string
 	WebServer          string
 	InstallTLS         bool
 	DBEngine           string
@@ -132,6 +133,7 @@ func (a Answers) Env() [][2]string {
 	}
 	env := [][2]string{
 		{"STEPANEL_PANEL_HOSTNAME", a.PanelHostname},
+		{"STEPANEL_DNS_MODE", a.DNSMode},
 		{"STEPANEL_WEBSERVER", a.WebServer},
 		{"STEPANEL_INSTALL_TLS", flag(a.InstallTLS)},
 		{"STEPANEL_DB_ENGINE", a.DBEngine},
@@ -494,6 +496,7 @@ func (g *Guide) ensureOffsiteRemote() error {
 // DNSReport is what public DNS says about the panel hostname, and the public
 // addresses this server has on its own network interfaces.
 type DNSReport struct {
+	Mode                   string
 	IPv4, IPv6             []string
 	ServerIPv4, ServerIPv6 []string
 }
@@ -501,6 +504,15 @@ type DNSReport struct {
 // diagnosePanelDNS explains, in plain steps, why hostname would not reach
 // this server yet. ok is true when every public record points here.
 func diagnosePanelDNS(hostname string, r DNSReport) (ok bool, problems []string) {
+	if r.Mode == "proxy" || r.Mode == "nat" {
+		if len(r.IPv4)+len(r.IPv6) == 0 {
+			return false, []string{fmt.Sprintf("%s has no public A or AAAA record yet. Configure DNS at your CDN, load balancer, or DNS provider, then check again.", hostname)}
+		}
+		if r.Mode == "proxy" {
+			return false, []string{fmt.Sprintf("Public DNS for %s resolves, but CDN or reverse-proxy routing cannot be confirmed from this server. Verify the proxy origin and that it forwards ports 80 and 443 here.", hostname)}
+		}
+		return false, []string{fmt.Sprintf("Public DNS for %s resolves, but NAT or load-balancer forwarding cannot be confirmed from this server. Verify the public listener forwards ports 80 and 443 to this host.", hostname)}
+	}
 	contains := func(list []string, value string) bool {
 		for _, item := range list {
 			if item == value {
@@ -549,14 +561,30 @@ func diagnosePanelDNS(hostname string, r DNSReport) (ok bool, problems []string)
 
 func (g *Guide) panelAddress(a *Answers) error {
 	g.step(1, g.totalSteps, "Panel address")
+	mode, err := g.choose("How does public traffic reach this server?", []choice{
+		{key: "direct", label: "Direct", detail: "DNS points to this server's public address"},
+		{key: "proxy", label: "CDN / proxy", detail: "A CDN or reverse proxy sits in front"},
+		{key: "nat", label: "NAT / load balancer", detail: "A network device forwards traffic to this server"},
+	}, "direct")
+	if err != nil {
+		return err
+	}
+	a.DNSMode = resolveChoice(mode, []choice{{key: "direct", label: "Direct"}, {key: "proxy", label: "CDN / proxy"}, {key: "nat", label: "NAT / load balancer"}})
 	g.say("The name you will open in a browser, for example panel.yourcompany.com.")
-	g.say("Its DNS record must point at this server so HTTPS can be set up. The")
-	g.say("name is checked against public DNS; a record that is not ready yet does")
+	if a.DNSMode == "direct" {
+		g.say("Its DNS record should point at this server so HTTPS can be set up.")
+	} else if a.DNSMode == "proxy" {
+		g.say("DNS can point at your CDN or reverse proxy; verify that it forwards traffic here.")
+	} else {
+		g.say("DNS can point at your NAT gateway or load balancer; verify it forwards traffic here.")
+	}
+	g.say("The name is checked against public DNS; a record that is not ready yet does")
 	g.say("not stop setup, but sign-in over HTTPS waits until it is.")
 	fallback := strings.ToLower(g.host.Hostname())
 	if !domainname.Valid(fallback) {
 		fallback = ""
 	} else if report, err := g.host.PanelDNS(fallback); err == nil {
+		report.Mode = a.DNSMode
 		// Suggest the machine's own name only when it already reaches this
 		// server; a provider-assigned name often belongs to someone else.
 		if ok, _ := diagnosePanelDNS(fallback, report); !ok {
@@ -574,7 +602,7 @@ func (g *Guide) panelAddress(a *Answers) error {
 			return err
 		}
 		hostname := strings.ToLower(value)
-		accepted, err := g.checkPanelDNS(hostname)
+		accepted, err := g.checkPanelDNS(hostname, a.DNSMode)
 		if err != nil {
 			return err
 		}
@@ -589,19 +617,28 @@ func (g *Guide) panelAddress(a *Answers) error {
 // checkPanelDNS reports what public DNS says about hostname. It returns true
 // to keep the name (DNS is ready, could not be checked, or the operator
 // continues anyway) and false to enter another one.
-func (g *Guide) checkPanelDNS(hostname string) (bool, error) {
+func (g *Guide) checkPanelDNS(hostname, mode string) (bool, error) {
 	for {
 		report, err := g.host.PanelDNS(hostname)
 		if err != nil {
-			g.say("  ! Could not check public DNS for %s (%v). Make sure an A record points to this server before signing in.", hostname, err)
+			if mode == "direct" {
+				g.say("  ! Could not check public DNS for %s (%v). Make sure an A or AAAA record points to this server before signing in.", hostname, err)
+			} else {
+				g.say("  ! Could not check public DNS for %s (%v). Verify the configured proxy or gateway routing before signing in.", hostname, err)
+			}
 			return true, nil
 		}
+		report.Mode = mode
 		ok, problems := diagnosePanelDNS(hostname, report)
 		if ok {
 			g.say("  ✓ %s points to this server in public DNS.", hostname)
 			return true, nil
 		}
-		g.say("  ! %s does not reach this server yet:", hostname)
+		if mode == "direct" {
+			g.say("  ! %s does not appear to point directly to this server yet:", hostname)
+		} else {
+			g.say("  ! Routing for %s is not confirmed from this server:", hostname)
+		}
 		for _, problem := range problems {
 			g.say("    - %s", problem)
 		}
