@@ -189,17 +189,7 @@ runuser -u stepanel -- env RCLONE_CONFIG="$managed_rclone_config" rclone listrem
   echo 'StePanel service account cannot load the staged rclone remote' >&2
   exit 1
 }
-# Exercise rclone's own config write path as the service identity. `nounc` is
-# a harmless, valid local-backend option; this proves a refreshed credential
-# update survives a worker restart without exposing or changing real secrets.
-runuser -u stepanel -- env RCLONE_CONFIG="$managed_rclone_config" rclone config update local nounc true || {
-  echo 'StePanel service account could not persist an rclone config update' >&2
-  exit 1
-}
-grep -Fxq 'nounc = true' "$managed_rclone_config" || {
-  echo 'rclone config update was not persisted in the service credential file' >&2
-  exit 1
-}
+python3 /work/deploy/lab/rclone-oauth-refresh-smoke.py "$managed_rclone_config" stepanel
 systemctl restart stepanel-worker.service || {
   echo 'worker could not restart after the rclone credential persistence check' >&2
   exit 1
@@ -217,8 +207,13 @@ if ! tr '\0' '\n' < "/proc/$worker_pid/environ" | grep -Fxq "RCLONE_CONFIG=$mana
   echo 'restarted worker is not using the persisted rclone credential file' >&2
   exit 1
 fi
-runuser -u stepanel -- env RCLONE_CONFIG="$managed_rclone_config" rclone listremotes | grep -Fxq 'local:' || {
-  echo 'rclone could not load the persisted service credentials after worker restart' >&2
+persisted_remotes=$(runuser -u stepanel -- env RCLONE_CONFIG="$managed_rclone_config" rclone listremotes)
+grep -Fxq 'local:' <<<"$persisted_remotes" || {
+  echo 'rclone could not load the backup remote after worker restart' >&2
+  exit 1
+}
+grep -Fxq 'oauth-refresh-test:' <<<"$persisted_remotes" || {
+  echo 'rclone could not load the refreshed OAuth remote after worker restart' >&2
   exit 1
 }
 if [[ -e /etc/sudoers.d/stepanel ]]; then
