@@ -56,3 +56,39 @@ test('completed site and backup jobs invalidate their related summaries', async 
   requests[1].resolve({ summaries: [{ site: 'example' }] });
   await second;
 });
+
+test('restores, termination and lifecycle jobs invalidate changed inventory', async () => {
+  const { store, requests, listeners } = loadStore();
+  const sites = store.getSites();
+  const backups = store.getBackupSummaries();
+  requests[0].resolve({ sites: [] });
+  requests[1].resolve({ summaries: [] });
+  await Promise.all([sites, backups]);
+
+  const invalidatingKinds = ['cpmove.restore', 'wordpress.restore', 'backup.restore', 'archive.import', 'site.terminate', 'site.suspend', 'site.resume'];
+  for (const [index, kind] of invalidatingKinds.entries()) {
+    listeners.get('stepanel:job-completed')({ detail: { kind } });
+    const nextSites = store.getSites();
+    const nextBackups = store.getBackupSummaries();
+    assert.equal(requests.length, 4 + index * 2);
+    const pending = requests.slice(-2);
+    pending[0].resolve({ sites: [{ site: kind }] });
+    pending[1].resolve({ summaries: [{ site: kind }] });
+    await Promise.all([nextSites, nextBackups]);
+  }
+});
+
+test('backup rehearsals invalidate backup summaries without refreshing site inventory', async () => {
+  const { store, requests, listeners } = loadStore();
+  const sites = store.getSites();
+  const backups = store.getBackupSummaries();
+  requests[0].resolve({ sites: [] });
+  requests[1].resolve({ summaries: [] });
+  await Promise.all([sites, backups]);
+  listeners.get('stepanel:job-completed')({ detail: { kind: 'backup.rehearsal' } });
+  const next = store.getBackupSummaries();
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].url, '/api/backups/summary');
+  requests[2].resolve({ summaries: [{ site: 'site-a' }] });
+  await next;
+});

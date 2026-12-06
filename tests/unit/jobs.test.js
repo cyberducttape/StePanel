@@ -28,8 +28,11 @@ async function flush() {
 
 function loadJobs(respond) {
   const intervals = [];
+  const timeouts = [];
   const requests = [];
   let eventSource;
+  const events = [];
+  const documentListeners = new Map();
   class FakeEventSource {
     constructor(url) { this.url = url; this.listeners = new Map(); eventSource = this; }
     addEventListener(name, listener) { this.listeners.set(name, listener); }
@@ -41,9 +44,9 @@ function loadJobs(respond) {
     visibilityState: 'visible',
     querySelector: (selector) => selector === '#jobFeed' ? feed : null,
     createElement: () => new FakeElement(),
-    addEventListener() {},
+    addEventListener(name, listener) { documentListeners.set(name, listener); },
   };
-  const window = { EventSource: FakeEventSource, dispatchEvent() {} };
+  const window = { EventSource: FakeEventSource, dispatchEvent: (event) => events.push(event) };
   const context = {
     window,
     document,
@@ -51,8 +54,13 @@ function loadJobs(respond) {
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); return intervals.length; },
     clearInterval() {},
-    setTimeout() { return 1; },
-    clearTimeout() {},
+    setTimeout: (callback, delay) => {
+      const timer = { callback: null, delay, cleared: false, fired: false };
+      timer.callback = () => { timer.fired = true; callback(); };
+      timeouts.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => { if (timer) timer.cleared = true; },
     StepanelAPI: {
       request: (url) => {
         requests.push(url);
@@ -62,13 +70,13 @@ function loadJobs(respond) {
   };
   window.StepanelAPI = context.StepanelAPI;
   vm.runInNewContext(source, context);
-  return { jobs: window.StepanelJobs, intervals, requests, feed, get eventSource() { return eventSource; } };
+  return { jobs: window.StepanelJobs, intervals, timeouts, requests, events, feed, document, documentListeners, get eventSource() { return eventSource; } };
 }
 
-const job = (state) => ({ id: 'job-1', kind: 'site.backup', user: 'site-a', state, started_at: '2026-10-12T00:00:00Z' });
+const job = (state, revision = 1) => ({ id: 'job-1', revision, kind: 'site.backup', user: 'site-a', state, started_at: '2026-10-12T00:00:00Z' });
 
 test('durable snapshot polling surfaces a separate worker completion', async () => {
-  const { jobs, intervals, requests } = loadJobs((_url, requestNumber) => Promise.resolve({ jobs: [job(requestNumber === 1 ? 'running' : 'completed')] }));
+  const { jobs, intervals, requests } = loadJobs((_url, requestNumber) => Promise.resolve({ jobs: [job(requestNumber === 1 ? 'running' : 'completed', requestNumber)] }));
   await flush();
   assert.equal(jobs.get('job-1').state, 'running');
   assert.equal(intervals[0].delay, 30000);
@@ -82,15 +90,15 @@ test('durable snapshot polling surfaces a separate worker completion', async () 
 test('an older snapshot cannot roll back a newer SSE event', async () => {
   const stale = deferred();
   const harness = loadJobs((_url, requestNumber) => requestNumber === 1
-    ? Promise.resolve({ jobs: [job('running')] })
+    ? Promise.resolve({ jobs: [job('running', 1)] })
     : stale.promise);
   await flush();
   const { jobs, intervals, eventSource } = harness;
   assert.ok(eventSource);
 
   intervals[0].callback();
-  eventSource.listeners.get('job')({ data: JSON.stringify(job('completed')) });
-  stale.resolve({ jobs: [job('running')] });
+  eventSource.listeners.get('job')({ data: JSON.stringify(job('completed', 2)) });
+  stale.resolve({ jobs: [job('running', 1)] });
   await flush();
   assert.equal(jobs.get('job-1').state, 'completed');
 });
@@ -98,7 +106,7 @@ test('an older snapshot cannot roll back a newer SSE event', async () => {
 test('a failed refresh labels the retained snapshot as potentially stale', async () => {
   const harness = loadJobs((_url, requestNumber) => {
     if (requestNumber === 2) return Promise.reject(new Error('database unavailable'));
-    return Promise.resolve({ jobs: [job(requestNumber === 1 ? 'running' : 'completed')] });
+    return Promise.resolve({ jobs: [job(requestNumber === 1 ? 'running' : 'completed', requestNumber)] });
   });
   await flush();
   harness.intervals[0].callback();
@@ -128,8 +136,8 @@ test('a durable operation waiter recovers from a transient status API failure', 
 
   const result = harness.jobs.wait('job-1');
   await flush();
-  const poll = harness.intervals.find((interval) => interval.delay === 10000);
-  assert.ok(poll, 'waiter installs its bounded durable-status poller');
+  const poll = harness.timeouts.find((timer) => timer.delay === 10000 && !timer.cleared);
+  assert.ok(poll, 'waiter schedules its next read after the failed read completes');
   poll.callback();
 
   assert.equal((await result).state, 'completed');
@@ -145,10 +153,79 @@ test('a durable operation waiter identifies an accepted job when status stays un
   const result = harness.jobs.wait('job-accepted-42');
   const rejection = assert.rejects(result, /job job-accepted-42 status.*Check Operations/);
   await flush();
-  const poll = harness.intervals.find((interval) => interval.delay === 10000);
+  let poll = harness.timeouts.find((timer) => !timer.cleared);
+  assert.equal(poll.delay, 10000);
   for (let retry = 0; retry < 4; retry += 1) {
     poll.callback();
     await flush();
+    poll = harness.timeouts.filter((timer) => !timer.cleared).at(-1);
   }
   await rejection;
+});
+
+test('an older individual status response cannot replace a newer SSE completion', async () => {
+  const staleStatus = deferred();
+  const harness = loadJobs((url) => url === '/api/jobs'
+    ? Promise.resolve({ jobs: [job('running', 4)] })
+    : staleStatus.promise);
+  await flush();
+  const waiting = harness.jobs.wait('job-1');
+  await flush();
+  harness.eventSource.listeners.get('job')({ data: JSON.stringify(job('completed', 6)) });
+  assert.equal((await waiting).state, 'completed');
+  staleStatus.resolve(job('running', 5));
+  await flush();
+  assert.equal(harness.jobs.get('job-1').state, 'completed');
+});
+
+test('terminal jobs do not regress except for a newer dead-letter retry transition', async () => {
+  const harness = loadJobs(() => Promise.resolve({ jobs: [] }));
+  await flush();
+  const emit = (state, revision) => harness.eventSource.listeners.get('job')({ data: JSON.stringify(job(state, revision)) });
+  emit('failed', 8);
+  emit('running', 7);
+  assert.equal(harness.jobs.get('job-1').state, 'failed');
+  emit('dead-letter', 9);
+  emit('queued', 10);
+  assert.equal(harness.jobs.get('job-1').state, 'queued');
+});
+
+test('snapshot completion notifies once using the pre-reconciliation job state', async () => {
+  const harness = loadJobs((_url, requestNumber) => Promise.resolve({ jobs: [job(requestNumber === 1 ? 'running' : 'completed', requestNumber)] }));
+  await flush();
+  harness.intervals[0].callback();
+  await flush();
+  assert.equal(harness.events.filter((event) => event.type === 'stepanel:job-completed').length, 1);
+  harness.intervals[0].callback();
+  await flush();
+  assert.equal(harness.events.filter((event) => event.type === 'stepanel:job-completed').length, 1);
+});
+
+test('waiter polling never overlaps and pauses while the document is hidden', async () => {
+  const pending = deferred();
+  let statusReads = 0;
+  const harness = loadJobs((url) => {
+    if (url === '/api/jobs') return Promise.resolve({ jobs: [job('running', 1)] });
+    statusReads += 1;
+    return statusReads === 1 ? Promise.resolve(job('running', 2)) : pending.promise;
+  });
+  await flush();
+  const waiting = harness.jobs.wait('job-1');
+  await flush();
+  const scheduled = harness.timeouts.find((timer) => timer.delay === 10000 && !timer.cleared);
+  assert.ok(scheduled, 'the next poll is scheduled after the prior read finishes');
+  harness.document.visibilityState = 'hidden';
+  harness.documentListeners.get('visibilitychange')();
+  assert.equal(scheduled.cleared, true, 'hidden pages cancel scheduled status reads');
+  harness.document.visibilityState = 'visible';
+  harness.documentListeners.get('visibilitychange')();
+  const resumed = harness.timeouts.find((timer) => timer.delay === 0 && !timer.cleared);
+  assert.ok(resumed, 'visible pages promptly resume status checks');
+  resumed.callback();
+  await flush();
+  assert.equal(statusReads, 2);
+  assert.equal(harness.timeouts.filter((timer) => !timer.cleared && !timer.fired).length, 0, 'no follow-up timer overlaps the pending request');
+  pending.resolve(job('completed', 3));
+  await waiting;
+  assert.equal(statusReads, 2);
 });

@@ -53,8 +53,14 @@
 
   window.addEventListener('stepanel:job-completed', (event) => {
     const kind = event.detail?.kind || '';
-    if (kind === 'site.create' || kind === 'site.operation') invalidate('sites', 'backups');
-    else if (kind === 'site.backup') invalidate('backups');
+    if ([
+      'site.create', 'site.operation', 'site.delete', 'site.terminate',
+      'site.suspend', 'site.resume', 'node.deployment', 'certificate.issue',
+    ].includes(kind)) invalidate('sites', 'backups');
+    else if ([
+      'cpmove.restore', 'wordpress.restore', 'backup.restore', 'archive.import',
+    ].includes(kind)) invalidate('sites', 'backups');
+    else if (['site.backup', 'backup.rehearsal'].includes(kind)) invalidate('backups');
   });
 
   window.StepanelInventory = Object.freeze({

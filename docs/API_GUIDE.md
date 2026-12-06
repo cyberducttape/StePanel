@@ -200,6 +200,11 @@ curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" \
   "$PANEL/api/jobs/$JOB_ID" | jq
 ```
 
+Each job includes a monotonically increasing `revision`. When combining status
+responses, snapshots, and event-stream updates, keep the highest revision for
+each job ID. A dead-letter retry is an explicit transition back to `queued`
+and receives a newer revision.
+
 Request cancellation with `POST /api/jobs/{id}`. Cancellation is durable, but
 the worker may finish its current safe checkpoint first:
 

@@ -2,13 +2,15 @@
   'use strict';
   const api = () => window.StepanelAPI;
   const jobs = new Map();
-  const jobRevisions = new Map();
+  // Local receive order is used only to keep an in-flight snapshot from
+  // replacing an SSE/status update received after that snapshot began.
+  // Ordering between server responses uses each job's durable revision.
+  const localRevisions = new Map();
   let updateRevision = 0;
   const waiters = new Map();
   const waitStarted = new Map();
-  const waitFailures = new Map();
+  const waitPolls = new Map();
   let snapshotUnavailable = false;
-  let waiterPoller;
   const maxWaitDuration = 6 * 60 * 60 * 1000;
   const maxWaitRequestFailures = 5;
   let stream;
@@ -43,11 +45,31 @@
     if (seconds < 60) return `${seconds}s elapsed`;
     return `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed`;
   };
-  const record = (job) => {
-    const previous = jobs.get(job.id);
+  const serverRevision = (job) => Number.isSafeInteger(job?.revision) && job.revision > 0 ? job.revision : 0;
+  const isNewerJob = (incoming, previous) => {
+    if (!previous) return true;
+    const incomingRevision = serverRevision(incoming);
+    const previousRevision = serverRevision(previous);
+    if (incomingRevision && previousRevision && incomingRevision <= previousRevision) return false;
+    if (previousRevision && !incomingRevision) return false;
+    if (terminal(previous) && !terminal(incoming)) {
+      return previous.state === 'dead-letter' && incoming.state === 'queued' && incomingRevision > previousRevision;
+    }
+    return true;
+  };
+  const clearWaitPoll = (id) => {
+    const poll = waitPolls.get(id);
+    if (poll?.timer) clearTimeout(poll.timer);
+    waitPolls.delete(id);
+  };
+  const record = (job, { prior = null } = {}) => {
+    const current = jobs.get(job.id);
+    const previous = current || prior;
+    if (current && !isNewerJob(job, current)) return false;
+    if (prior && !isNewerJob(job, prior)) return false;
     const wasWaiting = waiters.has(job.id);
     jobs.set(job.id, job);
-    jobRevisions.set(job.id, ++updateRevision);
+    localRevisions.set(job.id, ++updateRevision);
     if (job.state === 'completed' && previous?.state !== 'completed' && (previous || wasWaiting)) {
       window.dispatchEvent(new CustomEvent('stepanel:job-completed', { detail: { kind: job.kind, resource: job.user } }));
     }
@@ -56,13 +78,12 @@
     if (terminal(job)) {
       waiters.delete(job.id);
       waitStarted.delete(job.id);
-      waitFailures.delete(job.id);
+      clearWaitPoll(job.id);
     }
-    if (!waiters.size && waiterPoller) { clearInterval(waiterPoller); waiterPoller = undefined; }
+    return true;
   };
   const notify = (job) => {
-    record(job);
-    render();
+    if (record(job)) render();
   };
   // A snapshot is the server's authoritative view (recent jobs plus every
   // active job), so it replaces the local map instead of being merged into it;
@@ -71,21 +92,28 @@
   const replaceAll = (list, preserveUpdatesAfter = null) => {
     snapshotUnavailable = false;
     const previous = new Map(jobs);
+    const previousLocalRevisions = new Map(localRevisions);
     jobs.clear();
     const preservedRevisions = new Map();
     for (const [id, job] of previous) {
-      const changedDuringRequest = preserveUpdatesAfter !== null && (jobRevisions.get(id) || 0) > preserveUpdatesAfter;
+      const changedDuringRequest = preserveUpdatesAfter !== null && (localRevisions.get(id) || 0) > preserveUpdatesAfter;
       if (waiters.has(id) || changedDuringRequest) {
         jobs.set(id, job);
-        preservedRevisions.set(id, jobRevisions.get(id) || 0);
+        preservedRevisions.set(id, localRevisions.get(id) || 0);
       }
     }
-    jobRevisions.clear();
-    for (const [id, revision] of preservedRevisions) jobRevisions.set(id, revision);
+    localRevisions.clear();
+    for (const [id, revision] of preservedRevisions) localRevisions.set(id, revision);
     list.forEach((job) => {
       const current = jobs.get(job.id);
-      const changedDuringRequest = preserveUpdatesAfter !== null && current && (jobRevisions.get(job.id) || 0) > preserveUpdatesAfter;
-      if (!changedDuringRequest) record(job);
+      const changedDuringRequest = preserveUpdatesAfter !== null && current && (localRevisions.get(job.id) || 0) > preserveUpdatesAfter;
+      if (!changedDuringRequest) {
+        const prior = previous.get(job.id) || null;
+        if (!record(job, { prior }) && !jobs.has(job.id) && prior) {
+          jobs.set(job.id, prior);
+          localRevisions.set(job.id, previousLocalRevisions.get(job.id) || 0);
+        }
+      }
     });
     render();
   };
@@ -159,38 +187,68 @@
     listeners.forEach(({ reject }) => reject(error));
     waiters.delete(id);
     waitStarted.delete(id);
-    waitFailures.delete(id);
-    if (!waiters.size && waiterPoller) { clearInterval(waiterPoller); waiterPoller = undefined; }
+    clearWaitPoll(id);
   };
-  const readWaitStatus = (id) => api().request(`/api/jobs/${encodeURIComponent(id)}`)
-    .then(notify)
-    .then(() => waitFailures.delete(id))
-    .catch((error) => {
-      const failures = (waitFailures.get(id) || 0) + 1;
-      waitFailures.set(id, failures);
-      if (failures >= maxWaitRequestFailures) {
-        failWait(id, new Error(`Unable to confirm job ${id} status after ${failures} attempts. Check Operations before retrying when the API is available. (${error.message || 'request failed'})`));
-      }
-    });
+  const scheduleWaitPoll = (id, delay) => {
+    if (!waiters.has(id) || document.visibilityState === 'hidden') return;
+    let poll = waitPolls.get(id);
+    if (!poll) { poll = { failures: 0, inFlight: null, timer: null }; waitPolls.set(id, poll); }
+    if (poll.inFlight || poll.timer) return;
+    if (Date.now() - waitStarted.get(id) >= maxWaitDuration) {
+      failWait(id, new Error(`Stopped waiting for job ${id} after six hours. It may still be running; check its status in Operations.`));
+      return;
+    }
+    poll.timer = setTimeout(() => {
+      poll.timer = null;
+      readWaitStatus(id);
+    }, delay);
+  };
+  const readWaitStatus = (id) => {
+    if (!waiters.has(id) || document.visibilityState === 'hidden') return Promise.resolve();
+    let poll = waitPolls.get(id);
+    if (!poll) { poll = { failures: 0, inFlight: null, timer: null }; waitPolls.set(id, poll); }
+    if (poll.inFlight) return poll.inFlight;
+    let nextDelay = 10000;
+    const request = api().request(`/api/jobs/${encodeURIComponent(id)}`)
+      .then((job) => {
+        poll.failures = 0;
+        notify(job);
+      })
+      .catch((error) => {
+        poll.failures += 1;
+        if (poll.failures >= maxWaitRequestFailures) {
+          failWait(id, new Error(`Unable to confirm job ${id} status after ${poll.failures} attempts. Check Operations before retrying when the API is available. (${error.message || 'request failed'})`));
+          return;
+        }
+        nextDelay = Math.min(60000, 10000 * (2 ** (poll.failures - 1)));
+      })
+      .finally(() => {
+        poll.inFlight = null;
+        // A visibility change or completion may have removed this entry while
+        // the request was in flight. Never recreate polling after that point.
+        if (!waiters.has(id)) clearWaitPoll(id);
+        else scheduleWaitPoll(id, nextDelay);
+      });
+    poll.inFlight = request;
+    return request;
+  };
   const wait = (id) => new Promise((resolve, reject) => {
     const current = jobs.get(id);
     if (current && terminal(current)) { resolve(current); return; }
     waiters.set(id, [...(waiters.get(id) || []), { resolve, reject }]);
     if (!waitStarted.has(id)) waitStarted.set(id, Date.now());
     readWaitStatus(id);
-    // SSE is best-effort and may be served by a different process than the
-    // worker. Re-read durable status at a bounded rate until a terminal event
-    // arrives; this also covers dropped events and stream reconnect windows.
-    if (!waiterPoller) waiterPoller = setInterval(() => {
-      [...waiters.keys()].forEach((jobID) => {
-        if (Date.now() - waitStarted.get(jobID) >= maxWaitDuration) {
-          failWait(jobID, new Error(`Stopped waiting for job ${jobID} after six hours. It may still be running; check its status in Operations.`));
-          return;
-        }
-        readWaitStatus(jobID);
-      });
-    }, 10000);
   });
+  const resumeVisibleWaiters = () => {
+    if (document.visibilityState === 'hidden') {
+      for (const poll of waitPolls.values()) {
+        if (poll.timer) clearTimeout(poll.timer);
+        poll.timer = null;
+      }
+      return;
+    }
+    for (const id of waiters.keys()) scheduleWaitPoll(id, 0);
+  };
   const render = () => {
     const list = document.querySelector('#jobCenterList');
     const hasJobDrawer = Boolean(list);
@@ -315,7 +373,10 @@
     }
     connect();
     setInterval(refreshSnapshot, snapshotPollInterval);
-    document.addEventListener('visibilitychange', refreshSnapshot);
+    document.addEventListener('visibilitychange', () => {
+      refreshSnapshot();
+      resumeVisibleWaiters();
+    });
     const toggle = document.querySelector('#jobCenterToggle');
     const drawer = document.querySelector('#jobCenter');
     // The drawer is non-modal, so focus is not trapped; opening moves focus

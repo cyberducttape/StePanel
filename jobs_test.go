@@ -2151,3 +2151,43 @@ func TestDurableJobCachePrunesOnlyOldFinishedJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestDurableJobRevisionIncreasesAcrossWorkerTransitions(t *testing.T) {
+	jobs, err := OpenDurableJobs(filepath.Join(t.TempDir(), "control.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jobs.Close()
+
+	queued, err := jobs.Enqueue("site.backup", "site-a", "backup-revision-test", []byte(`{"site":"site-a"}`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued.Revision != 1 {
+		t.Fatalf("queued revision = %d, want 1", queued.Revision)
+	}
+	claimed, ok, err := jobs.Claim(queued.ID, "worker-a")
+	if err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	if claimed.Revision != 2 {
+		t.Fatalf("claimed revision = %d, want 2", claimed.Revision)
+	}
+	if err := jobs.UpdateClaim(queued.ID, claimed.LeaseToken, 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.finishClaim(queued.ID, claimed.LeaseToken, func(item *Job) {
+		item.State = "completed"
+		now := time.Now().UTC()
+		item.FinishedAt = &now
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, found, err := jobs.GetWithError(queued.ID)
+	if err != nil || !found {
+		t.Fatalf("read finished job = found %v, err %v", found, err)
+	}
+	if finished.Revision != 4 || finished.State != "completed" {
+		t.Fatalf("finished job revision/state = %d/%s, want 4/completed", finished.Revision, finished.State)
+	}
+}

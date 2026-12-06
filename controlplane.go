@@ -704,6 +704,20 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 		);`)
 		return err
 	}),
+	migration.NewMigrationWithCheck(47, "add monotonically increasing durable job revisions", func(tx *sql.Tx) (bool, error) {
+		return controlPlaneColumnExists(tx, "jobs", "revision")
+	}, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`ALTER TABLE jobs ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`CREATE TRIGGER jobs_revision_increment
+			AFTER UPDATE ON jobs
+			WHEN NEW.revision = OLD.revision
+			BEGIN
+				UPDATE jobs SET revision = OLD.revision + 1 WHERE id = NEW.id;
+			END;`)
+		return err
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

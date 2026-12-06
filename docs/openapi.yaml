@@ -1402,11 +1402,11 @@ paths:
       operationId: listJobs
       x-stepanel-cli: jobs list
       responses:
-        '200': {description: Up to 100 jobs, newest first}
+        '200': {description: Up to 100 jobs, newest first; each job carries a monotonically increasing revision}
   /api/v1/jobs/events:
     get:
       summary: Stream persistent job changes
-      description: Authenticated server-sent events stream with an initial job snapshot and subsequent durable state changes. A comment heartbeat is sent every 25 seconds and the credential is re-checked at each heartbeat; the server closes the stream after 25-30 minutes, when a write stalls, or when the credential is revoked, and clients should reconnect with backoff.
+      description: Authenticated server-sent events stream with an initial job snapshot and subsequent durable state changes. Each job carries a monotonically increasing revision so clients can discard stale responses. A comment heartbeat is sent every 25 seconds and the credential is re-checked at each heartbeat; the server closes the stream after 25-30 minutes, when a write stalls, or when the credential is revoked, and clients should reconnect with backoff.
       responses:
         '200': {description: text/event-stream job snapshot and updates}
         '401': {description: Authentication required}
@@ -1417,7 +1417,7 @@ paths:
       operationId: getJob
       x-stepanel-cli: jobs watch
       responses:
-        '200': {description: Job state}
+        '200': {description: Job state with its monotonically increasing revision}
         '404': {description: Job not found}
     post:
       summary: Request cancellation of a background job or requeue a dead-letter job

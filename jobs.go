@@ -175,6 +175,7 @@ func newJobID(kind string) (string, error) {
 
 type Job struct {
 	ID                   string               `json:"id"`
+	Revision             int64                `json:"revision"`
 	Kind                 string               `json:"kind"`
 	OperationKey         string               `json:"operation_key,omitempty"`
 	IdempotencyExpiresAt *time.Time           `json:"idempotency_expires_at,omitempty"`
@@ -430,6 +431,7 @@ func (j *Jobs) Claim(id, owner string) (Job, bool, error) {
 		*item = previous
 		return Job{}, false, nil
 	}
+	item.Revision++
 	copy := *item
 	return copy, true, nil
 }
@@ -472,6 +474,9 @@ func (j *Jobs) persistDurableItem(item *Job) error {
 		return err
 	}
 	_, err = j.db.Exec(`INSERT INTO jobs (id, kind, operation_key, idempotency_expires_at, state, owner, started_at, finished_at, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch()) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, operation_key=excluded.operation_key, idempotency_expires_at=excluded.idempotency_expires_at, state=excluded.state, owner=excluded.owner, started_at=excluded.started_at, finished_at=excluded.finished_at, payload=excluded.payload, lease_owner=excluded.lease_owner, lease_token=excluded.lease_token, lease_expires_at=excluded.lease_expires_at, next_attempt_at=excluded.next_attempt_at, cancel_requested=excluded.cancel_requested, updated_at=excluded.updated_at`, item.ID, item.Kind, item.OperationKey, nullableTimeNano(item.IdempotencyExpiresAt), item.State, item.User, item.StartedAt.UnixNano(), finished, data, nullString(item.LeaseOwner), nullString(item.LeaseToken), leaseExpires, nextAttempt, boolInt(item.Cancel))
+	if err == nil {
+		item.Revision++
+	}
 	return err
 }
 
@@ -491,6 +496,7 @@ func (j *Jobs) persistDurableItemCAS(item *Job, expectedLeaseToken string) error
 	if count != 1 {
 		return errJobLeaseNotHeld
 	}
+	item.Revision++
 	return nil
 }
 
@@ -613,6 +619,7 @@ func (j *Jobs) RequeueExpired() (int, error) {
 			item.LeaseOwner = ""
 			item.LeaseToken = ""
 			item.LeaseExpires = nil
+			item.Revision++
 			published = append(published, *item)
 		}
 	}
@@ -628,10 +635,12 @@ func (j *Jobs) RequeueExpired() (int, error) {
 			item.LeaseToken = ""
 			item.LeaseExpires = nil
 			item.FinishedAt = &finished
+			item.Revision++
 			published = append(published, *item)
 		} else {
 			job := record.persisted.Job
 			job.Payload = nil
+			job.Revision++
 			published = append(published, job)
 		}
 	}
@@ -689,7 +698,7 @@ func (j *Jobs) enqueue(kind, owner, operationKey string, payload []byte, maxAtte
 	if err != nil {
 		return Job{}, err
 	}
-	item := &Job{ID: id, Kind: kind, OperationKey: operationKey, IdempotencyExpiresAt: expiresAt, State: "queued", User: owner, Payload: append([]byte(nil), payload...), MaxAttempts: maxAttempts, StartedAt: time.Now().UTC()}
+	item := &Job{ID: id, Revision: 1, Kind: kind, OperationKey: operationKey, IdempotencyExpiresAt: expiresAt, State: "queued", User: owner, Payload: append([]byte(nil), payload...), MaxAttempts: maxAttempts, StartedAt: time.Now().UTC()}
 	// The queue limit is checked and the job inserted in one write
 	// transaction, so concurrent enqueues (also from other processes) can
 	// never overshoot it.
@@ -991,12 +1000,17 @@ func (j *Jobs) ClaimNext(owner string, kinds ...string) (Job, bool, error) {
 		if _, err := tx.Exec(`UPDATE jobs SET state='dead-letter', finished_at=?, payload=?, lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL, next_attempt_at=NULL, updated_at=unixepoch() WHERE id=? AND state='queued'`, finished.UnixNano(), payload, id); err != nil {
 			return Job{}, false, err
 		}
+		var revision int64
+		if err := tx.QueryRow(`SELECT revision FROM jobs WHERE id=?`, id).Scan(&revision); err != nil {
+			return Job{}, false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return Job{}, false, err
 		}
 		log.Printf("quarantined unreadable durable job %s: %v", id, decodeErr)
 		if json.Unmarshal(payload, &persisted) == nil {
 			persisted.Job.Payload = nil
+			persisted.Job.Revision = revision
 			j.mu.Lock()
 			j.items[id] = &persisted.Job
 			j.mu.Unlock()
@@ -1009,6 +1023,9 @@ func (j *Jobs) ClaimNext(owner string, kinds ...string) (Job, bool, error) {
 		return Job{}, false, fmt.Errorf("create durable job lease token: %w", err)
 	}
 	expires := time.Now().UTC().Add(j.leaseDuration())
+	if err := tx.QueryRow(`SELECT revision FROM jobs WHERE id=?`, id).Scan(&item.Revision); err != nil {
+		return Job{}, false, err
+	}
 	result, err := tx.Exec(`UPDATE jobs SET state='running', lease_owner=?, lease_token=?, lease_expires_at=?, updated_at=unixepoch() WHERE id=? AND state='queued'`, owner, leaseToken, expires.UnixNano(), id)
 	if err != nil {
 		return Job{}, false, err
@@ -1023,6 +1040,7 @@ func (j *Jobs) ClaimNext(owner string, kinds ...string) (Job, bool, error) {
 	item.LeaseOwner = owner
 	item.LeaseToken = leaseToken
 	item.LeaseExpires = &expires
+	item.Revision++
 	j.mu.Lock()
 	j.items[id] = &item
 	j.mu.Unlock()
@@ -1173,6 +1191,7 @@ func (j *Jobs) RequestCancel(id string) error {
 		}
 		if item := j.items[id]; item != nil {
 			item.State, item.Cancel, item.FinishedAt = "cancelled", true, &now
+			item.Revision++
 			j.publish(*item)
 		}
 		return nil
@@ -1187,6 +1206,7 @@ func (j *Jobs) RequestCancel(id string) error {
 		}
 		if item := j.items[id]; item != nil {
 			item.Cancel = true
+			item.Revision++
 			j.publish(*item)
 		}
 		return nil
@@ -1249,6 +1269,7 @@ func (j *Jobs) RequeueDeadLetter(id string) error {
 	if count != 1 {
 		return errors.New("job is no longer a dead-letter record")
 	}
+	item.Revision++
 	j.items[id] = item
 	j.publish(*item)
 	return nil
@@ -1833,7 +1854,7 @@ func (j *Jobs) SubmitCloud(id, target string, work func() (CloudActionResult, er
 		return ErrJobBusy
 	}
 	j.wg.Add(1)
-	item := &Job{ID: id, Kind: "cloud.action", State: "running", User: target, StartedAt: time.Now().UTC()}
+	item := &Job{ID: id, Revision: 1, Kind: "cloud.action", State: "running", User: target, StartedAt: time.Now().UTC()}
 	if err := j.add(item); err != nil {
 		j.wg.Done()
 		j.release(target)
@@ -2513,7 +2534,7 @@ func (j *Jobs) load() error {
 		// Terminal and dead-letter history is bounded: older records are read
 		// from the database on demand, so a dead-letter backlog cannot grow
 		// startup time and memory without limit.
-		rows, err := j.db.Query(`SELECT state, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested FROM jobs WHERE state IN ('queued','running')
+		rows, err := j.db.Query(`SELECT state, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested, revision FROM jobs WHERE state IN ('queued','running')
 			OR id IN (SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') ORDER BY finished_at DESC, id DESC LIMIT ?)
 			OR id IN (SELECT id FROM jobs WHERE state = 'dead-letter' ORDER BY finished_at DESC, id DESC LIMIT ?)
 			ORDER BY started_at, id`, durableTerminalJobCacheLimit, durableDeadLetterJobCacheLimit)
@@ -2536,7 +2557,8 @@ func (j *Jobs) load() error {
 			var leaseExpires sql.NullInt64
 			var nextAttempt sql.NullInt64
 			var cancelRequested int
-			if err := rows.Scan(&state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested); err != nil {
+			var revision int64
+			if err := rows.Scan(&state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision); err != nil {
 				return fmt.Errorf("read durable job row: %w", err)
 			}
 			if len(data) > maxJobStateBytes {
@@ -2550,6 +2572,7 @@ func (j *Jobs) load() error {
 				return fmt.Errorf("durable job state contains invalid SQL state %q", state)
 			}
 			item.State = state
+			item.Revision = revision
 			openedPayload, err := j.openPayload(&item, item.Payload)
 			if err != nil {
 				return fmt.Errorf("open durable job payload: %w", err)
@@ -2889,7 +2912,7 @@ func (j *Jobs) SubmitWPress(id, user string, work func() (WPressResult, error)) 
 		return ErrJobBusy
 	}
 	j.wg.Add(1)
-	item := &Job{ID: id, Kind: "wordpress.restore", State: "running", User: user, StartedAt: time.Now().UTC()}
+	item := &Job{ID: id, Revision: 1, Kind: "wordpress.restore", State: "running", User: user, StartedAt: time.Now().UTC()}
 	if err := j.add(item); err != nil {
 		j.wg.Done()
 		j.release(user)
@@ -2928,14 +2951,15 @@ func (j *Jobs) loadDurableJob(id string) (Job, bool, error) {
 	var leaseOwner, leaseToken sql.NullString
 	var leaseExpires, nextAttempt sql.NullInt64
 	var cancelRequested int
-	err := j.db.QueryRowContext(ctx, `SELECT `+durableJobColumns+` FROM jobs WHERE id = ?`, id).Scan(&state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested)
+	var revision int64
+	err := j.db.QueryRowContext(ctx, `SELECT `+durableJobColumns+` FROM jobs WHERE id = ?`, id).Scan(&state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false, nil
 	}
 	if err != nil {
 		return Job{}, false, err
 	}
-	item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested)
+	item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested, revision)
 	if err != nil {
 		return Job{}, false, err
 	}
@@ -2943,7 +2967,7 @@ func (j *Jobs) loadDurableJob(id string) (Job, bool, error) {
 }
 
 // durableJobColumns are the columns decodeDurableJob consumes, in order.
-const durableJobColumns = `state, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested`
+const durableJobColumns = `state, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested, revision`
 
 const (
 	maxActivePayloads = 10_000
@@ -2953,13 +2977,14 @@ const (
 	maxOwnerActivePayloads = maxActivePayloads
 )
 
-func (j *Jobs) decodeDurableJob(state string, data []byte, leaseOwner, leaseToken sql.NullString, leaseExpires, nextAttempt sql.NullInt64, cancelRequested int) (Job, error) {
+func (j *Jobs) decodeDurableJob(state string, data []byte, leaseOwner, leaseToken sql.NullString, leaseExpires, nextAttempt sql.NullInt64, cancelRequested int, revision int64) (Job, error) {
 	var persisted persistedJob
 	if err := json.Unmarshal(data, &persisted); err != nil {
 		return Job{}, err
 	}
 	item := persisted.Job
 	item.State = state
+	item.Revision = revision
 	item.Payload = decodePersistedJobPayload(persisted.Payload)
 	opened, err := j.openPayload(&item, item.Payload)
 	if err != nil {
@@ -3021,13 +3046,15 @@ func (j *Jobs) activePayloads(predicate string, args []any, limit int) ([]json.R
 		var leaseOwner, leaseToken sql.NullString
 		var leaseExpires, nextAttempt sql.NullInt64
 		var cancelRequested int
-		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested); err != nil {
+
+		var revision int64
+		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision); err != nil {
 			return nil, fmt.Errorf("list active jobs: %w", err)
 		}
 		if len(payloads) == limit {
 			return nil, fmt.Errorf("active job payload query exceeds its %d-job safety limit", limit)
 		}
-		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested)
+		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested, revision)
 		if err != nil {
 			return nil, fmt.Errorf("load active job %s: %w", id, err)
 		}
@@ -3183,10 +3210,12 @@ func (j *Jobs) listDurable(limit int, includeOutput bool) ([]Job, error) {
 		var leaseOwner, leaseToken sql.NullString
 		var leaseExpires, nextAttempt sql.NullInt64
 		var cancelRequested int
-		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested); err != nil {
+
+		var revision int64
+		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision); err != nil {
 			return nil, fmt.Errorf("list durable jobs: %w", err)
 		}
-		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested)
+		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested, revision)
 		if err != nil {
 			// As before, a single undecodable row is omitted rather than
 			// hiding every other job from the Job Center.
@@ -3321,7 +3350,7 @@ func (j *Jobs) LatestForOwnersSummaries(kind string, owners []string) ([]Job, er
 	}
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(clean)), ",")
 	query := `SELECT id, ` + durableJobColumns + ` FROM (
-		SELECT id, state, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested,
+		SELECT id, state, payload, lease_owner, lease_token, lease_expires_at, next_attempt_at, cancel_requested, revision,
 			ROW_NUMBER() OVER (PARTITION BY owner ORDER BY started_at DESC, id DESC) AS owner_rank
 		FROM jobs WHERE kind = ? AND owner IN (` + placeholders + `)
 	) WHERE owner_rank = 1 ORDER BY id`
@@ -3342,10 +3371,12 @@ func (j *Jobs) LatestForOwnersSummaries(kind string, owners []string) ([]Job, er
 		var leaseOwner, leaseToken sql.NullString
 		var leaseExpires, nextAttempt sql.NullInt64
 		var cancelRequested int
-		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested); err != nil {
+
+		var revision int64
+		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision); err != nil {
 			return nil, fmt.Errorf("scan latest jobs for owners: %w", err)
 		}
-		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested)
+		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested, revision)
 		if err != nil {
 			return nil, fmt.Errorf("decode latest job %s: %w", id, err)
 		}
@@ -3414,10 +3445,12 @@ func (j *Jobs) listForOwners(limit int, owners []string, includeOutput bool) ([]
 		var leaseOwner, leaseToken sql.NullString
 		var leaseExpires, nextAttempt sql.NullInt64
 		var cancelRequested int
-		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested); err != nil {
+
+		var revision int64
+		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision); err != nil {
 			return nil, fmt.Errorf("scan jobs for owners: %w", err)
 		}
-		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested)
+		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested, revision)
 		if err != nil {
 			continue
 		}
@@ -3462,10 +3495,12 @@ func (j *Jobs) ListActiveForSite(site string) ([]Job, error) {
 		var leaseOwner, leaseToken sql.NullString
 		var leaseExpires, nextAttempt sql.NullInt64
 		var cancelRequested int
-		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested); err != nil {
+
+		var revision int64
+		if err := rows.Scan(&id, &state, &data, &leaseOwner, &leaseToken, &leaseExpires, &nextAttempt, &cancelRequested, &revision); err != nil {
 			return nil, fmt.Errorf("list active jobs for site %s: %w", site, err)
 		}
-		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested)
+		item, err := j.decodeDurableJob(state, data, leaseOwner, leaseToken, leaseExpires, nextAttempt, cancelRequested, revision)
 		if err != nil {
 			return nil, fmt.Errorf("decode active job %s: %w", id, err)
 		}
