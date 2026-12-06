@@ -13,15 +13,16 @@
 On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --staging-only
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 ```
 
-This creates a clearly labeled test installation without requiring backup
-provider credentials. It keeps quota and service-isolation checks enabled.
+This explicitly selects mutable `main` for Operator Beta testing. It creates a
+clearly labeled test installation without requiring backup provider credentials. It keeps quota and service-isolation checks enabled.
 The panel displays a persistent staging warning; never put customer production
-data on this host. To also configure and verify offsite backup storage during
-setup, omit `--staging-only`. Production installs require tested offsite
-backups and are not yet certified by this project.
+data on this host. To configure and verify offsite backup storage during staging tests, omit
+`--staging-only`. Do not use this Beta path for customer production. The default
+stable channel exits before host changes until a supported fresh-install release
+is published.
 
 [`scripts/get-stepanel.sh`](../scripts/get-stepanel.sh) installs the
 bootstrap and preflight packages (`git curl tar coreutils python3 util-linux
@@ -31,11 +32,13 @@ lacks enforced user quotas (skipped with `--dry-run`), creates a
 `stepanel-admin` sudo account with
 [`bootstrap-root-user.sh`](../scripts/bootstrap-root-user.sh) when run as root
 for a normal installation,
-clones or fast-forwards `~/StePanel` (a checkout with local changes is used
-untouched), and runs the [guided installer](#guided-install-from-current-source)
-below. Every host check, the change plan, and each confirmation still come from
-that installer. `--dry-run` skips automatic package installation and account
-creation; when run as root it requires an existing sudo account. It still
+shows and confirms a bootstrap plan before host modifications, then clones or
+fast-forwards `~/StePanel` only if its remote, branch, upstream, and complete
+worktree match the request; mismatched or modified checkouts are refused, and
+`--dir` selects a separate checkout. Quota changes have their own confirmation.
+It then runs the [guided installer](#guided-install-from-current-source)
+below. The guided installer presents a separate host plan and confirmation.
+`--dry-run` skips automatic package installation and account creation; when run as root it requires an existing sudo account. It still
 downloads or updates the checkout, builds local binaries, and may save guided
 settings or rclone credentials, so it is a host-installation plan preview, not
 a read-only run of the entire bootstrap. Options such as `--take-over-host` and

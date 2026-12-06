@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # One-command StePanel setup.
 #
-# Install on a fresh Ubuntu 24.04 server (as root or as a sudo user):
-#   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
-#   Add --staging-only only for a test server that must never host customer data.
+# Current-source Beta install on a staging host (as root or as a sudo user):
+#   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 #
 # Preview the interface on your own Linux machine, with no host changes:
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --preview
 #
 # What it does, in order:
-#   1. Installs the few packages the guided installer needs (git, curl, tar,
+#   1. Shows and confirms the bootstrap plan before changing the host.
+#   2. Installs the few packages the guided installer needs (git, curl, tar,
 #      python3, flock, ss), plus rclone for the production profile.
-#   2. On a server that only has root, creates a normal sudo account
+#   3. On a server that only has root, creates a normal sudo account
 #      (stepanel-admin) through scripts/bootstrap-root-user.sh, then continues
 #      as that account. The build never runs as root.
-#   3. Clones StePanel into ~/StePanel, or fast-forwards an existing clean
-#      checkout there.
-#   4. Starts scripts/install-guided.sh, which checks the host, shows every
+#   4. Clones the explicitly selected source into ~/StePanel, or fast-forwards
+#      a matching, clean checkout there.
+#   5. Starts scripts/install-guided.sh, which checks the host, shows every
 #      change, and asks before it makes any. With --preview it starts the
 #      loopback-only preview instead.
 #
@@ -33,12 +33,17 @@ main() {
   local admin_user=${STEPANEL_BOOTSTRAP_USER:-stepanel-admin}
   # Interactive steps read from the terminal, not from the curl pipe.
   tty=${STEPANEL_GET_TTY:-/dev/tty}
-  local mode=install dir='' dir_set=0
+  local mode=install channel=stable channel_selected=0 dir='' dir_set=0
   local -a passthrough=()
 
   while (($#)); do
     case $1 in
       --preview) mode=preview ;;
+      --edge|--stable)
+        (( channel_selected == 0 )) || usage_error
+        channel=${1#--}
+        channel_selected=1
+        ;;
       --dir)
         [[ $# -ge 2 && -n $2 ]] || usage_error
         dir=$2; dir_set=1; shift
@@ -54,6 +59,12 @@ main() {
   [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   if [[ $mode == preview && ${#passthrough[@]} -gt 0 ]]; then
     fail '--preview cannot be combined with installer options.'
+  fi
+  if [[ $mode != preview && $channel != edge ]]; then
+    fail 'No supported stable release is published for fresh installation. Do not install the known-defective v0.7.0 or unsupported 0.8 snapshot. For a disposable staging host only, explicitly rerun with --edge --staging-only. Production installation remains unavailable until a stable release passes its gates.'
+  fi
+  if [[ -n ${STEPANEL_GET_BRANCH:-} && $channel != edge ]]; then
+    fail 'STEPANEL_GET_BRANCH is only accepted with explicit --edge.'
   fi
 
   step 'StePanel setup'
@@ -97,13 +108,15 @@ main() {
   fi
 
   command -v sudo >/dev/null 2>&1 || fail 'sudo is missing. Run this same command as root once; it will create a sudo account for you.'
+  [[ $dir_set == 1 ]] || dir="$HOME/StePanel"
+  show_bootstrap_plan "$family" "$branch" "$dir" "$dry_run" 0 "$repo_url"
+  confirm_bootstrap_plan
   if (( dry_run )); then
     command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: sudo apt-get install -y git), then retry."
     note '--dry-run skips package installation; the later preflight will list any missing requirements.'
   else
     install_packages "$family" sudo
   fi
-  [[ $dir_set == 1 ]] || dir="$HOME/StePanel"
   fetch_checkout "$repo_url" "$branch" "$dir"
   step 'Starting the guided installer'
   note 'It checks this host first, shows every change it plans, and asks before making any.'
@@ -114,9 +127,10 @@ main() {
 
 usage() {
   cat <<'USAGE'
-usage: get-stepanel.sh [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
+usage: get-stepanel.sh [--stable | --edge] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
 
-  (no options)   Install StePanel on this server with the guided installer.
+  --stable       Use the supported stable release (default; unavailable until a release passes the production gates).
+  --edge         Use current source from main. Beta; use only on a disposable staging host.
   --preview      Run a loopback-only preview on this machine; changes nothing.
   --dir DIR      Checkout location (default: ~/StePanel).
   --staging-only Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
@@ -143,16 +157,93 @@ need_commands() {
   done
 }
 
-# Packages the source bootstrap and host preflight check for. Installing them
-# up front turns the most common preflight blockers into nothing to do.
-install_packages() {
-  local family=$1 runner=${2:-} packages
+bootstrap_package_names() {
+  local family=$1
+  local -a packages
   if [[ $family == apt ]]; then
     packages=(git curl tar coreutils python3 util-linux iproute2 sudo)
   else
     packages=(git curl tar coreutils python3 util-linux iproute sudo)
   fi
   [[ " ${passthrough[*]:-} " == *' --staging-only '* ]] || packages+=(rclone)
+  printf '%s\n' "${packages[*]}"
+}
+
+show_bootstrap_plan() {
+  local family=$1 branch=$2 dir=$3 dry_run=$4 root_bootstrap=$5 repo_url=$6
+  local package_list
+  package_list=$(bootstrap_package_names "$family")
+  step 'Bootstrap change plan'
+  note "Source channel: edge (branch $branch)"
+  note "Repository: $repo_url"
+  note "Checkout: $dir (existing checkouts must match this remote/branch and be clean)"
+  if (( dry_run )); then
+    note 'System packages and bootstrap sudo account: no changes (--dry-run).'
+    note 'The checkout/build and guided settings may still be written; the later host plan is a preview.'
+  else
+    note "Package manager: $([[ $family == apt ]] && printf apt-get || printf dnf); packages checked/installed: $package_list"
+    if (( root_bootstrap )); then
+      note "Sudo account: reuse $admin_user if it exists with sudo/wheel access; otherwise create it and ask you to set its password."
+    else
+      note 'Sudo account: already exists; no account changes are planned.'
+    fi
+  fi
+  note 'Quota setup, if needed, is a separate step that shows its exact change and asks again.'
+  note 'The guided host installer later shows and confirms its own package, service, and configuration plan.'
+}
+
+confirm_bootstrap_plan() {
+  local answer
+  read -r -p 'Continue with these bootstrap steps? [y/N]: ' answer <"$tty" || answer=
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || fail 'Bootstrap cancelled before package, account, quota, or checkout changes.'
+}
+
+canonical_repo_url() {
+  local value=${1%/}
+  value=${value%.git}
+  case $value in
+    git@github.com:*) value="https://github.com/${value#git@github.com:}" ;;
+    ssh://git@github.com/*) value="https://github.com/${value#ssh://git@github.com/}" ;;
+  esac
+  printf '%s\n' "$value"
+}
+
+verify_checkout_identity() {
+  local dir=$1 repo_url=$2 branch=$3 remote_url active_branch upstream changes divergence ahead behind
+  [[ -d $dir && ! -L $dir && -d $dir/.git && -f $dir/go.mod ]] ||
+    fail "$dir is not a supported StePanel Git checkout. Use --dir with a fresh directory."
+  grep -Fq 'module github.com/cyberducttape/StePanel' "$dir/go.mod" ||
+    fail "$dir does not declare the StePanel Go module; use --dir with a fresh directory."
+  remote_url=$(git -C "$dir" remote get-url origin 2>/dev/null) ||
+    fail "$dir has no origin remote; use --dir with a fresh directory."
+  [[ $(canonical_repo_url "$remote_url") == "$(canonical_repo_url "$repo_url")" ]] ||
+    fail "$dir points to a different Git repository ($remote_url); use --dir with a separate StePanel checkout."
+  active_branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) ||
+    fail "$dir is on a detached revision; use --dir with a fresh checkout of $branch."
+  [[ $active_branch == "$branch" ]] ||
+    fail "$dir is on branch $active_branch, but this install selected $branch; use --dir with a separate checkout."
+  upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) ||
+    fail "$dir's branch has no upstream; use --dir with a fresh checkout of $branch."
+  [[ $upstream == "origin/$branch" ]] ||
+    fail "$dir tracks $upstream instead of origin/$branch; use --dir with a separate checkout."
+  divergence=$(git -C "$dir" rev-list --left-right --count HEAD..."$upstream" 2>/dev/null) ||
+    fail "Could not compare $dir with $upstream; use --dir with a fresh checkout."
+  read -r ahead behind <<<"$divergence"
+  [[ $ahead == 0 ]] ||
+    fail "$dir contains $ahead local commit(s) not in $upstream. Preserve them and use --dir with a separate clean checkout."
+  changes=$(git -C "$dir" status --porcelain --untracked-files=all) ||
+    fail "Could not inspect changes in $dir."
+  [[ -z $changes ]] ||
+    fail "$dir contains tracked or untracked changes. Preserve them and rerun with --dir pointing to a separate clean checkout."
+}
+
+# Packages the source bootstrap and host preflight check for. Installing them
+# up front turns the most common preflight blockers into nothing to do.
+install_packages() {
+  local family=$1 runner=${2:-} package_list
+  local -a packages
+  package_list=$(bootstrap_package_names "$family")
+  read -r -a packages <<<"$package_list"
   local -a required=(git curl tar sha256sum python3 flock ss sudo)
   [[ " ${passthrough[*]:-} " == *' --staging-only '* ]] || required+=(rclone)
   if need_commands "${required[@]}"; then
@@ -170,25 +261,21 @@ install_packages() {
   fi
 }
 
-# Clone the checkout, or fast-forward an existing clean one. A checkout with
-# local changes is used as it is, so this never discards anyone's work.
+# Clone the selected checkout, or fast-forward only when repository, branch,
+# upstream, and the full tracked/untracked worktree match the requested source.
 fetch_checkout() {
   local repo_url=$1 branch=$2 dir=$3
   if [[ -e $dir || -L $dir ]]; then
-    [[ -d $dir && ! -L $dir && -d $dir/.git && -f $dir/go.mod ]] &&
-      grep -Fq 'module github.com/cyberducttape/StePanel' "$dir/go.mod" ||
-      fail "$dir already exists and is not a StePanel checkout. Move it aside or pass --dir with another location."
-    if [[ -n $(git -C "$dir" status --porcelain --untracked-files=no) ]]; then
-      step "Using the existing checkout in $dir (it has local changes, so it was not updated)"
-      return 0
-    fi
-    step "Updating the existing checkout in $dir"
-    git -C "$dir" pull --ff-only --quiet ||
+    verify_checkout_identity "$dir" "$repo_url" "$branch"
+    step "Updating the verified $branch checkout in $dir"
+    git -C "$dir" pull --ff-only --quiet origin "$branch" ||
       fail "Could not fast-forward $dir. Resolve it with git, or pass --dir with a fresh location."
+    verify_checkout_identity "$dir" "$repo_url" "$branch"
     return 0
   fi
   step "Downloading StePanel into $dir"
-  git clone --quiet --depth 1 --branch "$branch" "$repo_url" "$dir"
+  git clone --quiet --depth 1 --single-branch --branch "$branch" "$repo_url" "$dir"
+  verify_checkout_identity "$dir" "$repo_url" "$branch"
 }
 
 # Most fresh VPS images ship without the disk quotas StePanel requires. Offer
@@ -216,6 +303,14 @@ root_handoff() {
   local dry_run=0
   [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   [[ $admin_user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || fail 'STEPANEL_BOOTSTRAP_USER must be a simple Linux username.'
+  if [[ $dir_set == 0 ]]; then
+    local planned_home
+    planned_home=$(getent passwd "$admin_user" | cut -d: -f6 || true)
+    [[ -n $planned_home ]] || planned_home="/home/$admin_user"
+    dir="$planned_home/StePanel"
+  fi
+  show_bootstrap_plan "$family" "$branch" "$dir" "$dry_run" 1 "$repo_url"
+  confirm_bootstrap_plan
   if (( dry_run )); then
     command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: apt-get install -y git), then retry."
     note '--dry-run will not install packages or create a sudo account.'
@@ -258,7 +353,7 @@ root_handoff() {
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
   exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" bash -c "set -Eeuo pipefail
-$(declare -f step note fail need_commands fetch_checkout offer_quotas)
+$(declare -f step note fail need_commands canonical_repo_url verify_checkout_identity fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir")
 cd $(printf '%q' "$dir")
 offer_quotas $dry_run

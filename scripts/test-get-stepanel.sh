@@ -43,8 +43,24 @@ if [[ $1 == clone ]]; then
   chmod 0755 "$dir/scripts/install-guided.sh" "$dir/scripts/evaluate-local.sh" "$dir/scripts/enable-quotas.sh"
   exit 0
 fi
+if [[ $1 == -C && $3 == remote && $4 == get-url ]]; then
+  [[ ${WRONG_REMOTE:-0} == 1 ]] && echo https://github.com/other/StePanel.git || echo https://github.com/cyberducttape/StePanel.git
+  exit 0
+fi
+if [[ $1 == -C && $3 == symbolic-ref ]]; then
+  [[ ${WRONG_BRANCH:-0} == 1 ]] && echo other || echo main
+  exit 0
+fi
+if [[ $1 == -C && $3 == rev-parse ]]; then
+  echo origin/main
+  exit 0
+fi
+if [[ $1 == -C && $3 == rev-list ]]; then
+  [[ ${AHEAD_COMMITS:-0} == 1 ]] && echo '1 0' || echo '0 0'
+  exit 0
+fi
 if [[ $1 == -C && $3 == status ]]; then
-  [[ -f $2/DIRTY ]] && echo ' M go.mod'
+  [[ -f $2/DIRTY || ${DIRTY:-0} == 1 ]] && echo '?? unexpected-file'
   exit 0
 fi
 exit 0
@@ -74,33 +90,55 @@ run_get() {
   shift 2
   : > "$log"
   HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
-    STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY=/dev/null \
-    bash "$get" "$@"
+    STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
+    bash "$get" --edge "$@"
 }
 mkdir -p "$tmp/home"
+printf 'yes\n' > "$tmp/answers"
+log="$tmp/install.log"
+
+# Stable is the default and must refuse before package, account, or checkout changes.
+: > "$log"
+if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" 2>&1); then
+  echo 'unsupported stable channel accepted' >&2; exit 1
+fi
+grep -Fq 'No supported stable release is published' <<<"$out"
+[[ ! -s $log ]]
+if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --stable 2>&1); then
+  echo 'explicit unsupported stable channel accepted' >&2; exit 1
+fi
+[[ ! -s $log ]]
+
+# Declining the bootstrap plan makes no package, account, or checkout changes.
+printf 'no\n' > "$tmp/decline"
+if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/decline" bash "$get" --edge 2>&1); then
+  echo 'declined bootstrap plan continued' >&2; exit 1
+fi
+! grep -Eq '^(sudo|apt-get|dnf|git clone)' "$log"
+grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
+printf 'yes\n' > "$tmp/answers"
 
 # Dry-run uses an existing user-level checkout path without installing host
 # packages, then runs the guided host-plan preview.
-log="$tmp/install.log"
 out=$(run_get "$log" "$ubuntu" --dry-run 2>&1)
 if grep -Eq 'apt-get -q (update|install)|dnf -q install' "$log"; then
   echo '--dry-run invoked a package manager' >&2
   exit 1
 fi
-grep -Fq "git clone --quiet --depth 1 --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
+grep -Fq "git clone --quiet --depth 1 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
 # --dry-run only checks quotas; it never offers to change the host.
 grep -Fxq 'enable-quotas --check' "$log"
 ! grep -Fxq 'enable-quotas ' "$log"
 grep -Fq 'Starting the guided installer' <<<"$out"
-grep -Fq -- '--dry-run skips package installation' <<<"$out"
+grep -Fq -- 'System packages and bootstrap sudo account: no changes (--dry-run)' <<<"$out"
 grep -Fq 'Ubuntu 24.04' <<<"$out" && { echo 'recommended host was warned about' >&2; exit 1; }
 grep -Fq '(( dry_run == 0 )) || fail "--dry-run needs an existing sudo account.' "$get"
 
 # Rerun: a clean checkout is fast-forwarded, not recloned.
 out=$(run_get "$log" "$ubuntu" 2>&1)
 grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils python3 util-linux iproute2 sudo rclone' "$log"
-grep -Fq "git -C $tmp/home/StePanel pull --ff-only --quiet" "$log"
+grep -Fq "git -C $tmp/home/StePanel pull --ff-only --quiet origin main" "$log"
 ! grep -Fq 'git clone' "$log"
 grep -Fxq 'install-guided ' "$log"
 # Missing quotas are offered before the installer starts.
@@ -116,12 +154,21 @@ out=$(QUOTAS_READY=1 run_get "$log" "$ubuntu" 2>&1)
 grep -Fxq 'enable-quotas --check' "$log"
 ! grep -Fxq 'enable-quotas ' "$log"
 
-# A checkout with local changes is used untouched.
+# Dirty, wrong-origin, and wrong-branch checkouts are refused before pull.
 touch "$tmp/home/StePanel/DIRTY"
-out=$(run_get "$log" "$ubuntu" 2>&1)
+if out=$(run_get "$log" "$ubuntu" 2>&1); then echo 'dirty checkout accepted' >&2; exit 1; fi
 ! grep -Fq 'pull' "$log"
-grep -Fq 'it has local changes, so it was not updated' <<<"$out"
+grep -Fq 'tracked or untracked changes' <<<"$out"
 rm -f "$tmp/home/StePanel/DIRTY"
+if out=$(WRONG_REMOTE=1 run_get "$log" "$ubuntu" 2>&1); then echo 'wrong-origin checkout accepted' >&2; exit 1; fi
+! grep -Fq 'pull' "$log"
+grep -Fq 'different Git repository' <<<"$out"
+if out=$(WRONG_BRANCH=1 run_get "$log" "$ubuntu" 2>&1); then echo 'wrong-branch checkout accepted' >&2; exit 1; fi
+! grep -Fq 'pull' "$log"
+grep -Fq 'but this install selected main' <<<"$out"
+if out=$(AHEAD_COMMITS=1 run_get "$log" "$ubuntu" 2>&1); then echo 'ahead checkout accepted' >&2; exit 1; fi
+! grep -Fq 'pull' "$log"
+grep -Fq 'local commit(s) not in origin/main' <<<"$out"
 
 # RHEL family uses dnf and is told about the recommended host.
 out=$(run_get "$log" "$rocky" --dir "$tmp/rocky-checkout" 2>&1)
@@ -130,7 +177,7 @@ grep -Fq "$tmp/rocky-checkout" "$log"
 grep -Fq 'recommended, best-tested choice is Ubuntu 24.04' <<<"$out"
 
 # Preview: no package installation and the loopback preview launcher.
-out=$(run_get "$log" "$ubuntu" --preview --dir "$tmp/preview" 2>&1)
+out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --preview --dir "$tmp/preview" 2>&1)
 grep -Fxq 'evaluate-local' "$log"
 ! grep -Eq '^(sudo|apt-get|dnf) ' "$log"
 
@@ -139,13 +186,13 @@ if out=$(run_get "$log" "$arch" 2>&1); then echo 'unsupported distribution accep
 grep -Fq 'Unsupported distribution: arch' <<<"$out"
 mkdir -p "$tmp/foreign"
 if out=$(run_get "$log" "$ubuntu" --dir "$tmp/foreign" 2>&1); then echo 'foreign directory accepted' >&2; exit 1; fi
-grep -Fq 'is not a StePanel checkout' <<<"$out"
+grep -Fq 'not a supported StePanel Git checkout' <<<"$out"
 if out=$(run_get "$log" "$ubuntu" --preview --dry-run 2>&1); then echo 'mixed options accepted' >&2; exit 1; fi
 grep -Fq 'cannot be combined' <<<"$out"
 if out=$(run_get "$log" "$ubuntu" --bogus 2>&1); then echo 'unknown option accepted' >&2; exit 1; fi
 grep -Fq 'usage: get-stepanel.sh' <<<"$out"
 if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
-  STEPANEL_GET_TTY="$tmp/no-such-tty" bash "$get" 2>&1); then
+  STEPANEL_GET_TTY="$tmp/no-such-tty" bash "$get" --edge 2>&1); then
   echo 'install without a terminal accepted' >&2
   exit 1
 fi
@@ -153,8 +200,8 @@ grep -Fq 'needs a terminal' <<<"$out"
 
 # The README and installation guide advertise the same command.
 command_line='curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash'
-grep -Fq "$command_line" "$ROOT_DIR/README.md"
-grep -Fq "$command_line" "$ROOT_DIR/docs/INSTALLATION.md"
-grep -Fq "$command_line" "$get"
+grep -Fq 'bash -s -- --edge --staging-only' "$ROOT_DIR/README.md"
+grep -Fq 'bash -s -- --edge --staging-only' "$ROOT_DIR/docs/INSTALLATION.md"
+grep -Fq 'bash -s -- --edge --staging-only' "$get"
 
 echo 'one-command bootstrap contract passed'

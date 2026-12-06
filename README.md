@@ -77,7 +77,7 @@ Pick one. Each is a single command.
 | I want to… | Run this | What happens |
 | --- | --- | --- |
 | Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) | Builds and opens the panel on `127.0.0.1` in your browser. No sign-in, no host changes. |
-| Try it on a server | [Install on a server](#install-on-a-server) | Installs a clearly labeled staging host, checks quotas and isolation, and asks before every host change. |
+| Try StePanel on a server | [Install on a server](#install-on-a-server) | Starts the current-source Beta on a disposable staging host after showing a bootstrap plan. |
 
 ### Preview on your computer (no host changes)
 
@@ -97,10 +97,14 @@ Use a **fresh, disposable Ubuntu 24.04 server** that you can reach over SSH or
 the provider's web console. Then run, as root or as a sudo user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --staging-only
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 ```
 
-That one command:
+This explicitly selects the mutable `main` branch for Operator Beta testing; it is not suitable for customer production. The default stable channel currently stops before host changes because no supported stable fresh-install release is published. Production upgrades and installs remain unavailable until a release passes its gates.
+
+Before it changes the host, the bootstrap displays and asks you to confirm its own plan. That plan lists packages, any root-only sudo account creation, and the checkout. Quota setup has a separate confirmation; the guided installer then shows its host change plan.
+
+After confirmation, it:
 
 1. installs the few packages it needs (Git, curl, Python 3; no backup provider is needed for staging);
 2. on a root-only server, creates a `stepanel-admin` sudo account and asks you
@@ -113,8 +117,9 @@ That one command:
 
 When it finishes it prints your sign-in address. Point your hostname's DNS at
 the server, open ports 80 and 443, sign in, and follow the **First-run
-checklist** on the overview page. Run the same command again later to upgrade.
-If setup stops partway, it says what happened and what to do next; see
+checklist** on the overview page. Re-running with `--edge` follows current `main`;
+review the changes first and use only for staging. If setup stops partway, it
+says what happened and what to do next; see
 [installer recovery](docs/INSTALLER_RECOVERY.md).
 
 For a host-plan preview, add `--dry-run`. It skips automatic package
@@ -126,8 +131,9 @@ it does not make the whole bootstrap read-only.
 **What you need ready:** a domain name for the panel and an authenticator app
 for two-factor sign-in. To test backup and restore workflows, also prepare an
 off-site destination such as S3, Backblaze B2, Google Drive, OneDrive, or SFTP,
-then run the same command without `--staging-only`. Never put customer
-production data on a staging-only host. StePanel also needs disk quotas, which
+for staging backup tests. Never put customer production data on a staging-only
+host. A production install command is intentionally unavailable until a supported
+stable release is published. StePanel also needs disk quotas, which
 most fresh servers do not have yet: on the usual ext4 disk the command offers
 to turn them on for you (it shows the one-line `/etc/fstab` change and asks
 first; no reboot). On other filesystems the installer stops before changing
