@@ -475,3 +475,42 @@ func TestOffsiteRestoreEvidenceFailureIsAWarningNotAFailure(t *testing.T) {
 		t.Fatalf("evidence write failure not reported as a warning: %+v", failed)
 	}
 }
+
+// Installation progress distinguishes a full application restore test from
+// an archive-only check, so fleet readiness cannot count the latter as a
+// proven restore.
+func TestInstallationProgressCountsOnlyApplicationRestoreTests(t *testing.T) {
+	f := newRecoveryFixture(t)
+	progress := func() installationProgressResponse {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/install/progress", nil)
+		request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, "admin"))
+		f.app.installationProgress(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("progress = %d %s", response.Code, response.Body.String())
+		}
+		var decoded installationProgressResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return decoded
+	}
+	if err := f.rehearse(t, context.Background(), durableBackupRehearsalRequest{Site: "account", Backup: f.backup, Actor: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := progress(); got.SiteCount != 1 || got.RehearsedSiteCount != 1 || got.ApplicationTestedSiteCount != 0 {
+		t.Fatalf("after an archive-only rehearsal: %+v, want 1 site, 1 rehearsed, 0 application-tested", got)
+	}
+	proof := filepath.Join(recoveryProofDir(t), "recovery-proof")
+	if err := os.WriteFile(proof, []byte("#!/bin/sh\n[ -f \"$2/site/public/index.html\" ]\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.app.Config.RecoveryProofCommand = proof
+	if err := f.rehearse(t, context.Background(), durableBackupRehearsalRequest{Site: "account", Backup: f.backup, Actor: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := progress(); got.ApplicationTestedSiteCount != 1 {
+		t.Fatalf("after an application restore test: %+v, want 1 application-tested", got)
+	}
+}

@@ -8,6 +8,9 @@
   if (!list || !progress || !window.StepanelAPI) return;
 
   const isAdmin = document.body.dataset.isAdministrator === 'true';
+  const readiness = document.querySelector('#recoveryReadiness');
+  const readinessFacts = document.querySelector('#recoveryReadinessFacts');
+  const readinessNext = document.querySelector('#recoveryReadinessNext');
   const canCreateSite = Boolean(document.querySelector('#siteCreateForm'));
   let requestGeneration = 0;
   let controller;
@@ -92,11 +95,14 @@
     progress.textContent = 'Checking your workspace…';
     let notificationSetupIsOnlyHealthIssue = false;
 
-    const [sitesResult, backupsResult, readinessResult] = await Promise.allSettled([
+    const [sitesResult, backupsResult, readinessResult, fleetResult] = await Promise.allSettled([
       window.StepanelInventory?.getSites() || StepanelAPI.get('/api/sites/overview', { cache: 'no-store', signal }),
       window.StepanelInventory?.getBackupSummaries() || StepanelAPI.get('/api/backups/summary', { cache: 'no-store', signal }),
       isAdmin
         ? StepanelAPI.get('/api/health/operational', { expectedStatus: [200, 503], cache: 'no-store', signal })
+        : Promise.resolve(null),
+      isAdmin && readiness
+        ? StepanelAPI.get('/api/install/progress', { cache: 'no-store', signal })
         : Promise.resolve(null),
     ]);
     if (generation !== requestGeneration) return;
@@ -122,6 +128,7 @@
       ]);
     }
     if (generation !== requestGeneration) return;
+    renderRecoveryReadiness(sites, backupSummaries, fleetResult);
     const steps = [];
     let alertVerificationStep;
 
@@ -392,6 +399,54 @@
     progress.textContent = attention
       ? `${completed} of ${steps.length} essentials complete · ${attention} need attention or could not be checked.`
       : `${completed} of ${steps.length} essentials complete.`;
+  };
+
+  // Fleet-wide recovery readiness, kept apart from the first-site checklist:
+  // the checklist is done once one website is protected, while every other
+  // website may still lack a verified backup or a full restore test.
+  const renderRecoveryReadiness = (sites, backupSummaries, fleetResult) => {
+    if (!readiness || !readinessFacts || !readinessNext) return;
+    if (!sites || sites.length === 0) {
+      readiness.hidden = true;
+      return;
+    }
+    readiness.hidden = false;
+    const active = new Set(sites.map((site) => site.site));
+    const verified = new Set((backupSummaries || [])
+      .filter((summary) => active.has(summary.site) && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
+      .map((summary) => summary.site)).size;
+    const fleet = fleetResult?.status === 'fulfilled' ? fleetResult.value : null;
+    const tested = fleet && Number.isInteger(fleet.application_tested_site_count) ? Math.min(fleet.application_tested_site_count, sites.length) : null;
+    const fact = (label, value) => {
+      const row = document.createElement('div');
+      row.append(text('dt', '', label), text('dd', '', value));
+      return row;
+    };
+    readinessFacts.replaceChildren(
+      fact('Websites', String(sites.length)),
+      fact('Verified backups', backupSummaries ? `${verified} of ${sites.length}` : 'Unavailable'),
+      fact('Full restore tested', tested === null ? 'Unavailable' : `${tested} of ${sites.length}`),
+    );
+    const link = (href, label) => {
+      const anchor = document.createElement('a');
+      anchor.href = href;
+      anchor.textContent = label;
+      return anchor;
+    };
+    if (tested === null) {
+      readinessNext.replaceChildren(document.createTextNode(`Restore test status could not be checked: ${message(fleetResult?.reason)}. Refresh the status to try again.`));
+      return;
+    }
+    const needBackup = sites.length - verified;
+    const needTest = sites.length - tested;
+    if (needBackup === 0 && needTest === 0) {
+      readinessNext.replaceChildren(document.createTextNode('Every website has a verified backup and has passed a full restore test.'));
+      return;
+    }
+    const parts = [];
+    if (backupSummaries && needBackup > 0) parts.push(`${needBackup} ${needBackup === 1 ? 'website still needs' : 'websites still need'} a verified backup`);
+    if (needTest > 0) parts.push(`${needTest} ${needTest === 1 ? 'website still needs' : 'websites still need'} a full restore test`);
+    readinessNext.replaceChildren(document.createTextNode(`${parts.join('; ')}. `), link('#backups', 'Open Backups'), document.createTextNode(' to run them.'));
   };
 
   let refreshTimer;

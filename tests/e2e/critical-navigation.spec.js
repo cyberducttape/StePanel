@@ -1288,3 +1288,30 @@ test('a site creation conflict offers the earlier request or a confirmed new one
   expect(keys[2]).toBeTruthy();
   expect(keys[2]).not.toBe(keys[0]);
 });
+
+test('overview shows recovery readiness across every website, not just the first', async ({ page }) => {
+  const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const sites = ['alpha', 'bravo', 'charlie'].map((site) => ({ site, exists: true, domains: [] }));
+  await page.route('**/api/sites/overview*', (route) => route.fulfill(json({ sites })));
+  await page.route('**/api/backups/summary*', (route) => route.fulfill(json({
+    summaries: [
+      { site: 'alpha', last_verified_backup: { verified_at: '2026-12-01T10:00:00Z' } },
+      { site: 'bravo', last_verified_backup: { verified_at: '2026-12-02T10:00:00Z' } },
+      { site: 'charlie' },
+    ],
+  })));
+  await page.route('**/api/install/progress', (route) => route.fulfill(json({
+    site_count: 3, rehearsed_site_count: 2, application_tested_site_count: 1,
+  })));
+  await page.goto('/');
+  const readiness = page.locator('#recoveryReadiness');
+  await expect(readiness).toBeVisible();
+  await expect(readiness.getByRole('heading', { name: 'Website recovery readiness' })).toBeVisible();
+  const facts = readiness.locator('#recoveryReadinessFacts');
+  await expect(facts).toContainText('Websites3');
+  await expect(facts).toContainText('Verified backups2 of 3');
+  await expect(facts).toContainText('Full restore tested1 of 3');
+  await expect(readiness.locator('#recoveryReadinessNext')).toContainText('1 website still needs a verified backup; 2 websites still need a full restore test.');
+  await expect(readiness.getByRole('link', { name: 'Open Backups' })).toHaveAttribute('href', '#backups');
+  await checkA11y(page);
+});

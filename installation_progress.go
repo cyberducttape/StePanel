@@ -7,8 +7,12 @@ import (
 )
 
 type installationProgressResponse struct {
-	SiteCount                    int        `json:"site_count"`
-	RehearsedSiteCount           int        `json:"rehearsed_site_count"`
+	SiteCount          int `json:"site_count"`
+	RehearsedSiteCount int `json:"rehearsed_site_count"`
+	// ApplicationTestedSiteCount counts active sites whose newest attempted
+	// full application restore passed. RehearsedSiteCount also counts
+	// archive-only checks, which do not prove the application starts.
+	ApplicationTestedSiteCount   int        `json:"application_tested_site_count"`
 	FirstWebsiteComplete         bool       `json:"first_website_complete"`
 	RecoveryVerificationComplete bool       `json:"recovery_verification_complete"`
 	OffsiteRestoreVerified       bool       `json:"offsite_restore_verified"`
@@ -46,11 +50,21 @@ func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var passed map[string]struct{}
+	var applicationProofs map[string]time.Time
 	if a.Recovery != nil {
 		passed, err = a.Recovery.LatestPassingSites(ctx)
+		if err == nil {
+			applicationProofs, err = a.Recovery.LatestApplicationProofs(ctx)
+		}
 		if err != nil {
 			http.Error(w, "installation recovery progress is unavailable", http.StatusServiceUnavailable)
 			return
+		}
+	}
+	applicationTested := 0
+	for site := range active {
+		if _, ok := applicationProofs[site]; ok {
+			applicationTested++
 		}
 	}
 	rehearsedCount := 0
@@ -85,6 +99,7 @@ func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, installationProgressResponse{
 		SiteCount:                    len(active),
 		RehearsedSiteCount:           rehearsedCount,
+		ApplicationTestedSiteCount:   applicationTested,
 		FirstWebsiteComplete:         len(active) > 0,
 		RecoveryVerificationComplete: recoveryComplete,
 		OffsiteRestoreVerified:       offsiteVerified,
