@@ -1244,3 +1244,47 @@ test('recovery status shows evidence level, successful test, measured recovery, 
   await expect(panel).toContainText('Last successful remote restore');
   await expect(panel).toContainText('does not by itself prove application health');
 });
+
+test('a site creation conflict offers the earlier request or a confirmed new one', async ({ page }) => {
+  const keys = [];
+  await page.route('**/api/sites', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const key = route.request().headers()['idempotency-key'];
+    keys.push(key);
+    // Like the server: every retry with the conflicting key is refused.
+    if (key === keys[0]) {
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: 'A request to create this site was already accepted with different details, such as another WordPress password.',
+          code: 'idempotency_conflict', job_id: 'job-earlier', site: 'conflict-site', status_url: '/api/jobs/job-earlier',
+        }),
+      });
+    }
+    return route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'second request reached the server' }) });
+  });
+  await page.goto('/#sites');
+  await page.locator('#siteCreateTemplate').selectOption('php');
+  await page.locator('#siteCreateDomain').fill('conflict.example.test');
+  await page.locator('#siteCreateName').fill('conflict-site');
+  await page.locator('#siteCreateForm button[type="submit"]').click();
+
+  const status = page.locator('#siteCreateStatus');
+  await expect(status).toContainText('A request to create conflict-site was already accepted with different details');
+  await expect(status.getByRole('link', { name: 'Open the earlier request' })).toHaveAttribute('href', '#jobs');
+  // The conflicting key is kept until the operator chooses to start over.
+  await page.locator('#siteCreateForm button[type="submit"]').click();
+  await expect(status).toContainText('already accepted with different details');
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+
+  await status.getByRole('button', { name: 'Start a new request' }).click();
+  const dialog = page.locator('dialog.confirm-dialog');
+  await expect(dialog).toContainText('Start a new request only if that one failed or was cancelled');
+  await dialog.getByRole('button', { name: 'Start a new request' }).click();
+  await expect(status).toContainText('second request reached the server');
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).toBeTruthy();
+  expect(keys[2]).not.toBe(keys[0]);
+});

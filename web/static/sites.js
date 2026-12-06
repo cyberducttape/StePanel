@@ -3248,8 +3248,9 @@
       }
       createStatus.textContent = `Queuing ${site}…`;
       let queued = null;
+      const createRequest = { site, template, ...placement, ...wordpress };
       try {
-        const operation = await api.postOperation('/api/sites', { site, template, ...placement, ...wordpress });
+        const operation = await api.postOperation('/api/sites', createRequest);
         queued = operation.data;
         createStatus.textContent = `Creating ${site}: setting up your website…`;
         // Use the shared durable-job waiter: it reconciles events against the
@@ -3317,6 +3318,10 @@
           createStatus.append(document.createTextNode(` The site was created, but its list could not refresh: ${error.message}`));
         }
       } catch (error) {
+        if (!queued && error.status === 409 && error.data?.code === 'idempotency_conflict') {
+          showCreationConflict(site, createRequest, createStatus);
+          return;
+        }
         // The job was accepted before waiting began. Preserve that fact and
         // give the operator a route to its durable record instead of implying
         // the site creation itself failed.
@@ -3325,6 +3330,34 @@
           : error.message;
       }
     }));
+  }
+
+  // A retry reuses its operation key so a lost response never queues a
+  // duplicate. If the details changed (for example a new WordPress password),
+  // the server refuses the key and names the request it already accepted.
+  // Offer that request, or a deliberate new one; never drop the key silently.
+  function showCreationConflict(site, createRequest, createStatus) {
+    const activityHref = isAdministrator ? '#jobs' : '#activity';
+    const restart = el('button', { type: 'button', className: 'secondary' }, 'Start a new request');
+    restart.addEventListener('click', async () => {
+      const confirmed = await confirmDangerous({
+        title: `Start a new request for ${site}?`,
+        message: `StePanel already accepted a request to create ${site}. Check it in ${isAdministrator ? 'Recent jobs' : 'Activity'} first. Start a new request only if that one failed or was cancelled; if it is still running or finished, the new request is refused because ${site} is busy or already exists.`,
+        actionLabel: 'Start a new request',
+        typedConfirmation: false,
+      });
+      if (!confirmed) return;
+      await api.clearOperationKey('/api/sites', createRequest);
+      createStatus.textContent = `Starting a new request for ${site}…`;
+      createForm.requestSubmit();
+    });
+    createStatus.replaceChildren(
+      document.createTextNode(`A request to create ${site} was already accepted with different details, such as another WordPress password. `),
+      el('a', { href: activityHref }, 'Open the earlier request'),
+      document.createTextNode(' to follow it, or '),
+      restart,
+      document.createTextNode('.'),
+    );
   }
 
   let gridLoaded = false;

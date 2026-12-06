@@ -307,7 +307,17 @@ func (a *App) replaySiteCreation(w http.ResponseWriter, site, operationKey, dige
 		queuedPassword = queued.WordPress.AdminPassword
 	}
 	if queued.RequestDigest == "" || subtle.ConstantTimeCompare([]byte(queued.RequestDigest), []byte(digest)) != 1 || subtle.ConstantTimeCompare([]byte(queuedPassword), []byte(adminPassword)) != 1 {
-		http.Error(w, ErrIdempotencyConflict.Error(), http.StatusConflict)
+		// Name the operation this key already started. Only the client that
+		// generated the key can present it, and the browser uses this to offer
+		// opening that operation or deliberately starting a new request,
+		// rather than retrying the conflicting key forever.
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error":      "A request to create this site was already accepted with different details, such as another WordPress password.",
+			"code":       "idempotency_conflict",
+			"job_id":     job.ID,
+			"site":       site,
+			"status_url": "/api/jobs/" + job.ID,
+		})
 		return true
 	}
 	response := map[string]string{"job_id": job.ID, "site": queued.Site, "template": queued.Template, "status_url": "/api/jobs/" + job.ID}

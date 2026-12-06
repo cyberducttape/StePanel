@@ -335,7 +335,19 @@ func TestWordPressCreationRetryMustRepeatThePassword(t *testing.T) {
 		t.Fatalf("identical retry = %d %v", code, again)
 	}
 	changed := strings.Replace(journeyWordPress, "a-very-long-admin-password-123", "another-long-admin-password-456", 1)
-	if code, _ := post(changed); code != http.StatusConflict {
+	code, conflict := post(changed)
+	if code != http.StatusConflict {
 		t.Fatalf("retry with another password = %d, want 409", code)
+	}
+	// The conflict names the accepted operation so the browser can offer to
+	// open it instead of retrying the same key forever; it never echoes either
+	// password.
+	if conflict["code"] != "idempotency_conflict" || conflict["job_id"] != first["job_id"] || conflict["status_url"] != "/api/jobs/"+first["job_id"].(string) {
+		t.Fatalf("conflict response = %v, want the accepted job %v", conflict, first["job_id"])
+	}
+	for _, value := range conflict {
+		if text, _ := value.(string); strings.Contains(text, "admin-password") {
+			t.Fatalf("conflict response leaks a password: %v", conflict)
+		}
 	}
 }
