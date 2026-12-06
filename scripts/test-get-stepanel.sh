@@ -85,6 +85,14 @@ printf 'ID="rocky"\nID_LIKE="rhel centos fedora"\nVERSION_ID="9.4"\n' > "$rocky"
 arch="$tmp/os-arch"
 printf 'ID=arch\n' > "$arch"
 
+# Pin the facts the read-only compatibility check inspects to a supported
+# server, so the test does not depend on the machine running it.
+mkdir -p "$tmp/systemd" "$tmp/root"
+printf 'MemTotal:        2015000 kB\nSwapTotal:        1048576 kB\n' > "$tmp/meminfo"
+export STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_VIRT=none \
+  STEPANEL_GET_ROOT="$tmp/root" STEPANEL_GET_MEMINFO="$tmp/meminfo" STEPANEL_GET_FREE_KIB=20000000 \
+  STEPANEL_GET_FSTYPE__var_www=ext4 STEPANEL_GET_FSTYPE__home=ext4
+
 run_get() {
   local log=$1 os=$2
   shift 2
@@ -203,6 +211,34 @@ command_line='curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePane
 grep -Fq "$command_line -s -- --edge --staging-only" "$ROOT_DIR/README.md"
 grep -Fq "$command_line -s -- --edge --staging-only" "$ROOT_DIR/docs/INSTALLATION.md"
 grep -Fq "$command_line -s -- --edge --staging-only" "$get"
+
+# The compatibility check runs before the first change and refuses servers
+# StePanel cannot run on, or that need preparing, without changing anything.
+expect_refused() {
+  local label=$1 message=$2; shift 2
+  local out
+  if out=$(env "$@" HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --edge 2>&1 </dev/null); then
+    echo "$label: incompatible server accepted" >&2; exit 1
+  fi
+  grep -Fq -- "$message" <<<"$out" || { echo "$label: missing '$message' in: $out" >&2; exit 1; }
+  grep -Fq 'Nothing was changed' <<<"$out" || { echo "$label: did not say nothing changed" >&2; exit 1; }
+  if grep -Eq '^(sudo|apt-get|dnf|git clone|enable-quotas|install-guided)' "$log"; then
+    echo "$label: changed the host before refusing: $(cat "$log")" >&2; exit 1
+  fi
+  grep -Fq 'Continue with these bootstrap steps' <<<"$out" && { echo "$label: asked for the bootstrap plan before refusing" >&2; exit 1; }
+  : > "$log"
+}
+: > "$log"
+expect_refused container 'This is a lxc container' STEPANEL_GET_VIRT=lxc
+expect_refused arch 'CPU architecture riscv64 is not supported' STEPANEL_GET_ARCH=riscv64
+expect_refused systemd 'systemd is not running' STEPANEL_GET_SYSTEMD_DIR="$tmp/no-systemd"
+mkdir -p "$tmp/root/usr/local/cpanel"
+expect_refused panel 'Another hosting control panel is installed (/usr/local/cpanel)'
+rm -rf "$tmp/root/usr/local/cpanel"
+expect_refused filesystem '/home is on a btrfs filesystem' STEPANEL_GET_FSTYPE__home=btrfs
+printf 'MemTotal:        1000000 kB\nSwapTotal:              0 kB\n' > "$tmp/lowmem"
+expect_refused memory 'needs at least 2 GiB of RAM plus swap' STEPANEL_GET_MEMINFO="$tmp/lowmem"
+expect_refused disk 'needs about 3 GiB free' STEPANEL_GET_FREE_KIB=1000000
 
 # The bootstrap refuses a checkout with untracked files, so everything the
 # guided installer builds into the checkout must be ignored, or rerunning the

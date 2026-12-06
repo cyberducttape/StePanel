@@ -102,6 +102,10 @@ main() {
 
   { : <"$tty"; } 2>/dev/null || fail 'The guided installer asks questions, so it needs a terminal. Connect over SSH or the provider console and run this command again.'
 
+  # Read-only: refuse a host StePanel cannot run on before installing a
+  # package, creating an account, or touching quotas.
+  check_host_compatibility
+
   if (( EUID == 0 )); then
     root_handoff "$family" "$repo_url" "$branch" "$admin_user" "$dir" "$dir_set" "${passthrough[@]}"
     return
@@ -155,6 +159,110 @@ need_commands() {
   for name in "$@"; do
     command -v "$name" >/dev/null 2>&1 || return 1
   done
+}
+
+# check_host_compatibility inspects the host without changing it. Problems the
+# installer cannot fix (wrong architecture, no systemd, a container, another
+# control panel, an unsupported filesystem) stop here, before the first change.
+# Missing packages, quotas and swap are listed as things to prepare. Each fact
+# can be supplied by STEPANEL_GET_* for scripts/test-get-stepanel.sh.
+check_host_compatibility() {
+  local -a unsupported=() prepare=()
+  local arch virt mem_kib=0 swap_kib=0 key value _ free_kib fstype path existing marker
+  local root=${STEPANEL_GET_ROOT:-}
+  step 'Checking this server (read-only)'
+
+  arch=${STEPANEL_GET_ARCH:-$(uname -m)}
+  case $arch in
+    x86_64|amd64|aarch64|arm64) note "Architecture: $arch" ;;
+    *) unsupported+=("CPU architecture $arch is not supported; use an x86_64 or arm64 server.") ;;
+  esac
+
+  if [[ -d ${STEPANEL_GET_SYSTEMD_DIR:-/run/systemd/system} ]]; then
+    note 'Service manager: systemd'
+  else
+    unsupported+=('systemd is not running, so StePanel cannot manage its services. Use a full Linux VM or VPS booted with systemd.')
+  fi
+
+  virt=${STEPANEL_GET_VIRT:-}
+  if [[ -z $virt ]]; then
+    if command -v systemd-detect-virt >/dev/null 2>&1; then
+      virt=$(systemd-detect-virt --container 2>/dev/null) || virt=none
+    elif [[ -e /.dockerenv || -e /run/.containerenv ]]; then
+      virt=container
+    else
+      virt=none
+    fi
+  fi
+  if [[ $virt != none ]]; then
+    unsupported+=("This is a $virt container. Containers cannot enable the filesystem quotas StePanel requires; use a full VM or VPS (KVM, VMware, Hyper-V, Xen or bare metal).")
+  fi
+
+  for marker in /usr/local/cpanel /usr/local/psa /usr/local/directadmin /usr/local/hestia /usr/local/vesta /usr/local/ispconfig /www/server/panel /home/clp /usr/local/CyberCP; do
+    if [[ -e $root$marker ]]; then
+      unsupported+=("Another hosting control panel is installed ($marker). StePanel needs a server of its own; use a fresh one.")
+      break
+    fi
+  done
+
+  while IFS=': ' read -r key value _; do
+    case $key in
+      MemTotal) mem_kib=$value ;;
+      SwapTotal) swap_kib=$value ;;
+    esac
+  done <"${STEPANEL_GET_MEMINFO:-/proc/meminfo}" 2>/dev/null || true
+  if [[ $mem_kib =~ ^[0-9]+$ && $swap_kib =~ ^[0-9]+$ ]] && (( mem_kib > 0 )); then
+    note "Memory: $(( mem_kib / 1024 )) MiB RAM, $(( swap_kib / 1024 )) MiB swap"
+    # Building from source peaks near 2 GiB (the Caddy build, measured with
+    # two compile jobs); see docs/INSTALLATION.md#build-resources.
+    if (( mem_kib + swap_kib < 2 * 1024 * 1024 )); then
+      prepare+=("Building StePanel from source needs at least 2 GiB of RAM plus swap; this server has $(( (mem_kib + swap_kib) / 1024 )) MiB. Add swap first, for example: sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile (see docs/INSTALLATION.md#build-resources).")
+    fi
+  fi
+
+  free_kib=${STEPANEL_GET_FREE_KIB:-}
+  if [[ -z $free_kib ]] && command -v df >/dev/null 2>&1; then
+    free_kib=$(df -Pk -- "${HOME:-/}" 2>/dev/null | { read -r _; read -r _ _ _ value _; printf '%s' "${value:-}"; }) || free_kib=
+  fi
+  if [[ $free_kib =~ ^[0-9]+$ ]]; then
+    note "Free disk space for the source build: $(( free_kib / 1024 )) MiB"
+    (( free_kib >= 3 * 1024 * 1024 )) ||
+      prepare+=("The source build needs about 3 GiB free (toolchain, module and build caches); free some space on the filesystem holding ${HOME:-/}.")
+  fi
+
+  for path in /var/www /home; do
+    value=STEPANEL_GET_FSTYPE_${path//[^a-z]/_}
+    fstype=${!value:-}
+    if [[ -z $fstype ]] && command -v stat >/dev/null 2>&1; then
+      existing=$path
+      while [[ ! -e $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
+      fstype=$(stat -f -c %T -- "$existing" 2>/dev/null) || fstype=
+    fi
+    case $fstype in
+      '') ;;
+      ext2/ext3|ext4) note "Filesystem for $path: ext4 (quotas can be enabled in place)" ;;
+      xfs) note "Filesystem for $path: XFS (quotas need a mount option and a reboot; the installer explains how)" ;;
+      *) unsupported+=("$path is on a $fstype filesystem, which cannot enforce the per-user disk quotas StePanel requires. Use ext4 or XFS.") ;;
+    esac
+  done
+
+  if (( ${#unsupported[@]} )); then
+    printf '
+This server cannot run StePanel:
+' >&2
+    printf '  - %s
+' "${unsupported[@]}" >&2
+    fail 'Nothing was changed. Choose a server that meets the requirements in docs/INSTALLATION.md#supported-operating-systems.'
+  fi
+  if (( ${#prepare[@]} )); then
+    printf '
+Prepare this before installing:
+' >&2
+    printf '  - %s
+' "${prepare[@]}" >&2
+    fail 'Nothing was changed. Rerun this command after preparing the server.'
+  fi
+  note 'Compatible. Missing packages and disk quotas are set up in the next steps, each after you confirm it.'
 }
 
 bootstrap_package_names() {
