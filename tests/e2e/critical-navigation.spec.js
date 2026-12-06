@@ -889,7 +889,7 @@ test('navigation: cPanel migration controls render', async ({ page }) => {
 
 test('cPanel staged upload remains available after revisiting migrations', async ({ page }) => {
   await page.route('**/api/cpmove/uploads', (route) => route.fulfill({ json: {
-    uploads: [{ id: 'saved-upload', filename: 'customer-backup.tar.gz', size: 2048, expires_at: new Date(Date.now() + 3600000).toISOString() }],
+    uploads: [{ id: 'saved-upload', filename: 'customer-backup.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() }],
   } }));
   await page.route('**/api/cpmove/inspect', (route) => route.fulfill({ json: {
     upload_id: 'saved-upload', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
@@ -904,6 +904,39 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup.tar.gz');
   await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toContainText('Transfer plan');
   await expect(page.locator('#cpmoveStatus')).toContainText('Saved archive ready');
+});
+
+test('cPanel interrupted uploads resume from the server-saved byte offset', async ({ page }) => {
+  const offsets = [];
+  await page.route('**/api/cpmove/uploads', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      uploads: [{ id: 'partial-upload', filename: 'customer-backup.tar.gz', size: 7, uploaded_bytes: 3, complete: false, expires_at: new Date(Date.now() + 86400000).toISOString() }],
+    } });
+    const request = route.request().postDataJSON();
+    expect(request.upload_id).toBe('partial-upload');
+    return route.fulfill({ json: { upload_id: 'partial-upload', uploaded_bytes: 3, size: 7 } });
+  });
+  await page.route('**/api/cpmove/uploads/partial-upload', (route) => {
+    if (route.request().method() === 'PUT') {
+      offsets.push(Number(route.request().headers()['upload-offset']));
+      return route.fulfill({ json: { uploaded_bytes: 7, size: 7 } });
+    }
+    return route.fulfill({ json: { upload_id: 'partial-upload', complete: true } });
+  });
+  await page.route('**/api/cpmove/inspect', (route) => route.fulfill({ json: {
+    upload_id: 'partial-upload', archive_bytes: 7, expanded_bytes: 10, database_count: 0,
+    mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+    components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+    dns_cutover_checklist: [], source_scan_recommended: false,
+  } }));
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  const resume = page.getByRole('button', { name: /Resume customer-backup\.tar\.gz/ });
+  await expect(resume).toContainText('3 B of 7 B');
+  const chooserPromise = page.waitForEvent('filechooser');
+  await resume.click();
+  await (await chooserPromise).setFiles({ name: 'customer-backup.tar.gz', mimeType: 'application/gzip', buffer: Buffer.from('archive') });
+  await expect(page.locator('#cpmoveStatus')).toContainText('Ready:');
+  expect(offsets).toEqual([3]);
 });
 
 test('high-risk change confirmation exposes the complete review plan', async ({ page }) => {
@@ -948,6 +981,14 @@ test('high-risk change confirmation exposes the complete review plan', async ({ 
 });
 
 test('cPanel preflight exposes compatibility evidence and downloadable report', async ({ page }) => {
+  await page.route('**/api/cpmove/uploads', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { uploads: [] } });
+    return route.fulfill({ json: { upload_id: 'fixture-upload', uploaded_bytes: 0, size: 7 } });
+  });
+  await page.route('**/api/cpmove/uploads/fixture-upload', (route) => {
+    if (route.request().method() === 'PUT') return route.fulfill({ json: { uploaded_bytes: 7, size: 7 } });
+    return route.fulfill({ json: { upload_id: 'fixture-upload', complete: true } });
+  });
   await page.route('**/api/cpmove/inspect', (route) => route.fulfill({ json: {
     upload_id: 'fixture-upload', archive_bytes: 1024, expanded_bytes: 2048, database_count: 1,
     mailbox_count: 1, dns_zone_count: 1, cron_job_count: 0, has_home: true, has_mysql: true,
@@ -1337,7 +1378,11 @@ test('overview shows recovery readiness across every website, not just the first
     latest_backup_restore_passed_site_count: 1,
     latest_backup_offsite_restore_passed_site_count: 0,
     recovery_evidence_expired_site_count: 0,
-    recovery_sites: [{ site: 'alpha', backup_integrity_state: 'unavailable' }],
+    recovery_sites: [
+      { site: 'alpha', latest_backup: 'alpha-new', latest_backup_verified_at: '2026-12-01T10:00:00Z', backup_integrity_state: 'verified', latest_backup_restore_passed: false, latest_backup_offsite_restore_passed: false },
+      { site: 'bravo', latest_backup: 'bravo-new', latest_backup_verified_at: '2026-12-02T10:00:00Z', backup_integrity_state: 'verified', latest_backup_restore_passed: true, latest_backup_offsite_restore_passed: false },
+      { site: 'charlie', backup_integrity_state: 'no_backups', latest_backup_restore_passed: false, latest_backup_offsite_restore_passed: false },
+    ],
   })));
   await page.goto('/');
   const readiness = page.locator('#recoveryReadiness');

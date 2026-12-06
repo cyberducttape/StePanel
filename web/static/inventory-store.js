@@ -56,19 +56,30 @@
   // interpreted as proof that no backup exists.
   const backupPriority = (summary) => {
     if (!summary) return 5;
-    if (summary.verification_state === 'no_backups' || summary.backup_count === 0) return 0;
+    if (summary.verification_state === 'no_backups' && summary.backup_count === 0) return 0;
     if (summary.verification_state === 'verification_failed') return 1;
     if (summary.verification_state === 'verification_pending') return 2;
     if (summary.verification_state === 'verification_expired') return 3;
     if (summary.verification_state === 'verified' && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at))) return 4;
     return 5;
   };
-  const rankBackupRisks = (sites, summaries) => {
+  const classifyBackupReadiness = (sites, summaries) => {
     const bySite = new Map((Array.isArray(summaries) ? summaries : []).map((summary) => [summary.site, summary]));
-    return [...(Array.isArray(sites) ? sites : [])]
-      .map((site) => ({ site, summary: bySite.get(site.site) || null }))
-      .filter(({ summary }) => backupPriority(summary) < 4)
-      .sort((a, b) => backupPriority(a.summary) - backupPriority(b.summary) || a.site.site.localeCompare(b.site.site));
+    const result = { verified: [], actionable: [], unknown: [] };
+    for (const site of (Array.isArray(sites) ? sites : [])) {
+      const summary = bySite.get(site.site) || null;
+      const item = { site, summary };
+      const priority = backupPriority(summary);
+      if (priority === 4) result.verified.push(item);
+      else if (priority < 4) result.actionable.push(item);
+      else result.unknown.push(item);
+    }
+    result.actionable.sort((a, b) => backupPriority(a.summary) - backupPriority(b.summary) || a.site.site.localeCompare(b.site.site));
+    result.unknown.sort((a, b) => a.site.site.localeCompare(b.site.site));
+    return result;
+  };
+  const rankBackupRisks = (sites, summaries) => {
+    return classifyBackupReadiness(sites, summaries).actionable;
   };
 
   window.addEventListener('stepanel:job-completed', (event) => {
@@ -86,6 +97,7 @@
   window.StepanelInventory = Object.freeze({
     getSites: (options) => get('sites', options),
     getBackupSummaries: (options) => get('backups', options),
+    classifyBackupReadiness,
     rankBackupRisks,
     invalidate,
   });

@@ -28,7 +28,7 @@ done
 doctor_rc=0
 HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
   bash "$get" --doctor --json > "$tmp/doctor.json" || doctor_rc=$?
-[[ $doctor_rc == 0 || $doctor_rc == 1 ]] || { echo "bootstrap doctor failed unexpectedly: $doctor_rc" >&2; exit 1; }
+[[ $doctor_rc =~ ^[0-3]$ ]] || { echo "bootstrap doctor failed unexpectedly: $doctor_rc" >&2; exit 1; }
 python3 - "$tmp/doctor.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as report_file:
@@ -36,10 +36,52 @@ with open(sys.argv[1], encoding="utf-8") as report_file:
 assert report["schema_version"] == 1
 assert report["source"] == "get-stepanel-bootstrap-doctor"
 assert report["read_only"] is True
-assert report["status"] in {"READY", "NEEDS_ATTENTION"}
+assert report["status"] in {"READY", "NEEDS_ATTENTION", "INCOMPLETE", "UNSUPPORTED"}
 assert report["checks"] and all({"name", "status", "message", "remediation"} <= check.keys() for check in report["checks"])
 PY
 [[ ! -e $tmp/doctor-mutations ]] || { echo 'bootstrap doctor attempted installation or compilation' >&2; exit 1; }
+reject_mode_pair() {
+  local first=$1 second=$2 rc=0
+  HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+    bash "$get" "$first" "$second" > /dev/null 2>&1 || rc=$?
+  [[ $rc == 64 ]] || { echo "$first $second returned status $rc, expected 64" >&2; exit 1; }
+}
+reject_mode_pair --doctor --preview
+reject_mode_pair --preview --doctor
+[[ ! -e $tmp/doctor-mutations ]] || { echo 'invalid doctor/preview combination attempted a mutation' >&2; exit 1; }
+incomplete_stubs="$tmp/incomplete-doctor-stubs"
+mkdir -p "$incomplete_stubs"
+for tool in findmnt ss; do
+  cat > "$incomplete_stubs/$tool" <<'STUB'
+#!/usr/bin/env bash
+exit 1
+STUB
+  chmod 0755 "$incomplete_stubs/$tool"
+done
+incomplete_rc=0
+PATH="$incomplete_stubs:$PATH" STEPANEL_GET_VIRT=none STEPANEL_GET_ROOT="$tmp/empty-root" \
+  STEPANEL_GET_SYSTEMD_DIR=/run/systemd/system bash "$get" --doctor --json > "$tmp/incomplete-doctor.json" || incomplete_rc=$?
+[[ $incomplete_rc == 2 || $incomplete_rc == 3 ]] || { echo "unconfirmed quota inspection returned doctor status $incomplete_rc" >&2; exit 1; }
+python3 - "$tmp/incomplete-doctor.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+assert report["status"] != "READY"
+quota_checks = [check for check in report["checks"] if check["name"].startswith("User quotas for ")]
+assert quota_checks and all(check["status"] == "INCOMPLETE" for check in quota_checks)
+PY
+control_os="$tmp/control-os-release"
+printf 'ID="host\013name"\nVERSION_ID="1"\n' > "$control_os"
+control_rc=0
+STEPANEL_GET_OS_RELEASE="$control_os" bash "$get" --doctor --json > "$tmp/control-doctor.json" || control_rc=$?
+[[ $control_rc == 3 ]] || { echo "unsupported control-character host returned doctor status $control_rc" >&2; exit 1; }
+python3 - "$tmp/control-doctor.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+assert report["status"] == "UNSUPPORTED"
+assert any("host\vname" in check["message"] for check in report["checks"])
+PY
 if HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" bash "$get" --json > /dev/null 2>&1; then
   echo '--json without --doctor was accepted' >&2
   exit 1
@@ -48,7 +90,7 @@ fi
 plan_rc=0
 HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
   bash "$get" --plan-only > "$tmp/plan.txt" || plan_rc=$?
-[[ $plan_rc == 0 || $plan_rc == 1 ]] || { echo "unexpected plan-only exit: $plan_rc" >&2; exit 1; }
+[[ $plan_rc =~ ^[0-3]$ ]] || { echo "unexpected plan-only exit: $plan_rc" >&2; exit 1; }
 grep -Fq 'StePanel installation plan (read-only' "$tmp/plan.txt"
 grep -Fq '07/10  Install and configure services' "$tmp/plan.txt"
 grep -Fq '10/10  Test backup recovery' "$tmp/plan.txt"

@@ -18,13 +18,14 @@ func TestCleanupImportStagesRemovesOnlyExpiredRestoreStages(t *testing.T) {
 	keep := filepath.Join(root, "20990101-010101-account")
 	nonStage := filepath.Join(root, "notes")
 	orphanUpload := filepath.Join(root, "upload-old.tar.gz")
+	orphanPartialUpload := filepath.Join(root, "upload-old.partial")
 	orphanWPress := filepath.Join(root, "wpress-upload-old.wpress")
 	for _, path := range []string{old, oldCPMove, keep, nonStage} {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{orphanUpload, orphanWPress} {
+	for _, path := range []string{orphanUpload, orphanPartialUpload, orphanWPress} {
 		if err := os.WriteFile(path, []byte("stale"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +46,7 @@ func TestCleanupImportStagesRemovesOnlyExpiredRestoreStages(t *testing.T) {
 			t.Errorf("old stage still exists: %s: %v", path, err)
 		}
 	}
-	for _, path := range []string{orphanUpload, orphanWPress} {
+	for _, path := range []string{orphanUpload, orphanPartialUpload, orphanWPress} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("orphan upload still exists: %s: %v", path, err)
 		}

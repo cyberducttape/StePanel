@@ -23,7 +23,7 @@ import (
 func main() {
 	defaultURL := strings.TrimSpace(os.Getenv("STEPANEL_URL"))
 	if defaultURL == "" {
-		defaultURL = defaultCLIURL("/etc/ste-panel.env")
+		defaultURL = defaultCLIURL("/etc/stepanel/cli-endpoint")
 	}
 	base := flag.String("url", defaultURL, "StePanel base URL")
 	token := flag.String("token", os.Getenv("STEPANEL_TOKEN"), "scoped API token (prefer STEPANEL_TOKEN)")
@@ -38,32 +38,32 @@ func main() {
 	}
 }
 
-func defaultCLIURL(envPath string) string {
-	data, err := os.ReadFile(envPath)
-	if err != nil {
-		if _, statErr := os.Stat(envPath); statErr == nil {
-			// Native environment files contain secrets and may be unreadable to
-			// the operator account. Their presence still identifies the native
-			// installation and its standard loopback listener.
-			return "http://127.0.0.1:8090"
-		}
-		return "http://127.0.0.1:8080"
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok || key != "STEPANEL_LISTEN" {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		value = strings.Trim(value, "\"'")
-		_, port, err := net.SplitHostPort(value)
-		if err == nil && port != "" {
-			return "http://" + net.JoinHostPort("127.0.0.1", port)
+func defaultCLIURL(endpointPath string) string {
+	if data, err := os.ReadFile(endpointPath); err == nil {
+		candidate := strings.TrimSpace(string(data))
+		if parsed, parseErr := url.Parse(candidate); parseErr == nil && parsed.Scheme == "http" && parsed.Host != "" && parsed.User == nil && (parsed.Path == "" || parsed.Path == "/") && parsed.RawQuery == "" && parsed.Fragment == "" {
+			host, port := parsed.Hostname(), parsed.Port()
+			if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+				if ip.To4() != nil {
+					host = "127.0.0.1"
+				} else {
+					host = "::1"
+				}
+				if port != "" {
+					parsed.Host = net.JoinHostPort(host, port)
+				} else {
+					parsed.Host = host
+				}
+			}
+			return strings.TrimRight(parsed.String(), "/")
 		}
 	}
-	// Presence of the native installation configuration establishes the
-	// installer default even if the listener key was omitted by an old release.
-	return "http://127.0.0.1:8090"
+	// Older native installations used the standard listener. Do not parse
+	// /etc/ste-panel.env here: it contains credentials and may be root-only.
+	if _, err := os.Stat("/etc/ste-panel.env"); err == nil {
+		return "http://127.0.0.1:8090"
+	}
+	return "http://127.0.0.1:8080"
 }
 
 // runCLI treats standard flag help as successful command output. FlagSet.Parse

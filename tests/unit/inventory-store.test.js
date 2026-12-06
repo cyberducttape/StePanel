@@ -62,6 +62,22 @@ test('backup readiness priorities are shared, risk-ranked, and stable', () => {
   );
 });
 
+test('unknown and malformed backup evidence stays incomplete', () => {
+  const { store } = loadStore();
+  const sites = ['verified', 'unknown-state', 'invalid-date', 'missing-summary', 'no-backup']
+    .map((site) => ({ site }));
+  const summaries = [
+    { site: 'verified', backup_count: 1, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-01T00:00:00Z' } },
+    { site: 'unknown-state', backup_count: 1, verification_state: 'not-a-state' },
+    { site: 'invalid-date', backup_count: 1, verification_state: 'verified', last_verified_backup: { verified_at: 'not a date' } },
+    { site: 'no-backup', backup_count: 0, verification_state: 'no_backups' },
+  ];
+  const readiness = store.classifyBackupReadiness(sites, summaries);
+  assert.deepEqual(Array.from(readiness.verified, ({ site }) => site.site), ['verified']);
+  assert.deepEqual(Array.from(readiness.actionable, ({ site }) => site.site), ['no-backup']);
+  assert.deepEqual(Array.from(readiness.unknown, ({ site }) => site.site), ['invalid-date', 'missing-summary', 'unknown-state']);
+});
+
 test('completed site and backup jobs invalidate their related summaries', async () => {
   const { store, requests, listeners } = loadStore();
   const first = store.getBackupSummaries();

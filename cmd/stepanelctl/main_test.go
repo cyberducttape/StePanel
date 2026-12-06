@@ -16,14 +16,20 @@ import (
 	"github.com/cyberducttape/StePanel/sdk/go/stepanel"
 )
 
-func TestDefaultCLIURLUsesNativeInstallationListener(t *testing.T) {
+func TestDefaultCLIURLUsesPublicNativeEndpoint(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ste-panel.env")
-	if err := os.WriteFile(path, []byte("STEPANEL_LISTEN=0.0.0.0:8123\n"), 0600); err != nil {
+	path := filepath.Join(dir, "cli-endpoint")
+	if err := os.WriteFile(path, []byte("http://[::1]:8123\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultCLIURL(path); got != "http://[::1]:8123" {
+		t.Fatalf("defaultCLIURL = %q", got)
+	}
+	if err := os.WriteFile(path, []byte("http://0.0.0.0:8123\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got := defaultCLIURL(path); got != "http://127.0.0.1:8123" {
-		t.Fatalf("defaultCLIURL = %q", got)
+		t.Fatalf("custom endpoint = %q", got)
 	}
 	if got := defaultCLIURL(filepath.Join(dir, "missing")); got != "http://127.0.0.1:8080" {
 		t.Fatalf("development default = %q", got)

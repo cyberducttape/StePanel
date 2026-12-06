@@ -1281,6 +1281,7 @@ managed_targets=(
   "$APP_DIR/stepanel"
   /usr/local/sbin/stepanel-root
   /usr/local/bin/stepanelctl
+  /etc/stepanel/cli-endpoint
   "$APP_DIR/integrations/install-fail2ban.sh"
   /usr/local/sbin/stepanel-appctl
   "$WPCLI"
@@ -1425,6 +1426,7 @@ fi
 install -m 0755 "$ROOT_DIR/stepanel" "$APP_DIR/stepanel"
 install -m 0755 -o root -g root "$ROOT_DIR/stepanel-root" /usr/local/sbin/stepanel-root
 install -m 0755 -o root -g root "$ROOT_DIR/stepanelctl" /usr/local/bin/stepanelctl
+printf '%s\n' 'http://127.0.0.1:8090' > "$INSTALL_TXN/cli-endpoint"
 printf '%s\n' "$AUDIT_KEY" > "$INSTALL_TXN/audit.key"
 install -m 0600 -o root -g root "$INSTALL_TXN/audit.key" /etc/stepanel-audit.key
 install -m 0755 "$ROOT_DIR/deploy/integrations/install-fail2ban.sh" "$APP_DIR/integrations/install-fail2ban.sh"
@@ -1487,6 +1489,7 @@ install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-site-loc
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh" /usr/local/lib/stepanel/quota-state.sh
 # The tenant egress policy that app and task units include (stepanel-appctl).
 install -d -m 0755 -o root -g root /etc/stepanel
+install -m 0644 -o root -g root "$INSTALL_TXN/cli-endpoint" /etc/stepanel/cli-endpoint
 printf '%s\n' "$TENANT_EGRESS_LINES" > "$INSTALL_TXN/tenant-egress.units"
 tenant_egress_tmp=$(mktemp /etc/stepanel/.tenant-egress.XXXXXX)
 TXN_TEMPS+=("$tenant_egress_tmp")

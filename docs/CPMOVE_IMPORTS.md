@@ -93,6 +93,14 @@ automatically.
 
 ## Archive resource limits
 
+Large archives upload in resumable 32 MiB chunks. StePanel keeps the last
+durable byte offset in private server-side staging, so a refresh, sign-in
+renewal, or interrupted network transfer does not require starting over. Open
+**Staged uploads**, choose **Resume**, and select the same local archive; the
+transfer continues from the saved offset. Partial transfers expire within
+seven days, subject to the configured staging retention policy. Once complete,
+the archive remains available for inspection and import for 24 hours.
+
 Inspection and extraction independently enforce a maximum of 50,000 tar
 headers, 64 MiB of retained normalized-path bookkeeping, and 128 path
 components. A lower `STEPANEL_MAX_ARCHIVE_ENTRIES` value lowers the cPanel

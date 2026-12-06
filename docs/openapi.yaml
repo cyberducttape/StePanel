@@ -1334,7 +1334,7 @@ paths:
   /api/v1/cpmove/uploads:
     get:
       summary: List the current administrator's staged cPanel archives
-      description: Returns only completed, unexpired staged uploads owned by the authenticated administrator. The archive itself remains private and must pass checksum validation before it is inspected or imported.
+      description: Returns unexpired staged uploads owned by the authenticated administrator. Partial transfers can be resumed from uploaded_bytes; completed archives remain private and pass checksum validation before inspection or import.
       responses:
         '200':
           description: Staged migration uploads, newest first, limited to 20
@@ -1348,14 +1348,62 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, filename, size, created_at, expires_at]
+                      required: [id, filename, size, uploaded_bytes, complete, created_at, expires_at]
                       properties:
                         id: {type: string}
                         filename: {type: string}
                         size: {type: integer, format: int64}
+                        uploaded_bytes: {type: integer, format: int64}
+                        complete: {type: boolean}
                         created_at: {type: string, format: date-time}
                         expires_at: {type: string, format: date-time}
         '503': {description: Staged migration inventory is temporarily unavailable}
+    post:
+      summary: Start or resume an owner-scoped cPanel archive transfer
+      description: Supplying upload_id resumes that exact authenticated administrator's partial transfer after filename and size are checked. Partial archives are private and retained for up to seven days, subject to configured staging retention.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, size]
+              properties:
+                filename: {type: string, maxLength: 255}
+                size: {type: integer, format: int64, minimum: 1, maximum: 42949672960}
+                upload_id: {type: string, description: Resume this exact owner-scoped partial transfer}
+      responses:
+        '201': {description: New resumable upload created}
+        '200': {description: Requested owner-scoped transfer resumed; uploaded_bytes is the durable offset}
+        '413': {description: Archive exceeds the configured cPanel upload limit}
+  /api/v1/cpmove/uploads/{upload_id}:
+    parameters:
+      - name: upload_id
+        in: path
+        required: true
+        schema: {type: string}
+    put:
+      summary: Append one chunk to a cPanel archive transfer
+      parameters:
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema: {type: integer, format: int64, minimum: 0}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary, maxLength: 33554432}
+      responses:
+        '200': {description: Chunk durably written; response includes the next uploaded_bytes offset}
+        '409': {description: Offset is stale; use the current server-reported offset}
+        '413': {description: Chunk exceeds 32 MiB or archive limit}
+    post:
+      summary: Validate and finalize a completely transferred cPanel archive
+      responses:
+        '200': {description: Archive finalized and ready for inspection}
+        '409': {description: Upload is incomplete}
+        '422': {description: Archive is not a valid supported cPanel backup}
   /api/v1/cpmove/import:
     post:
       summary: Queue a cPanel restore

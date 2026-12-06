@@ -10,6 +10,7 @@
   const user = form.querySelector('input[name="username"]');
   const database = form.querySelector('input[name="restore_databases"]');
   let inspection;
+  let resumeUpload;
   let uploadID = '';
   let currentPreview;
   let destinationPlan;
@@ -41,7 +42,7 @@
   const stagedHeading = document.createElement('h3');
   stagedHeading.textContent = 'Staged uploads';
   const stagedDescription = document.createElement('p');
-  stagedDescription.textContent = 'Completed uploads are kept for 24 hours and remain available after a page refresh or sign-in renewal.';
+  stagedDescription.textContent = 'Interrupted transfers are kept for up to seven days (subject to the server retention setting); completed archives are kept for 24 hours. Both survive a page refresh or sign-in renewal.';
   const stagedList = document.createElement('ul');
   stagedList.setAttribute('aria-live', 'polite');
   stagedSection.append(stagedHeading, stagedDescription, stagedList);
@@ -188,11 +189,19 @@
         const resume = document.createElement('button');
         resume.type = 'button';
         resume.className = 'button-secondary';
-        resume.textContent = `Continue ${upload.filename} · ${formatBytes(upload.size)}`;
+        resume.textContent = upload.complete
+          ? `Continue ${upload.filename} · ${formatBytes(upload.size)}`
+          : `Resume ${upload.filename} · ${formatBytes(upload.uploaded_bytes)} of ${formatBytes(upload.size)}`;
         const expires = document.createElement('small');
         expires.textContent = ` Available until ${new Date(upload.expires_at).toLocaleString()}.`;
         resume.addEventListener('click', async () => {
           resume.disabled = true;
+          if (!upload.complete) {
+            resumeUpload = upload;
+            file.click();
+            resume.disabled = false;
+            return;
+          }
           StepanelUI.setStatus(status, 'Checking the saved archive before continuing…', 'pending');
           try {
             const info = await StepanelAPI.request('/api/cpmove/inspect', {
@@ -373,10 +382,17 @@
     preview.replaceChildren();
     StepanelUI.setStatus(result, '');
     const chosen = file.files && file.files[0];
+    const resume = resumeUpload;
+    resumeUpload = null;
     if (!chosen) {
       file.required = true;
       label.textContent = 'Choose .tar.gz backup';
       StepanelUI.setStatus(status, 'Choose a backup to inspect it before restoring.');
+      return;
+    }
+    if (resume && (chosen.name !== resume.filename || chosen.size !== resume.size)) {
+      StepanelUI.setStatus(status, `Choose the same archive (${resume.filename}, ${formatBytes(resume.size)}) to resume its saved transfer.`, 'error');
+      file.value = '';
       return;
     }
     const controller = new AbortController();
@@ -386,35 +402,54 @@
     button.disabled = true;
     cancelUpload.hidden = false;
     label.textContent = chosen.name;
-    StepanelUI.setStatus(status, `Uploading ${formatBytes(chosen.size)} backup…`, 'pending');
-    const body = new FormData(); body.append('backup', chosen);
+    let uploadIDForResume = resume?.id || '';
+    let currentOffset = resume?.uploaded_bytes || 0;
     try {
-      const info = await StepanelAPI.request('/api/cpmove/inspect', {
-        method: 'POST', body, signal: controller.signal,
-        onUploadProgress: (progress) => {
-          if (progress.complete) {
-            StepanelUI.setStatus(status, 'Upload received; inspecting backup contents…', 'pending');
-          } else if (progress.percent !== null) {
-            StepanelUI.setStatus(status, `Uploading backup… ${progress.percent}% (${formatBytes(progress.loaded)} of ${formatBytes(progress.total)})`, 'pending');
-          } else {
-            StepanelUI.setStatus(status, `Uploading backup… ${formatBytes(progress.loaded)} transferred`, 'pending');
-          }
-        },
+      const transfer = await StepanelAPI.request('/api/cpmove/uploads', {
+        method: 'POST',
+        json: { filename: chosen.name, size: chosen.size, ...(uploadIDForResume ? { upload_id: uploadIDForResume } : {}) },
+        signal: controller.signal,
       });
+      uploadIDForResume = transfer.upload_id;
+      const chunkSize = 32 * 1024 * 1024;
+      currentOffset = transfer.uploaded_bytes;
+      for (; currentOffset < chosen.size;) {
+        const end = Math.min(currentOffset + chunkSize, chosen.size);
+        const chunk = chosen.slice(currentOffset, end);
+        StepanelUI.setStatus(status, `Uploading backup… ${Math.floor(currentOffset * 100 / chosen.size)}% (${formatBytes(currentOffset)} of ${formatBytes(chosen.size)}). You can leave and resume this transfer later.`, 'pending');
+        const result = await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, {
+          method: 'PUT', body: chunk, headers: { 'Upload-Offset': String(currentOffset) }, signal: controller.signal,
+          timeout: 10 * 60 * 1000,
+          onUploadProgress: (progress) => {
+            const sent = Math.min(progress.loaded, chunk.size);
+            StepanelUI.setStatus(status, `Uploading backup… ${Math.floor((currentOffset + sent) * 100 / chosen.size)}% (${formatBytes(currentOffset + sent)} of ${formatBytes(chosen.size)}).`, 'pending');
+          },
+        });
+        currentOffset = result.uploaded_bytes;
+      }
+      StepanelUI.setStatus(status, 'Upload received; validating archive contents…', 'pending');
+      await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, { method: 'POST', json: {}, signal: controller.signal });
+      const info = await StepanelAPI.request('/api/cpmove/inspect', { method: 'POST', json: { upload_id: uploadIDForResume }, signal: controller.signal });
       uploadID = info.upload_id;
       info.archive = chosen.name;
       currentPreview = info;
       if (info.database_count > 0) database.checked = true;
       renderPreview(info);
+      loadStagedUploads();
       button.disabled = true;
       StepanelUI.setStatus(status, `Ready: ${summary(info)}. DNS records and scheduled task commands are not imported; the result will show observed schedules and cutover work.`, 'warning');
     } catch (error) {
       file.required = true;
       if (error.kind === 'aborted') {
-        StepanelUI.setStatus(status, 'Upload cancelled. Select the backup again to retry.', 'warning');
+        StepanelUI.setStatus(status, `Upload paused at ${formatBytes(currentOffset)}. Reopen Staged uploads and choose the same archive to resume; received bytes are kept for seven days.`, 'warning');
+      } else if (error.status === 422) {
+        StepanelUI.setStatus(status, `This file is not a valid supported cPanel backup. Choose a different .tar.gz archive.`, 'error');
+      } else if (uploadIDForResume) {
+        StepanelUI.setStatus(status, `${error.message} Reopen Staged uploads and choose the same archive to resume from the last saved chunk.`, 'error');
       } else {
-        StepanelUI.setStatus(status, `${error.message} Select the backup again to retry.`, 'error');
+        StepanelUI.setStatus(status, `${error.message} Resolve this issue, then select the archive to start the upload.`, 'error');
       }
+      loadStagedUploads();
     } finally {
       if (inspection === controller) {
         inspection = null;
@@ -423,6 +458,7 @@
       }
     }
   });
+  file.addEventListener('cancel', () => { resumeUpload = null; });
 
   cancelUpload.addEventListener('click', () => inspection?.abort());
 
