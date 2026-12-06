@@ -150,4 +150,31 @@ if STEPANEL_PREVIEW_PORT=80 bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" >"$tm
 fi
 grep -Fq 'STEPANEL_PREVIEW_PORT must be a port number' "$tmp/bad-port"
 
+# Only one preview may use this checkout's state at a time. A running preview
+# (the panel keeps the script's PID through exec) blocks a second start; a
+# stale PID file, or a reused PID now running something else, does not.
+pid_file="$ROOT_DIR/data/.evaluation/preview.pid"
+[[ -s $pid_file ]] || { echo 'preview did not record its process' >&2; exit 1; }
+bash -c 'sleep 30; :' "$binary" &
+running_pid=$!
+printf '%s http://127.0.0.1:8081\n' "$running_pid" > "$pid_file"
+if EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/second-output" 2>&1; then
+  kill "$running_pid" 2>/dev/null || true # best-effort: test process cleanup
+  echo 'a second preview started against the same state directory' >&2
+  exit 1
+fi
+kill "$running_pid" 2>/dev/null || true # best-effort: test process cleanup
+wait "$running_pid" 2>/dev/null || true
+grep -Fq 'already running at http://127.0.0.1:8081' "$tmp/second-output" || { cat "$tmp/second-output" >&2; exit 1; }
+printf '%s http://127.0.0.1:8081\n' "$running_pid" > "$pid_file"
+EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/stale-output" 2>&1 ||
+  { cat "$tmp/stale-output" >&2; echo 'a stale preview PID blocked the preview' >&2; exit 1; }
+sleep 30 &
+unrelated_pid=$!
+printf '%s http://127.0.0.1:8081\n' "$unrelated_pid" > "$pid_file"
+EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/reused-output" 2>&1 ||
+  { kill "$unrelated_pid" 2>/dev/null; echo 'an unrelated process with a recorded PID blocked the preview' >&2; exit 1; }
+kill "$unrelated_pid" 2>/dev/null || true # best-effort: test process cleanup
+wait "$unrelated_pid" 2>/dev/null || true
+
 echo 'local evaluation entrypoint contract passed'

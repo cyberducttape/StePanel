@@ -38,6 +38,21 @@ fi
 mkdir -p -- "$state_dir"
 [[ ! -L $state_dir ]] || { echo "Refusing symlinked evaluation state path: $state_dir" >&2; exit 1; }
 chmod 0700 "$state_dir"
+
+# One preview per checkout: a second one would share this control-plane
+# database, audit log, job state and website folders. The panel is started
+# with exec, so it keeps this script's process ID, recorded below.
+pid_file="$state_dir/preview.pid"
+if [[ -f $pid_file && ! -L $pid_file ]]; then
+  running_pid='' running_url=''
+  read -r running_pid running_url <"$pid_file" || true
+  if [[ $running_pid =~ ^[0-9]+$ ]] && kill -0 "$running_pid" 2>/dev/null &&
+    ps -p "$running_pid" -o args= 2>/dev/null | grep -Fq -- "$binary"; then
+    echo "A StePanel preview from this checkout is already running at ${running_url:-the address shown in its terminal} (process $running_pid)." >&2
+    echo 'Use that preview, or stop it with Ctrl-C before starting another one.' >&2
+    exit 1
+  fi
+fi
 key_file="$state_dir/audit.key"
 if [[ -e $key_file || -L $key_file ]]; then
   if [[ ! -f $key_file || -L $key_file || $(stat -c %u "$key_file") != "$EUID" || $(stat -c %a "$key_file") != 600 ]]; then
@@ -90,6 +105,9 @@ if port_in_use "$port"; then
 fi
 export STEPANEL_LISTEN=127.0.0.1:$port
 url="http://127.0.0.1:$port"
+staged_pid=$(mktemp "$state_dir/.preview-pid.XXXXXX")
+printf '%s %s\n' "$$" "$url" >"$staged_pid"
+mv -f -- "$staged_pid" "$pid_file"
 export STEPANEL_AUDIT_KEY="$audit_key"
 # Keep every persistence and managed-file root inside the evaluation sandbox.
 # The caller may already have a real data/ tree in this checkout; a local
