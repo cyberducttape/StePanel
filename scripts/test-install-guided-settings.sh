@@ -93,7 +93,7 @@ secure_line=$(grep -n 'secure_install_settings_file "\$CONFIG_FILE" "\$CONFIG_SN
   exit 1
 }
 
-grep -Fq 'No system services were changed. Your saved settings at $CONFIG_FILE can be reused;' "$repo/install.sh" || {
+grep -Fq 'Installation cancelled: no packages, services or configuration were changed. Your saved settings at $CONFIG_FILE can be reused;' "$repo/install.sh" || {
   echo 'installer cancellation must distinguish saved setup settings from system-service changes' >&2
   exit 1
 }

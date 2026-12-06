@@ -29,6 +29,11 @@ SETUP_ONLY=0
 # an upgrade and asks before changing anything, as --guided does. Without it
 # a --config run stays unattended, for automation.
 CONFIRM_PLAN=0
+# --print-install-profile --config FILE prints the settings file's install
+# profile and exits without changing anything. The guided wrapper uses it
+# because a file this installer secured is root-owned 0600 and unreadable to
+# the user running the wrapper.
+PRINT_INSTALL_PROFILE=0
 INSTALL_PROFILE_OPTION=""
 CONFIG_FILE=""
 INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--confirm-plan] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
@@ -49,6 +54,7 @@ while (( $# > 0 )); do
     --guided) GUIDED=1 ;;
     --setup-only) SETUP_ONLY=1 ;;
     --confirm-plan) CONFIRM_PLAN=1 ;;
+    --print-install-profile) PRINT_INSTALL_PROFILE=1 ;;
     --config)
       [[ $# -ge 2 && -n $2 ]] || { echo "--config requires a file ($INSTALL_USAGE)" >&2; exit 64; }
       CONFIG_FILE=$2; shift ;;
@@ -67,6 +73,18 @@ fi
 # and for saved settings or upgrades when --confirm-plan asks for it.
 CONFIRM_HOST_CHANGES=0
 if (( GUIDED || CONFIRM_PLAN )); then CONFIRM_HOST_CHANGES=1; fi
+if (( PRINT_INSTALL_PROFILE )); then
+  [[ -n $CONFIG_FILE ]] || { echo "--print-install-profile requires --config FILE ($INSTALL_USAGE)" >&2; exit 64; }
+  command -v python3 >/dev/null 2>&1 || { echo 'python3 is required to read the settings file.' >&2; exit 1; }
+  [[ $CONFIG_FILE == /* ]] || CONFIG_FILE="$PWD/$CONFIG_FILE"
+  # shellcheck source=deploy/lib/install-env-file.sh
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy/lib/install-env-file.sh"
+  profile_snapshot=$(read_settings_snapshot "$CONFIG_FILE" "${SUDO_UID:-0}") || exit $?
+  unset STEPANEL_INSTALL_PROFILE
+  load_env_snapshot "$profile_snapshot" "$CONFIG_FILE"
+  printf '%s\n' "${STEPANEL_INSTALL_PROFILE:-production}"
+  exit 0
+fi
 early_host_requirements=()
 command -v python3 >/dev/null 2>&1 || early_host_requirements+=(python3)
 command -v ss >/dev/null 2>&1 || early_host_requirements+=(ss)

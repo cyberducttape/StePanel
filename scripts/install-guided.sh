@@ -84,16 +84,6 @@ if (( config_seen )); then
     echo "$config_path must be owned by root or the invoking user, private, and have one link." >&2
     exit 1
   }
-  config_profile=$(awk -F '"' '$1 == "STEPANEL_INSTALL_PROFILE=" { print $2; exit }' "$config_path")
-  case $config_profile in
-    ''|production) ;;
-    staging-only)
-      if [[ " ${install_args[*]} " != *' --staging-only '* ]]; then
-        install_args+=(--staging-only)
-      fi
-      ;;
-    *) echo "$config_path has unsupported STEPANEL_INSTALL_PROFILE '$config_profile'." >&2; exit 1 ;;
-  esac
 fi
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -142,6 +132,24 @@ command -v -- "$sudo_bin" >/dev/null 2>&1 || {
   echo 'sudo is required to configure host services.' >&2
   exit 1
 }
+
+if (( config_seen )); then
+  # Read the profile as root through the installer's own no-follow parser: a
+  # settings file the installer secured is root-owned 0600 and unreadable here.
+  config_profile=$("$sudo_bin" "$repo_root/install.sh" --print-install-profile --config "$config_path") || {
+    echo "Could not read the install profile from $config_path." >&2
+    exit 1
+  }
+  case $config_profile in
+    production) ;;
+    staging-only)
+      if [[ " ${install_args[*]} " != *' --staging-only '* ]]; then
+        install_args+=(--staging-only)
+      fi
+      ;;
+    *) echo "$config_path has unsupported STEPANEL_INSTALL_PROFILE '$config_profile'." >&2; exit 1 ;;
+  esac
+fi
 
 preflight_failed=0
 if ! bash "$repo_root/scripts/install-build-preflight.sh"; then

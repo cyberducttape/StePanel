@@ -81,6 +81,11 @@ if [[ ${1:-} == awk ]]; then
   printf '%s\n' "${SELECTED_WEBSERVER:-caddy}"
   exit
 fi
+# The real installer reads the profile as root; stand in for it here.
+if [[ ${1:-} == */install.sh && ${2:-} == --print-install-profile ]]; then
+  printf '%s\n' "${CONFIG_TEST_PROFILE:-production}"
+  exit
+fi
 # The leftovers classifier reports a clean host unless a case sets one.
 if [[ ${2:-} == */install-leftovers.sh ]]; then
   echo "${LEFTOVERS_STATE:-none}"
@@ -253,6 +258,22 @@ env GO=go SUDO=sudo SUDO_LOG="$tmp/config-sudo.log" \
 grep -Fq 'skipping the selected web-server build' "$tmp/config.out"
 [[ ! -e $fake_repo/caddy ]]
 grep -Fq 'install-host-preflight.sh' "$tmp/config-sudo.log"
+
+# A settings file the installer already secured is root-owned 0600, so the
+# wrapper cannot read it. It must read the profile through the privileged
+# installer, never by itself (an owner-unreadable mode stands in for root ownership),
+# and carry a staging-only profile through to the install.
+unreadable_config="$tmp/secured.env"
+printf 'STEPANEL_INSTALL_PROFILE="staging-only"\n' > "$unreadable_config"
+chmod 0200 "$unreadable_config"
+env GO=go SUDO=sudo SUDO_LOG="$tmp/secured-sudo.log" GO_LOG="$tmp/secured-go.log" \
+  PATH="$fake_bin:$PATH" BUILD_ID=secured-build GOTOOLCHAIN=auto CONFIG_TEST_PROFILE=staging-only \
+  bash "$fake_repo/scripts/install-guided.sh" --config "$unreadable_config" --dry-run \
+  > "$tmp/secured.out" 2>&1 || { cat "$tmp/secured.out" >&2; echo 'a root-secured settings file could not be reused' >&2; exit 1; }
+grep -Fq -- "install.sh --print-install-profile --config $unreadable_config" "$tmp/secured-sudo.log"
+[[ $(tail -n 1 "$tmp/secured-sudo.log") == "./install.sh --config $unreadable_config --dry-run --staging-only" ]] || {
+  echo "staging-only profile was not carried through: $(tail -n 1 "$tmp/secured-sudo.log")" >&2; exit 1; }
+chmod 0600 "$unreadable_config"
 
 # A saved Apache profile must not compile or publish the optional Caddy binary.
 apache_config="$tmp/apache.env"
