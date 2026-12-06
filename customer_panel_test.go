@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func newCustomerPanelApp(t *testing.T) *App {
@@ -279,5 +280,35 @@ func TestDurableSiteJobsAcceptLocalPreviewAdministrator(t *testing.T) {
 	a.Auth.Enabled = true
 	if _, err := a.authorizeDurableSiteJobForTenant("demo", developmentAdminActor, "", true, false); err == nil {
 		t.Fatal("authenticated panel accepted the development actor as administrator")
+	}
+}
+
+// Installation progress reports server-wide totals (every site, restore
+// rehearsals, alert tests). A customer owner's role grants every customer
+// scope, admin:read included, so only an administrator check keeps it out.
+func TestCustomerCannotReadServerInstallationProgress(t *testing.T) {
+	a := newCustomerPanelApp(t)
+	request := func() *http.Request {
+		return asCustomer(httptest.NewRequest(http.MethodGet, "/api/install/progress", nil), "alice")
+	}
+	reached := false
+	probe := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// The customer request authenticates, so the old any-user route let it in.
+	old := httptest.NewRecorder()
+	a.Auth.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.requireCustomerScope(w, r, "admin:read") {
+			probe.ServeHTTP(w, r)
+		}
+	})).ServeHTTP(old, request())
+	if !reached {
+		t.Fatalf("test setup: the customer request did not authenticate (status %d)", old.Code)
+	}
+	w := httptest.NewRecorder()
+	a.registerRoutes(fstest.MapFS{}).ServeHTTP(w, request())
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("customer installation progress = %d %s, want 403", w.Code, w.Body.String())
 	}
 }
