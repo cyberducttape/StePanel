@@ -76,6 +76,7 @@ Pick one. Each is a single command.
 
 | I want to… | Run this | What happens |
 | --- | --- | --- |
+| Check whether a server is suitable | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor` | Runs a read-only host check before StePanel or `stepanelctl` is installed. Add `--json` for a redacted machine-readable report. |
 | Preview StePanel locally, no system configuration | [Run it locally](#local-evaluation) | Downloads/builds the panel and keeps disposable demo data in the checkout; does not configure system services. |
 | Try StePanel on a server | [Install on a server](#install-on-a-server) | Starts the current-source Beta on a disposable staging host after showing a bootstrap plan. |
 
@@ -102,6 +103,20 @@ the provider's web console. Then run, as root or as a sudo user:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 ```
+
+To check a server first, run the same bootstrap with `--doctor`. It works
+before installing packages or downloading/building StePanel, makes no host
+changes, and exits nonzero when a requirement needs attention. Add `--json`
+to receive a support report without credentials or personal account data:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor --json
+```
+
+The JSON report includes OS family/version, architecture, virtualization,
+known conflicting panels, required command availability, filesystem types,
+quota verification and resource notes. Review it for infrastructure details
+before attaching it to a public issue.
 
 This selects the latest main commit that passed CI and has published binaries. The installer pins the checkout to that exact commit, so a new untested push cannot silently change what this command installs. This Operator Beta channel is not production-certified. The default stable channel stops before host changes because no supported stable fresh-install release is published. `--nightly --staging-only` selects the newest development snapshot; `--source --staging-only` explicitly compiles that snapshot on the host.
 

@@ -9,6 +9,7 @@ mkdir -p "$repo/scripts" "$tmp/bin" "$tmp/build"
 cp "$ROOT_DIR/Makefile" "$repo/Makefile"
 cp "$ROOT_DIR/scripts/evaluate-local.sh" "$repo/scripts/evaluate-local.sh"
 cp "$ROOT_DIR/scripts/evaluate.sh" "$repo/scripts/evaluate.sh"
+cp "$ROOT_DIR/scripts/evaluation-lock.sh" "$repo/scripts/evaluation-lock.sh"
 cp "$ROOT_DIR/scripts/go-toolchain.sh" "$repo/scripts/go-toolchain.sh"
 printf 'module evaluate-test\n\ntoolchain go1.26.11\n' > "$repo/go.mod"
 

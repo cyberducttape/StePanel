@@ -17,6 +17,10 @@ git -C "$checkout" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
 printf 'tracked\n' > "$checkout/tracked"
 git -C "$checkout" add tracked
 git -C "$checkout" -c user.name=t -c user.email=t@t commit -q -m tracked
+mkdir -p "$checkout/scripts"
+cp "$repo/scripts/build-caddy.sh" "$checkout/scripts/build-caddy.sh"
+git -C "$checkout" add scripts/build-caddy.sh
+git -C "$checkout" -c user.name=t -c user.email=t@t commit -q -m 'pin Caddy build inputs'
 git -C "$checkout" remote add origin https://github.com/cyberducttape/StePanel.git
 commit=$(git -C "$checkout" rev-parse HEAD)
 name="stepanel-edge-$commit-linux-amd64.tar.gz"
@@ -38,6 +42,12 @@ source_file="$SERVE_DIR/${url##*/}"
 cp -- "$source_file" "$output"
 SH
 chmod 0755 "$fake_bin/curl"
+cat > "$fake_bin/gh" <<'SH'
+#!/usr/bin/env bash
+[[ ${1:-} == attestation && ${2:-} == verify && -n ${3:-} && ${4:-} == --repo && ${5:-} == cyberducttape/StePanel && ${6:-} == --cert-identity && ${8:-} == --source-ref && ${9:-} == refs/heads/main ]] || exit 2
+[[ ${GH_ATTESTATION_FAIL:-0} != 1 ]]
+SH
+chmod 0755 "$fake_bin/gh"
 export SERVE_DIR="$serve" CURL_LOG="$tmp/curl.log" PATH="$fake_bin:$PATH"
 
 # make_bundle REVISION MODIFIED [EXTRA]: stand-in programs carrying Go's
@@ -47,7 +57,23 @@ make_bundle() {
   rm -rf -- "$stage" "${serve:?}"/*
   mkdir -p "$stage"
   for program in stepanel stepanel-root stepanelctl caddy; do
-    printf '#!/bin/sh\n# build\tvcs.revision=%s\n# build\tvcs.modified=%s\necho %s\n' "$revision" "$modified" "$program" > "$stage/$program"
+    if [[ $program == caddy ]]; then
+      local caddy_version cache_module otter_module
+      caddy_version=$(sed -n 's/^caddy_version=//p' "$checkout/scripts/build-caddy.sh" | head -n 1)
+      cache_module=$(sed -n 's/^cache_module=//p' "$checkout/scripts/build-caddy.sh" | head -n 1)
+      otter_module=$(sed -n 's/^otter_module=//p' "$checkout/scripts/build-caddy.sh" | head -n 1)
+      cat > "$stage/$program" <<CADDY
+#!/bin/sh
+# ${cache_module//@/ } ${otter_module//@/ }
+case \${1:-} in
+  version) echo '$caddy_version test-build' ;;
+  'list-modules') echo '${cache_module%@*} ${otter_module%@*}' ;;
+  *) exit 1 ;;
+esac
+CADDY
+    else
+      printf '#!/bin/sh\n# build\tvcs.revision=%s\n# build\tvcs.modified=%s\necho %s\n' "$revision" "$modified" "$program" > "$stage/$program"
+    fi
     chmod 0700 "$stage/$program"
   done
   local -a members=(stepanel stepanel-root stepanelctl caddy)
@@ -101,7 +127,7 @@ expect_fallback 'not published' 'No pre-built binaries are available'
 
 make_bundle "$commit" false
 printf 'tampered' >> "$serve/$name"
-expect_fallback 'checksum' 'failed their checksum'
+expect_fallback 'checksum' 'failed its checksum'
 
 make_bundle "$commit" false file
 expect_fallback 'extra file' 'exactly the expected programs'
@@ -109,9 +135,9 @@ make_bundle "$commit" false link
 expect_fallback 'symlink' 'exactly the expected programs'
 
 make_bundle 0123456789abcdef0123456789abcdef01234567 false
-expect_fallback 'other commit' 'was not built from commit'
+expect_fallback 'other commit' 'does not report commit'
 make_bundle "$commit" true
-expect_fallback 'modified tree' 'was not built from commit'
+expect_fallback 'modified tree' 'does not report commit'
 
 expect_unsupported() {
   rm -rf -- "$tmp/dest"; mkdir -p "$tmp/dest"

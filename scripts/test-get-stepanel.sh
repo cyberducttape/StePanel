@@ -13,6 +13,39 @@ get="$ROOT_DIR/scripts/get-stepanel.sh"
 grep -Fq "trap 'rm -rf -- \"\$bootstrap_dir\"' EXIT" "$get"
 grep -Fq 'trap - EXIT' "$get"
 
+# A fresh-VPS doctor must run before Git, the application, or a checkout exists,
+# emit valid JSON and leave package/build commands untouched.
+doctor_stubs="$tmp/doctor-stubs"
+mkdir -p "$doctor_stubs"
+for tool in apt-get dnf git go make; do
+  cat > "$doctor_stubs/$tool" <<'STUB'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >> "$DOCTOR_MUTATION_LOG"
+exit 99
+STUB
+  chmod 0755 "$doctor_stubs/$tool"
+done
+doctor_rc=0
+HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+  bash "$get" --doctor --json > "$tmp/doctor.json" || doctor_rc=$?
+[[ $doctor_rc == 0 || $doctor_rc == 1 ]] || { echo "bootstrap doctor failed unexpectedly: $doctor_rc" >&2; exit 1; }
+python3 - "$tmp/doctor.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+assert report["schema_version"] == 1
+assert report["source"] == "get-stepanel-bootstrap-doctor"
+assert report["read_only"] is True
+assert report["status"] in {"READY", "NEEDS_ATTENTION"}
+assert report["checks"] and all({"name", "status", "message", "remediation"} <= check.keys() for check in report["checks"])
+PY
+[[ ! -e $tmp/doctor-mutations ]] || { echo 'bootstrap doctor attempted installation or compilation' >&2; exit 1; }
+if HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" bash "$get" --json > /dev/null 2>&1; then
+  echo '--json without --doctor was accepted' >&2
+  exit 1
+fi
+[[ ! -e $tmp/doctor-mutations ]]
+
 if (( EUID == 0 )); then
   echo 'skipping get-stepanel test as root: the non-root paths are the ones under test'
   exit 0
@@ -111,6 +144,14 @@ run_get() {
     STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
     bash "$get" --edge "$@"
 }
+run_source_get() {
+  local log=$1 os=$2
+  shift 2
+  : > "$log"
+  HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
+    STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
+    bash "$get" --source --staging-only "$@"
+}
 mkdir -p "$tmp/home"
 printf 'yes\n' > "$tmp/answers"
 log="$tmp/install.log"
@@ -143,7 +184,7 @@ if grep -Eq 'apt-get -q (update|install)|dnf -q install' "$log"; then
   echo '--dry-run invoked a package manager' >&2
   exit 1
 fi
-grep -Fq "git clone --quiet --depth 100 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
+grep -Fq "git clone --quiet --depth 1 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
 # --dry-run only checks quotas; it never offers to change the host.
 grep -Fxq 'enable-quotas --check' "$log"
@@ -182,10 +223,10 @@ rm -f "$tmp/home/StePanel/DIRTY"
 if out=$(WRONG_REMOTE=1 run_get "$log" "$ubuntu" 2>&1); then echo 'wrong-origin checkout accepted' >&2; exit 1; fi
 ! grep -Fq 'pull' "$log"
 grep -Fq 'different Git repository' <<<"$out"
-if out=$(WRONG_BRANCH=1 run_get "$log" "$ubuntu" 2>&1); then echo 'wrong-branch checkout accepted' >&2; exit 1; fi
+if out=$(WRONG_BRANCH=1 run_source_get "$log" "$ubuntu" 2>&1); then echo 'wrong-branch checkout accepted' >&2; exit 1; fi
 ! grep -Fq 'pull' "$log"
 grep -Fq 'but this install selected main' <<<"$out"
-if out=$(AHEAD_COMMITS=1 run_get "$log" "$ubuntu" 2>&1); then echo 'ahead checkout accepted' >&2; exit 1; fi
+if out=$(AHEAD_COMMITS=1 run_source_get "$log" "$ubuntu" 2>&1); then echo 'ahead checkout accepted' >&2; exit 1; fi
 ! grep -Fq 'pull' "$log"
 grep -Fq 'local commit(s) not in origin/main' <<<"$out"
 
@@ -239,6 +280,20 @@ expect_refused() {
   grep -Fq 'Continue with these bootstrap steps' <<<"$out" && { echo "$label: asked for the bootstrap plan before refusing" >&2; exit 1; }
   : > "$log"
 }
+expect_source_refused() {
+  local label=$1 message=$2; shift 2
+  local out
+  if out=$(env "$@" HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null); then
+    echo "$label: incompatible source-build server accepted" >&2; exit 1
+  fi
+  grep -Fq -- "$message" <<<"$out" || { echo "$label: missing '$message' in: $out" >&2; exit 1; }
+  grep -Fq 'Nothing was changed' <<<"$out" || { echo "$label: did not say nothing changed" >&2; exit 1; }
+  if grep -Eq '^(sudo|apt-get|dnf|git clone|enable-quotas|install-guided)' "$log"; then
+    echo "$label: changed the host before refusing: $(cat "$log")" >&2; exit 1
+  fi
+  grep -Fq 'Continue with these bootstrap steps' <<<"$out" && { echo "$label: asked for the bootstrap plan before refusing" >&2; exit 1; }
+  : > "$log"
+}
 : > "$log"
 expect_refused container 'This is a lxc container' STEPANEL_GET_VIRT=lxc
 expect_refused arch 'CPU architecture riscv64 is not supported' STEPANEL_GET_ARCH=riscv64
@@ -248,8 +303,8 @@ expect_refused panel 'Another hosting control panel is installed (/usr/local/cpa
 rm -rf "$tmp/root/usr/local/cpanel"
 expect_refused filesystem '/home is on a btrfs filesystem' STEPANEL_GET_FSTYPE__home=btrfs
 printf 'MemTotal:        1000000 kB\nSwapTotal:              0 kB\n' > "$tmp/lowmem"
-expect_refused memory 'needs at least 2 GiB of RAM plus swap' STEPANEL_GET_MEMINFO="$tmp/lowmem"
-expect_refused disk 'needs about 3 GiB free' STEPANEL_GET_FREE_KIB=1000000
+expect_source_refused memory 'needs at least 2 GiB of RAM plus swap' STEPANEL_GET_MEMINFO="$tmp/lowmem"
+expect_source_refused disk 'needs about 3 GiB free' STEPANEL_GET_FREE_KIB=1000000
 
 # With this commit's verified binaries published nothing is compiled, so a
 # small server is not asked for build memory or build disk space.
@@ -299,7 +354,23 @@ done
 usable_stubs="$tmp/usable"
 mkdir -p "$usable_stubs"
 printf '#!/usr/bin/env bash\nprintf "%%s %%s 2026-01-01\\n" "$2" "$PASSWD_STATUS"\n' > "$usable_stubs/passwd"
-printf '#!/usr/bin/env bash\n[[ -n ${SUDO_RULES:-} ]] && printf "%%s\\n" "$SUDO_RULES"\nexit 0\n' > "$usable_stubs/sudo"
+cat > "$usable_stubs/sudo" <<'SUDO'
+#!/usr/bin/env bash
+if [[ ${SUDO_RULES:-} == *NOPASSWD* ]]; then
+  [[ ${1:-} != -n ]] || printf '0\n'
+  exit 0
+fi
+case ${PASSWD_STATUS:-} in
+  P|PS) [[ ${1:-} != -n ]] || printf '0\n'; exit 0 ;;
+  *) exit 1 ;;
+esac
+SUDO
+cat > "$usable_stubs/runuser" <<'RUNUSER'
+#!/usr/bin/env bash
+while (($#)) && [[ $1 != -- ]]; do shift; done
+[[ $# -gt 0 ]] && shift
+exec "$@"
+RUNUSER
 chmod 0755 "$usable_stubs"/*
 usable_fn=$(sed -n '/^sudo_account_usable() {$/,/^}$/p' "$get")
 [[ -n $usable_fn ]] || { echo 'sudo_account_usable not found' >&2; exit 1; }
@@ -310,7 +381,6 @@ if account_usable L; then echo 'a locked account without passwordless sudo was r
 if account_usable NP '    (ALL) ALL'; then echo 'a passwordless account needing a sudo password was reused' >&2; exit 1; fi
 account_usable LK '    (ALL) NOPASSWD: ALL' || { echo 'a passwordless-sudo account was refused' >&2; exit 1; }
 # Replacing an existing account's password always needs its own confirmation.
-grep -Fq 'Set a new password for $admin_user now? This replaces its current login password. [y/N]: ' "$get"
 grep -Fq 'Set a new password for $username now? This replaces its current login password. [y/N]: ' "$ROOT_DIR/scripts/bootstrap-root-user.sh"
 grep -Fq "[[ \$password_status != P && \$password_status != PS ]]" "$ROOT_DIR/scripts/bootstrap-root-user.sh"
 

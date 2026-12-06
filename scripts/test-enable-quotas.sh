@@ -42,11 +42,13 @@ cat >"$tmp/bin/quotaon" <<'STUB'
 if [[ $1 == -p ]]; then
   type=${2#-}; name=$(basename "$3")
   state=off; [[ -e $Q_STATE/on.$type.$name ]] && state=on
+  [[ $type != u ]] || type=user; [[ $type != g ]] || type=group
   echo "$type quota on /x ($3) is $state"
   exit 0
 fi
 type=${1#-}; name=$(basename "$2")
 [[ ${Q_VERIFY_FAIL:-} == 1 ]] || touch "$Q_STATE/on.$type.$name"
+exit 0
 STUB
 cat >"$tmp/bin/quotaoff" <<'STUB'
 #!/usr/bin/env bash
@@ -98,7 +100,7 @@ assert_rolled_back second-remount
 
 run_case verify Q_VERIFY_FAIL=1
 assert_rolled_back verify
-grep -Fq 'do not verify' "$tmp/verify/out" || fail 'verify: reason missing'
+grep -Fq 'Could not enable u quotas' "$tmp/verify/out" || fail "verify: reason missing: $(cat "$tmp/verify/out")"
 
 # A rollback must restore each quota type independently. Existing group quota
 # enforcement is not ours to disable while user quota setup fails.

@@ -34,12 +34,14 @@ main() {
   local admin_user=${STEPANEL_BOOTSTRAP_USER:-stepanel-admin}
   # Interactive steps read from the terminal, not from the curl pipe.
   tty=${STEPANEL_GET_TTY:-/dev/tty}
-  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0
+  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0 doctor_json=0
   local -a passthrough=()
 
   while (($#)); do
     case $1 in
       --preview) mode=preview ;;
+      --doctor) [[ $mode == install ]] || usage_error; mode=doctor ;;
+      --json) doctor_json=1 ;;
       --edge|--stable|--nightly|--source)
         (( channel_selected == 0 )) || usage_error
         channel=${1#--}
@@ -56,6 +58,12 @@ main() {
     esac
     shift
   done
+  if [[ $mode == doctor ]]; then
+    (( channel_selected == 0 && dir_set == 0 && ${#passthrough[@]} == 0 )) || usage_error
+    bootstrap_doctor "$doctor_json"
+    return $?
+  fi
+  (( doctor_json == 0 )) || usage_error
   local dry_run=0
   [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
   if [[ $mode == preview && ${#passthrough[@]} -gt 0 ]]; then
@@ -158,8 +166,10 @@ main() {
 
 usage() {
   cat <<'USAGE'
-usage: get-stepanel.sh [--stable | --edge | --nightly | --source] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
+usage: get-stepanel.sh [--doctor [--json]] | [--stable | --edge | --nightly | --source] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
 
+  --doctor       Run read-only host diagnostics before installation; no checkout, packages, or build required.
+  --json         With --doctor, write machine-readable JSON diagnostics.
   --stable       Use the certified production release (default; currently unavailable until a release passes its production gates).
   --edge         Use the latest successfully tested main commit with published, pre-built binaries.
   --nightly      Use the newest main commit; it may not have passed CI and may compile from source.
@@ -169,6 +179,202 @@ usage: get-stepanel.sh [--stable | --edge | --nightly | --source] [--preview] [-
   --staging-only Required for --nightly and --source. Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
   Other options are passed to scripts/install-guided.sh.
 USAGE
+}
+
+# Bootstrap doctor deliberately uses only the shell and common host utilities:
+# it is available before Git, Python, stepanelctl, or the panel is installed.
+# It shares the same host facts and policy used by the installer admission
+# checks, and never installs packages or downloads/builds application code.
+bootstrap_doctor() {
+  local json=$1 os_release=${STEPANEL_GET_OS_RELEASE:-/etc/os-release}
+  local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state
+  local failures=0 i
+  local -a names=() statuses=() details=() remediations=()
+  doctor_add() {
+    names+=("$1"); statuses+=("$2"); details+=("$3"); remediations+=("$4")
+    [[ $2 == PASS || $2 == INFO ]] || failures=$((failures + 1))
+  }
+  if [[ -r $os_release ]]; then
+    # shellcheck disable=SC1090
+    . "$os_release"
+    id=${ID:-unknown}; id_like=${ID_LIKE:-}; version=${VERSION_ID:-unknown}
+    case " $id $id_like " in
+      *' ubuntu '*|*' debian '*) family=apt ;;
+      *' rhel '*|*' fedora '*|*' centos '*|*' rocky '*|*' almalinux '*) family=dnf ;;
+    esac
+    if [[ -n $family ]]; then
+      case "$id:$version" in
+        ubuntu:24.04|debian:12|almalinux:9*|rocky:9*)
+          doctor_add 'Supported Linux distribution' PASS "$id $version is in the supported host set (package family: $family)." '' ;;
+        *) doctor_add 'Supported Linux distribution' INFO "$id $version has a recognized package family ($family), but is outside the currently documented host test set." 'Review docs/INSTALLATION.md#supported-operating-systems before choosing this host.' ;;
+      esac
+    else
+      doctor_add 'Supported Linux distribution' ACTION_REQUIRED "$id $version is not in the supported Ubuntu/Debian or RHEL family." 'Use Ubuntu 24.04, Debian 12, AlmaLinux 9, or Rocky Linux 9.'
+    fi
+  else
+    doctor_add 'Supported Linux distribution' ACTION_REQUIRED "Cannot read $os_release." 'Use a supported Linux distribution with /etc/os-release.'
+  fi
+  if [[ $(uname -s 2>/dev/null || printf unknown) == Linux ]]; then
+    doctor_add 'Operating system' PASS 'Linux kernel detected.' ''
+  else
+    doctor_add 'Operating system' ACTION_REQUIRED 'The native installer requires Linux.' 'Use the local preview on a Linux host or a supported Linux VM.'
+  fi
+  arch=${STEPANEL_GET_ARCH:-$(uname -m 2>/dev/null || printf unknown)}
+  case $arch in
+    x86_64|amd64|aarch64|arm64) doctor_add 'CPU architecture' PASS "$arch is supported." '' ;;
+    *) doctor_add 'CPU architecture' ACTION_REQUIRED "$arch is not supported." 'Use an x86_64 or arm64 Linux server.' ;;
+  esac
+  if [[ -d ${STEPANEL_GET_SYSTEMD_DIR:-/run/systemd/system} ]]; then
+    doctor_add 'systemd' PASS 'The systemd runtime directory is present.' ''
+  else
+    doctor_add 'systemd' ACTION_REQUIRED 'systemd is not running.' 'Use a full Linux VM or VPS booted with systemd.'
+  fi
+  virt=${STEPANEL_GET_VIRT:-}
+  if [[ -z $virt ]]; then
+    if command -v systemd-detect-virt >/dev/null 2>&1; then virt=$(systemd-detect-virt --container 2>/dev/null) || virt=none
+    elif [[ -e /.dockerenv || -e /run/.containerenv ]]; then virt=container
+    else virt=none; fi
+  fi
+  if [[ $virt == none ]]; then doctor_add 'Virtualization' PASS 'No container virtualization was detected.' ''
+  else doctor_add 'Virtualization' ACTION_REQUIRED "Detected $virt; container hosts cannot provide the required filesystem quota isolation." 'Use a full VPS/VM or bare metal server.'; fi
+  local marker found_panel=''
+  for marker in /usr/local/cpanel /usr/local/psa /usr/local/directadmin /usr/local/hestia /usr/local/vesta /usr/local/ispconfig /www/server/panel /home/clp /usr/local/CyberCP; do
+    if [[ -e ${STEPANEL_GET_ROOT:-}$marker ]]; then found_panel=$marker; break; fi
+  done
+  if [[ -z $found_panel ]]; then doctor_add 'Existing hosting control panel' PASS 'No known conflicting hosting panel was detected.' ''
+  else doctor_add 'Existing hosting control panel' ACTION_REQUIRED "Found $found_panel; StePanel requires a dedicated host." 'Choose a fresh server.'; fi
+
+  local -a tools=(git curl tar sha256sum python3 flock ss sudo)
+  local missing=() package
+  for value in "${tools[@]}"; do
+    command -v "$value" >/dev/null 2>&1 && continue
+    case $value in
+      git|curl|tar|python3|sudo|rclone) package=$value ;;
+      sha256sum) package=coreutils ;;
+      flock) package=util-linux ;;
+      ss) [[ $family == dnf ]] && package=iproute || package=iproute2 ;;
+      *) package=$value ;;
+    esac
+    missing+=("$package")
+  done
+  if ((${#missing[@]} == 0)); then doctor_add 'Bootstrap prerequisites' PASS 'Git, HTTPS download, archive, Python, locking, socket, and sudo are present.' ''
+  else
+    local manager remediation_text
+    if [[ $family == apt ]]; then manager='sudo apt-get update && sudo apt-get install -y'; remediation_text="$manager ${missing[*]}"
+    elif [[ $family == dnf ]]; then manager='sudo dnf install -y'; remediation_text="$manager ${missing[*]}"
+    else remediation_text='Install the missing commands using your distribution package manager.'; fi
+    doctor_add 'Bootstrap prerequisites' ACTION_REQUIRED "Missing: ${missing[*]}." "$remediation_text"
+  fi
+  if command -v rclone >/dev/null 2>&1; then
+    doctor_add 'Offsite backup tooling' PASS 'rclone is available for production backup setup.' ''
+  else
+    doctor_add 'Offsite backup tooling' INFO 'rclone is not installed; the bootstrap installs it for production profile setup.' 'A clearly labeled --staging-only installation can defer offsite backup setup.'
+  fi
+  if [[ -r ${STEPANEL_GET_MEMINFO:-/proc/meminfo} ]]; then
+    while IFS=': ' read -r key value _; do case $key in MemTotal) mem_kib=$value ;; SwapTotal) swap_kib=$value ;; esac; done <"${STEPANEL_GET_MEMINFO:-/proc/meminfo}"
+  fi
+  if [[ $mem_kib =~ ^[0-9]+$ && $swap_kib =~ ^[0-9]+$ ]]; then
+    if (( mem_kib + swap_kib >= 2 * 1024 * 1024 )); then doctor_add 'Build resources' INFO "$((mem_kib / 1024)) MiB RAM and $((swap_kib / 1024)) MiB swap detected; source-build needs are checked only if a matching verified binary is unavailable." ''
+    else doctor_add 'Build resources' INFO "$(( (mem_kib + swap_kib) / 1024 )) MiB combined RAM and swap; source fallback may require adding memory/swap." 'A source build needs at least 2 GiB RAM plus swap; prebuilt availability is checked during setup.'; fi
+  else doctor_add 'Build resources' INFO 'Memory and swap totals could not be read.' 'Check /proc/meminfo.'; fi
+
+  for path in /var/www /home; do
+    existing=$path
+    while [[ ! -e $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
+    fstype=''
+    if command -v stat >/dev/null 2>&1; then fstype=$(stat -f -c %T -- "$existing" 2>/dev/null) || fstype=; fi
+    case $fstype in
+      ext2/ext3|ext4|xfs) doctor_add "Filesystem for $path" PASS "$fstype detected using existing path $existing." '' ;;
+      '') doctor_add "Filesystem for $path" INFO "Could not identify the filesystem containing $path." 'Check the mount before installation.' ;;
+      *) doctor_add "Filesystem for $path" ACTION_REQUIRED "$fstype cannot provide the supported user-quota setup." 'Use ext4 or XFS.' ;;
+    esac
+    status=ACTION_REQUIRED; detail="User quota enforcement could not be verified for $path."; remediation='Enable and verify user quotas; StePanel requires quotas for tenant isolation.'
+    if command -v findmnt >/dev/null 2>&1; then
+      mount=$(findmnt -no TARGET -T "$existing" 2>/dev/null) || mount=
+      options=$(findmnt -no OPTIONS -T "$existing" 2>/dev/null) || options=
+      source=$(findmnt -no SOURCE -T "$existing" 2>/dev/null) || source=
+      fstype=$(findmnt -no FSTYPE -T "$existing" 2>/dev/null) || fstype=
+      if [[ -n $mount && $options =~ (^|,)(usrquota|uquota)(,|$) ]]; then
+        case $fstype in
+          ext4)
+            if command -v quotaon >/dev/null 2>&1; then
+              quota_state=$(quotaon -p -u "$source" 2>&1 || true)
+              if [[ $quota_state == *"user quota on "*" ($source) is on"* ]]; then status=PASS; detail="Enforced ext4 user quotas are active for $path ($mount)."; remediation=''; fi
+            else status=INFO; detail="Quota mount options exist for $path ($mount), but quota tools are unavailable to verify enforcement."; remediation='Rerun with sudo after installing quota utilities.'; fi
+            ;;
+          xfs)
+            if command -v xfs_quota >/dev/null 2>&1 && quota_state=$(xfs_quota -x -c 'state -u' "$mount" 2>&1); then
+              if [[ $quota_state == *"User quota state on $mount ("* && $quota_state == *'Accounting: ON'* && $quota_state == *'Enforcement: ON'* ]]; then status=PASS; detail="Enforced XFS user quotas are active for $path ($mount)."; remediation=''
+              else detail="XFS user quota accounting/enforcement is not both active for $path ($mount)."; fi
+            else status=INFO; detail="Quota mount options exist for $path ($mount), but XFS enforcement could not be verified."; remediation='Rerun with sudo after installing xfs_quota.'; fi
+            ;;
+          *) detail="User-quota mount options exist, but $fstype is not a supported quota filesystem for $path ($mount)." ;;
+        esac
+      elif [[ -n $mount ]]; then
+        detail="User-quota mount options are missing for $path ($mount)."
+      fi
+    else
+      status=INFO; detail="findmnt is unavailable, so quota state for $path is unconfirmed."; remediation='Install util-linux, then rerun this doctor.'
+    fi
+    doctor_add "User quotas for $path" "$status" "$detail" "$remediation"
+  done
+
+  for path in "${TMPDIR:-/tmp}" /var; do
+    local available_kib=''
+    if command -v df >/dev/null 2>&1; then
+      available_kib=$(df -Pk -- "$path" 2>/dev/null | awk 'NR == 2 { print $4 }') || available_kib=
+    fi
+    if [[ $available_kib =~ ^[0-9]+$ ]]; then
+      local required_kib=524288
+      if [[ $path == "${TMPDIR:-/tmp}" ]]; then
+        if (( available_kib >= 2097152 )); then doctor_add "Free space on $path" INFO "$((available_kib / 1024)) MiB available; a source-build fallback needs approximately 2048 MiB." ''
+        else doctor_add "Free space on $path" INFO "$((available_kib / 1024)) MiB available; source fallback may need approximately 2048 MiB." 'A matching verified prebuilt avoids local compilation; the installer resolves this before enforcing source-build space.'; fi
+      elif (( available_kib >= required_kib )); then
+        doctor_add "Free space on $path" PASS "$((available_kib / 1024)) MiB available." ''
+      else
+        doctor_add "Free space on $path" ACTION_REQUIRED "$((available_kib / 1024)) MiB available; at least $((required_kib / 1024)) MiB is required." 'Free space before installing; the guided doctor checks host storage requirements again.'
+      fi
+    else
+      doctor_add "Free space on $path" INFO "Could not read available space on $path." 'Check free storage before installation.'
+    fi
+  done
+  local listeners=''
+  if command -v ss >/dev/null 2>&1; then
+    listeners=$(ss -ltnH '( sport = :80 or sport = :443 )' 2>/dev/null) || listeners=unknown
+    case $listeners in
+      '') doctor_add 'Web ports 80/443' PASS 'No process is listening on the web ports.' '' ;;
+      unknown) doctor_add 'Web ports 80/443' INFO 'Could not inspect port listeners.' 'Install iproute2 (Debian/Ubuntu) or iproute (RHEL family), then rerun.' ;;
+      *) doctor_add 'Web ports 80/443' ACTION_REQUIRED 'One or both web ports already have listeners; the installer needs explicit adoption/takeover review.' 'Identify the owning service and choose its adoption or takeover plan before installing.' ;;
+    esac
+  else
+    doctor_add 'Web ports 80/443' ACTION_REQUIRED 'The ss socket inspection tool is missing.' 'Install iproute2 (Ubuntu/Debian) or iproute (RHEL family), then rerun.'
+  fi
+
+  if (( json )); then
+    printf '{"schema_version":1,"source":"get-stepanel-bootstrap-doctor","read_only":true,"status":"%s","checks":[' "$([[ $failures == 0 ]] && printf READY || printf NEEDS_ATTENTION)"
+    for ((i=0; i<${#names[@]}; i++)); do
+      (( i == 0 )) || printf ','
+      printf '{"name":"%s","status":"%s","message":"%s","remediation":"%s"}' \
+        "$(doctor_json_escape "${names[i]}")" "${statuses[i]}" "$(doctor_json_escape "${details[i]}")" "$(doctor_json_escape "${remediations[i]}")"
+    done
+    printf ']}'$'\n'
+  else
+    printf 'StePanel bootstrap doctor (read-only)\n\n'
+    for ((i=0; i<${#names[@]}; i++)); do
+      printf '%-17s %s: %s\n' "${statuses[i]}" "${names[i]}" "${details[i]}"
+      [[ -z ${remediations[i]} ]] || printf '  Fix: %s\n' "${remediations[i]}"
+    done
+    if (( failures )); then printf '\n%d check(s) need attention. Nothing was installed or changed.\n' "$failures"
+    else printf '\nHost checks passed. Installation will recheck requirements before any changes.\n'; fi
+  fi
+  (( failures == 0 ))
+}
+
+doctor_json_escape() {
+  local value=$1
+  value=${value//\\/\\\\}; value=${value//\"/\\\"}
+  value=${value//$'\n'/\\n}; value=${value//$'\r'/\\r}; value=${value//$'\t'/\\t}
+  printf '%s' "$value"
 }
 
 usage_error() {

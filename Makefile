@@ -103,6 +103,7 @@ shell-contract-check:
 	bash scripts/test-evaluation-entrypoint.sh
 	bash -n scripts/get-stepanel.sh scripts/enable-quotas.sh deploy/integrations/install-wp-cli.sh scripts/evaluation-lock.sh scripts/run-race-tests.sh scripts/evaluate.sh
 	bash scripts/test-get-stepanel.sh
+	bash scripts/test-bootstrap-doctor.sh
 	bash scripts/test-install-leftovers.sh
 
 check: fmt-check api-check shell-contract-check vet test
