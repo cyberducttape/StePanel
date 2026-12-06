@@ -27,32 +27,13 @@ while IFS= read -r name; do
 done < <(compgen -e)
 
 state_dir="$ROOT_DIR/data/.evaluation"
-if [[ -L "$ROOT_DIR/data" || ( -e "$ROOT_DIR/data" && ! -d "$ROOT_DIR/data" ) ]]; then
-  echo "Refusing unsafe evaluation data path: $ROOT_DIR/data" >&2
-  exit 1
-fi
-if [[ -L $state_dir || ( -e $state_dir && ! -d $state_dir ) ]]; then
-  echo "Refusing unsafe evaluation state path: $state_dir" >&2
-  exit 1
-fi
-mkdir -p -- "$state_dir"
-[[ ! -L $state_dir ]] || { echo "Refusing symlinked evaluation state path: $state_dir" >&2; exit 1; }
-chmod 0700 "$state_dir"
+. "$ROOT_DIR/scripts/evaluation-lock.sh"
+stepanel_evaluation_lock "$ROOT_DIR"
 
-# One preview per checkout: a second one would share this control-plane
-# database, audit log, job state and website folders. The panel is started
-# with exec, so it keeps this script's process ID, recorded below.
+# Record the current process for operator information. The advisory lock is
+# the mutual-exclusion mechanism; a PID file alone is subject to process-ID
+# reuse and cannot close the check-then-start race.
 pid_file="$state_dir/preview.pid"
-if [[ -f $pid_file && ! -L $pid_file ]]; then
-  running_pid='' running_url=''
-  read -r running_pid running_url <"$pid_file" || true
-  if [[ $running_pid =~ ^[0-9]+$ ]] && kill -0 "$running_pid" 2>/dev/null &&
-    ps -p "$running_pid" -o args= 2>/dev/null | grep -Fq -- "$binary"; then
-    echo "A StePanel preview from this checkout is already running at ${running_url:-the address shown in its terminal} (process $running_pid)." >&2
-    echo 'Use that preview, or stop it with Ctrl-C before starting another one.' >&2
-    exit 1
-  fi
-fi
 key_file="$state_dir/audit.key"
 if [[ -e $key_file || -L $key_file ]]; then
   if [[ ! -f $key_file || -L $key_file || $(stat -c %u "$key_file") != "$EUID" || $(stat -c %a "$key_file") != 600 ]]; then

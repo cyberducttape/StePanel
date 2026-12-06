@@ -77,13 +77,6 @@ jobs:
           COVERAGE_MINIMUM=55 bash scripts/check-coverage.sh importer-coverage.out
           go test -p 1 ./internal/jobs -coverprofile=jobs-coverage.out -covermode=atomic
           COVERAGE_MINIMUM=80 bash scripts/check-coverage.sh jobs-coverage.out
-      - name: Race tests
-        env:
-          # The race runtime creates additional threads; keep this gate below
-          # the hosted runner task budget while retaining all packages. The
-          # extra five minutes provide headroom for runner-load variation.
-          GOMAXPROCS: 1
-        run: go test -p 1 -race -timeout 15m ./...
       - name: Recovery drills
         run: bash deploy/lab/run-recovery-drills.sh /tmp/stepanel-recovery-drills.md
       - name: Real tmpfs ENOSPC recovery
@@ -392,6 +385,24 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL,HIGH
+
+  race:
+    name: Race tests (sharded)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOMAXPROCS: 1
+      GOFLAGS: -p=1
+      STEPANEL_RACE_SHARDS: 4
+      GO_RACE_PACKAGE_TIMEOUT: 10m
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: true
+      - name: Sharded race tests
+        run: bash scripts/run-race-tests.sh
 
   ui-e2e:
     # Browser gate: Playwright + axe-core against a disposable control plane

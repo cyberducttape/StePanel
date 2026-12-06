@@ -33,6 +33,29 @@ type interruptionFixture struct {
 	root string
 }
 
+// seedInterruptionAccount installs a valid account fixture without spending
+// time hashing a password in tests that exercise site-operation recovery, not
+// password storage or authentication.
+func seedInterruptionAccount(t *testing.T, store *AccountStore, username, plan string, sites []string) {
+	t.Helper()
+	account := HostingAccount{
+		Username: username, TenantID: username,
+		PasswordHash: "$2b$12$8qkqvzKeDXmNyWd8KKAkCeVHVWKrq47aT8DwqMKtgTUzWv0Em5eSm",
+		TOTPSecret:   testTOTPSecret, Plan: plan,
+		Sites: append([]string(nil), sites...), CreatedAt: time.Now().UTC(),
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if err := validateHostingAccount(account, true); err != nil {
+		t.Fatalf("validate interruption account fixture: %v", err)
+	}
+	store.accounts[username] = account
+	if err := store.persistLocked(); err != nil {
+		delete(store.accounts, username)
+		t.Fatalf("persist interruption account fixture: %v", err)
+	}
+}
+
 func newInterruptionFixture(t *testing.T) interruptionFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -332,9 +355,7 @@ func TestWorkflowInterruption_ResourceUpdateThenSuspension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.Create("customer", "a sufficiently long customer password", testTOTPSecret, "starter", []string{"demo"}); err != nil {
-		t.Fatal(err)
-	}
+	seedInterruptionAccount(t, accounts, "customer", "starter", []string{"demo"})
 	resourcesPath := filepath.Join(root, "resources.json")
 	resources, err := OpenResourceStore(resourcesPath)
 	if err != nil {
@@ -462,9 +483,7 @@ func TestWorkflowInterruption_RouteUpdateThenTermination(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := accounts.Create("customer", "a sufficiently long customer password", testTOTPSecret, "starter", []string{f.site.Site()}); err != nil {
-				t.Fatal(err)
-			}
+			seedInterruptionAccount(t, accounts, "customer", "starter", []string{f.site.Site()})
 			manager, err := siteauthority.NewDefaultManager(f.cfg.WebRoot)
 			if err != nil {
 				t.Fatal(err)

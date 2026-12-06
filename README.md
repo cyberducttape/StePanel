@@ -100,7 +100,7 @@ the provider's web console. Then run, as root or as a sudo user:
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 ```
 
-This explicitly selects the mutable `main` branch for Operator Beta testing; it is not suitable for customer production. The default stable channel currently stops before host changes because no supported stable fresh-install release is published. Production upgrades and installs remain unavailable until a release passes its gates.
+This selects the latest main commit that passed CI and has published binaries. The installer pins the checkout to that exact commit, so a new untested push cannot silently change what this command installs. This Operator Beta channel is not production-certified. The default stable channel stops before host changes because no supported stable fresh-install release is published. `--nightly --staging-only` selects the newest development snapshot; `--source --staging-only` explicitly compiles that snapshot on the host.
 
 Before it changes the host, the bootstrap displays and asks you to confirm its own plan. That plan lists packages, any root-only sudo account creation, and the checkout. Quota setup has a separate confirmation; the guided installer then shows its host change plan.
 
@@ -117,8 +117,8 @@ After confirmation, it:
 
 When it finishes it prints your sign-in address. Point your hostname's DNS at
 the server, open ports 80 and 443, sign in, and follow the **First-run
-checklist** on the overview page. Re-running with `--edge` follows current `main`;
-review the changes first and use only for staging. If setup stops partway, it
+checklist** on the overview page. Re-running with `--edge` follows the latest
+tested binary publication and pins that checkout. If setup stops partway, it
 says what happened and what to do next; see
 [installer recovery](docs/INSTALLER_RECOVERY.md).
 
@@ -216,7 +216,7 @@ Open <http://localhost:8080>. Local development uses `data/imports` and `data/ww
 To look around without installing services or changing a host, use the
 development server from a checkout:
 
-Requirements: Git and Bash, plus either Go 1.21 or later with automatic
+Requirements: Git, Bash, and `flock` from util-linux, plus either Go 1.21 or later with automatic
 toolchain selection, or `curl`/`wget`, `tar`, and `sha256sum`. If Go is missing
 or too old, the launcher downloads the repository-pinned Go 1.26.11 toolchain
 to a temporary directory, verifies its SHA-256, builds the preview, and removes

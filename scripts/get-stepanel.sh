@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command StePanel setup.
 #
-# Current-source Beta install on a staging host (as root or as a sudo user):
+# Latest successfully tested, pre-built Beta install on a staging host:
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 #
 # Preview the interface on your own Linux machine, with no host changes:
@@ -33,13 +33,13 @@ main() {
   local admin_user=${STEPANEL_BOOTSTRAP_USER:-stepanel-admin}
   # Interactive steps read from the terminal, not from the curl pipe.
   tty=${STEPANEL_GET_TTY:-/dev/tty}
-  local mode=install channel=stable channel_selected=0 dir='' dir_set=0
+  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit=''
   local -a passthrough=()
 
   while (($#)); do
     case $1 in
       --preview) mode=preview ;;
-      --edge|--stable)
+      --edge|--stable|--nightly|--source)
         (( channel_selected == 0 )) || usage_error
         channel=${1#--}
         channel_selected=1
@@ -61,7 +61,10 @@ main() {
     fail '--preview cannot be combined with installer options.'
   fi
   if [[ $mode != preview && $channel != edge ]]; then
-    fail 'No supported stable release is published for fresh installation. Do not install the known-defective v0.7.0 or unsupported 0.8 snapshot. For a disposable staging host only, explicitly rerun with --edge --staging-only. Production installation remains unavailable until a stable release passes its gates.'
+    case $channel in
+      stable) fail 'No supported stable release is published for fresh installation. Stable installation remains unavailable until a release passes its production gates. For a disposable staging host, explicitly choose --edge, --nightly, or --source with --staging-only.' ;;
+      nightly|source) ;;
+    esac
   fi
   if [[ -n ${STEPANEL_GET_BRANCH:-} && $channel != edge ]]; then
     fail 'STEPANEL_GET_BRANCH is only accepted with explicit --edge.'
@@ -102,18 +105,31 @@ main() {
 
   { : <"$tty"; } 2>/dev/null || fail 'The guided installer asks questions, so it needs a terminal. Connect over SSH or the provider console and run this command again.'
 
+  if [[ ( $channel == nightly || $channel == source ) && " ${passthrough[*]} " != *' --staging-only '* ]]; then
+    fail "The $channel channel is an untested development build. Add --staging-only; never host customer production data on it."
+  fi
+  if [[ $channel == edge ]]; then
+    [[ $branch == main ]] || fail 'The --edge channel always uses the tested main-branch publication; STEPANEL_GET_BRANCH must be unset or main.'
+    local host_arch=${STEPANEL_GET_ARCH:-$(uname -m)}
+    edge_commit=$(resolve_edge_commit "$repo_url" "$host_arch") ||
+      fail 'Could not resolve a tested Edge binary publication. Retry after CI publishes it, or explicitly choose --nightly --staging-only or --source --staging-only.'
+    export STEPANEL_REQUIRE_PREBUILT=1
+  elif [[ $channel == source ]]; then
+    export STEPANEL_BUILD_FROM_SOURCE=1
+  fi
+
   # Read-only: refuse a host StePanel cannot run on before installing a
   # package, creating an account, or touching quotas.
-  check_host_compatibility "$repo_url" "$branch"
+  check_host_compatibility "$repo_url" "$branch" "$edge_commit"
 
   if (( EUID == 0 )); then
-    root_handoff "$family" "$repo_url" "$branch" "$admin_user" "$dir" "$dir_set" "${passthrough[@]}"
+    root_handoff "$family" "$repo_url" "$branch" "$admin_user" "$dir" "$dir_set" "$channel" "$edge_commit" "${passthrough[@]}"
     return
   fi
 
   command -v sudo >/dev/null 2>&1 || fail 'sudo is missing. Run this same command as root once; it will create a sudo account for you.'
   [[ $dir_set == 1 ]] || dir="$HOME/StePanel"
-  show_bootstrap_plan "$family" "$branch" "$dir" "$dry_run" 0 "$repo_url"
+  show_bootstrap_plan "$family" "$branch" "$dir" "$dry_run" 0 "$repo_url" "$channel" "$edge_commit"
   confirm_bootstrap_plan
   if (( dry_run )); then
     command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: sudo apt-get install -y git), then retry."
@@ -121,7 +137,7 @@ main() {
   else
     install_packages "$family" sudo
   fi
-  fetch_checkout "$repo_url" "$branch" "$dir"
+  fetch_checkout "$repo_url" "$branch" "$dir" "$edge_commit"
   step 'Starting the guided installer'
   note 'It checks this host first, shows every change it plans, and asks before making any.'
   cd "$dir"
@@ -131,13 +147,15 @@ main() {
 
 usage() {
   cat <<'USAGE'
-usage: get-stepanel.sh [--stable | --edge] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
+usage: get-stepanel.sh [--stable | --edge | --nightly | --source] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
 
-  --stable       Use the supported stable release (default; unavailable until a release passes the production gates).
-  --edge         Use current source from main. Beta; use only on a disposable staging host.
+  --stable       Use the certified production release (default; currently unavailable until a release passes its production gates).
+  --edge         Use the latest successfully tested main commit with published, pre-built binaries.
+  --nightly      Use the newest main commit; it may not have passed CI and may compile from source.
+  --source       Use the newest main commit and explicitly compile it from source.
   --preview      Run a loopback-only preview on this machine; changes nothing.
   --dir DIR      Checkout location (default: ~/StePanel).
-  --staging-only Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
+  --staging-only Required for --nightly and --source. Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
   Other options are passed to scripts/install-guided.sh.
 USAGE
 }
@@ -161,20 +179,68 @@ need_commands() {
   done
 }
 
+# The edge-builds release publishes this pointer only after both architecture
+# bundles for a successful CI commit are uploaded. Resolving it pins the
+# checkout to tested binaries instead of a newer main commit without assets.
+resolve_edge_commit() {
+  local repo_url=$1 arch=$2 base manifest commit
+  case $arch in
+    x86_64|amd64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) echo "Unsupported architecture for Edge binaries: $arch" >&2; return 1 ;;
+  esac
+  case $repo_url in
+    https://github.com/cyberducttape/StePanel|https://github.com/cyberducttape/StePanel.git|\
+    git@github.com:cyberducttape/StePanel|git@github.com:cyberducttape/StePanel.git|\
+    ssh://git@github.com/cyberducttape/StePanel|ssh://git@github.com/cyberducttape/StePanel.git) ;;
+    *) echo 'The --edge channel is available only from the official StePanel repository.' >&2; return 1 ;;
+  esac
+  if [[ ${STEPANEL_GET_TEST_EDGE_COMMIT:-} =~ ^[0-9a-f]{40}$ ]]; then
+    printf '%s\n' "$STEPANEL_GET_TEST_EDGE_COMMIT"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to resolve tested Edge binaries.' >&2; return 1; }
+  base=${STEPANEL_PREBUILT_BASE_URL:-https://github.com/cyberducttape/StePanel/releases/download/edge-builds}
+  manifest=$(mktemp "${TMPDIR:-/tmp}/stepanel-edge-latest.XXXXXX") || return 1
+  if ! curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 30 --max-filesize 4096 \
+      -o "$manifest" "$base/edge-latest.txt"; then
+    rm -f -- "$manifest"
+    echo 'The Edge binary publication pointer is unavailable.' >&2
+    return 1
+  fi
+  commit=$(sed -n 's/^commit=\([0-9a-f]\{40\}\)$/\1/p' "$manifest" | head -n 1)
+  if [[ ! $commit =~ ^[0-9a-f]{40}$ ]] || ! grep -Fxq "arch=$arch" "$manifest"; then
+    rm -f -- "$manifest"
+    echo 'The Edge binary publication does not include a valid commit and this architecture.' >&2
+    return 1
+  fi
+  rm -f -- "$manifest"
+  if ! curl --fail --silent --location --head --proto '=https' --tlsv1.2 --max-time 30 \
+      "$base/stepanel-edge-$commit-linux-$arch.tar.gz" >/dev/null ||
+     ! curl --fail --silent --location --head --proto '=https' --tlsv1.2 --max-time 30 \
+      "$base/stepanel-edge-$commit-linux-$arch.tar.gz.sha256" >/dev/null; then
+    echo "The published Edge pointer has no complete $arch bundle for $commit." >&2
+    return 1
+  fi
+  printf '%s\n' "$commit"
+}
+
 # prebuilt_bundle_published REPO_URL BRANCH ARCH reports, read-only, whether
 # verified pre-built binaries exist for the commit this run will install, so
 # the server does not need to compile. Anything uncertain answers no, which
 # keeps the build requirements. STEPANEL_GET_PREBUILT=1|0 pins the answer for
 # scripts/test-get-stepanel.sh.
 prebuilt_bundle_published() {
-  local repo_url=$1 branch=$2 arch=$3 commit
+  local repo_url=$1 branch=$2 arch=$3 commit=${4:-} base
   case ${STEPANEL_GET_PREBUILT:-} in
     1) return 0 ;;
     0) return 1 ;;
   esac
   [[ ${STEPANEL_BUILD_FROM_SOURCE:-0} != 1 ]] || return 1
   case $repo_url in
-    https://github.com/cyberducttape/StePanel|https://github.com/cyberducttape/StePanel.git) ;;
+    https://github.com/cyberducttape/StePanel|https://github.com/cyberducttape/StePanel.git|\
+    git@github.com:cyberducttape/StePanel|git@github.com:cyberducttape/StePanel.git|\
+    ssh://git@github.com/cyberducttape/StePanel|ssh://git@github.com/cyberducttape/StePanel.git) ;;
     *) return 1 ;;
   esac
   case $arch in
@@ -182,11 +248,17 @@ prebuilt_bundle_published() {
     aarch64|arm64) arch=arm64 ;;
     *) return 1 ;;
   esac
-  command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || return 1
-  commit=$(git ls-remote -- "$repo_url" "refs/heads/$branch" 2>/dev/null | awk 'NR == 1 { print $1 }') || return 1
+  if [[ -z $commit ]]; then
+    command -v git >/dev/null 2>&1 || return 1
+    commit=$(git ls-remote -- "$repo_url" "refs/heads/$branch" 2>/dev/null | awk 'NR == 1 { print $1 }') || return 1
+  fi
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 1
+  command -v curl >/dev/null 2>&1 || return 1
+  base=${STEPANEL_PREBUILT_BASE_URL:-https://github.com/cyberducttape/StePanel/releases/download/edge-builds}
   curl --fail --silent --head --location --proto '=https' --max-time 15 --output /dev/null \
-    "https://github.com/cyberducttape/StePanel/releases/download/edge-builds/stepanel-edge-$commit-linux-$arch.tar.gz" 2>/dev/null
+    "$base/stepanel-edge-$commit-linux-$arch.tar.gz" 2>/dev/null &&
+    curl --fail --silent --head --location --proto '=https' --max-time 15 --output /dev/null \
+    "$base/stepanel-edge-$commit-linux-$arch.tar.gz.sha256" 2>/dev/null
 }
 
 # check_host_compatibility inspects the host without changing it. Problems the
@@ -195,7 +267,7 @@ prebuilt_bundle_published() {
 # Missing packages, quotas and swap are listed as things to prepare. Each fact
 # can be supplied by STEPANEL_GET_* for scripts/test-get-stepanel.sh.
 check_host_compatibility() {
-  local repo_url=${1:-} branch=${2:-main}
+  local repo_url=${1:-} branch=${2:-main} expected_commit=${3:-}
   local -a unsupported=() prepare=()
   local arch virt mem_kib=0 swap_kib=0 key value _ free_kib fstype path existing marker prebuilt=0
   local root=${STEPANEL_GET_ROOT:-}
@@ -238,7 +310,7 @@ check_host_compatibility() {
   # commit's verified binaries are published, nothing is compiled here; if
   # they turn out to be unusable later, the guided installer repeats the
   # build checks before downloading a compiler.
-  if prebuilt_bundle_published "$repo_url" "$branch" "$arch"; then
+  if prebuilt_bundle_published "$repo_url" "$branch" "$arch" "$expected_commit"; then
     prebuilt=1
     note 'Pre-built binaries are published for this version, so nothing is compiled on this server.'
   fi
@@ -316,13 +388,22 @@ bootstrap_package_names() {
 }
 
 show_bootstrap_plan() {
-  local family=$1 branch=$2 dir=$3 dry_run=$4 root_bootstrap=$5 repo_url=$6
+  local family=$1 branch=$2 dir=$3 dry_run=$4 root_bootstrap=$5 repo_url=$6 channel=$7 commit=${8:-}
   local package_list
   package_list=$(bootstrap_package_names "$family")
   step 'Bootstrap change plan'
-  note "Source channel: edge (branch $branch)"
+  case $channel in
+    edge) note "Source channel: latest tested Edge publication (${commit:0:12})" ;;
+    nightly) note "Source channel: newest development snapshot (branch $branch; not necessarily CI-tested)" ;;
+    source) note "Source channel: newest source snapshot (branch $branch; binaries will be compiled here)" ;;
+    *) note "Source channel: $channel (branch $branch)" ;;
+  esac
   note "Repository: $repo_url"
-  note "Checkout: $dir (existing checkouts must match this remote/branch and be clean)"
+  if [[ $channel == edge ]]; then
+    note "Checkout: $dir (clean official checkout pinned to tested commit ${commit:0:12})"
+  else
+    note "Checkout: $dir (existing checkouts must match this remote/branch and be clean)"
+  fi
   if (( dry_run )); then
     note 'System packages and bootstrap sudo account: no changes (--dry-run).'
     note 'The checkout/build and guided settings may still be written; the later host plan is a preview.'
@@ -356,7 +437,8 @@ canonical_repo_url() {
 }
 
 verify_checkout_identity() {
-  local dir=$1 repo_url=$2 branch=$3 remote_url active_branch upstream changes divergence ahead
+  local dir=$1 repo_url=$2 branch=$3 target_commit=${4:-} allow_other_revision=${5:-0}
+  local remote_url active_branch upstream changes divergence ahead actual_commit
   [[ -d $dir && ! -L $dir && -d $dir/.git && -f $dir/go.mod ]] ||
     fail "$dir is not a supported StePanel Git checkout. Use --dir with a fresh directory."
   grep -Fq 'module github.com/cyberducttape/StePanel' "$dir/go.mod" ||
@@ -365,6 +447,18 @@ verify_checkout_identity() {
     fail "$dir has no origin remote; use --dir with a fresh directory."
   [[ $(canonical_repo_url "$remote_url") == "$(canonical_repo_url "$repo_url")" ]] ||
     fail "$dir points to a different Git repository ($remote_url); use --dir with a separate StePanel checkout."
+  changes=$(git -C "$dir" status --porcelain --untracked-files=all) ||
+    fail "Could not inspect changes in $dir."
+  [[ -z $changes ]] ||
+    fail "$dir contains tracked or untracked changes. Preserve them and rerun with --dir pointing to a separate clean checkout."
+  if [[ -n $target_commit ]]; then
+    if [[ $allow_other_revision == 1 ]]; then return 0; fi
+    actual_commit=$(git -C "$dir" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) ||
+      fail "Could not identify the commit checked out in $dir."
+    [[ $actual_commit == "$target_commit" ]] ||
+      fail "$dir is not checked out at the selected tested commit ${target_commit:0:12}."
+    return 0
+  fi
   active_branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) ||
     fail "$dir is on a detached revision; use --dir with a fresh checkout of $branch."
   [[ $active_branch == "$branch" ]] ||
@@ -378,10 +472,6 @@ verify_checkout_identity() {
   read -r ahead _ <<<"$divergence"
   [[ $ahead == 0 ]] ||
     fail "$dir contains $ahead local commit(s) not in $upstream. Preserve them and use --dir with a separate clean checkout."
-  changes=$(git -C "$dir" status --porcelain --untracked-files=all) ||
-    fail "Could not inspect changes in $dir."
-  [[ -z $changes ]] ||
-    fail "$dir contains tracked or untracked changes. Preserve them and rerun with --dir pointing to a separate clean checkout."
 }
 
 # Packages the source bootstrap and host preflight check for. Installing them
@@ -411,18 +501,54 @@ install_packages() {
 # Clone the selected checkout, or fast-forward only when repository, branch,
 # upstream, and the full tracked/untracked worktree match the requested source.
 fetch_checkout() {
-  local repo_url=$1 branch=$2 dir=$3
+  local repo_url=$1 branch=$2 dir=$3 target_commit=${4:-}
   if [[ -e $dir || -L $dir ]]; then
-    verify_checkout_identity "$dir" "$repo_url" "$branch"
-    step "Updating the verified $branch checkout in $dir"
-    git -C "$dir" pull --ff-only --quiet origin "$branch" ||
-      fail "Could not fast-forward $dir. Resolve it with git, or pass --dir with a fresh location."
-    verify_checkout_identity "$dir" "$repo_url" "$branch"
+    if [[ -n $target_commit ]]; then
+      verify_checkout_identity "$dir" "$repo_url" "$branch" "$target_commit" 1
+      step "Checking out tested Edge commit ${target_commit:0:12} in $dir"
+      checkout_edge_revision "$dir" "$branch" "$target_commit"
+      verify_checkout_identity "$dir" "$repo_url" "$branch" "$target_commit"
+    else
+      verify_checkout_identity "$dir" "$repo_url" "$branch"
+      step "Updating the verified $branch checkout in $dir"
+      git -C "$dir" pull --ff-only --quiet origin "$branch" ||
+        fail "Could not fast-forward $dir. Resolve it with git, or pass --dir with a fresh location."
+      verify_checkout_identity "$dir" "$repo_url" "$branch"
+    fi
     return 0
   fi
   step "Downloading StePanel into $dir"
-  git clone --quiet --depth 1 --single-branch --branch "$branch" "$repo_url" "$dir"
-  verify_checkout_identity "$dir" "$repo_url" "$branch"
+  if [[ -n $target_commit ]]; then
+    git clone --quiet --depth 100 --single-branch --branch "$branch" "$repo_url" "$dir"
+    verify_checkout_identity "$dir" "$repo_url" "$branch" "$target_commit" 1
+    checkout_edge_revision "$dir" "$branch" "$target_commit"
+    verify_checkout_identity "$dir" "$repo_url" "$branch" "$target_commit"
+  else
+    git clone --quiet --depth 1 --single-branch --branch "$branch" "$repo_url" "$dir"
+    verify_checkout_identity "$dir" "$repo_url" "$branch"
+  fi
+}
+
+checkout_edge_revision() {
+  local dir=$1 branch=$2 commit=$3 attempt
+  git -C "$dir" fetch --quiet --depth=100 origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+    fail "Could not fetch the source history for tested Edge commit ${commit:0:12}."
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null; then break; fi
+    git -C "$dir" fetch --quiet --deepen=100 origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+      fail "Could not retrieve tested Edge commit ${commit:0:12}."
+  done
+  if ! git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null &&
+    [[ $(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null) == true ]]; then
+    git -C "$dir" fetch --quiet --unshallow origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+      fail "Could not retrieve full source history for tested Edge commit ${commit:0:12}."
+  fi
+  git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null ||
+    fail "Tested Edge commit ${commit:0:12} is no longer available from origin/$branch."
+  git -C "$dir" merge-base --is-ancestor "$commit" "origin/$branch" ||
+    fail "Tested Edge commit ${commit:0:12} is not part of origin/$branch."
+  git -C "$dir" checkout --quiet --detach "$commit" ||
+    fail "Could not check out tested Edge commit ${commit:0:12}."
 }
 
 # Most fresh VPS images ship without the disk quotas StePanel requires. Offer
@@ -454,11 +580,13 @@ sudo_account_usable() {
 }
 
 root_handoff() {
-  local family=$1 repo_url=$2 branch=$3 admin_user=$4 dir=$5 dir_set=$6
-  shift 6
+  local family=$1 repo_url=$2 branch=$3 admin_user=$4 dir=$5 dir_set=$6 channel=$7 edge_commit=$8
+  shift 8
   local -a passthrough=("$@")
-  local dry_run=0
+  local dry_run=0 build_from_source=0 require_prebuilt=0
   [[ " ${passthrough[*]} " != *' --dry-run '* ]] || dry_run=1
+  [[ $channel != source ]] || build_from_source=1
+  [[ $channel != edge ]] || require_prebuilt=1
   [[ $admin_user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || fail 'STEPANEL_BOOTSTRAP_USER must be a simple Linux username.'
   if [[ $dir_set == 0 ]]; then
     local planned_home
@@ -466,7 +594,7 @@ root_handoff() {
     [[ -n $planned_home ]] || planned_home="/home/$admin_user"
     dir="$planned_home/StePanel"
   fi
-  show_bootstrap_plan "$family" "$branch" "$dir" "$dry_run" 1 "$repo_url"
+  show_bootstrap_plan "$family" "$branch" "$dir" "$dry_run" 1 "$repo_url" "$channel" "$edge_commit"
   confirm_bootstrap_plan
   if (( dry_run )); then
     command -v git >/dev/null 2>&1 || fail "--dry-run does not install packages. Install Git first (for example: apt-get install -y git), then retry."
@@ -499,7 +627,12 @@ root_handoff() {
     # The downloaded bootstrap checkout can be large. Remove it if cloning or
     # account creation fails as well as after a successful bootstrap.
     trap 'rm -rf -- "$bootstrap_dir"' EXIT
-    git clone --quiet --depth 1 --branch "$branch" "$repo_url" "$bootstrap_dir/StePanel"
+    if [[ -n $edge_commit ]]; then
+      git clone --quiet --depth 100 --single-branch --branch "$branch" "$repo_url" "$bootstrap_dir/StePanel"
+      checkout_edge_revision "$bootstrap_dir/StePanel" "$branch" "$edge_commit"
+    else
+      git clone --quiet --depth 1 --single-branch --branch "$branch" "$repo_url" "$bootstrap_dir/StePanel"
+    fi
     STEPANEL_BOOTSTRAP_USER=$admin_user bash "$bootstrap_dir/StePanel/scripts/bootstrap-root-user.sh" <"$tty"
     rm -rf -- "$bootstrap_dir"
     trap - EXIT
@@ -522,9 +655,9 @@ root_handoff() {
   cd "$home"
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
-  exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" bash -c "set -Eeuo pipefail
-$(declare -f step note fail need_commands canonical_repo_url verify_checkout_identity fetch_checkout offer_quotas)
-fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir")
+  exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
+$(declare -f step note fail need_commands canonical_repo_url verify_checkout_identity checkout_edge_revision fetch_checkout offer_quotas)
+fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir") $(printf '%q' "$edge_commit")
 cd $(printf '%q' "$dir")
 offer_quotas $dry_run
 step 'Starting the guided installer'

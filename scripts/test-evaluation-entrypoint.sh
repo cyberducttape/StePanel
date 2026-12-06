@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SOURCE_ROOT=$ROOT_DIR
 grep -Fq '| Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) |' "$ROOT_DIR/README.md" || {
   echo 'README quick-start does not point local preview users to the evaluation flow' >&2
   exit 1
@@ -11,7 +12,7 @@ evaluation_docs=$(awk '
   /^### / && in_evaluation && $0 != "### Local evaluation" { exit }
   in_evaluation { print }
 ' "$ROOT_DIR/README.md")
-grep -Fq 'Requirements: Git and Bash' <<<"$evaluation_docs" || {
+grep -Fq "Requirements: Git, Bash, and \`flock\` from util-linux" <<<"$evaluation_docs" || {
   echo 'README local evaluation instructions omit the supported compiler/bootstrap prerequisites' >&2
   exit 1
 }
@@ -35,7 +36,7 @@ grep -Fq "development commands such as \`make check\` and \`go run\` require an 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/repo/scripts"
-cp "$ROOT_DIR/scripts/evaluate.sh" "$tmp/repo/scripts/evaluate.sh"
+cp "$ROOT_DIR/scripts/evaluate.sh" "$ROOT_DIR/scripts/evaluation-lock.sh" "$tmp/repo/scripts/"
 ROOT_DIR="$tmp/repo"
 binary="$tmp/fake-stepanel"
 report="$tmp/environment"
@@ -150,13 +151,18 @@ if STEPANEL_PREVIEW_PORT=80 bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" >"$tm
 fi
 grep -Fq 'STEPANEL_PREVIEW_PORT must be a port number' "$tmp/bad-port"
 
-# Only one preview may use this checkout's state at a time. A running preview
-# (the panel keeps the script's PID through exec) blocks a second start; a
-# stale PID file, or a reused PID now running something else, does not.
+# Only one preview may use this checkout's state at a time. Hold the same
+# advisory lock as the real preview process; the PID file is only diagnostic.
 pid_file="$ROOT_DIR/data/.evaluation/preview.pid"
 [[ -s $pid_file ]] || { echo 'preview did not record its process' >&2; exit 1; }
-bash -c 'sleep 30; :' "$binary" &
+lock_file="$ROOT_DIR/data/.evaluation/preview.lock"
+flock --no-fork -n "$lock_file" sleep 30 &
 running_pid=$!
+for _ in $(seq 1 50); do
+  flock -n "$lock_file" true 2>/dev/null || break
+  sleep 0.1
+done
+flock -n "$lock_file" true 2>/dev/null && { echo 'could not acquire the preview fixture lock' >&2; exit 1; }
 printf '%s http://127.0.0.1:8081\n' "$running_pid" > "$pid_file"
 if EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/second-output" 2>&1; then
   kill "$running_pid" 2>/dev/null || true # best-effort: test process cleanup
@@ -165,7 +171,7 @@ if EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary"
 fi
 kill "$running_pid" 2>/dev/null || true # best-effort: test process cleanup
 wait "$running_pid" 2>/dev/null || true
-grep -Fq 'already running at http://127.0.0.1:8081' "$tmp/second-output" || { cat "$tmp/second-output" >&2; exit 1; }
+grep -Fq 'already running for this checkout' "$tmp/second-output" || { cat "$tmp/second-output" >&2; exit 1; }
 printf '%s http://127.0.0.1:8081\n' "$running_pid" > "$pid_file"
 EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > "$tmp/stale-output" 2>&1 ||
   { cat "$tmp/stale-output" >&2; echo 'a stale preview PID blocked the preview' >&2; exit 1; }
@@ -176,5 +182,48 @@ EVALUATION_TEST_REPORT=$report bash "$ROOT_DIR/scripts/evaluate.sh" "$binary" > 
   { kill "$unrelated_pid" 2>/dev/null; echo 'an unrelated process with a recorded PID blocked the preview' >&2; exit 1; }
 kill "$unrelated_pid" 2>/dev/null || true # best-effort: test process cleanup
 wait "$unrelated_pid" 2>/dev/null || true
+
+# The advertised launcher creates a different binary path for every build.
+# Lock it before that build: a second invocation must fail without producing
+# another temporary binary while the first preview is serving.
+mock_root="$tmp/mock-checkout"
+mkdir -p "$mock_root/scripts" "$mock_root/cmd/stepanel"
+cp "$SOURCE_ROOT/scripts/evaluate-local.sh" "$SOURCE_ROOT/scripts/evaluate.sh" \
+  "$SOURCE_ROOT/scripts/evaluation-lock.sh" "$mock_root/scripts/"
+printf 'module preview-lock-fixture\n' > "$mock_root/go.mod"
+cat > "$mock_root/scripts/go-toolchain.sh" <<'EOF'
+stepanel_prepare_go() { :; }
+stepanel_go() {
+  local output=''
+  while (($#)); do
+    if [[ $1 == -o ]]; then output=$2; shift 2; else shift; fi
+  done
+  [[ -n $output ]]
+  printf '%s\n' "$output" >> "$EVALUATION_TEST_BUILD_LOG"
+  cat > "$output" <<'BINARY'
+#!/usr/bin/env bash
+printf '%s\n' "$0" >> "$EVALUATION_TEST_SERVER_LOG"
+sleep 5
+BINARY
+  chmod 0700 "$output"
+}
+EOF
+build_log="$tmp/preview-builds"
+server_log="$tmp/preview-servers"
+EVALUATION_TEST_BUILD_LOG=$build_log EVALUATION_TEST_SERVER_LOG=$server_log \
+  bash "$mock_root/scripts/evaluate-local.sh" >"$tmp/local-first-output" 2>&1 &
+first_preview=$!
+for _ in $(seq 1 100); do [[ -s $server_log ]] && break; sleep 0.1; done
+[[ -s $server_log ]] || { kill "$first_preview" 2>/dev/null || true; echo 'first local preview did not start' >&2; exit 1; }
+[[ $(wc -l < "$build_log") == 1 ]] || { echo 'first local preview did not create exactly one temporary binary' >&2; exit 1; }
+if EVALUATION_TEST_BUILD_LOG=$build_log EVALUATION_TEST_SERVER_LOG=$server_log \
+  bash "$mock_root/scripts/evaluate-local.sh" >"$tmp/local-second-output" 2>&1; then
+  kill "$first_preview" 2>/dev/null || true
+  echo 'a second local preview built and started against the same state directory' >&2
+  exit 1
+fi
+grep -Fq 'already running for this checkout' "$tmp/local-second-output" || { cat "$tmp/local-second-output" >&2; exit 1; }
+[[ $(wc -l < "$build_log") == 1 ]] || { echo 'the second local preview compiled before lock rejection' >&2; exit 1; }
+wait "$first_preview"
 
 echo 'local evaluation entrypoint contract passed'

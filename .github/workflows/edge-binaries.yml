@@ -57,11 +57,13 @@ jobs:
         # files as modified, and the installer refuses modified builds.
         env:
           DIST: ${{ runner.temp }}/dist
+          COMMIT: ${{ steps.source.outputs.commit }}
         run: |
           mkdir -p "$DIST"
           for arch in amd64 arm64; do
             bash scripts/package-edge-binaries.sh "$arch" "$DIST"
           done
+          printf 'commit=%s\narch=amd64\narch=arm64\n' "$COMMIT" > "$DIST/edge-latest.txt"
           ls -l "$DIST"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -76,6 +78,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -97,11 +100,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          latest_success=$(gh api "repos/$GH_REPO/actions/workflows/ci-integration.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" and .conclusion == "success" and .head_branch == "main")] | max_by(.run_number).head_sha // ""')
+          if [[ $latest_success != "$COMMIT" ]]; then
+            echo "Skipping superseded binary publication for $COMMIT; latest successful main CI commit is $latest_success."
+            exit 0
+          fi
           if ! gh release view edge-builds >/dev/null 2>&1; then
             gh release create edge-builds --prerelease --target "$COMMIT" --title 'Edge builds (pre-built binaries for tested main commits)' \
               --notes 'Pre-built binaries the guided installer downloads for a matching main commit. Not a release: see docs/INSTALLATION.md.'
           fi
-          gh release upload edge-builds --clobber dist/*
+          gh release upload edge-builds --clobber dist/*.tar.gz dist/*.sha256
+          # Move the consumer pointer only after both tested architecture
+          # bundles and their checksums are present in the release.
+          gh release upload edge-builds --clobber dist/edge-latest.txt
           # Keep the 30 newest commits' bundles.
           gh release view edge-builds --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[].name' |
             sed -n 's/^stepanel-edge-\([0-9a-f]\{40\}\)-linux-.*/\1/p' | awk '!seen[$0]++' | tail -n +31 |

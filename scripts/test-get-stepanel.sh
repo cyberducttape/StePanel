@@ -52,6 +52,10 @@ if [[ $1 == -C && $3 == symbolic-ref ]]; then
   exit 0
 fi
 if [[ $1 == -C && $3 == rev-parse ]]; then
+  if [[ ${5:-} == 'HEAD^{commit}' ]]; then
+    echo "${STEPANEL_GET_TEST_EDGE_COMMIT:-1111111111111111111111111111111111111111}"
+    exit 0
+  fi
   echo origin/main
   exit 0
 fi
@@ -91,7 +95,8 @@ mkdir -p "$tmp/systemd" "$tmp/root"
 printf 'MemTotal:        2015000 kB\nSwapTotal:        1048576 kB\n' > "$tmp/meminfo"
 export STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_VIRT=none \
   STEPANEL_GET_ROOT="$tmp/root" STEPANEL_GET_MEMINFO="$tmp/meminfo" STEPANEL_GET_FREE_KIB=20000000 \
-  STEPANEL_GET_FSTYPE__var_www=ext4 STEPANEL_GET_FSTYPE__home=ext4 STEPANEL_GET_PREBUILT=0
+  STEPANEL_GET_FSTYPE__var_www=ext4 STEPANEL_GET_FSTYPE__home=ext4 STEPANEL_GET_PREBUILT=0 \
+  STEPANEL_GET_TEST_EDGE_COMMIT=1111111111111111111111111111111111111111
 
 run_get() {
   local log=$1 os=$2
@@ -133,7 +138,7 @@ if grep -Eq 'apt-get -q (update|install)|dnf -q install' "$log"; then
   echo '--dry-run invoked a package manager' >&2
   exit 1
 fi
-grep -Fq "git clone --quiet --depth 1 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
+grep -Fq "git clone --quiet --depth 100 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
 # --dry-run only checks quotas; it never offers to change the host.
 grep -Fxq 'enable-quotas --check' "$log"
@@ -143,10 +148,11 @@ grep -Fq -- 'System packages and bootstrap sudo account: no changes (--dry-run)'
 grep -Fq 'Ubuntu 24.04' <<<"$out" && { echo 'recommended host was warned about' >&2; exit 1; }
 grep -Fq '(( dry_run == 0 )) || fail "--dry-run needs an existing sudo account.' "$get"
 
-# Rerun: a clean checkout is fast-forwarded, not recloned.
+# Rerun: a clean checkout is moved to the published tested commit, never to
+# whichever newer source commit happens to be at the tip of main.
 out=$(run_get "$log" "$ubuntu" 2>&1)
 grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils python3 util-linux iproute2 sudo rclone' "$log"
-grep -Fq "git -C $tmp/home/StePanel pull --ff-only --quiet origin main" "$log"
+grep -Fq "git -C $tmp/home/StePanel checkout --quiet --detach 1111111111111111111111111111111111111111" "$log"
 ! grep -Fq 'git clone' "$log"
 grep -Fxq 'install-guided ' "$log"
 # Missing quotas are offered before the installer starts.

@@ -4,8 +4,8 @@
 
 | If you want to… | Start here |
 | --- | --- |
-| Preview the interface without changing a host | [Local evaluation](../README.md#local-evaluation). It needs Git, Bash, and either Go 1.21+ with automatic toolchain selection or curl/wget, tar, and sha256sum to bootstrap the pinned compiler. GNU Make is optional. |
-| Try real host integration | Use the [current-source Operator Beta path](#guided-install-from-current-source) on a disposable or staging server. Recommended profile: Ubuntu 24.04 + Caddy + MariaDB. |
+| Preview the interface without changing a host | [Local evaluation](../README.md#local-evaluation). It needs Git, Bash, `flock` from util-linux, and either Go 1.21+ with automatic toolchain selection or curl/wget, tar, and sha256sum to bootstrap the pinned compiler. GNU Make is optional. |
+| Try real host integration | Use the [tested-binary Operator Beta path](#guided-install-from-current-source) on a disposable or staging server. Recommended profile: Ubuntu 24.04 + Caddy + MariaDB. |
 | Install customer production workloads | **Stop here for now.** No published stable archive is certified for a fresh install; production remains NO-GO pending the gates below. |
 
 ### Quickest path: one command
@@ -16,7 +16,9 @@ On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 ```
 
-This explicitly selects mutable `main` for Operator Beta testing. It creates a
+This selects the latest main commit that passed CI and has published binaries
+for your server architecture. The checkout is pinned to that tested commit,
+even if a newer push has not finished CI. It creates a
 clearly labeled test installation without requiring backup provider credentials. It keeps quota and service-isolation checks enabled.
 The panel displays a persistent staging warning; never put customer production
 data on this host. To configure and verify offsite backup storage during staging tests, omit
@@ -216,24 +218,28 @@ disposable or staging host.
 For each `main` commit that passes CI integration, the **Edge binaries**
 workflow publishes static Linux binaries (amd64 and arm64) of StePanel, its
 root broker, `stepanelctl` and StePanel's Caddy build on the `edge-builds`
-pre-release. When the checkout is a clean copy of the official repository,
-the guided installer downloads the bundle for exactly that commit instead of
-installing Go and compiling, which takes seconds and little memory. It uses
-the bundle only if:
+pre-release. The `--edge` bootstrap resolves the latest successful CI
+publication, then checks out the exact commit named by its `edge-latest.txt`
+pointer. When that checkout is clean, the guided installer downloads the
+matching bundle instead of installing Go and compiling. It uses the bundle
+only if:
 
 - the download is complete and matches its SHA-256 file;
 - it contains exactly the four expected programs, as regular files;
 - the StePanel programs record, in Go's build information, that they were
   built from this exact commit with no local changes.
 
-Otherwise it says why and builds from source as below. The bundle comes from
+The `--edge` channel stops with a clear error if its bundle cannot be verified;
+it never unexpectedly falls back to a memory-intensive source build. The
+`--nightly` channel may compile when the newest commit has no bundle, and
+`--source` always compiles. The bundle comes from
 the same GitHub repository over HTTPS as the source checkout, so it rests on
 the same trust. Each bundle also carries a GitHub build-provenance
 attestation you can check independently:
 `gh attestation verify stepanel-edge-COMMIT-linux-amd64.tar.gz --repo cyberducttape/StePanel`.
-To always compile on the server, set `STEPANEL_BUILD_FROM_SOURCE=1`. Bundles
-appear shortly after CI passes, and the 30 newest commits are kept; an older
-or unpublished commit is built from source.
+Bundles appear shortly after CI passes, and the 30 newest commits are kept.
+Use `--nightly --staging-only` for the newest development snapshot or
+`--source --staging-only` to explicitly build it on the host.
 
 ### Build resources
 

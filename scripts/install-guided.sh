@@ -223,6 +223,9 @@ if (( ! preflight_failed )); then
   mkdir -p -- "$prebuilt_dir"
   if stepanel_fetch_prebuilt "$repo_root" "$prebuilt_dir" "$host_arch"; then
     prebuilt=1
+  elif [[ ${STEPANEL_REQUIRE_PREBUILT:-0} == 1 ]]; then
+    echo 'The selected Edge channel requires its verified pre-built bundle, but the bundle could not be verified. Retry later or select --nightly --staging-only or --source --staging-only to build current source.' >&2
+    exit 1
   fi
 fi
 if (( ! prebuilt )) && ! bash "$repo_root/scripts/install-build-preflight.sh"; then

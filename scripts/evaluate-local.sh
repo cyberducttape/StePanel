@@ -11,6 +11,9 @@ fi
   exit 1
 }
 
+. "$ROOT_DIR/scripts/evaluation-lock.sh"
+stepanel_evaluation_lock "$ROOT_DIR"
+
 build_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-evaluate-build.XXXXXX")
 cleanup() { rm -rf -- "$build_dir"; }
 trap cleanup EXIT
