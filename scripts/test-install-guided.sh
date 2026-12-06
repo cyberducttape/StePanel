@@ -194,7 +194,10 @@ env GO=go GO_LOG="$tmp/readonly-go.log" SUDO_LOG="$tmp/readonly-sudo.log" SUDO=s
 grep -Fq 'no changes were made); continuing' "$tmp/readonly.out"
 [[ -s $tmp/readonly-go.log ]]
 
-for compiler_mode in missing old local; do
+# The build uses only the go.mod-pinned compiler: an installed Go that is
+# exactly that version is used (whatever GOTOOLCHAIN says); a missing, older
+# or newer one is replaced by the verified download.
+for compiler_mode in missing old newer local matching; do
   rm -f -- "$fake_repo/stepanel" "$fake_repo/stepanel-root" "$fake_repo/stepanelctl"
   : > "$tmp/bootstrap.log"
   env_args=(GO=go GO_LOG="$tmp/$compiler_mode-go.log" SUDO_LOG="$tmp/$compiler_mode-sudo.log"
@@ -203,11 +206,16 @@ for compiler_mode in missing old local; do
   case "$compiler_mode" in
     missing) env_args+=(GO="$tmp/missing-go") ;;
     old) env_args+=(GO_TEST_VERSION=go1.20.14) ;;
+    newer) env_args+=(GO_TEST_VERSION=go1.27.2 GOTOOLCHAIN=auto) ;;
     local) env_args+=(GOTOOLCHAIN=local) ;;
+    matching) env_args+=(GOTOOLCHAIN=auto) ;;
   esac
   env "${env_args[@]}" bash "$fake_repo/scripts/install-guided.sh"
   [[ -x $fake_repo/stepanel && -x $fake_repo/stepanel-root && -x $fake_repo/stepanelctl ]]
-  [[ $(<"$tmp/bootstrap.log") == $'verify:'* && $(tail -n 1 "$tmp/bootstrap.log") == extract ]]
+  case $compiler_mode in
+    local|matching) [[ ! -s $tmp/bootstrap.log ]] || { echo "$compiler_mode: downloaded a compiler although the installed Go matches the pin" >&2; exit 1; } ;;
+    *) [[ $(<"$tmp/bootstrap.log") == $'verify:'* && $(tail -n 1 "$tmp/bootstrap.log") == extract ]] || { echo "$compiler_mode: did not use the verified pinned compiler" >&2; exit 1; } ;;
+  esac
   [[ $(wc -l < "$tmp/$compiler_mode-sudo.log") == 7 ]]
   grep -Fq 'test -f /etc/ste-panel.env' "$tmp/$compiler_mode-sudo.log"
   grep -Fq 'install-host-preflight.sh' "$tmp/$compiler_mode-sudo.log"

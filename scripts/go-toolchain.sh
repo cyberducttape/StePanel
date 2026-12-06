@@ -1,32 +1,34 @@
 #!/usr/bin/env bash
 
 # Source this file and call stepanel_prepare_go REPO_ROOT WORK_DIR before
-# invoking stepanel_go. A bootstrapped compiler lives only inside WORK_DIR.
+# invoking stepanel_go. StePanel is built only with the exact compiler go.mod
+# pins: an installed Go is used when it is that version, otherwise the pinned,
+# SHA-256-verified release is downloaded into WORK_DIR. Every build runs with
+# GOTOOLCHAIN=local, so neither go.mod, GOTOOLCHAIN nor the environment can
+# switch to another compiler.
 stepanel_prepare_go() {
   local repo_root=$1 work_dir=$2
-  local go_bin=${GO:-go} go_version go_version_found go_major go_minor
+  local go_bin=${GO:-go} go_version
   local toolchain_version go_arch go_sha256 go_archive go_url
 
   STEPANEL_GO_BIN=$go_bin
-  STEPANEL_GO_LOCAL=0
   toolchain_version=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' "$repo_root/go.mod")
   [[ $toolchain_version =~ ^go[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
     echo 'Could not read a supported Go toolchain pin from go.mod.' >&2
     return 1
   }
 
-  go_version_found=
   if command -v -- "$go_bin" >/dev/null 2>&1; then
-    go_version=$("$go_bin" version 2>/dev/null || true)
-    if [[ $go_version =~ go([0-9]+)\.([0-9]+) ]]; then
-      go_version_found=${BASH_REMATCH[0]}
-      go_major=${BASH_REMATCH[1]}
-      go_minor=${BASH_REMATCH[2]}
-      if (( go_major > 1 || (go_major == 1 && go_minor >= 21) )) &&
-        [[ ${GOTOOLCHAIN:-auto} != local ]]; then
-        return 0
-      fi
-      echo "Found $go_version_found; bootstrapping the repository-pinned $toolchain_version locally..."
+    # GOTOOLCHAIN=local makes the installed binary report its own version
+    # rather than one it would switch to.
+    go_version=$(GOTOOLCHAIN=local "$go_bin" version 2>/dev/null || true)
+    if [[ $go_version == "go version $toolchain_version "* ]]; then
+      STEPANEL_GO_BIN=$(command -v -- "$go_bin")
+      echo "Using the installed $toolchain_version, which matches the repository pin."
+      return 0
+    fi
+    if [[ $go_version =~ go[0-9]+\.[0-9]+(\.[0-9]+)? ]]; then
+      echo "Found ${BASH_REMATCH[0]}; StePanel builds only with the pinned $toolchain_version, so it is downloaded and verified locally..."
     else
       echo "Could not identify the installed Go version; bootstrapping $toolchain_version locally..."
     fi
@@ -43,7 +45,7 @@ stepanel_prepare_go() {
     aarch64|arm64) go_arch=arm64 ;;
     *)
       echo "Automatic Go bootstrap supports Linux amd64 and arm64; found $(uname -m)." >&2
-      echo 'Install Go 1.21 or later from your distribution, then retry.' >&2
+      echo "Install Go $toolchain_version, then retry." >&2
       return 1
       ;;
   esac
@@ -88,14 +90,9 @@ stepanel_prepare_go() {
     echo "The bootstrapped compiler did not report $toolchain_version: ${go_version:-<no output>}" >&2
     return 1
   }
-  STEPANEL_GO_LOCAL=1
   echo "Verified $toolchain_version ($go_arch) in the temporary build directory."
 }
 
 stepanel_go() {
-  if (( STEPANEL_GO_LOCAL )); then
-    GOTOOLCHAIN=local "$STEPANEL_GO_BIN" "$@"
-  else
-    "$STEPANEL_GO_BIN" "$@"
-  fi
+  GOTOOLCHAIN=local "$STEPANEL_GO_BIN" "$@"
 }

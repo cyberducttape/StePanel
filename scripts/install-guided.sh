@@ -308,7 +308,8 @@ if [[ $selected_web_server == caddy ]]; then
   echo "Building only the selected native Caddy cache binary for linux/$caddy_arch..."
   (
     cd "$repo_root"
-    STEPANEL_CADDY_TARGETS="$caddy_arch" STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
+    # Build Caddy with the same verified compiler as StePanel itself.
+    GOTOOLCHAIN=local STEPANEL_CADDY_TARGETS="$caddy_arch" STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
   )
   caddy_tmp=$(mktemp "$repo_root/.caddy.XXXXXX")
   publish_tmps+=("$caddy_tmp")
