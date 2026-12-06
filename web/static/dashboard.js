@@ -48,9 +48,13 @@
   const refresh = () => {
     updateSiteMetrics();
     updateMetric('backupFreshness', '/api/backups/summary', (data) => {
-      const latest = (data.summaries || []).map((summary) => summary.last_verified_backup)
-        .filter(Boolean).sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
-      return latest ? age(new Date(latest.verified_at)) : 'No verified backups yet';
+      const summaries = (data.summaries || []).filter((summary) => summary.last_verified_backup);
+      const latestSummary = summaries.sort((a, b) => Date.parse(b.last_verified_backup.verified_at) - Date.parse(a.last_verified_backup.verified_at))[0];
+      if (!latestSummary) return 'No verified backups yet';
+      const lastVerified = age(new Date(latestSummary.last_verified_backup.verified_at));
+      if (latestSummary.verification_state === 'verification_failed') return `Backup changed since verification · last checked ${lastVerified}`;
+      if (latestSummary.verification_state === 'verification_expired') return `Verification due · last checked ${lastVerified}`;
+      return lastVerified;
     });
   };
   let timer;

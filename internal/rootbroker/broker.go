@@ -409,6 +409,8 @@ func requestRequiresFencing(req *Request) bool {
 	switch req.RequestType {
 	case "health":
 		return false
+	case "account":
+		return req.Account != nil && req.Account.Action != "usage"
 	case "app":
 		// ports-check only inspects the root-owned nftables routing state; it
 		// does not mutate a site and has no site lease to bind to.

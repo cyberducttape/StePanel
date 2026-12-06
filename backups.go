@@ -34,6 +34,7 @@ type SiteBackupSummary struct {
 	Site               string               `json:"site"`
 	BackupCount        int                  `json:"backup_count"`
 	LastVerifiedBackup *VerifiedBackupBrief `json:"last_verified_backup,omitempty"`
+	VerificationState  string               `json:"verification_state"`
 }
 
 type VerifiedBackupBrief struct {
@@ -1577,12 +1578,15 @@ type backupSummaryCandidate struct {
 	site       string
 	createdAt  time.Time
 	verifiedAt time.Time
+	archive    string
+	bytes      int64
 }
 
-// latestBackupSummariesForSites scans manifests once and verifies only as
-// many candidate archives as needed to find one integrity-verified backup per
-// authorized site. A busy site's history cannot hide another site's latest
-// recovery point behind a global page limit.
+// latestBackupSummariesForSites scans signed manifests once and checks only
+// the newest previously verified candidate archive per site. It does not read
+// archive contents during a dashboard request; restore still performs strict
+// archive verification before using backup data. A busy site's history cannot
+// hide another site's latest recovery point behind a global page limit.
 func latestBackupSummariesForSites(root string, sites []SiteCapability, signingKey ...string) ([]SiteBackupSummary, error) {
 	allowed := make(map[string]bool, len(sites))
 	summariesBySite := make(map[string]*SiteBackupSummary, len(sites))
@@ -1592,7 +1596,7 @@ func latestBackupSummariesForSites(root string, sites []SiteCapability, signingK
 		}
 		if !allowed[site.Site()] {
 			allowed[site.Site()] = true
-			summariesBySite[site.Site()] = &SiteBackupSummary{Site: site.Site()}
+			summariesBySite[site.Site()] = &SiteBackupSummary{Site: site.Site(), VerificationState: "no_backups"}
 		}
 	}
 	if len(allowed) == 0 {
@@ -1633,7 +1637,13 @@ func latestBackupSummariesForSites(root string, sites []SiteCapability, signingK
 			summary := summariesBySite[site]
 			summary.BackupCount++
 			if !manifest.VerifiedAt.IsZero() {
-				candidates = append(candidates, backupSummaryCandidate{path: path, site: site, createdAt: manifest.CreatedAt, verifiedAt: manifest.VerifiedAt})
+				archivePath, pathErr := safePath(path, manifest.Archive)
+				if pathErr != nil {
+					archivePath = ""
+				}
+				candidates = append(candidates, backupSummaryCandidate{path: path, site: site, createdAt: manifest.CreatedAt, verifiedAt: manifest.VerifiedAt, archive: archivePath, bytes: manifest.Bytes})
+			} else {
+				summariesBySite[site].VerificationState = "verification_pending"
 			}
 		}
 	}
@@ -1655,19 +1665,14 @@ func latestBackupSummariesForSites(root string, sites []SiteCapability, signingK
 		if err := verifyBackupManifestSignature(candidate.path, data, manifest, firstOptional(signingKey)); err != nil {
 			continue
 		}
-		archivePath, err := safePath(candidate.path, manifest.Archive)
-		if err != nil {
-			continue
+		info, statErr := os.Stat(candidate.archive)
+		state := "verified"
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() != candidate.bytes || info.ModTime().After(candidate.verifiedAt) {
+			state = "verification_failed"
+		} else if time.Since(candidate.verifiedAt) > 30*24*time.Hour {
+			state = "verification_expired"
 		}
-		if cached, ok := getBackupVerificationFromCache(archivePath); !ok {
-			if err := VerifyBackupArchiveWithKey(archivePath, manifest, backupKeysFromOptional(signingKey)); err != nil {
-				continue
-			}
-			setBackupVerificationCache(archivePath, manifest.Consistency, manifest.ArchiveSHA256)
-		} else {
-			manifest.Consistency = cached.Consistency
-			manifest.ArchiveSHA256 = cached.Checksum
-		}
+		summary.VerificationState = state
 		summary.LastVerifiedBackup = &VerifiedBackupBrief{
 			Name: filepath.Base(candidate.path), CreatedAt: manifest.CreatedAt, VerifiedAt: manifest.VerifiedAt,
 		}

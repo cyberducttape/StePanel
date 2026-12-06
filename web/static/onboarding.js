@@ -120,7 +120,7 @@
     let recoveryResult = null;
     if (isAdmin && sites && sites.length > 0) {
       const verifiedSiteNames = new Set((backupSummaries || [])
-        .filter((summary) => summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
+        .filter((summary) => summary.verification_state === 'verified' && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
         .map((summary) => summary.site));
       recoverySite = sites.find((site) => verifiedSiteNames.has(site.site)) || sites[0];
       [recoveryResult] = await Promise.allSettled([
@@ -268,7 +268,7 @@
     } else {
       const siteNames = sites === null ? null : new Set(sites.map((site) => site.site));
       const verified = siteNames
-        ? backupSummaries.filter((summary) => siteNames.has(summary.site) && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
+        ? backupSummaries.filter((summary) => siteNames.has(summary.site) && summary.verification_state === 'verified' && summary.last_verified_backup?.verified_at && Number.isFinite(Date.parse(summary.last_verified_backup.verified_at)))
         : [];
       const latest = verified.map((summary) => summary.last_verified_backup)
         .sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
@@ -282,8 +282,12 @@
         detail: sites === null
             ? 'Site inventory is unavailable, so backup status cannot be matched to an active site.'
           : firstMissing
-            ? summariesBySite.get(firstMissing.site)?.backup_count
-              ? `${firstMissing.site} has backups, but none has been checked for readability. Check a backup before making important changes.`
+            ? summariesBySite.get(firstMissing.site)?.verification_state === 'verification_expired'
+              ? `${firstMissing.site} has an older integrity check that is due for revalidation. Check a backup before making important changes.`
+              : summariesBySite.get(firstMissing.site)?.verification_state === 'verification_failed'
+                ? `${firstMissing.site}'s backup file is missing or changed since its last check. Create and verify another backup.`
+                : summariesBySite.get(firstMissing.site)?.backup_count
+                  ? `${firstMissing.site} has backups, but none has a recent integrity check. Check a backup before making important changes.`
               : `No backup is recorded for ${firstMissing.site}. Make and check one before making important changes.`
             : latest
               ? `Every active site has a backup that StePanel checked for readability. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This does not test restoring the whole website.`

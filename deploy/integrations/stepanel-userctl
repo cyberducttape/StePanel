@@ -5,6 +5,7 @@
 #   stepanel-userctl account-delete USER
 #   stepanel-userctl account-quota USER DISK_MB INODES
 #   stepanel-userctl account-quota-clear USER
+#   stepanel-userctl account-quota-usage USER
 #   stepanel-userctl place SITE USER KIND DIRECTORY
 #   stepanel-userctl unplace SITE USER
 #
@@ -97,6 +98,35 @@ case "$action" in
       rm -rf --one-file-system -- "$home"
     fi
     userdel "$user"
+    ;;
+  account-quota-usage)
+    (( $# == 2 )) || { echo 'usage: stepanel-userctl account-quota-usage USER' >&2; exit 64; }
+    user=$2
+    valid_name "$user" && stepanel_account_user_valid "$user" || { echo 'invalid hosting account' >&2; exit 1; }
+    command -v quota >/dev/null 2>&1 || { echo 'quota is required to inspect account usage' >&2; exit 1; }
+    home="$stepanel_home_root/$user"
+    mount=$(findmnt -no TARGET -T "$home") || { echo 'could not determine the home filesystem mount' >&2; exit 1; }
+    options=$(findmnt -no OPTIONS -T "$home") || { echo 'could not inspect the home filesystem quota options' >&2; exit 1; }
+    [[ $options =~ (^|,)(usrquota|uquota|usrjquota)(=|,|$) ]] || { echo 'the home filesystem is not mounted with user quotas enabled' >&2; exit 1; }
+    quota_output=$(quota -w --show-mntpoint -v -u "$user" 2>/dev/null) || true
+    quota_line=$(awk -v mount="$mount" 'NF >= 9 && $NF == mount { print; exit }' <<<"$quota_output")
+    [[ -n $quota_line ]] || { echo 'the filesystem did not return a current account quota record' >&2; exit 1; }
+    read -r _ used_kib soft_kib hard_kib _ inodes_used soft_inodes hard_inodes _ _ <<<"$quota_line"
+    quota_value() {
+      local value=${1%\*}
+      [[ $value == '-' ]] && { printf '0'; return; }
+      [[ $value =~ ^[0-9]+$ ]] || return 1
+      printf '%s' "$value"
+    }
+    used_kib=$(quota_value "$used_kib") || { echo 'quota returned an invalid storage usage value' >&2; exit 1; }
+    soft_kib=$(quota_value "$soft_kib") || { echo 'quota returned an invalid storage limit' >&2; exit 1; }
+    hard_kib=$(quota_value "$hard_kib") || { echo 'quota returned an invalid storage limit' >&2; exit 1; }
+    inodes_used=$(quota_value "$inodes_used") || { echo 'quota returned an invalid inode usage value' >&2; exit 1; }
+    soft_inodes=$(quota_value "$soft_inodes") || { echo 'quota returned an invalid inode limit' >&2; exit 1; }
+    hard_inodes=$(quota_value "$hard_inodes") || { echo 'quota returned an invalid inode limit' >&2; exit 1; }
+    bytes_limit=$hard_kib; (( bytes_limit > 0 )) || bytes_limit=$soft_kib
+    inodes_limit=$hard_inodes; (( inodes_limit > 0 )) || inodes_limit=$soft_inodes
+    printf 'quota_usage\t%s\t%s\t%s\t%s\t%s\n' "$mount" "$((used_kib * 1024))" "$((bytes_limit * 1024))" "$inodes_used" "$inodes_limit"
     ;;
   account-quota|account-quota-clear)
     user=${2:-}

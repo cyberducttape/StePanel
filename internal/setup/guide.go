@@ -40,6 +40,8 @@ type Host interface {
 	// allowing one 30-second step of clock drift.
 	VerifyTOTP(secret, code string, now time.Time) bool
 	Now() time.Time
+	// ClockStatus reports whether the host time service confirms NTP sync.
+	ClockStatus() (ClockStatus, error)
 	// Hostname suggests a default panel hostname; it may be empty.
 	Hostname() string
 	// Rclone reports whether rclone is installed.
@@ -62,6 +64,10 @@ type Host interface {
 	// the selected web-server/database combination.
 	SupportTier(webServer, dbEngine string) (string, error)
 	Random(n int) ([]byte, error)
+}
+
+type ClockStatus struct {
+	Synchronized bool
 }
 
 // Terminal reads operator input.
@@ -359,6 +365,7 @@ func (g *Guide) Run() (Answers, error) {
 	if err := g.platform(&answers); err != nil {
 		return Answers{}, err
 	}
+	g.platformCompatibility(answers)
 	if err := g.confirmSupportChoice(answers); err != nil {
 		return Answers{}, err
 	}
@@ -685,6 +692,58 @@ func (g *Guide) database(a *Answers) error {
 	return nil
 }
 
+func (g *Guide) platformCompatibility(a Answers) {
+	web, database := strings.ToLower(a.WebServer), strings.ToLower(a.DBEngine)
+	profile := "Advanced configuration; validate and support each integration before hosting customer sites."
+	if web == "caddy" && database == "mariadb" {
+		profile = "Recommended first installation; strongest installed-host evidence."
+	} else if web == "apache" && database == "mariadb" {
+		profile = "Supported alternative; automatic TLS is optional and uses Certbot integration."
+	}
+	https := "Server dependent; operator TLS setup required."
+	if web == "caddy" {
+		https = "Automatic HTTPS after public DNS and ports 80/443 are reachable."
+	} else if web == "apache" {
+		https = "Automatic Certbot integration is available when selected."
+	}
+	htaccess := "Server dependent; review rewrite and access rules before migration."
+	if web == "apache" {
+		htaccess = "Native Apache support."
+	} else if web == "caddy" {
+		htaccess = "Not native; StePanel can translate supported rules, then you review the result."
+	}
+	wp := "Requires WP-CLI, the managed database helper, backups, and web-server-specific TLS readiness."
+	if database == "postgresql" {
+		wp = "Unavailable: WordPress provisioning and WPress imports require MySQL or MariaDB."
+	}
+	wpress := "Requires wpress-extract, WP-CLI, and a MySQL/MariaDB client; table prefix is detected during import."
+	if database == "postgresql" {
+		wpress = "Unavailable: All-in-One WP Migration archives cannot be imported into PostgreSQL."
+	}
+	dbAdmin := "Optional managed phpMyAdmin/phpPgAdmin route; available with Apache or Caddy when installed and configured, restricted to panel administrators and the configured IP allowlist."
+	if web == "openlitespeed" {
+		dbAdmin = "Not integrated: database administration needs an operator-managed protected PHP route."
+	}
+	cpMove := "MySQL/MariaDB database dumps can be restored when the managed database tools are available."
+	if database == "postgresql" {
+		cpMove = "Website files can be restored; cPanel MySQL dumps need conversion outside StePanel."
+	}
+	g.say("")
+	g.say("Feature compatibility before you continue (%s + %s):", strings.ToUpper(web), strings.ToUpper(database))
+	for _, row := range [][2]string{
+		{"First installation", profile},
+		{"Automatic HTTPS", https},
+		{".htaccess", htaccess},
+		{"WordPress site setup", wp},
+		{"WordPress backup import", wpress},
+		{"Database administration", dbAdmin},
+		{"cPanel import", cpMove},
+	} {
+		g.say("  %-25s %s", row[0], row[1])
+	}
+	g.say("  %-25s %s", "Host verification", "The next check reports installed-host smoke evidence for this exact stack.")
+}
+
 func (g *Guide) administrator(a *Answers) error {
 	g.step(4-g.stepOffset, g.totalSteps, "Administrator account")
 	username, err := g.ask("Administrator username", "admin", func(value string) error {
@@ -794,6 +853,29 @@ const totpSecretBytes = 20
 
 func (g *Guide) twoFactor(a *Answers) error {
 	g.step(5-g.stepOffset, g.totalSteps, "Two-factor sign-in")
+	for {
+		clock, err := g.host.ClockStatus()
+		if err != nil {
+			g.say("  ✗ StePanel could not verify the server clock: %v", err)
+			g.say("    Two-factor codes depend on accurate time. Install or enable the host's supported time service, then rerun setup.")
+			return fmt.Errorf("verify server clock before authenticator enrollment: %w", err)
+		}
+		if clock.Synchronized {
+			g.say("  ✓ The host reports that its clock is synchronized with a network time source (%s UTC).", g.host.Now().UTC().Format("2006-01-02 15:04:05"))
+			break
+		}
+		g.say("  ✗ The host clock is not synchronized. Current server time: %s UTC.", g.host.Now().UTC().Format("2006-01-02 15:04:05"))
+		g.say("    Compare it with your phone. Enable automatic time with `sudo timedatectl set-ntp true`.")
+		g.say("    On chrony hosts, check `systemctl status chronyd` and `chronyc tracking`.")
+		g.say("    Wait until `timedatectl status` reports System clock synchronized: yes, then retry this check.")
+		retry, confirmErr := g.confirm("Retry the clock check after synchronizing time?", false)
+		if confirmErr != nil {
+			return confirmErr
+		}
+		if !retry {
+			return fmt.Errorf("synchronize the server clock before authenticator enrollment: %w", ErrCancelled)
+		}
+	}
 	raw, err := g.host.Random(totpSecretBytes)
 	if err != nil {
 		return fmt.Errorf("generate authenticator secret: %w", err)

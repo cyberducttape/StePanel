@@ -203,6 +203,23 @@ func (setupHost) VerifyTOTP(secret, code string, now time.Time) bool {
 
 func (setupHost) Now() time.Time { return time.Now().UTC() }
 
+func (setupHost) ClockStatus() (setupguide.ClockStatus, error) {
+	if _, err := exec.LookPath("timedatectl"); err != nil {
+		return setupguide.ClockStatus{}, fmt.Errorf("timedatectl is unavailable: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "timedatectl", "show", "--property=NTPSynchronized", "--value").Output()
+	if err != nil {
+		return setupguide.ClockStatus{}, fmt.Errorf("read timedatectl synchronization status: %w", err)
+	}
+	status := strings.TrimSpace(string(output))
+	if status != "yes" && status != "no" {
+		return setupguide.ClockStatus{}, fmt.Errorf("timedatectl returned unexpected synchronization status %q", status)
+	}
+	return setupguide.ClockStatus{Synchronized: status == "yes"}, nil
+}
+
 func (setupHost) Hostname() string {
 	name, err := os.Hostname()
 	if err != nil {

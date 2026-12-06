@@ -30,9 +30,12 @@ type scriptedSetupHost struct{ setupHost }
 
 func (scriptedSetupHost) HashPassword(password string) (string, error) { return "hashed", nil }
 func (scriptedSetupHost) VerifyTOTP(_, code string, _ time.Time) bool  { return code == "123456" }
-func (scriptedSetupHost) Hostname() string                             { return "panel.example.org" }
-func (scriptedSetupHost) Rclone() bool                                 { return true }
-func (scriptedSetupHost) RcloneRemotes() ([]string, error)             { return []string{"b2:"}, nil }
+func (scriptedSetupHost) ClockStatus() (setupguide.ClockStatus, error) {
+	return setupguide.ClockStatus{Synchronized: true}, nil
+}
+func (scriptedSetupHost) Hostname() string                 { return "panel.example.org" }
+func (scriptedSetupHost) Rclone() bool                     { return true }
+func (scriptedSetupHost) RcloneRemotes() ([]string, error) { return []string{"b2:"}, nil }
 func (scriptedSetupHost) RcloneConfigFile() (string, error) {
 	return "/root/.config/rclone/rclone.conf", nil
 }

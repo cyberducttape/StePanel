@@ -96,6 +96,7 @@ func (h *fakeHost) VerifyTOTP(secret, code string, now time.Time) bool {
 	return code == h.validCode && len(secret) == 32
 }
 func (h *fakeHost) Now() time.Time                    { return time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC) }
+func (h *fakeHost) ClockStatus() (ClockStatus, error) { return ClockStatus{Synchronized: true}, nil }
 func (h *fakeHost) Hostname() string                  { return "panel.example.org" }
 func (h *fakeHost) Rclone() bool                      { return h.rclone }
 func (h *fakeHost) RcloneRemotes() ([]string, error)  { return h.remotes, nil }

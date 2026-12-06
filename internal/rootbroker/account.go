@@ -29,10 +29,19 @@ type AccountRequest struct {
 	Inodes    int    `json:"inodes,omitempty"`
 }
 
-// AccountResponse reports the account user and, for place, the document root.
+// AccountResponse reports the account user and optional placement/quota data.
 type AccountResponse struct {
-	UnixUser string `json:"unix_user,omitempty"`
-	DocRoot  string `json:"doc_root,omitempty"`
+	UnixUser string             `json:"unix_user,omitempty"`
+	DocRoot  string             `json:"doc_root,omitempty"`
+	Quota    *AccountQuotaUsage `json:"quota,omitempty"`
+}
+
+type AccountQuotaUsage struct {
+	Mount       string `json:"mount"`
+	BytesUsed   int64  `json:"bytes_used"`
+	BytesLimit  int64  `json:"bytes_limit"`
+	InodesUsed  int64  `json:"inodes_used"`
+	InodesLimit int64  `json:"inodes_limit"`
 }
 
 const userctlPath = "/usr/local/sbin/stepanel-userctl"
@@ -56,7 +65,7 @@ func (v *Validator) validateAccountRequest(req *AccountRequest) error {
 		if req.Kind != "" || req.Directory != "" || req.DiskMB != 0 || req.Inodes != 0 {
 			return errors.New("account ensure accepts only an account and the site it is for")
 		}
-	case "delete", "quota-clear":
+	case "delete", "quota-clear", "usage":
 		if req.Site != "" || req.Kind != "" || req.Directory != "" || req.DiskMB != 0 || req.Inodes != 0 {
 			return fmt.Errorf("account %s accepts only an account", req.Action)
 		}
@@ -126,6 +135,8 @@ func (b *Broker) handleAccountRequest(ctx context.Context, req *AccountRequest) 
 		args = []string{"account-quota", req.Account, strconv.Itoa(req.DiskMB), strconv.Itoa(req.Inodes)}
 	case "quota-clear":
 		args = []string{"account-quota-clear", req.Account}
+	case "usage":
+		args = []string{"account-quota-usage", req.Account}
 	case "place":
 		recorded, err := sitelayout.Get(b.fencingDB, req.Site)
 		if err != nil {
@@ -155,6 +166,21 @@ func (b *Broker) handleAccountRequest(ctx context.Context, req *AccountRequest) 
 		if _, docRoot, found := strings.Cut(strings.TrimSpace(string(output)), "\t"); found {
 			details.DocRoot = docRoot
 		}
+	}
+	if req.Action == "usage" {
+		fields := strings.Split(strings.TrimSpace(string(output)), "\t")
+		if len(fields) != 6 || fields[0] != "quota_usage" {
+			return &Response{OK: false, Error: "account quota helper returned invalid usage data"}, nil
+		}
+		values := make([]int64, 4)
+		for i := range values {
+			value, parseErr := strconv.ParseInt(fields[i+2], 10, 64)
+			if parseErr != nil || value < 0 {
+				return &Response{OK: false, Error: "account quota helper returned invalid usage values"}, nil
+			}
+			values[i] = value
+		}
+		details.Quota = &AccountQuotaUsage{Mount: fields[1], BytesUsed: values[0], BytesLimit: values[1], InodesUsed: values[2], InodesLimit: values[3]}
 	}
 	encoded, err := json.Marshal(details)
 	if err != nil {

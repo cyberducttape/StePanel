@@ -290,7 +290,7 @@
     } else {
       const siteNames = new Set(hosting.sites.map((site) => site.site));
       const verified = backups
-        .filter((backup) => siteNames.has(backup.site) && backup.verified_at && Number.isFinite(Date.parse(backup.verified_at)));
+        .filter((backup) => siteNames.has(backup.site) && backup.verification_state === 'verified' && backup.verified_at && Number.isFinite(Date.parse(backup.verified_at)));
       const latest = verified.sort((a, b) => Date.parse(b.verified_at) - Date.parse(a.verified_at))[0];
       const verifiedSites = new Set(verified.map((backup) => backup.site));
       const missingSites = hosting.sites.filter((site) => !verifiedSites.has(site.site));
@@ -299,8 +299,12 @@
       steps.push({
         title: 'Make sure your website is backed up',
         detail: firstMissing
-          ? missingSummary?.backup_count
-            ? `${firstMissing.site} has backups, but none has been checked for readability. Check a backup before making important changes.`
+          ? missingSummary?.verification_state === 'verification_expired'
+            ? `${firstMissing.site} has an older integrity check that is due for revalidation. Check a backup before making important changes.`
+            : missingSummary?.verification_state === 'verification_failed'
+              ? `${firstMissing.site}'s backup file is missing or changed since its last check. Create and verify another backup.`
+              : missingSummary?.backup_count
+                ? `${firstMissing.site} has backups, but none has a recent integrity check. Check a backup before making important changes.`
             : `No backup is recorded for ${firstMissing.site}. Create one before making important changes.`
           : `Every website has a backup that StePanel checked for readability. The latest check was ${new Date(latest.verified_at).toLocaleString()}. This does not test restoring the full website.`,
         href: firstMissing ? `#site=${encodeURIComponent(firstMissing.site)}&tab=backups` : '#data',
@@ -536,6 +540,7 @@
         site: summary.site,
         backup_count: summary.backup_count,
         verified_at: summary.last_verified_backup?.verified_at || '',
+        verification_state: summary.verification_state || 'verification_pending',
       })) : [];
       backupsLoaded = true;
       backupsError = null;

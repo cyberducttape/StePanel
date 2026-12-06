@@ -24,16 +24,23 @@ Use `/api/wpress/preflight` to verify availability.
 
 ## Restore procedure
 
-1. Take a filesystem and database snapshot.
-2. Open the WordPress migration card in the authenticated dashboard.
-3. Select the `.wpress` archive and a site account.
-4. Enter lowercase database and database-user suffixes using letters, numbers,
-   and underscores, plus a new 16-128 character database password using the
-   supported password-safe character set.
-5. Optionally enter the destination URL and table prefix.
-6. Enable overwrite only after verifying the backup.
-7. Type `WPRESTORE` and wait for the job to complete.
-8. Verify WordPress, permalinks, plugins, uploads, and database connectivity.
+1. Open the WordPress migration card in the administrator dashboard.
+2. Select the `.wpress` backup and destination website. StePanel generates a
+   fresh database name, database user, and password, then detects the imported
+   table prefix after loading the database.
+3. Review the destination and archive in the confirmation dialog. StePanel
+   validates archive paths and expanded size before changing the website and
+   keeps the existing site in its recovery transaction during replacement.
+4. Optionally open Advanced settings to change the generated database names,
+   password, destination URL, or table prefix.
+5. Follow the durable migration job in Operations, then verify WordPress,
+   permalinks, plugins, uploads, and database connectivity before switching
+   public traffic.
+
+The dependency panel explains which migration tool is unavailable and what
+the hosting provider needs to repair. WP-CLI has a pinned installer at
+`deploy/integrations/install-wp-cli.sh`; the WPress extractor currently needs
+to be installed by the hosting provider from its supported package source.
 
 The resulting names are prefixed with the site account, for example
 `example_wordpress` and `example_wpuser`. The restore creates the database and

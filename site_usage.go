@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyberducttape/StePanel/internal/rootbroker"
 	usagecalc "github.com/cyberducttape/StePanel/internal/usage"
 )
 
@@ -72,6 +73,21 @@ func (a *App) siteUsage(w http.ResponseWriter, r *http.Request) {
 					quota["estimated_remaining_inodes"] = maxInt64(0, int64(limitInodes)-int64(usage.Inodes))
 				}
 				quota["scope_note"] = "The enforced byte and inode quotas belong to the hosting account. This site-tree measurement may omit other account content, so reported remaining values are upper bounds, not the kernel quota's exact headroom."
+				account := profile.Account
+				if account == "" {
+					account = site
+				}
+				if result, err := accountHelperContext(r.Context(), a.Config, rootbroker.AccountRequest{Action: "usage", Account: account}); err == nil && result.Quota != nil {
+					quota["account_usage"] = map[string]any{
+						"state": "available", "mount": result.Quota.Mount,
+						"bytes_used": result.Quota.BytesUsed, "bytes_limit": result.Quota.BytesLimit,
+						"bytes_remaining": maxInt64(0, result.Quota.BytesLimit-result.Quota.BytesUsed),
+						"inodes_used":     result.Quota.InodesUsed, "inodes_limit": result.Quota.InodesLimit,
+						"inodes_remaining": maxInt64(0, result.Quota.InodesLimit-result.Quota.InodesUsed),
+					}
+				} else {
+					quota["account_usage"] = map[string]any{"state": "unavailable", "detail": "Current account-wide quota usage could not be verified."}
+				}
 			} else {
 				quota["scope_note"] = "No disk-space quota is configured; site-tree size is measured but quota headroom is unknown."
 			}

@@ -2642,14 +2642,16 @@
       if (memoryCards.length) panel.append(el('h5', {}, 'Observed site resource use'), el('div', { className: 'overview-grid' }, memoryCards));
       if (usage && !usage.__error && usage.quota) {
         const quota = usage.quota;
-          const quotaDetails = `${Number.isFinite(Number(quota.estimated_remaining_bytes)) ? `${formatBytes(Number(quota.tree_bytes || 0))} used · up to ${formatBytes(Number(quota.estimated_remaining_bytes))} estimated bytes remain` : `${formatBytes(Number(usage.bytes || 0))} measured · byte quota headroom unknown`}${Number.isFinite(Number(quota.estimated_remaining_inodes)) ? ` · ${(Number(quota.tree_inodes || 0)).toLocaleString()} inodes measured · up to ${Number(quota.estimated_remaining_inodes).toLocaleString()} estimated inodes remain` : ''}.`;
-        panel.append(el('h5', {}, 'Filesystem quota headroom'), el('article', { className: 'resource-list-item' }, [
-          el('div', { className: 'item-meta' }, [
-            el('strong', {}, quota.enforced ? 'Kernel quota marked enforced' : 'Quota enforcement unconfirmed'),
-            el('small', {}, quotaDetails),
-          ]),
-          el('small', {}, `${quota.scope_note || 'The measurement covers this site tree only.'}${usage.complete === false ? ' The tree scan reached its safety bound, so measured usage is incomplete.' : ''}`),
-        ]));
+        const accountUsage = quota.account_usage;
+        const siteTreeDetails = `${formatBytes(Number(usage.bytes || 0))} measured in this website's files${usage.complete === false ? '; the scan reached its safety bound' : ''}.`;
+        const usageCards = [el('article', { className: 'overview-stat' }, [el('span', { className: 'stat-label' }, 'Selected website'), el('strong', {}, formatBytes(Number(usage.bytes || 0))), el('small', {}, siteTreeDetails)])];
+        if (accountUsage?.state === 'available') {
+          const inodeNote = Number(accountUsage.inodes_limit) > 0 ? ` ${Number(accountUsage.inodes_remaining).toLocaleString()} inodes remain across the account.` : '';
+          usageCards.unshift(el('article', { className: 'overview-stat' }, [el('span', { className: 'stat-label' }, 'Entire hosting account'), el('strong', {}, Number(accountUsage.bytes_limit) > 0 ? `${formatBytes(Number(accountUsage.bytes_used))} / ${formatBytes(Number(accountUsage.bytes_limit))}` : `${formatBytes(Number(accountUsage.bytes_used))} used`), el('small', {}, Number(accountUsage.bytes_limit) > 0 ? `${formatBytes(Number(accountUsage.bytes_remaining))} remaining across all websites and account files.${inodeNote}` : `Current kernel usage is available; no byte limit was reported.${inodeNote}`) ]));
+        } else {
+          usageCards.unshift(el('article', { className: 'overview-stat' }, [el('span', { className: 'stat-label' }, 'Entire hosting account'), el('strong', {}, 'Usage unavailable'), el('small', {}, 'The restricted host quota check could not read current account usage. Website usage below does not include other account files; contact your hosting provider for help.') ]));
+        }
+        panel.append(el('h5', {}, 'Disk space'), el('div', { className: 'overview-grid' }, usageCards), el('small', {}, `${quota.scope_note || 'Website file usage and hosting-account quota usage have different scopes.'} The plan limit applies to the entire account.`));
       } else if (usage && usage.__error) {
         panel.append(el('p', { className: 'import-note' }, `Filesystem usage could not be measured: ${usage.__error.message || 'request failed'}. Quota headroom is unknown.`));
       }
@@ -2895,7 +2897,9 @@
       const summary = backupSummaries.get(site.site);
       const backup = summary?.last_verified_backup;
       const backupLabel = backupData.__error ? 'Backup status unavailable'
-        : backup ? `Latest backup is readable · checked ${formatAge(backup.verified_at).toLowerCase()}`
+        : backup && summary?.verification_state === 'verification_failed' ? 'The latest verified backup file is missing or changed'
+          : backup && summary?.verification_state === 'verification_expired' ? `Last integrity check ${formatAge(backup.verified_at).toLowerCase()} · verification is due`
+            : backup ? `Last integrity check ${formatAge(backup.verified_at).toLowerCase()}`
           : summary?.backup_count ? 'Backups exist, but none has been checked yet' : 'No backups yet';
       const running = (site.applications || []).some((app) => app.state === 'applied' || app.state === 'running');
       const appCount = (site.applications || []).length;
