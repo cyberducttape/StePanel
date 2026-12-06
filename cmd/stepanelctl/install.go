@@ -952,7 +952,12 @@ func applyInstallationProgress(state installationState, checks []installationChe
 	for phase, required := range groups {
 		passed := len(required) > 0
 		for _, name := range required {
-			if statuses[name] != "PASS" {
+			status := statuses[name]
+			deferredStagingBackup := phase == "storage_and_notifications" &&
+				name == "offsite backup access" &&
+				state.Profile["install_profile"] == "staging-only" &&
+				status == "DEFERRED"
+			if status != "PASS" && !deferredStagingBackup {
 				passed = false
 				break
 			}
@@ -982,7 +987,10 @@ func applyInstallationProgress(state installationState, checks []installationChe
 	}
 	remaining := state.NeedsRevalidation[:0]
 	for _, item := range state.NeedsRevalidation {
-		if check, known := revalidationChecks[item]; known && statuses[check] == "PASS" {
+		checkStatus := statuses[revalidationChecks[item]]
+		stagingBackupDeferred := item == "offsite_backup_access" &&
+			state.Profile["install_profile"] == "staging-only" && checkStatus == "DEFERRED"
+		if checkStatus == "PASS" || stagingBackupDeferred {
 			continue
 		}
 		remaining = append(remaining, item)
@@ -1311,7 +1319,7 @@ func verifyInstallation(state installationState) []installationCheck {
 		readyStatus, readyDetail = "PENDING", fmt.Sprintf("/readyz returned HTTP %d", response.StatusCode)
 	}
 	checks = append(checks, installationCheck{Name: "panel readiness", Status: readyStatus, Detail: readyDetail})
-	checks = append(checks, verifyOffsiteStorage(state.OffsiteTarget))
+	checks = append(checks, verifyInstallationOffsiteStorage(state))
 	if state.PanelHostname == "" {
 		checks = append(checks, installationCheck{Name: "public DNS", Status: "PENDING", Detail: "panel hostname is not recorded; inspect the setup configuration"})
 		checks = append(checks, installationCheck{Name: "trusted HTTPS", Status: "PENDING", Detail: "panel hostname is not recorded"})
@@ -1440,6 +1448,17 @@ func verifyOffsiteStorage(target string) installationCheck {
 		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "read-only remote listing failed; OAuth credentials may have been refreshed and saved; run `sudo -v`, inspect credentials and provider access, then resume"}
 	}
 	return installationCheck{Name: "offsite backup access", Status: "PASS", Detail: "StePanel service-account credentials can access the configured remote; an OAuth refresh may have been saved. The read-only listing does not verify upload permissions."}
+}
+
+func verifyInstallationOffsiteStorage(state installationState) installationCheck {
+	if state.Profile["install_profile"] == "staging-only" && state.OffsiteTarget == "" {
+		return installationCheck{
+			Name:   "offsite backup access",
+			Status: "DEFERRED",
+			Detail: "staging-only profile does not require offsite backups; configure and verify offsite storage before hosting production data",
+		}
+	}
+	return verifyOffsiteStorage(state.OffsiteTarget)
 }
 
 type installationAPIProgress struct {

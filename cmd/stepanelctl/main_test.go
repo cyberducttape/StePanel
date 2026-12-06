@@ -216,6 +216,44 @@ func TestExternalLoginMustBeConfirmedForFirstLoginPhase(t *testing.T) {
 	}
 }
 
+func TestStagingInstallDefersOffsiteBackupCheck(t *testing.T) {
+	staging := installationState{
+		State:             "partially_configured",
+		Profile:           map[string]string{"install_profile": "staging-only"},
+		CompletedPhases:   append([]string(nil), installationPhases[:6]...),
+		NeedsRevalidation: []string{"offsite_backup_access"},
+	}
+	check := verifyInstallationOffsiteStorage(staging)
+	if check.Status != "DEFERRED" {
+		t.Fatalf("staging offsite check = %+v, want DEFERRED", check)
+	}
+	checks := []installationCheck{
+		check,
+		{Name: "notification delivery", Status: "PASS"},
+	}
+	progress := applyInstallationProgress(staging, checks)
+	if !containsInstallationPhase(progress.CompletedPhases, "storage_and_notifications") {
+		t.Fatalf("staging storage phase remained pending: %+v", progress)
+	}
+	if containsInstallationPhase(progress.NeedsRevalidation, "offsite_backup_access") {
+		t.Fatalf("intentionally deferred staging backup remains marked for revalidation: %v", progress.NeedsRevalidation)
+	}
+
+	production := installationState{Profile: map[string]string{"install_profile": "production"}}
+	if got := verifyInstallationOffsiteStorage(production); got.Status != "PENDING" {
+		t.Fatalf("production offsite check = %+v, want PENDING", got)
+	}
+}
+
+func containsInstallationPhase(phases []string, target string) bool {
+	for _, phase := range phases {
+		if phase == target {
+			return true
+		}
+	}
+	return false
+}
+
 func TestInstallDoctorReportsSupportedPackageRemediation(t *testing.T) {
 	for _, test := range []struct {
 		name, id, idLike, wantManager string

@@ -98,6 +98,11 @@ services, and files using the manual recovery guidance before retrying setup.
 This avoids changing OAuth credentials while the host's install state is
 unknown. `verify` runs live checks only after the recovery gate is clear and
 returns an error while required checks are pending.
+For an explicitly selected `staging-only` profile, missing offsite storage is
+shown as `DEFERRED` and does not block the storage phase; the notification
+check still applies. Production profiles continue to require offsite access,
+and staging hosts must be moved to a separate production installation before
+hosting customer production data.
 For an interrupted pre-commit transaction, `resume` prints the journal-review
 and acknowledgement steps, followed by the saved-settings installer command
 when one was recorded. Review and repair the host before acknowledging; the
