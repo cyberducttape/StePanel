@@ -96,6 +96,38 @@ func TestResumableSiteFileTransferTimeoutClassificationIsNarrow(t *testing.T) {
 	}
 }
 
+func TestCPMoveUploadChunkTimeoutIsMethodAware(t *testing.T) {
+	tc := DefaultTimeouts()
+	tc.APIRead = 30 * time.Second
+	tc.UploadChunkRead = 12 * time.Minute
+	for _, test := range []struct {
+		name, method, path string
+		want               time.Duration
+	}{
+		{"chunk body", http.MethodPut, "/api/cpmove/uploads/0123456789abcdef0123456789abcdef", 12 * time.Minute},
+		{"resume request", http.MethodPost, "/api/cpmove/uploads", 30 * time.Second},
+		{"list request", http.MethodGet, "/api/cpmove/uploads", 30 * time.Second},
+		{"finalize request", http.MethodPost, "/api/cpmove/uploads/0123456789abcdef0123456789abcdef", 30 * time.Minute},
+		{"unrelated put", http.MethodPut, "/api/cpmove/plan", 30 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var got time.Duration
+			handler := tc.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				deadline, ok := r.Context().Deadline()
+				if !ok {
+					t.Fatal("request context has no deadline")
+				}
+				got = time.Until(deadline)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(test.method, test.path, nil))
+			if got < test.want-2*time.Second || got > test.want+2*time.Second {
+				t.Fatalf("context deadline was %s from now, want about %s", got, test.want)
+			}
+		})
+	}
+}
+
 func TestTimeoutMiddlewareLeavesEventStreamWithoutDeadline(t *testing.T) {
 	handler := DefaultTimeouts().Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if deadline, ok := r.Context().Deadline(); ok {

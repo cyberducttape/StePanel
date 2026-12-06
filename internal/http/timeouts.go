@@ -28,7 +28,9 @@ type TimeoutConfiguration struct {
 	StreamLifetime time.Duration
 
 	// File uploads (backup, migration archives)
-	UploadRead time.Duration
+	UploadRead      time.Duration
+	UploadChunkRead time.Duration
+	UploadFinalize  time.Duration
 
 	// Large downloads
 	DownloadWrite time.Duration
@@ -70,6 +72,24 @@ func IsUploadPath(path string) bool {
 		}
 	}
 	return false
+}
+
+// IsCPMoveUploadChunk identifies only the large body of an existing staged
+// cPanel upload. Small create/resume and finalization requests keep APIRead.
+func IsCPMoveUploadChunk(r *http.Request) bool {
+	if r == nil || r.URL == nil || r.Method != http.MethodPut {
+		return false
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	return len(parts) == 4 && parts[0] == "api" && parts[1] == "cpmove" && parts[2] == "uploads" && parts[3] != ""
+}
+
+func IsCPMoveUploadFinalize(r *http.Request) bool {
+	if r == nil || r.URL == nil || r.Method != http.MethodPost {
+		return false
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	return len(parts) == 4 && parts[0] == "api" && parts[1] == "cpmove" && parts[2] == "uploads" && parts[3] != ""
 }
 
 // IsServiceOperationPath reports whether path is a synchronous service action.
@@ -137,6 +157,11 @@ func DefaultTimeouts() TimeoutConfiguration {
 		// separately concurrency-limited; this deadline is not the slowloris
 		// defense for ordinary API requests.
 		UploadRead: 60 * time.Minute,
+		// One 32 MiB cPanel chunk may take most of the browser's 10-minute
+		// deadline on a slow connection; the handler also enforces a 2-minute
+		// idle-body limit so this does not permit stalled clients.
+		UploadChunkRead: 12 * time.Minute,
+		UploadFinalize:  30 * time.Minute,
 
 		// Downloads: large file transfers
 		// Includes: backup downloads, export streams
@@ -228,6 +253,19 @@ func (tc TimeoutConfiguration) Middleware() func(http.Handler) http.Handler {
 				// Streams manage their own write deadlines and lifetime.
 				next.ServeHTTP(w, r)
 				return
+			case IsCPMoveUploadChunk(r):
+				timeout = tc.UploadChunkRead
+				if timeout <= 0 {
+					timeout = 12 * time.Minute
+				}
+			case IsCPMoveUploadFinalize(r):
+				timeout = tc.UploadFinalize
+				if timeout <= 0 {
+					timeout = 30 * time.Minute
+				}
+				if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + time.Minute)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+					log.Printf("extend write deadline for %s: %v", r.URL.Path, err)
+				}
 			case IsUploadPath(r.URL.Path), IsSiteFileUpload(r):
 				// Uploads need long timeouts
 				timeout = tc.UploadRead
@@ -263,7 +301,7 @@ func (tc TimeoutConfiguration) Middleware() func(http.Handler) http.Handler {
 			// the network read for every other class too, so a slowly
 			// trickled request body cannot hold a handler past its class.
 			// Uploads keep the server read timeout plus their idle guard.
-			if !IsUploadPath(r.URL.Path) && !isSiteFileUploadChunk(r) {
+			if !IsUploadPath(r.URL.Path) && !IsCPMoveUploadChunk(r) && !isSiteFileUploadChunk(r) {
 				if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(readTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 					log.Printf("set read deadline for %s: %v", r.URL.Path, err)
 				}

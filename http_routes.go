@@ -141,7 +141,7 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 			return
 		}
 		a.cpmoveUploadItem(w, r)
-	})), http.MethodPut, http.MethodPost))
+	})), http.MethodPut, http.MethodPost, http.MethodDelete))
 	mux.Handle("/api/cpmove/plan", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.cpmovePlan)), http.MethodPost))
 	mux.Handle("/api/cpmove/import", allowMethods(a.Auth.RequireAdministrator(a.limitConcurrentResource(http.HandlerFunc(a.importBackup), "extract")), http.MethodPost))
 	mux.Handle("/api/wpress/preflight", allowMethods(a.Auth.RequireAdministrator(http.HandlerFunc(a.wpressPreflight)), http.MethodGet, http.MethodHead))

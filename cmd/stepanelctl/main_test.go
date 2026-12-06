@@ -495,8 +495,8 @@ func TestInstallationRecoveryReportSeparatesCommittedPreviewAndInterruptedJourna
 		Summary: recoveryJournalSummary{Mutation: true, Acknowledged: true, ManualPhases: []string{"services"}},
 	}
 	report = installationRecoveryReportForJournals(state, installationJournalReportSnapshot{Pending: needsManual, Latest: needsManual})
-	if report.RecoveryState != "manual_remediation_required" || !report.Acknowledged || !report.ManualRemediationRequired || report.ReadyToResume {
-		t.Fatalf("manual remediation requirement was not reported: %+v", report)
+	if report.RecoveryState != "acknowledged" || !report.Acknowledged || report.ManualRemediationRequired || !report.ReadyToResume {
+		t.Fatalf("acknowledgment did not clear historical remediation flags: %+v", report)
 	}
 	if got := pendingRecoveryJournal(installationJournalReportSnapshot{Latest: laterPreview, Committed: committed, Pending: pending}); got == nil || got.Name != pending.Name {
 		t.Fatalf("latest read-only preview hid pending mutation: %+v", got)

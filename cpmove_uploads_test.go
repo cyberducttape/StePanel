@@ -5,13 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	httputil "github.com/cyberducttape/StePanel/internal/http"
 )
 
 func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
@@ -24,7 +28,8 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}}
 
 	start := func(app *App, resumeID string) map[string]any {
-		body, _ := json.Marshal(map[string]any{"filename": "customer.tar.gz", "size": len(archive), "upload_id": resumeID})
+		sum := sha256.Sum256(archive)
+		body, _ := json.Marshal(map[string]any{"filename": "customer.tar.gz", "size": len(archive), "upload_id": resumeID, "chunk_sha256": []string{hex.EncodeToString(sum[:])}})
 		request := httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads", bytes.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -40,7 +45,15 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	}
 	first := start(app, "")
 	id := first["upload_id"].(string)
-	half := len(archive) / 2
+	otherArchive := append([]byte(nil), archive...)
+	otherArchive[len(otherArchive)-1] ^= 1
+	otherSum := sha256.Sum256(otherArchive)
+	changedSourceBody, _ := json.Marshal(map[string]any{"filename": "customer.tar.gz", "size": len(otherArchive), "upload_id": id, "chunk_sha256": []string{hex.EncodeToString(otherSum[:])}})
+	changedSource := httptest.NewRecorder()
+	app.cpmoveUploads(changedSource, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads", bytes.NewReader(changedSourceBody)))
+	if changedSource.Code != http.StatusConflict {
+		t.Fatalf("same-name, same-size different source was accepted: status=%d body=%s", changedSource.Code, changedSource.Body.String())
+	}
 	put := func(app *App, offset int, data []byte) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPut, "/api/cpmove/uploads/"+id, bytes.NewReader(data))
 		request.Header.Set("Upload-Offset", strconv.Itoa(offset))
@@ -50,7 +63,7 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 		app.cpmoveUploadChunk(response, request)
 		return response
 	}
-	badChecksum := httptest.NewRequest(http.MethodPut, "/api/cpmove/uploads/"+id, bytes.NewReader(archive[:half]))
+	badChecksum := httptest.NewRequest(http.MethodPut, "/api/cpmove/uploads/"+id, bytes.NewReader(archive))
 	badChecksum.Header.Set("Upload-Offset", "0")
 	badChecksum.Header.Set("Upload-Checksum", hex.EncodeToString(make([]byte, sha256.Size)))
 	badChecksumResult := httptest.NewRecorder()
@@ -61,25 +74,43 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, id)); err != nil || info.Size() != 0 {
 		t.Fatalf("bad chunk changed resumable offset: info=%v err=%v", info, err)
 	}
-	chunk := put(app, 0, archive[:half])
+	chunk := put(app, 0, archive)
 	if chunk.Code != http.StatusOK {
 		t.Fatalf("first chunk status=%d body=%s", chunk.Code, chunk.Body.String())
 	}
-	stale := put(app, 0, archive[half:])
-	if stale.Code != http.StatusConflict || stale.Header().Get("Upload-Offset") != strconv.Itoa(half) {
+	stale := put(app, 0, archive)
+	if stale.Code != http.StatusConflict || stale.Header().Get("Upload-Offset") != strconv.Itoa(len(archive)) {
 		t.Fatalf("stale offset status=%d offset=%q body=%s", stale.Code, stale.Header().Get("Upload-Offset"), stale.Body.String())
+	}
+	// Simulate process termination after bytes reached the partial file but
+	// before the committed offset metadata advanced.
+	partialFile, err := os.OpenFile(cpmovePartialPath(cfg.ImportRoot, id), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := partialFile.Write([]byte("uncommitted crash tail")); err != nil {
+		t.Fatal(err)
+	}
+	if err := partialFile.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := partialFile.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	// A newly constructed application reads only durable partial metadata and
 	// file size; the process that accepted the first half is no longer needed.
 	app = &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}}
 	resumed := start(app, id)
-	if resumed["upload_id"] != id || int(resumed["uploaded_bytes"].(float64)) != half {
-		t.Fatalf("resume state=%v, want id %s offset %d", resumed, id, half)
+	if resumed["upload_id"] != id || int(resumed["uploaded_bytes"].(float64)) != len(archive) {
+		t.Fatalf("resume state=%v, want id %s offset %d", resumed, id, len(archive))
+	}
+	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, id)); err != nil || info.Size() != int64(len(archive)) {
+		t.Fatalf("uncommitted crash tail was not truncated: info=%v err=%v", info, err)
 	}
 	list := httptest.NewRecorder()
 	app.cpmoveUploads(list, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
-	if list.Code != http.StatusOK || !bytes.Contains(list.Body.Bytes(), []byte(`"uploaded_bytes":`+strconv.Itoa(half))) {
+	if list.Code != http.StatusOK || !bytes.Contains(list.Body.Bytes(), []byte(`"uploaded_bytes":`+strconv.Itoa(len(archive)))) {
 		t.Fatalf("partial list status=%d body=%s", list.Code, list.Body.String())
 	}
 
@@ -90,10 +121,6 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 		t.Fatalf("partial upload leaked to another account: %s", other.Body.String())
 	}
 	app.Auth.Username = "alice"
-	last := put(app, half, archive[half:])
-	if last.Code != http.StatusOK {
-		t.Fatalf("final chunk status=%d body=%s", last.Code, last.Body.String())
-	}
 	complete := httptest.NewRecorder()
 	app.cpmoveUploadItem(complete, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads/"+id, nil))
 	if complete.Code != http.StatusOK {
@@ -111,6 +138,90 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	}
 	if time.Until(upload.ExpiresAt) <= 0 {
 		t.Fatal("completed upload is already expired")
+	}
+	legacyStart := start(app, "")
+	legacyID := legacyStart["upload_id"].(string)
+	legacyMetadataPath := cpmovePartialMetadataPath(cfg.ImportRoot, legacyID)
+	legacyMetadata, err := os.ReadFile(legacyMetadataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyFields map[string]any
+	if err := json.Unmarshal(legacyMetadata, &legacyFields); err != nil {
+		t.Fatal(err)
+	}
+	delete(legacyFields, "commit_version")
+	delete(legacyFields, "committed_bytes")
+	legacyMetadata, _ = json.Marshal(legacyFields)
+	if err := os.WriteFile(legacyMetadataPath, legacyMetadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cpmovePartialPath(cfg.ImportRoot, legacyID), archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyResume := start(app, legacyID)
+	if legacyResume["restarted_unverified"] != true || legacyResume["uploaded_bytes"] != float64(0) {
+		t.Fatalf("legacy partial was treated as verified: %+v", legacyResume)
+	}
+	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, legacyID)); err != nil || info.Size() != 0 {
+		t.Fatalf("legacy unverified data was not cleared: info=%v err=%v", info, err)
+	}
+}
+
+func TestCPMoveChunkIdleBodyGuardTimesOutStalledClient(t *testing.T) {
+	previous := uploadIdleTimeout
+	uploadIdleTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { uploadIdleTimeout = previous })
+	cfg := uploadTestConfig(t)
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Metrics: NewMetrics()}
+	data := bytes.Repeat([]byte("x"), 1<<20)
+	sum := sha256.Sum256(data)
+	body, _ := json.Marshal(map[string]any{"filename": "customer.tar.gz", "size": len(data), "chunk_sha256": []string{hex.EncodeToString(sum[:])}})
+	start := httptest.NewRecorder()
+	app.cpmoveUploads(start, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads", bytes.NewReader(body)))
+	if start.Code != http.StatusCreated {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	var started map[string]any
+	if err := json.Unmarshal(start.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	id := started["upload_id"].(string)
+	timeouts := httputil.DefaultTimeouts()
+	handler := timeouts.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app.cpmoveUploadChunk(w, r)
+	}))
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	request, err := http.NewRequest(http.MethodPut, server.URL+"/api/cpmove/uploads/"+id, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.ContentLength = 1 << 20
+	request.Header.Set("Upload-Offset", "0")
+	request.Header.Set("Upload-Checksum", strings.Repeat("0", 64))
+	go func() {
+		_, _ = writer.Write(bytes.Repeat([]byte("x"), 64<<10))
+		time.Sleep(2 * time.Second)
+		_ = writer.Close()
+	}()
+	startedAt := time.Now()
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusRequestTimeout {
+		responseBody, _ := io.ReadAll(response.Body)
+		t.Fatalf("status=%d body=%s, want idle timeout 408", response.StatusCode, responseBody)
+	}
+	if elapsed := time.Since(startedAt); elapsed > 5*time.Second {
+		t.Fatalf("idle chunk body held the request for %s", elapsed)
+	}
+	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, id)); err != nil || info.Size() != 0 {
+		t.Fatalf("stalled chunk changed committed upload data: info=%v err=%v", info, err)
 	}
 }
 

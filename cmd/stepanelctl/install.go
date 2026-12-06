@@ -1239,7 +1239,7 @@ func installationRecoveryReportForJournals(state installationState, journals ins
 	report.Journal = selected.Name
 	report.HostChangesObserved = summary.Mutation
 	report.Acknowledged = summary.Acknowledged
-	report.ManualRemediationRequired = len(summary.ManualPhases) > 0 || len(summary.RetainedPhases) > 0
+	report.ManualRemediationRequired = !summary.Acknowledged && (len(summary.ManualPhases) > 0 || len(summary.RetainedPhases) > 0)
 	report.RollbackAttempted = summary.RollbackAttempted
 	report.Changed = summary.ChangedPhases
 	report.Retained = summary.RetainedPhases
@@ -1252,16 +1252,17 @@ func installationRecoveryReportForJournals(state installationState, journals ins
 	}
 	if state.State == "requires_attention" || state.State == "ambiguous" {
 		report.Status = state.State
+		report.RecoveryState = state.State
 		report.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md before acknowledging recovery or retrying setup."
 	} else if pending != nil {
 		report.Status = "interrupted"
-		if report.ManualRemediationRequired {
-			report.RecoveryState = "manual_remediation_required"
-			report.NextAction = "Complete the listed manual remediation before resuming setup; review docs/INSTALLER_RECOVERY.md and the retained changes below."
-		} else if summary.Acknowledged {
+		if summary.Acknowledged {
 			report.RecoveryState = "acknowledged"
 			report.ReadyToResume = true
-			report.NextAction = "The interrupted installation was acknowledged. Review its retained changes, then rerun guided setup to continue."
+			report.NextAction = "Recovery was acknowledged. The retained phases below are historical context; rerun guided setup to continue."
+		} else if report.ManualRemediationRequired {
+			report.RecoveryState = "manual_remediation_required"
+			report.NextAction = "Complete the listed manual remediation before resuming setup; review docs/INSTALLER_RECOVERY.md and the retained changes below."
 		} else if summary.RollbackAttempted {
 			report.RecoveryState = "rollback_attempted"
 			report.NextAction = "Rollback was attempted. Review the listed retained changes, then acknowledge recovery before resuming setup."

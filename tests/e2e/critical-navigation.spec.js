@@ -906,7 +906,7 @@ test('navigation: cPanel migration controls render', async ({ page }) => {
 
 test('cPanel staged upload remains available after revisiting migrations', async ({ page }) => {
   let inventoryCalls = 0;
-  await page.route('**/api/cpmove/uploads', async (route) => {
+  await page.route('**/api/cpmove/uploads**', async (route) => {
     inventoryCalls += 1;
     await route.fulfill({ json: { uploads: [
       { id: 'saved-upload-a', filename: 'customer-backup-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
@@ -929,7 +929,7 @@ test('cPanel staged upload remains available after revisiting migrations', async
     blockers: [], warnings: [], rollback_plan: [],
   } }));
   await page.getByRole('link', { name: 'Migrations' }).click();
-  const resume = page.getByRole('button', { name: /Continue customer-backup\.tar\.gz/ });
+  const resume = page.getByRole('button', { name: /Continue customer-backup-a\.tar\.gz/ });
   await expect(resume).toBeVisible();
   await resume.click();
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-a.tar.gz');
@@ -973,7 +973,7 @@ test('only the latest staged archive and destination plan can update migration s
   const firstInspectFinished = new Promise((resolve) => { markFirstInspectFinished = resolve; });
   const planStarted = new Promise((resolve) => { markPlanStarted = resolve; });
   let firstA = true;
-  await page.route('**/api/cpmove/uploads', (route) => route.fulfill({ json: { uploads: [
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
     { id: 'archive-a', filename: 'archive-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
     { id: 'archive-b', filename: 'archive-b.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
   ] } }));

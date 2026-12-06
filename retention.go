@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -267,6 +268,12 @@ func CleanupImportStages(root string, maxAge time.Duration) error {
 			}
 			continue
 		}
+		if handled, err := cleanupCPMoveUploadArtifact(root, entry.Name(), info.ModTime(), cutoff); handled || err != nil {
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if info.ModTime().After(cutoff) {
 			continue
 		}
@@ -300,6 +307,60 @@ func CleanupImportStages(root string, maxAge time.Duration) error {
 		}
 	}
 	return nil
+}
+
+// cleanupCPMoveUploadArtifact treats cPanel upload bytes and metadata as one
+// lifecycle object and shares the stable per-upload lock with writes,
+// finalization and discard. Lock files are intentionally retained so lock
+// coordination cannot split across inode replacements.
+func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff time.Time) (bool, error) {
+	var id string
+	switch {
+	case strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".partial"):
+		id = strings.TrimSuffix(strings.TrimPrefix(name, "upload-"), ".partial")
+	case strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".partial.json"):
+		id = strings.TrimSuffix(strings.TrimPrefix(name, "upload-"), ".partial.json")
+	case strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".tar.gz"):
+		id = strings.TrimSuffix(strings.TrimPrefix(name, "upload-"), ".tar.gz")
+	case strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".json"):
+		id = strings.TrimSuffix(strings.TrimPrefix(name, "upload-"), ".json")
+	default:
+		return false, nil
+	}
+	if !cpmoveUploadIDPattern.MatchString(id) {
+		return true, nil
+	}
+	lock, err := acquireCPMoveUploadLock(root, id, true)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		return true, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	defer lock.Close()
+	partialMeta, completedMeta := cpmovePartialMetadataPath(root, id), cpmoveUploadMetadataPath(root, id)
+	expired := !modified.After(cutoff)
+	for _, metadata := range []string{partialMeta, completedMeta} {
+		data, readErr := readStateFile(metadata, maxCPMoveUploadMetadataBytes)
+		if readErr != nil {
+			continue
+		}
+		var item struct {
+			ExpiresAt time.Time `json:"expires_at"`
+		}
+		if json.Unmarshal(data, &item) == nil && !item.ExpiresAt.IsZero() {
+			expired = time.Now().After(item.ExpiresAt)
+		}
+	}
+	if !expired {
+		return true, nil
+	}
+	for _, path := range []string{cpmovePartialPath(root, id), partialMeta, cpmoveUploadPath(root, id), completedMeta} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 func isOrphanUpload(name string) bool {

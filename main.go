@@ -1249,20 +1249,37 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "staged upload is unavailable", http.StatusNotFound)
 			return
 		}
-		if err := verifyCPMoveUpload(upload); err != nil {
-			http.Error(w, "staged archive validation failed; upload it again", http.StatusConflict)
-			return
+		var info CPMoveInfo
+		cached := false
+		if upload.Inspection != nil && upload.FileModTimeUnixNano != 0 {
+			if stat, statErr := os.Stat(upload.Path); statErr == nil && stat.Mode().IsRegular() && stat.Size() == upload.Size && stat.ModTime().UnixNano() == upload.FileModTimeUnixNano {
+				info, cached = *upload.Inspection, true
+				info.pathObjects = upload.PathObjects
+			}
 		}
-		stored, err := os.Open(upload.Path)
-		if err != nil {
-			http.Error(w, "could not inspect staged upload", http.StatusInternalServerError)
-			return
-		}
-		info, inspectErr := InspectCPMove(stored, &multipart.FileHeader{Filename: upload.Filename, Size: upload.Size})
-		closeErr := stored.Close()
-		if inspectErr != nil || closeErr != nil {
-			http.Error(w, "staged backup archive could not be inspected", http.StatusUnprocessableEntity)
-			return
+		if !cached {
+			if err := verifyCPMoveUpload(upload); err != nil {
+				http.Error(w, "staged archive validation failed; upload it again", http.StatusConflict)
+				return
+			}
+			stored, err := os.Open(upload.Path)
+			if err != nil {
+				http.Error(w, "could not inspect staged upload", http.StatusInternalServerError)
+				return
+			}
+			var inspectErr error
+			info, inspectErr = InspectCPMove(stored, &multipart.FileHeader{Filename: upload.Filename, Size: upload.Size})
+			closeErr := stored.Close()
+			if inspectErr != nil || closeErr != nil {
+				http.Error(w, "staged backup archive could not be inspected", http.StatusUnprocessableEntity)
+				return
+			}
+			if stat, err := os.Stat(upload.Path); err == nil {
+				upload.Inspection = &info
+				upload.FileModTimeUnixNano = stat.ModTime().UnixNano()
+				payload, _ := json.Marshal(upload)
+				_ = writeAtomic(cpmoveUploadMetadataPath(a.Config.ImportRoot, upload.ID), payload, 0600)
+			}
 		}
 		if required, _, err := cpmoveRequiredFreeBytes(a.Config, upload.Size, info.ExpandedBytes, info.pathObjects); err == nil {
 			info.RequiredFreeBytes = int64(required)

@@ -380,27 +380,34 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // Once sites are assigned, load their setup evidence on demand from the
   // checklist refresh; the hidden site grid still waits for its own view.
   hosting = populatedHosting;
+  let beforeChecklistRefresh = { overview: overviewRequests, backups: backupChecklistRequests };
   await page.locator('#panelOnboardingRefresh').click();
   await expect(page.locator('#panelOnboardingList')).toContainText('Open your website workspace');
   await expect(page.locator('#panelOnboardingList')).toContainText('No backup is recorded for e2e-shop');
   await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Review e2e-shop backups' })).toHaveAttribute('href', '#site=e2e-shop&tab=backups');
+  expect(overviewRequests - beforeChecklistRefresh.overview).toBe(1);
+  expect(backupChecklistRequests - beforeChecklistRefresh.backups).toBe(1);
   customerBackups = [
     { site: 'e2e-main', name: 'bad-main', verification_state: 'verified', verified_at: 'not-a-date' },
     { site: 'e2e-shop', name: 'bad-shop', verification_state: 'unknown-state', verified_at: 'not-a-date' },
   ];
+  beforeChecklistRefresh = { overview: overviewRequests, backups: backupChecklistRequests };
   await page.locator('#panelOnboardingRefresh').click();
   await expect(page.locator('#panelOnboardingList')).toContainText('StePanel could not confirm a valid integrity result');
   await expect(page.locator('#panelOnboardingList')).not.toContainText('Every website has a backup that StePanel checked');
+  expect(overviewRequests - beforeChecklistRefresh.overview).toBe(1);
+  expect(backupChecklistRequests - beforeChecklistRefresh.backups).toBe(1);
   expect(pageErrors).toEqual([]);
   customerBackups = [{ site: 'e2e-main', name: 'older-backup', verification_state: 'verification_pending' }];
+  beforeChecklistRefresh = { overview: overviewRequests, backups: backupChecklistRequests };
   await page.locator('#panelOnboardingRefresh').click();
   await expect(page.locator('#panelOnboardingList')).toContainText('No backup is recorded for e2e-shop');
   await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop is not connected to a domain yet');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-shop&tab=domains');
+  expect(overviewRequests - beforeChecklistRefresh.overview).toBe(1);
+  expect(backupChecklistRequests - beforeChecklistRefresh.backups).toBe(1);
   await expect(page.locator('#panelSiteList')).toContainText('public_html');
   await expect(page.locator('#panelSiteList')).not.toContainText(`/home/${testCustomer.username}/public_html`);
-  expect(overviewRequests).toBe(1);
-  expect(backupChecklistRequests).toBe(1);
   expect(backupInventoryRequests).toBe(0);
 
   // Exercise an unavailable inventory and verify that it is not presented as

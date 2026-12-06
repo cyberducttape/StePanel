@@ -42,6 +42,15 @@
     const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   };
+  const buildChunkManifest = async (source, chunkSize, signal) => {
+    const chunks = [];
+    for (let offset = 0; offset < source.size; offset += chunkSize) {
+      if (signal.aborted) throw { kind: 'aborted', message: 'Archive fingerprinting was cancelled.' };
+      chunks.push(await sha256Hex(source.slice(offset, Math.min(offset + chunkSize, source.size))));
+      StepanelUI.setStatus(status, `Checking archive identity… ${Math.floor(Math.min(offset + chunkSize, source.size) * 100 / source.size)}%`, 'pending');
+    }
+    return chunks;
+  };
 
   const stagedSection = document.createElement('section');
   stagedSection.className = 'staged-migrations';
@@ -58,9 +67,13 @@
   stagedRefresh.type = 'button';
   stagedRefresh.className = 'quiet-action';
   stagedRefresh.textContent = 'Refresh staged uploads';
+  const stagedSearch = document.createElement('input');
+  stagedSearch.type = 'search'; stagedSearch.placeholder = 'Filter by archive name'; stagedSearch.setAttribute('aria-label', 'Filter staged uploads by archive name');
+  const stagedMore = document.createElement('button');
+  stagedMore.type = 'button'; stagedMore.className = 'quiet-action'; stagedMore.textContent = 'Load more uploads'; stagedMore.hidden = true;
   const stagedList = document.createElement('ul');
   stagedList.setAttribute('aria-live', 'polite');
-  stagedSection.append(stagedHeading, stagedDescription, stagedRefresh, stagedStatus, stagedList);
+  stagedSection.append(stagedHeading, stagedDescription, stagedSearch, stagedRefresh, stagedStatus, stagedList, stagedMore);
   form.prepend(stagedSection);
 
   const formatAgeSeconds = (seconds) => {
@@ -200,17 +213,23 @@
   };
 
   let stagedLoadRevision = 0;
-  const loadStagedUploads = async () => {
+  let stagedOffset = 0;
+  let stagedTotal = 0;
+  const loadStagedUploads = async (append = false) => {
     const revision = ++stagedLoadRevision;
+    if (!append) stagedOffset = 0;
     stagedRefresh.disabled = true;
     stagedStatus.textContent = 'Checking for staged migration uploads…';
     try {
-      const data = await StepanelAPI.get('/api/cpmove/uploads', { cache: 'no-store' });
+      const query = new URLSearchParams({ limit: '20', offset: String(stagedOffset), q: stagedSearch.value.trim() });
+      const data = await StepanelAPI.get(`/api/cpmove/uploads?${query}`, { cache: 'no-store' });
       if (revision !== stagedLoadRevision) return;
       const uploads = Array.isArray(data.uploads) ? data.uploads : [];
-      stagedList.replaceChildren();
-      stagedStatus.textContent = uploads.length
-        ? `${uploads.length} staged upload${uploads.length === 1 ? '' : 's'} available.`
+      if (!append) stagedList.replaceChildren();
+      stagedTotal = Number.isFinite(data.total) ? data.total : uploads.length;
+      stagedOffset = Number.isFinite(data.next_offset) ? data.next_offset : stagedOffset + uploads.length;
+      stagedStatus.textContent = stagedTotal
+        ? `Showing ${Math.min(stagedOffset, stagedTotal)} of ${stagedTotal} staged upload${stagedTotal === 1 ? '' : 's'}.`
         : 'No staged migration uploads are available.';
       uploads.forEach((upload) => {
         const row = document.createElement('li');
@@ -219,9 +238,19 @@
         resume.className = 'button-secondary';
         resume.textContent = upload.complete
           ? `Continue ${upload.filename} · ${formatBytes(upload.size)}`
-          : `Resume ${upload.filename} · ${formatBytes(upload.uploaded_bytes)} of ${formatBytes(upload.size)}`;
+          : upload.restart_required
+            ? `Restart ${upload.filename} · previous transfer needs verification`
+            : `Resume ${upload.filename} · ${formatBytes(upload.uploaded_bytes)} of ${formatBytes(upload.size)}`;
         const expires = document.createElement('small');
         expires.textContent = ` Available until ${new Date(upload.expires_at).toLocaleString()}.`;
+        const discard = document.createElement('button');
+        discard.type = 'button'; discard.className = 'quiet-action'; discard.textContent = 'Discard';
+        discard.setAttribute('aria-label', `Discard ${upload.filename}`);
+        discard.addEventListener('click', async () => {
+          discard.disabled = true;
+          try { await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(upload.id)}`, { method: 'DELETE' }); await loadStagedUploads(); }
+          catch (error) { stagedStatus.textContent = `Could not discard ${upload.filename}: ${error.message}`; discard.disabled = false; }
+        });
         resume.addEventListener('click', async () => {
           resume.disabled = true;
           if (!upload.complete) {
@@ -254,11 +283,13 @@
             resume.disabled = false;
           } finally {
             if (inspection === controller) inspection = null;
+            resume.disabled = false;
           }
         });
-        row.append(resume, expires);
+        row.append(resume, expires, discard);
         stagedList.append(row);
       });
+      stagedMore.hidden = stagedOffset >= stagedTotal;
     } catch (error) {
       if (revision !== stagedLoadRevision) return;
       stagedList.replaceChildren();
@@ -267,7 +298,10 @@
       if (revision === stagedLoadRevision) stagedRefresh.disabled = false;
     }
   };
-  stagedRefresh.addEventListener('click', loadStagedUploads);
+  stagedRefresh.addEventListener('click', () => loadStagedUploads(false));
+  stagedMore.addEventListener('click', () => loadStagedUploads(true));
+  let stagedSearchTimer;
+  stagedSearch.addEventListener('input', () => { clearTimeout(stagedSearchTimer); stagedSearchTimer = setTimeout(() => loadStagedUploads(false), 200); });
   loadStagedUploads();
   let lastMigrationNavigationRefresh = 0;
   const refreshStagedUploadsOnNavigation = () => {
@@ -467,21 +501,27 @@
     label.textContent = chosen.name;
     let uploadIDForResume = resume?.id || '';
     let currentOffset = resume?.uploaded_bytes || 0;
+    let uploadExpiresAt = resume?.expires_at || '';
     try {
+      const chunkSize = 32 * 1024 * 1024;
+      const chunkSHA256 = await buildChunkManifest(chosen, chunkSize, controller.signal);
       const transfer = await StepanelAPI.request('/api/cpmove/uploads', {
         method: 'POST',
-        json: { filename: chosen.name, size: chosen.size, ...(uploadIDForResume ? { upload_id: uploadIDForResume } : {}) },
+        json: { filename: chosen.name, size: chosen.size, chunk_sha256: chunkSHA256, ...(uploadIDForResume ? { upload_id: uploadIDForResume } : {}) },
         signal: controller.signal,
       });
       if (revision !== archiveSelectionRevision) return;
       uploadIDForResume = transfer.upload_id;
-      const chunkSize = 32 * 1024 * 1024;
       currentOffset = transfer.uploaded_bytes;
+      uploadExpiresAt = transfer.expires_at || uploadExpiresAt;
+      const restartNotice = transfer.restarted_unverified
+        ? 'This older transfer needs verification, so StePanel is restarting it from the beginning. '
+        : '';
       for (; currentOffset < chosen.size;) {
         const end = Math.min(currentOffset + chunkSize, chosen.size);
         const chunk = chosen.slice(currentOffset, end);
-        const checksum = await sha256Hex(chunk);
-        StepanelUI.setStatus(status, `Uploading backup… ${Math.floor(currentOffset * 100 / chosen.size)}% (${formatBytes(currentOffset)} of ${formatBytes(chosen.size)}). You can leave and resume this transfer later.`, 'pending');
+        const checksum = chunkSHA256[Math.floor(currentOffset / chunkSize)];
+        StepanelUI.setStatus(status, `${restartNotice}Uploading backup… ${Math.floor(currentOffset * 100 / chosen.size)}% (${formatBytes(currentOffset)} of ${formatBytes(chosen.size)}). You can leave and resume this transfer later.`, transfer.restarted_unverified ? 'warning' : 'pending');
         const result = await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, {
           method: 'PUT', body: chunk, headers: { 'Upload-Offset': String(currentOffset), 'Upload-Checksum': checksum }, signal: controller.signal,
           timeout: 10 * 60 * 1000,
@@ -494,8 +534,9 @@
         currentOffset = result.uploaded_bytes;
       }
       StepanelUI.setStatus(status, 'Upload received; validating archive contents…', 'pending');
-      await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, { method: 'POST', json: {}, signal: controller.signal });
-      const info = await StepanelAPI.request('/api/cpmove/inspect', { method: 'POST', json: { upload_id: uploadIDForResume }, signal: controller.signal });
+      const finalized = await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, { method: 'POST', json: {}, signal: controller.signal, timeout: 31 * 60 * 1000 });
+      const info = finalized.inspection;
+      if (!info) throw new Error('StePanel saved the upload but could not load its inspection result. Refresh Staged uploads and continue from there.');
       if (revision !== archiveSelectionRevision) return;
       uploadID = info.upload_id;
       info.archive = chosen.name;
@@ -509,7 +550,8 @@
       if (revision !== archiveSelectionRevision) return;
       file.required = true;
       if (error.kind === 'aborted') {
-        StepanelUI.setStatus(status, `Upload paused at ${formatBytes(currentOffset)}. Reopen Staged uploads and choose the same archive to resume; received bytes are kept for seven days.`, 'warning');
+        const expiry = uploadExpiresAt ? new Date(uploadExpiresAt).toLocaleString() : 'the displayed transfer expiry';
+        StepanelUI.setStatus(status, `Upload paused at ${formatBytes(currentOffset)}. Reopen Staged uploads and choose the same archive to resume; received bytes are kept until ${expiry}.`, 'warning');
       } else if (error.status === 422) {
         StepanelUI.setStatus(status, `This file is not a valid supported cPanel backup. Choose a different .tar.gz archive.`, 'error');
       } else if (uploadIDForResume) {
