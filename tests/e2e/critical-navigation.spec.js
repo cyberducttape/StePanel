@@ -1038,7 +1038,7 @@ test('navigation: WordPress restore form renders when migration tools are unavai
   await page.getByRole('heading', { name: 'Move a WordPress site' }).scrollIntoViewIfNeeded();
   await expect(page.locator('#wpressForm')).toBeVisible();
   await expect(page.locator('#wpressDependencies')).toContainText('WP-CLI is missing');
-  await expect(page.locator('#wpressForm')).toBeVisible();
+  await expect(page.locator('#wpressForm input[type="file"]')).toHaveAccessibleName('All-in-One WP Migration backup');
 });
 
 test('navigation: managed database controls render', async ({ page }) => {
