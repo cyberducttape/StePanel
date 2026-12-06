@@ -132,7 +132,7 @@ func TestQueuedCPanelAndWPressRestoresStayBoundToTenant(t *testing.T) {
 			if err != nil || !tenantBound || tenantID != "tenant-a" {
 				t.Fatalf("site binding = (%q, %t), error = %v", tenantID, tenantBound, err)
 			}
-			item := Job{ID: "import-job", User: "admin"}
+			item := Job{ID: "import-job", Kind: kind, State: "running", User: "admin"}
 			if kind == "cpmove.restore" {
 				upload := cpmoveUpload{ID: "upload-1", Path: cpmoveUploadPath(app.Config.ImportRoot, "upload-1"), Filename: "cpmove.tar.gz", Owner: "admin", SHA256: strings.Repeat("0", 64), ExpiresAt: time.Now().Add(time.Hour)}
 				metadata, err := json.Marshal(upload)

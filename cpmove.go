@@ -496,6 +496,17 @@ func cpmoveUploadMetadataPath(root, id string) string {
 }
 
 func readCPMoveUpload(root, id string) (cpmoveUpload, error) {
+	return readCPMoveUploadWithExpiration(root, id, true)
+}
+
+// readCPMoveUploadForAcceptedRestore is only for an already-persisted restore
+// job. Interactive archive access remains expiry-checked by readCPMoveUpload;
+// the worker still verifies the archive checksum before it can mutate a site.
+func readCPMoveUploadForAcceptedRestore(root, id string) (cpmoveUpload, error) {
+	return readCPMoveUploadWithExpiration(root, id, false)
+}
+
+func readCPMoveUploadWithExpiration(root, id string, enforceExpiration bool) (cpmoveUpload, error) {
 	if !cpmoveUploadIDPattern.MatchString(id) {
 		return cpmoveUpload{}, errors.New("invalid upload ID")
 	}
@@ -512,7 +523,7 @@ func readCPMoveUpload(root, id string) (cpmoveUpload, error) {
 			return cpmoveUpload{}, errors.New("invalid upload checksum")
 		}
 	}
-	if time.Now().After(upload.ExpiresAt) {
+	if enforceExpiration && time.Now().After(upload.ExpiresAt) {
 		return cpmoveUpload{}, errors.New("upload has expired")
 	}
 	if upload.Path != cpmoveUploadPath(root, id) || ensureInside(root, upload.Path) != nil {

@@ -1438,11 +1438,14 @@ type durableWPressRequest struct {
 }
 
 func (a *App) handleCPMoveJob(ctx context.Context, item Job) ([]byte, error) {
+	if item.Kind != "cpmove.restore" || item.State != "running" {
+		return nil, errors.New("cpmove restore handler requires an active durable restore job")
+	}
 	var request durableCPMoveRequest
 	if err := json.Unmarshal(item.Payload, &request); err != nil {
 		return nil, fmt.Errorf("decode cpmove job payload: %w", err)
 	}
-	upload, uploadErr := readCPMoveUpload(a.Config.ImportRoot, request.UploadID)
+	upload, uploadErr := readCPMoveUploadForAcceptedRestore(a.Config.ImportRoot, request.UploadID)
 	if safeUser(request.User) == "" || request.Filename == "" || request.Size < 0 || uploadErr != nil || upload.Owner != request.Actor || request.Filename != upload.Filename || request.Size != upload.Size {
 		return nil, errors.New("invalid durable cpmove job payload")
 	}

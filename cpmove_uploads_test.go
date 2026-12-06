@@ -228,6 +228,138 @@ func TestQueuedRestorePinsCPMoveArchiveAgainstDiscardAndRetention(t *testing.T) 
 	}
 }
 
+func TestQueuedRestoreExecutesAfterUploadExpiration(t *testing.T) {
+	root := t.TempDir()
+	cfg := LoadConfig()
+	cfg.ImportRoot = filepath.Join(root, "imports")
+	cfg.WebRoot = filepath.Join(root, "www")
+	cfg.RecoveryRoot = filepath.Join(root, "recovery")
+	cfg.AuditLog = filepath.Join(root, "audit.jsonl")
+	cfg.MailRoot = filepath.Join(root, "mail")
+	cfg.MinFreeBytes = 1
+	cfg.SiteCtl = ""
+	for _, dir := range []string{cfg.ImportRoot, filepath.Join(cfg.WebRoot, "sites"), cfg.RecoveryRoot, cfg.MailRoot} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	source := makeTarGz(t, map[string]string{
+		"cpmove-alice/homedir/public_html/index.php": "customer site",
+	})
+	archiveBytes, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "expired-but-queued-restore"
+	archivePath := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(archivePath, archiveBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	archiveFile, header := openMultipartArchive(t, archivePath, "cpmove-alice.tar.gz")
+	inspection, err := InspectCPMove(archiveFile, header)
+	closeErr := archiveFile.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("inspect archive: %v (close: %v)", err, closeErr)
+	}
+	checksum := sha256.Sum256(archiveBytes)
+	stat, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := cpmoveUpload{
+		ID: id, Path: archivePath, Filename: "cpmove-alice.tar.gz", Size: int64(len(archiveBytes)),
+		SHA256: hex.EncodeToString(checksum[:]), Owner: "admin", CreatedAt: time.Now().Add(-48 * time.Hour),
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	applyCPMoveInspection(&upload, inspection, upload.SHA256, stat.ModTime(), "inspection-job")
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(root, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "admin"}, Jobs: jobs, Metrics: NewMetrics()}
+	plan, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	if err != nil || plan.Status != "ready" {
+		t.Fatalf("destination plan = %+v, %v", plan, err)
+	}
+	payload, err := json.Marshal(durableCPMoveRequest{
+		UploadID: id, Filename: upload.Filename, Size: upload.Size, User: "alice", Actor: "admin",
+		PlanDigest: cpmovePlanDigest(plan),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Enqueue("cpmove.restore", "alice", "restore-expired-upload", payload, 3); err != nil {
+		t.Fatal(err)
+	}
+	// The operator accepted the restore while the archive was live; it expires
+	// while the queued job waits behind other work.
+	upload.ExpiresAt = time.Now().Add(-time.Hour)
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCPMoveUpload(cfg.ImportRoot, id); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("expired archive remained available to interactive access: %v", err)
+	}
+	job, claimed, err := jobs.ClaimNext("test-worker", "cpmove.restore")
+	if err != nil || !claimed || job.State != "running" {
+		t.Fatalf("claim queued restore = (%+v, %t), %v", job, claimed, err)
+	}
+	output, err := app.handleCPMoveJob(context.Background(), job)
+	if err != nil {
+		t.Fatalf("accepted restore failed after upload expiration: %v", err)
+	}
+	var restored ImportResult
+	if err := json.Unmarshal(output, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if !restored.FilesRestored || restored.User != "alice" {
+		t.Fatalf("queued restore did not execute successfully: %+v", restored)
+	}
+}
+
+func TestRetentionRechecksRestoreReferencesAfterLockingArchive(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "stale-retention-reference-snapshot"
+	archivePath := cpmoveUploadPath(cfg.ImportRoot, id)
+	archive := []byte("validated archive")
+	if err := os.WriteFile(archivePath, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(archive)
+	upload := cpmoveUpload{
+		ID: id, Path: archivePath, Filename: "customer.tar.gz", Size: int64(len(archive)),
+		SHA256: hex.EncodeToString(checksum[:]), Owner: "alice", CreatedAt: time.Now().Add(-48 * time.Hour),
+		ExpiresAt: time.Now().Add(-time.Hour),
+	}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	j, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveRequest{UploadID: id, Filename: upload.Filename, Size: upload.Size, User: "alice", Actor: "alice"})
+	if _, err := j.Enqueue("cpmove.restore", "alice", "retention-recheck-restore", payload, 3); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a restore arriving after CleanupImportStages took an empty
+	// reference snapshot but before it acquired this archive's lock.
+	handled, err := cleanupCPMoveUploadArtifact(cfg.ImportRoot, filepath.Base(archivePath), time.Now(), time.Now().Add(-time.Minute), map[string]struct{}{}, j)
+	if err != nil || !handled {
+		t.Fatalf("cleanup result = (%t, %v)", handled, err)
+	}
+	if _, err := os.Stat(archivePath); err != nil {
+		t.Fatalf("retention removed archive referenced by a restore accepted after its initial snapshot: %v", err)
+	}
+	if _, err := os.Stat(cpmoveUploadMetadataPath(cfg.ImportRoot, id)); err != nil {
+		t.Fatalf("retention removed metadata referenced by the restore: %v", err)
+	}
+}
+
 func TestInspectionRejectsArchiveChangedAfterFinalization(t *testing.T) {
 	cfg := uploadTestConfig(t)
 	const id = "tampered-finalized-archive"

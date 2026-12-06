@@ -184,9 +184,13 @@ func isTemporaryImportStage(name string) bool {
 // orphanedStagingMinAge. A live stage lease always prevents removal. A missing
 // root has nothing to clean.
 func CleanupImportStages(root string, maxAge time.Duration, jobStores ...*Jobs) error {
+	var jobStore *Jobs
+	if len(jobStores) > 0 {
+		jobStore = jobStores[0]
+	}
 	activeCPMoveUploads := map[string]struct{}{}
-	if len(jobStores) > 0 && jobStores[0] != nil {
-		payloads, err := jobStores[0].ActivePayloads("cpmove.restore")
+	if jobStore != nil {
+		payloads, err := jobStore.ActivePayloads("cpmove.restore")
 		if err != nil {
 			return fmt.Errorf("read active cPanel restore references before import cleanup: %w", err)
 		}
@@ -290,7 +294,7 @@ func CleanupImportStages(root string, maxAge time.Duration, jobStores ...*Jobs) 
 			}
 			continue
 		}
-		if handled, err := cleanupCPMoveUploadArtifact(root, entry.Name(), info.ModTime(), cutoff, activeCPMoveUploads); handled || err != nil {
+		if handled, err := cleanupCPMoveUploadArtifact(root, entry.Name(), info.ModTime(), cutoff, activeCPMoveUploads, jobStore); handled || err != nil {
 			if err != nil {
 				return err
 			}
@@ -341,7 +345,27 @@ func CleanupImportStages(root string, maxAge time.Duration, jobStores ...*Jobs) 
 // lifecycle object and shares the stable per-upload lock with writes,
 // finalization and discard. Lock files are intentionally retained so lock
 // coordination cannot split across inode replacements.
-func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff time.Time, activeReferences ...map[string]struct{}) (bool, error) {
+func activeCPMoveRestoreReferencesUpload(jobs *Jobs, uploadID string) (bool, error) {
+	if jobs == nil {
+		return false, nil
+	}
+	payloads, err := jobs.ActivePayloads("cpmove.restore")
+	if err != nil {
+		return false, err
+	}
+	for _, payload := range payloads {
+		var request durableCPMoveRequest
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return false, fmt.Errorf("decode active cPanel restore reference: %w", err)
+		}
+		if request.UploadID == uploadID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff time.Time, activeReferences map[string]struct{}, jobs *Jobs) (bool, error) {
 	var id string
 	switch {
 	case strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".partial"):
@@ -361,10 +385,8 @@ func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff t
 		// remove them once their own retention cutoff has passed.
 		return false, nil
 	}
-	if len(activeReferences) > 0 {
-		if _, referenced := activeReferences[0][id]; referenced {
-			return true, nil
-		}
+	if _, referenced := activeReferences[id]; referenced {
+		return true, nil
 	}
 	lock, err := acquireCPMoveUploadLock(root, id, true)
 	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
@@ -374,6 +396,17 @@ func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff t
 		return true, err
 	}
 	defer lock.Close()
+	// The earlier inventory is only a fast path. Refresh it after acquiring
+	// this archive's lock, immediately before retention can remove either the
+	// bytes or metadata. Restore admission holds the same lock while enqueueing,
+	// so a missing reference is authoritative at this point.
+	referenced, err := activeCPMoveRestoreReferencesUpload(jobs, id)
+	if err != nil {
+		return true, fmt.Errorf("recheck active cPanel restore references for %s: %w", id, err)
+	}
+	if referenced {
+		return true, nil
+	}
 	partialMeta, completedMeta := cpmovePartialMetadataPath(root, id), cpmoveUploadMetadataPath(root, id)
 	expired := !modified.After(cutoff)
 	for _, metadata := range []string{partialMeta, completedMeta} {

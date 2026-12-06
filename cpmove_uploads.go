@@ -454,20 +454,7 @@ func (a *App) cpmoveUploadHasActiveRestore(uploadID string) (bool, error) {
 	if a.Jobs == nil {
 		return false, errors.New("job store is unavailable")
 	}
-	payloads, err := a.Jobs.ActivePayloads("cpmove.restore")
-	if err != nil {
-		return false, err
-	}
-	for _, payload := range payloads {
-		var request durableCPMoveRequest
-		if err := json.Unmarshal(payload, &request); err != nil {
-			return false, err
-		}
-		if request.UploadID == uploadID {
-			return true, nil
-		}
-	}
-	return false, nil
+	return activeCPMoveRestoreReferencesUpload(a.Jobs, uploadID)
 }
 
 type durableCPMoveInspectionRequest struct {
