@@ -562,3 +562,31 @@ func TestGuideContinuesWhenPanelDNSIsNotReady(t *testing.T) {
 		t.Fatalf("unchecked DNS blocked setup: %+v, %v\n%s", answers, err, out)
 	}
 }
+
+// Pressing Enter at the password prompt generates a strong password, shows
+// it once, and keeps it only after it is typed back.
+func TestGuideGeneratesAdministratorPassword(t *testing.T) {
+	host := newHost()
+	// The fake host's first random draw is all 0x01 bytes: every symbol is 'b'.
+	const generated = "bbbb-bbbb-bbbb-bbbb-bbbb"
+	answers, out, err := run(t, host,
+		[]string{"", "", "", "", "123456", "", "", ""},
+		[]string{"", "wrong-password", "", generated})
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if answers.AdminPasswordHash != "hash-of-"+generated {
+		t.Fatalf("hash = %q, want the generated password's hash", answers.AdminPasswordHash)
+	}
+	if got := strings.Count(out, "Your administrator password:  "+generated); got != 2 {
+		t.Fatalf("generated password shown %d times, want once plus once on request:\n%s", got, out)
+	}
+	for _, want := range []string{"press Enter to generate a strong one", "That does not match", "Save it in your password manager now"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("transcript missing %q", want)
+		}
+	}
+	if len(host.hashed) != 1 {
+		t.Fatalf("hashed %d passwords, want only the confirmed one", len(host.hashed))
+	}
+}

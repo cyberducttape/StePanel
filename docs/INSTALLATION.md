@@ -333,8 +333,10 @@ The guided path has four phases:
    It lists all blockers together with a repair and copyable recheck command.
    Missing requirements stop setup before Go downloads or host changes. To
    rerun the check later, use `sudo bash scripts/install-host-preflight.sh`.
-2. **Build.** The script builds the panel, privileged broker, and automation
-   CLI as your normal user. If needed, it downloads the pinned Go toolchain to
+2. **Build.** For a clean checkout of a published `main` commit, the script
+   downloads and verifies that commit's [pre-built binaries](#pre-built-binaries)
+   and skips the rest of this step. Otherwise it builds the panel, privileged
+   broker, and automation CLI as your normal user. If needed, it downloads the pinned Go toolchain to
    a temporary directory and verifies its checksum; it does not install Go or
    run Go as root. After setup, it builds only the native Caddy cache binary
    when Caddy is the selected web server.
@@ -479,8 +481,10 @@ where shown; the installer explains each item before asking for confirmation:
 3. **Offsite backups**: choose an rclone remote and path; the guide writes,
    reads back, and deletes a small test file there before collecting admin
    credentials.
-4. **Administrator**: username and password (entered twice, never shown or
-   stored in plain text).
+4. **Administrator**: username and password. Press Enter at the password
+   prompt to have one generated (100 bits, shown once in groups such as
+   `abcd-efgh-...`); type it back to confirm you saved it. A password you
+   type yourself is entered twice and never shown. Only its hash is stored.
 5. **Authenticator app**: scan the QR code printed in the terminal, or use
    the grouped setup key or `otpauth://` link as a fallback. Enter the current
    code before setup continues, so a mistyped key cannot lock you out.

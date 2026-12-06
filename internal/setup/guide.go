@@ -698,11 +698,24 @@ func (g *Guide) administrator(a *Answers) error {
 	}
 	a.AdminUsername = username
 	for {
-		fmt.Fprint(g.out, "Password (at least 12 bytes, 16+ recommended; maximum 72 bytes): ")
+		fmt.Fprint(g.out, "Password (press Enter to generate a strong one, or type at least 12 bytes, 16+ recommended; maximum 72 bytes): ")
 		password, err := g.term.ReadSecret()
 		fmt.Fprintln(g.out)
 		if err != nil {
 			return ErrCancelled
+		}
+		if password == "" {
+			generated, err := g.generatedPassword()
+			if err != nil {
+				return err
+			}
+			hash, err := g.host.HashPassword(generated)
+			if err != nil {
+				return fmt.Errorf("hash administrator password: %w", err)
+			}
+			a.AdminPasswordHash = hash
+			g.say("  ✓ Password set. Only its hash is saved.")
+			return nil
 		}
 		if err := passwordvalidation.Validate(password, passwordvalidation.MinPasswordBytes); err != nil {
 			g.say("  ✗ The password must contain 12 to 72 bytes and cannot contain NUL or line breaks.")
@@ -725,6 +738,53 @@ func (g *Guide) administrator(a *Answers) error {
 		a.AdminPasswordHash = hash
 		g.say("  ✓ Password set. Only its hash is saved.")
 		return nil
+	}
+}
+
+// generatedPasswordAlphabet has 32 symbols, so each random byte maps to one
+// uniformly (byte & 31), and leaves out l, o, 0 and 1, which are easy to
+// misread when copying the password from the terminal.
+const generatedPasswordAlphabet = "abcdefghijkmnpqrstuvwxyz23456789"
+
+// generatedPassword creates a 100-bit password in five groups of four
+// (24 bytes with the dashes), shows it once, and has the operator type it
+// back so it is known to be saved before only its hash is kept.
+func (g *Guide) generatedPassword() (string, error) {
+	raw, err := g.host.Random(20)
+	if err != nil {
+		return "", fmt.Errorf("generate administrator password: %w", err)
+	}
+	var b strings.Builder
+	for i, value := range raw {
+		if i > 0 && i%4 == 0 {
+			b.WriteByte('-')
+		}
+		b.WriteByte(generatedPasswordAlphabet[value&31])
+	}
+	password := b.String()
+	show := func() {
+		g.say("")
+		g.say("  Your administrator password:  %s", password)
+		g.say("  Save it in your password manager now. It is not shown again or stored")
+		g.say("  in readable form; clear your terminal scrollback afterwards if others use it.")
+		g.say("")
+	}
+	show()
+	for {
+		fmt.Fprint(g.out, "Type the password to confirm you saved it (press Enter to show it again): ")
+		typed, err := g.term.ReadSecret()
+		fmt.Fprintln(g.out)
+		if err != nil {
+			return "", ErrCancelled
+		}
+		switch strings.TrimSpace(typed) {
+		case password:
+			return password, nil
+		case "":
+			show()
+		default:
+			g.say("  ✗ That does not match. Check the saved copy and type it again.")
+		}
 	}
 }
 
