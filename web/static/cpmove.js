@@ -10,11 +10,13 @@
   const user = form.querySelector('input[name="username"]');
   const database = form.querySelector('input[name="restore_databases"]');
   let inspection;
+  let archiveSelectionRevision = 0;
   let resumeUpload;
   let uploadID = '';
   let currentPreview;
   let destinationPlan;
   let destinationToken = '';
+  let destinationPlanRevision = 0;
   const preview = document.createElement('section');
   preview.className = 'migration-preview';
   preview.setAttribute('aria-label', 'Migration preview');
@@ -43,11 +45,18 @@
   stagedHeading.textContent = 'Staged uploads';
   const stagedDescription = document.createElement('p');
   stagedDescription.textContent = 'Interrupted transfers are kept for up to seven days (subject to the server retention setting); completed archives are kept for 24 hours. Both survive a page refresh or sign-in renewal.';
+  const stagedStatus = document.createElement('p');
+  stagedStatus.className = 'import-note';
+  stagedStatus.setAttribute('role', 'status');
+  stagedStatus.setAttribute('aria-live', 'polite');
+  const stagedRefresh = document.createElement('button');
+  stagedRefresh.type = 'button';
+  stagedRefresh.className = 'quiet-action';
+  stagedRefresh.textContent = 'Refresh staged uploads';
   const stagedList = document.createElement('ul');
   stagedList.setAttribute('aria-live', 'polite');
-  stagedSection.append(stagedHeading, stagedDescription, stagedList);
+  stagedSection.append(stagedHeading, stagedDescription, stagedRefresh, stagedStatus, stagedList);
   form.prepend(stagedSection);
-  stagedSection.hidden = true;
 
   const formatAgeSeconds = (seconds) => {
     if (!Number.isFinite(seconds) || seconds < 0) return 'unknown';
@@ -142,13 +151,20 @@
     };
     planButton.addEventListener('click', async () => {
       if (!uploadID) return;
+      const revision = ++destinationPlanRevision;
+      const selectedUpload = uploadID;
       planButton.disabled = true; button.disabled = true; destinationToken = '';
       destinationStatus.textContent = 'Checking account ownership, site-name collisions, database support, and disk capacity…';
       try {
-        destinationPlan = await StepanelAPI.request('/api/cpmove/plan', { method: 'POST', json: { upload_id: uploadID, username: user.value.trim(), restore_databases: database.checked } });
+        const plan = await StepanelAPI.request('/api/cpmove/plan', { method: 'POST', json: { upload_id: selectedUpload, username: user.value.trim(), restore_databases: database.checked } });
+        if (revision !== destinationPlanRevision || selectedUpload !== uploadID) return;
+        destinationPlan = plan;
         renderDestinationPlan(destinationPlan);
-      } catch (error) { destinationStatus.textContent = `Could not build destination plan: ${error.message}`; }
-      finally { planButton.disabled = false; }
+      } catch (error) {
+        if (revision === destinationPlanRevision && selectedUpload === uploadID) destinationStatus.textContent = `Could not build destination plan: ${error.message}`;
+      } finally {
+        if (revision === destinationPlanRevision) planButton.disabled = false;
+      }
     });
     const report = { generated_at: new Date().toISOString(), phase: 'pre_migration', ...info };
     addReportDownloads(report, preview);
@@ -178,12 +194,19 @@
     if (info.source_scan_recommended) renderSourceScanForm(preview, report);
   };
 
+  let stagedLoadRevision = 0;
   const loadStagedUploads = async () => {
+    const revision = ++stagedLoadRevision;
+    stagedRefresh.disabled = true;
+    stagedStatus.textContent = 'Checking for staged migration uploads…';
     try {
       const data = await StepanelAPI.get('/api/cpmove/uploads', { cache: 'no-store' });
+      if (revision !== stagedLoadRevision) return;
       const uploads = Array.isArray(data.uploads) ? data.uploads : [];
       stagedList.replaceChildren();
-      stagedSection.hidden = uploads.length === 0;
+      stagedStatus.textContent = uploads.length
+        ? `${uploads.length} staged upload${uploads.length === 1 ? '' : 's'} available.`
+        : 'No staged migration uploads are available.';
       uploads.forEach((upload) => {
         const row = document.createElement('li');
         const resume = document.createElement('button');
@@ -197,38 +220,56 @@
         resume.addEventListener('click', async () => {
           resume.disabled = true;
           if (!upload.complete) {
+            clearSelectedArchive();
             resumeUpload = upload;
             file.click();
             resume.disabled = false;
             return;
           }
+          const revision = clearSelectedArchive();
+          resumeUpload = null;
+          label.textContent = `Staged: ${upload.filename}`;
           StepanelUI.setStatus(status, 'Checking the saved archive before continuing…', 'pending');
+          const controller = new AbortController();
+          inspection = controller;
           try {
             const info = await StepanelAPI.request('/api/cpmove/inspect', {
-              method: 'POST', json: { upload_id: upload.id },
+              method: 'POST', json: { upload_id: upload.id }, signal: controller.signal,
             });
+            if (revision !== archiveSelectionRevision) return;
             uploadID = info.upload_id;
             currentPreview = info;
             info.archive = upload.filename;
             file.required = false;
-            label.textContent = `Staged: ${upload.filename}`;
             renderPreview(info);
             if (info.database_count > 0) database.checked = true;
             StepanelUI.setStatus(status, `Saved archive ready: ${summary(info)}. Build the destination plan to continue.`, 'success');
           } catch (error) {
-            StepanelUI.setStatus(status, `Could not continue this staged upload: ${error.message}`, 'error');
+            if (revision === archiveSelectionRevision) StepanelUI.setStatus(status, `Could not continue this staged upload: ${error.message}`, 'error');
             resume.disabled = false;
+          } finally {
+            if (inspection === controller) inspection = null;
           }
         });
         row.append(resume, expires);
         stagedList.append(row);
       });
-    } catch (_) {
-      // Keep direct uploads usable when an older server does not expose the
-      // optional staged-upload listing endpoint.
+    } catch (error) {
+      if (revision !== stagedLoadRevision) return;
+      stagedList.replaceChildren();
+      stagedStatus.textContent = `Staged-upload inventory is unavailable: ${error.message}. Select Refresh staged uploads to try again.`;
+    } finally {
+      if (revision === stagedLoadRevision) stagedRefresh.disabled = false;
     }
   };
+  stagedRefresh.addEventListener('click', loadStagedUploads);
   loadStagedUploads();
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#migrations') loadStagedUploads();
+  });
+  document.querySelectorAll('.workspace-nav a[href="#migrations"]').forEach((link) => {
+    link.addEventListener('click', loadStagedUploads);
+  });
 
   const renderTable = (parent, titleText, rows, columns) => {
     if (!rows || !rows.length) return;
@@ -373,14 +414,24 @@
     section.append(list); return section;
   };
 
-  file.addEventListener('change', async () => {
+  const clearSelectedArchive = () => {
     if (inspection) inspection.abort();
     inspection = null;
+    cancelUpload.hidden = true;
+    archiveSelectionRevision++;
+    destinationPlanRevision++;
     uploadID = '';
-    destinationToken = ''; destinationPlan = null;
+    destinationToken = '';
+    destinationPlan = null;
     currentPreview = null;
     preview.replaceChildren();
+    button.disabled = true;
     StepanelUI.setStatus(result, '');
+    return archiveSelectionRevision;
+  };
+
+  file.addEventListener('change', async () => {
+    const revision = clearSelectedArchive();
     const chosen = file.files && file.files[0];
     const resume = resumeUpload;
     resumeUpload = null;
@@ -410,6 +461,7 @@
         json: { filename: chosen.name, size: chosen.size, ...(uploadIDForResume ? { upload_id: uploadIDForResume } : {}) },
         signal: controller.signal,
       });
+      if (revision !== archiveSelectionRevision) return;
       uploadIDForResume = transfer.upload_id;
       const chunkSize = 32 * 1024 * 1024;
       currentOffset = transfer.uploaded_bytes;
@@ -425,11 +477,13 @@
             StepanelUI.setStatus(status, `Uploading backup… ${Math.floor((currentOffset + sent) * 100 / chosen.size)}% (${formatBytes(currentOffset + sent)} of ${formatBytes(chosen.size)}).`, 'pending');
           },
         });
+        if (revision !== archiveSelectionRevision) return;
         currentOffset = result.uploaded_bytes;
       }
       StepanelUI.setStatus(status, 'Upload received; validating archive contents…', 'pending');
       await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, { method: 'POST', json: {}, signal: controller.signal });
       const info = await StepanelAPI.request('/api/cpmove/inspect', { method: 'POST', json: { upload_id: uploadIDForResume }, signal: controller.signal });
+      if (revision !== archiveSelectionRevision) return;
       uploadID = info.upload_id;
       info.archive = chosen.name;
       currentPreview = info;
@@ -439,6 +493,7 @@
       button.disabled = true;
       StepanelUI.setStatus(status, `Ready: ${summary(info)}. DNS records and scheduled task commands are not imported; the result will show observed schedules and cutover work.`, 'warning');
     } catch (error) {
+      if (revision !== archiveSelectionRevision) return;
       file.required = true;
       if (error.kind === 'aborted') {
         StepanelUI.setStatus(status, `Upload paused at ${formatBytes(currentOffset)}. Reopen Staged uploads and choose the same archive to resume; received bytes are kept for seven days.`, 'warning');
@@ -463,7 +518,10 @@
   cancelUpload.addEventListener('click', () => inspection?.abort());
 
   const invalidateDestinationPlan = () => {
+    destinationPlanRevision++;
     destinationToken = ''; destinationPlan = null; button.disabled = Boolean(uploadID);
+    const rebuildButton = preview.querySelector('.migration-destination-plan button');
+    if (rebuildButton) rebuildButton.disabled = false;
     const note = preview.querySelector('.migration-destination-plan [role="status"]');
     if (note && uploadID) note.textContent = 'Destination inputs changed. Rebuild the plan before import.';
   };
@@ -485,6 +543,7 @@
       StepanelUI.setStatus(result, 'Import queued; follow it in Operations.', 'pending');
       const job = await StepanelJobs.wait(data.job_id);
       await operation.clear();
+      await loadStagedUploads();
       const value = job.result || {};
       if (job.state === 'completed' && value.user) {
         try {

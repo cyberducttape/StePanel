@@ -888,22 +888,60 @@ test('navigation: cPanel migration controls render', async ({ page }) => {
 });
 
 test('cPanel staged upload remains available after revisiting migrations', async ({ page }) => {
-  await page.route('**/api/cpmove/uploads', (route) => route.fulfill({ json: {
-    uploads: [{ id: 'saved-upload', filename: 'customer-backup.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() }],
-  } }));
-  await page.route('**/api/cpmove/inspect', (route) => route.fulfill({ json: {
-    upload_id: 'saved-upload', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
+  let inventoryCalls = 0;
+  await page.route('**/api/cpmove/uploads', async (route) => {
+    inventoryCalls += 1;
+    await route.fulfill({ json: { uploads: [
+      { id: 'saved-upload-a', filename: 'customer-backup-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+      { id: 'saved-upload-b', filename: 'customer-backup-b.tar.gz', size: 1024, uploaded_bytes: 1024, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+    ] } });
+  });
+  await page.route('**/api/cpmove/inspect', async (route) => {
+    const uploadId = route.request().postDataJSON().upload_id;
+    return route.fulfill({ json: {
+    upload_id: uploadId, archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
     mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
     components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
     dns_cutover_checklist: [], source_scan_recommended: false,
+    } });
+  });
+  await page.route('**/api/cpmove/plan', (route) => route.fulfill({ json: {
+    status: 'ready', preview_token: `token-${route.request().postDataJSON().upload_id}`,
+    target_account: 'customer', archive_bytes: 2048, expanded_bytes: 4096,
+    required_free_bytes: 8192, restore_databases: true, domain_mappings: [],
+    blockers: [], warnings: [], rollback_plan: [],
   } }));
   await page.getByRole('link', { name: 'Migrations' }).click();
   const resume = page.getByRole('button', { name: /Continue customer-backup\.tar\.gz/ });
   await expect(resume).toBeVisible();
   await resume.click();
-  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup.tar.gz');
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-a.tar.gz');
   await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toContainText('Transfer plan');
   await expect(page.locator('#cpmoveStatus')).toContainText('Saved archive ready');
+  const importButton = page.locator('#cpmoveForm button[type="submit"]');
+  await expect(importButton).toBeDisabled();
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect(importButton).toBeEnabled();
+  await page.getByRole('button', { name: /Continue customer-backup-b\.tar\.gz/ }).click();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-b.tar.gz');
+  await expect(importButton).toBeDisabled();
+  expect(inventoryCalls).toBeGreaterThan(0);
+});
+
+test('staged upload inventory distinguishes empty and unavailable states and can be refreshed', async ({ page }) => {
+  let available = false;
+  let calls = 0;
+  await page.route('**/api/cpmove/uploads', (route) => {
+    calls += 1;
+    if (!available) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'temporary inventory failure' }) });
+    return route.fulfill({ json: { uploads: [] } });
+  });
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await expect(page.locator('.staged-migrations [role="status"]')).toContainText('inventory is unavailable');
+  available = true;
+  await page.getByRole('button', { name: 'Refresh staged uploads' }).click();
+  await expect(page.locator('.staged-migrations [role="status"]')).toHaveText('No staged migration uploads are available.');
+  expect(calls).toBeGreaterThanOrEqual(2);
 });
 
 test('cPanel interrupted uploads resume from the server-saved byte offset', async ({ page }) => {
