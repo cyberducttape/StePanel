@@ -35,6 +35,19 @@
     return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
   };
 
+  const stagedSection = document.createElement('section');
+  stagedSection.className = 'staged-migrations';
+  stagedSection.setAttribute('aria-label', 'Staged migration uploads');
+  const stagedHeading = document.createElement('h3');
+  stagedHeading.textContent = 'Staged uploads';
+  const stagedDescription = document.createElement('p');
+  stagedDescription.textContent = 'Completed uploads are kept for 24 hours and remain available after a page refresh or sign-in renewal.';
+  const stagedList = document.createElement('ul');
+  stagedList.setAttribute('aria-live', 'polite');
+  stagedSection.append(stagedHeading, stagedDescription, stagedList);
+  form.prepend(stagedSection);
+  stagedSection.hidden = true;
+
   const formatAgeSeconds = (seconds) => {
     if (!Number.isFinite(seconds) || seconds < 0) return 'unknown';
     if (seconds < 60) return `${Math.floor(seconds)} seconds`;
@@ -163,6 +176,50 @@
     }
     if (info.source_scan_recommended) renderSourceScanForm(preview, report);
   };
+
+  const loadStagedUploads = async () => {
+    try {
+      const data = await StepanelAPI.get('/api/cpmove/uploads', { cache: 'no-store' });
+      const uploads = Array.isArray(data.uploads) ? data.uploads : [];
+      stagedList.replaceChildren();
+      stagedSection.hidden = uploads.length === 0;
+      uploads.forEach((upload) => {
+        const row = document.createElement('li');
+        const resume = document.createElement('button');
+        resume.type = 'button';
+        resume.className = 'button-secondary';
+        resume.textContent = `Continue ${upload.filename} · ${formatBytes(upload.size)}`;
+        const expires = document.createElement('small');
+        expires.textContent = ` Available until ${new Date(upload.expires_at).toLocaleString()}.`;
+        resume.addEventListener('click', async () => {
+          resume.disabled = true;
+          StepanelUI.setStatus(status, 'Checking the saved archive before continuing…', 'pending');
+          try {
+            const info = await StepanelAPI.request('/api/cpmove/inspect', {
+              method: 'POST', json: { upload_id: upload.id },
+            });
+            uploadID = info.upload_id;
+            currentPreview = info;
+            info.archive = upload.filename;
+            file.required = false;
+            label.textContent = `Staged: ${upload.filename}`;
+            renderPreview(info);
+            if (info.database_count > 0) database.checked = true;
+            StepanelUI.setStatus(status, `Saved archive ready: ${summary(info)}. Build the destination plan to continue.`, 'success');
+          } catch (error) {
+            StepanelUI.setStatus(status, `Could not continue this staged upload: ${error.message}`, 'error');
+            resume.disabled = false;
+          }
+        });
+        row.append(resume, expires);
+        stagedList.append(row);
+      });
+    } catch (_) {
+      // Keep direct uploads usable when an older server does not expose the
+      // optional staged-upload listing endpoint.
+    }
+  };
+  loadStagedUploads();
 
   const renderTable = (parent, titleText, rows, columns) => {
     if (!rows || !rows.length) return;

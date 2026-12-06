@@ -45,6 +45,16 @@ if HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/
   exit 1
 fi
 [[ ! -e $tmp/doctor-mutations ]]
+plan_rc=0
+HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+  bash "$get" --plan-only > "$tmp/plan.txt" || plan_rc=$?
+[[ $plan_rc == 0 || $plan_rc == 1 ]] || { echo "unexpected plan-only exit: $plan_rc" >&2; exit 1; }
+grep -Fq 'StePanel installation plan (read-only' "$tmp/plan.txt"
+grep -Fq '07/10  Install and configure services' "$tmp/plan.txt"
+grep -Fq '10/10  Test backup recovery' "$tmp/plan.txt"
+grep -Fq 'Plan only complete. No files or host settings were changed.' "$tmp/plan.txt"
+[[ ! -e $tmp/doctor-mutations ]] || { echo 'plan-only invoked a package manager or build tool' >&2; exit 1; }
+[[ ! -e $tmp/doctor-home/StePanel ]] || { echo 'plan-only created a checkout' >&2; exit 1; }
 
 if (( EUID == 0 )); then
   echo 'skipping get-stepanel test as root: the non-root paths are the ones under test'

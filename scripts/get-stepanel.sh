@@ -40,6 +40,7 @@ main() {
   while (($#)); do
     case $1 in
       --preview) mode=preview ;;
+      --plan-only) [[ $mode == install ]] || usage_error; mode=plan ;;
       --doctor) [[ $mode == install ]] || usage_error; mode=doctor ;;
       --json) doctor_json=1 ;;
       --edge|--stable|--nightly|--source)
@@ -58,6 +59,11 @@ main() {
     esac
     shift
   done
+  if [[ $mode == plan ]]; then
+    (( dir_set == 0 && ${#passthrough[@]} == 0 && doctor_json == 0 )) || usage_error
+    bootstrap_plan_only "$channel"
+    return $?
+  fi
   if [[ $mode == doctor ]]; then
     (( channel_selected == 0 && dir_set == 0 && ${#passthrough[@]} == 0 )) || usage_error
     bootstrap_doctor "$doctor_json"
@@ -166,9 +172,10 @@ main() {
 
 usage() {
   cat <<'USAGE'
-usage: get-stepanel.sh [--doctor [--json]] | [--stable | --edge | --nightly | --source] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
+usage: get-stepanel.sh [--doctor [--json] | --plan-only] | [--stable | --edge | --nightly | --source] [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
 
   --doctor       Run read-only host diagnostics before installation; no checkout, packages, or build required.
+  --plan-only    Show the host checks and installation stages without downloading, building, prompting, or changing files.
   --json         With --doctor, write machine-readable JSON diagnostics.
   --stable       Use the certified production release (default; currently unavailable until a release passes its production gates).
   --edge         Use the latest successfully tested main commit with published, pre-built binaries.
@@ -179,6 +186,29 @@ usage: get-stepanel.sh [--doctor [--json]] | [--stable | --edge | --nightly | --
   --staging-only Required for --nightly and --source. Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
   Other options are passed to scripts/install-guided.sh.
 USAGE
+}
+
+bootstrap_plan_only() {
+  local channel=$1 doctor_status=0
+  printf 'StePanel installation plan (read-only; no checkout, packages, credentials, build, or host changes)\n\n'
+  printf 'Selected release channel: %s\n' "$channel"
+  if [[ $channel == stable ]]; then
+    printf '  Stable release: unavailable until a production release passes its gates.\n'
+  fi
+  printf '\nInstallation progress (the same 10 phases are shown by stepanelctl install status):\n'
+  printf '  01/10  Host discovery\n'
+  printf '  02/10  Choose your hosting setup\n'
+  printf '  03/10  Check required software and resources\n'
+  printf '  04/10  Create the administrator account\n'
+  printf '  05/10  Set up backups and alerts\n'
+  printf '  06/10  Review planned changes\n'
+  printf '  07/10  Install and configure services\n'
+  printf '  08/10  Verify panel access\n'
+  printf '  09/10  Create your first website\n'
+  printf '  10/10  Test backup recovery\n\n'
+  bootstrap_doctor 0 || doctor_status=$?
+  printf '\nPlan only complete. No files or host settings were changed.\n'
+  return "$doctor_status"
 }
 
 # Bootstrap doctor deliberately uses only the shell and common host utilities:
@@ -870,6 +900,8 @@ sudo_account_usable() {
 
 root_handoff() {
   local family=$1 repo_url=$2 branch=$3 admin_user=$4 dir=$5 dir_set=$6 channel=$7 edge_commit=$8
+  local original_ssh_user=${STEPANEL_ORIGINAL_SSH_USER:-${SUDO_USER:-EXISTING_SSH_USER}}
+  local original_ssh_connection=${STEPANEL_ORIGINAL_SSH_CONNECTION:-${SSH_CONNECTION:-}}
   shift 8
   local -a passthrough=("$@")
   local dry_run=0 build_from_source=0 require_prebuilt=0
@@ -948,7 +980,7 @@ root_handoff() {
   cd "$home"
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
-  exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
+  exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_ORIGINAL_SSH_USER="$original_ssh_user" STEPANEL_ORIGINAL_SSH_CONNECTION="$original_ssh_connection" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
 $(declare -f step note fail need_commands canonical_repo_url verify_checkout_identity checkout_edge_revision fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir") $(printf '%q' "$edge_commit")
 cd $(printf '%q' "$dir")

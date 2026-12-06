@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +145,22 @@ func TestParsePreviousInstallAnswerRequiresExplicitChoice(t *testing.T) {
 				t.Fatalf("parsePreviousInstallAnswer(%q) = %v; want %v", test.input, got, test.want)
 			}
 		})
+	}
+}
+
+func TestRecoveryJournalSummaryClassifiesHostChangesAndRollback(t *testing.T) {
+	journal := strings.NewReader("2026-12-04T12:00:00Z\tconfiguration\tstarted\tmanual\tSMTP_PASSWORD=must-not-appear\n" +
+		"2026-12-04T12:00:01Z\tactivation\tstarted\tpartial\tservice state may change\n" +
+		"2026-12-04T12:00:02Z\trecovery\tstarted\tpartial\trestoring registered files\n")
+	summary, err := summarizeRecoveryJournal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !summary.Mutation || !summary.RollbackAttempted {
+		t.Fatalf("mutation/rollback classification = %+v", summary)
+	}
+	if !slices.Contains(summary.ManualPhases, "configuration") || !slices.Contains(summary.ChangedPhases, "activation") {
+		t.Fatalf("phase classification = %+v", summary)
 	}
 }
 

@@ -1236,6 +1236,43 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid CSRF token", 403)
 		return
 	}
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		var request struct {
+			UploadID string `json:"upload_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&request); err != nil {
+			http.Error(w, "invalid staged upload request", http.StatusBadRequest)
+			return
+		}
+		upload, err := readCPMoveUpload(a.Config.ImportRoot, request.UploadID)
+		if err != nil || upload.Owner != a.Auth.UsernameForRequest(r) {
+			http.Error(w, "staged upload is unavailable", http.StatusNotFound)
+			return
+		}
+		if err := verifyCPMoveUpload(upload); err != nil {
+			http.Error(w, "staged archive validation failed; upload it again", http.StatusConflict)
+			return
+		}
+		stored, err := os.Open(upload.Path)
+		if err != nil {
+			http.Error(w, "could not inspect staged upload", http.StatusInternalServerError)
+			return
+		}
+		info, inspectErr := InspectCPMove(stored, &multipart.FileHeader{Filename: upload.Filename, Size: upload.Size})
+		closeErr := stored.Close()
+		if inspectErr != nil || closeErr != nil {
+			http.Error(w, "staged backup archive could not be inspected", http.StatusUnprocessableEntity)
+			return
+		}
+		if required, _, err := cpmoveRequiredFreeBytes(a.Config, upload.Size, info.ExpandedBytes, info.pathObjects); err == nil {
+			info.RequiredFreeBytes = int64(required)
+		}
+		info.UploadID = upload.ID
+		response := info.response(upload.ID, a.Config)
+		response.Compatibility = cpmoveCompatibilityChecks(a.Config, info)
+		writeJSON(w, http.StatusOK, response)
+		return
+	}
 	uploadID, err := randomSecret()
 	if err != nil {
 		http.Error(w, "could not create upload ID", 500)

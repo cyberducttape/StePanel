@@ -173,13 +173,41 @@ install_print_public_dns_check() {
 # cookies still work, and the traffic is encrypted by SSH.
 install_print_tunnel_access() {
   local hostname=${1:?panel hostname is required}
-  local user=${SUDO_USER:-EXISTING_SSH_USER} address=${STEPANEL_SSH_HOST:-}
+  local user=${STEPANEL_ORIGINAL_SSH_USER:-${SUDO_USER:-EXISTING_SSH_USER}}
+  local address=${STEPANEL_SSH_HOST:-} ssh_port=${STEPANEL_SSH_PORT:-22}
+  local connection=${STEPANEL_ORIGINAL_SSH_CONNECTION:-${SSH_CONNECTION:-}}
+  local server_address server_port
+  local -a ssh_args=(ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8090:127.0.0.1:8090)
+  if [[ $connection =~ ^([^[:space:]]+)[[:space:]]+([0-9]+)[[:space:]]+([^[:space:]]+)[[:space:]]+([0-9]+)$ ]]; then
+    server_address=${BASH_REMATCH[3]}
+    server_port=${BASH_REMATCH[4]}
+    [[ $user != root && $user != EXISTING_SSH_USER ]] || user=${STEPANEL_ORIGINAL_SSH_USER:-EXISTING_SSH_USER}
+    [[ -n $address ]] || address=$server_address
+    [[ ${STEPANEL_SSH_PORT:-} != '' ]] || ssh_port=$server_port
+  fi
   [[ $user != root ]] || user=EXISTING_SSH_USER
-  if [[ -z $address ]]; then address=$(install_server_public_addresses A | head -n 1); fi
-  [[ -n $address ]] || address=SERVER_IP_OR_HOSTNAME
+  if [[ -z $address ]]; then
+    address=$(install_server_public_addresses A | head -n 1)
+  fi
+  if [[ -z $address ]]; then
+    address=$(install_server_public_addresses AAAA | head -n 1)
+  fi
+  [[ -n $address ]] || address=YOUR_SERVER_ADDRESS
+  [[ $ssh_port =~ ^[0-9]+$ ]] && (( ssh_port >= 1 && ssh_port <= 65535 )) || ssh_port=22
+  [[ $ssh_port == 22 ]] || ssh_args+=(-p "$ssh_port")
+  [[ $address != *:* || $address == \[*\] ]] || address="[$address]"
+  ssh_args+=("$user@$address")
   printf '   Need to sign in before DNS or HTTPS is ready? From your own computer, open an SSH tunnel:\n'
-  printf '     ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8090:127.0.0.1:8090 %s@%s\n' "$user" "$address"
-  printf '   Use the SSH account, key, and connection settings you already use to reach this server. If a placeholder is shown, replace it with that existing account and the server address you normally connect to; do not use the new StePanel account unless it is already your working SSH account. Then open http://localhost:8090 and sign in with your StePanel password and authenticator code. Close the tunnel with Ctrl-C when you are done.\n'
+  printf '     %q' "${ssh_args[0]}"
+  local arg
+  for arg in "${ssh_args[@]:1}"; do printf ' %q' "$arg"; done
+  printf '\n'
+  if [[ $address == YOUR_SERVER_ADDRESS || $user == EXISTING_SSH_USER ]]; then
+    printf '   The server could not confirm your remote SSH login details. Replace the placeholders with the same SSH alias, account, key and port you already use to connect; do not use the new StePanel account unless it already works for SSH. If your provider uses a browser console, keep that available as a fallback.\n'
+  else
+    printf '   This uses the address and SSH port observed for the current session when available. Confirm the SSH account and address match your normal working connection; the installer cannot verify client-side key or password access.\n'
+  fi
+  printf '   Then open http://localhost:8090 and sign in with your StePanel password and authenticator code. Close the tunnel with Ctrl-C when you are done.\n'
 }
 
 # Confirm that a local virtual host serves StePanel's login page, not merely a

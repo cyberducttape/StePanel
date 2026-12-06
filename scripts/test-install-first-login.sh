@@ -52,8 +52,14 @@ grep -Fq 'ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8090:127.0.0.1:8090 EX
 grep -Fq 'open http://localhost:8090' <<<"$caddy"
 tunnel_user=$(SUDO_USER=alice install_print_tunnel_access panel.example.com)
 grep -Fq 'alice@198.51.100.7' <<<"$tunnel_user"
-grep -Fq 'Use the SSH account, key, and connection settings you already use' <<<"$tunnel_user"
+grep -Fq 'Confirm the SSH account and address match your normal working connection' <<<"$tunnel_user"
 grep -Fq 'ExitOnForwardFailure=yes' <<<"$tunnel_user"
+custom_port=$(STEPANEL_ORIGINAL_SSH_USER=alice STEPANEL_ORIGINAL_SSH_CONNECTION='203.0.113.8 55000 198.51.100.7 2222' install_print_tunnel_access panel.example.com)
+grep -Fq ' -p 2222 alice@198.51.100.7' <<<"$custom_port"
+ipv6_tunnel=$(STEPANEL_ORIGINAL_SSH_USER=alice STEPANEL_ORIGINAL_SSH_CONNECTION='2001:db8::2 55000 2001:db8::1 22' install_print_tunnel_access panel.example.com)
+grep -Fq 'alice@\[2001:db8::1\]' <<<"$ipv6_tunnel"
+unknown_tunnel=$(STEPANEL_ORIGINAL_SSH_USER=EXISTING_SSH_USER SERVER_A='' SERVER_AAAA='' install_print_tunnel_access panel.example.com)
+grep -Fq 'EXISTING_SSH_USER@YOUR_SERVER_ADDRESS' <<<"$unknown_tunnel"
 grep -Fq 'stepanel-root-broker.service caddy mariadb' <<<"$caddy"
 CURL_FAIL=1
 verification=$(install_print_verification_report panel.example.com caddy 0)

@@ -1042,6 +1042,54 @@ func TestInspectReleasesReservationAfterSuccessfulUpload(t *testing.T) {
 	}
 }
 
+func TestStagedCPMoveUploadsAreOwnerScopedAndCanBeReinspected(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	archivePath := makeTarGz(t, map[string]string{"cpmove-account/homedir/public_html/index.php": "ok"})
+	archive, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "staged-upload-1"
+	stagedPath := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(stagedPath, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum, err := fileSHA256(stagedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := json.Marshal(cpmoveUpload{
+		ID: id, Path: stagedPath, Filename: "customer-backup.tar.gz", Size: int64(len(archive)),
+		ExpandedBytes: 2, SHA256: checksum, Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(cpmoveUploadMetadataPath(cfg.ImportRoot, id), metadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}}
+	list := httptest.NewRecorder()
+	app.cpmoveUploads(list, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), id) || strings.Contains(list.Body.String(), stagedPath) || strings.Contains(list.Body.String(), checksum) {
+		t.Fatalf("staged upload list status=%d body=%s", list.Code, list.Body.String())
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/cpmove/inspect", strings.NewReader(`{"upload_id":"`+id+`"}`))
+	request.Header.Set("Content-Type", "application/json")
+	inspected := httptest.NewRecorder()
+	app.inspect(inspected, request)
+	if inspected.Code != http.StatusOK || !strings.Contains(inspected.Body.String(), `"upload_id":"`+id+`"`) {
+		t.Fatalf("staged reinspection status=%d body=%s", inspected.Code, inspected.Body.String())
+	}
+
+	app.Auth.Username = "bob"
+	otherOwner := httptest.NewRecorder()
+	app.cpmoveUploads(otherOwner, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
+	if otherOwner.Code != http.StatusOK || strings.Contains(otherOwner.Body.String(), id) {
+		t.Fatalf("other account received staged upload metadata: status=%d body=%s", otherOwner.Code, otherOwner.Body.String())
+	}
+}
+
 func TestInspectResponseDoesNotReflectArchiveMetadata(t *testing.T) {
 	cfg := uploadTestConfig(t)
 	archive, err := os.ReadFile(makeTarGz(t, map[string]string{"cpmove-account/homedir/public_html/index.php": "ok"}))

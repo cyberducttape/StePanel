@@ -1313,6 +1313,12 @@ paths:
       requestBody:
         required: true
         content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id: {type: string, description: Re-inspect an already completed staged upload without uploading the archive again}
           multipart/form-data:
             schema:
               type: object
@@ -1325,6 +1331,31 @@ paths:
         '411': {description: No Content-Length and no configured upload ceiling to admit against}
         '413': {description: Archive exceeds STEPANEL_CPMOVE_MAX_UPLOAD_BYTES (maximum 40 GiB)}
         '507': {description: Insufficient free space for the archive, extraction, staging, and reserve after outstanding upload reservations}
+  /api/v1/cpmove/uploads:
+    get:
+      summary: List the current administrator's staged cPanel archives
+      description: Returns only completed, unexpired staged uploads owned by the authenticated administrator. The archive itself remains private and must pass checksum validation before it is inspected or imported.
+      responses:
+        '200':
+          description: Staged migration uploads, newest first, limited to 20
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uploads]
+                properties:
+                  uploads:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, filename, size, created_at, expires_at]
+                      properties:
+                        id: {type: string}
+                        filename: {type: string}
+                        size: {type: integer, format: int64}
+                        created_at: {type: string, format: date-time}
+                        expires_at: {type: string, format: date-time}
+        '503': {description: Staged migration inventory is temporarily unavailable}
   /api/v1/cpmove/import:
     post:
       summary: Queue a cPanel restore

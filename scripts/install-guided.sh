@@ -92,6 +92,18 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
   exit 1
 }
 
+# Preserve the original SSH account/session across sudo for first-login
+# guidance. These values help construct a tunnel command; they do not grant
+# SSH access and are never used for authorization.
+original_ssh_user=${STEPANEL_ORIGINAL_SSH_USER:-${SUDO_USER:-$(id -un)}}
+original_ssh_connection=${STEPANEL_ORIGINAL_SSH_CONNECTION:-${SSH_CONNECTION:-}}
+privileged_install() {
+  "$sudo_bin" env \
+    STEPANEL_ORIGINAL_SSH_USER="$original_ssh_user" \
+    STEPANEL_ORIGINAL_SSH_CONNECTION="$original_ssh_connection" \
+    "$@"
+}
+
 # Serialize builds and recover an interrupted binary-set publication before
 # checking or building anything. The journal lives in the checkout so it
 # survives a killed process and /tmp cleanup.
@@ -136,7 +148,7 @@ command -v -- "$sudo_bin" >/dev/null 2>&1 || {
 if (( config_seen )); then
   # Read the profile as root through the installer's own no-follow parser: a
   # settings file the installer secured is root-owned 0600 and unreadable here.
-  config_profile=$("$sudo_bin" "$repo_root/install.sh" --print-install-profile --config "$config_path") || {
+  config_profile=$(privileged_install "$repo_root/install.sh" --print-install-profile --config "$config_path") || {
     echo "Could not read the install profile from $config_path." >&2
     exit 1
   }
@@ -303,7 +315,7 @@ if (( ! existing_install && ! config_seen )); then
   # setup-only pass performs the same read-only host checks and wizard as the
   # installer, then exits before changing host configuration.
   echo 'Core build complete. Collecting setup choices before building the selected web server...'
-  "$sudo_bin" ./install.sh --guided --setup-only "${install_args[@]}"
+  privileged_install ./install.sh --guided --setup-only "${install_args[@]}"
   config_path="$repo_root/stepanel-install.env"
 fi
 
@@ -313,9 +325,9 @@ fi
 if [[ " ${install_args[*]} " != *' --dry-run '* ]]; then
   echo 'Checking selected package availability before the web-server build...'
   if (( existing_install || config_seen )); then
-    "$sudo_bin" ./install.sh --package-preflight-only "${install_args[@]}"
+    privileged_install ./install.sh --package-preflight-only "${install_args[@]}"
   else
-    "$sudo_bin" ./install.sh --package-preflight-only --config "$config_path" "${install_args[@]}"
+    privileged_install ./install.sh --package-preflight-only --config "$config_path" "${install_args[@]}"
   fi
 fi
 
@@ -325,11 +337,11 @@ fi
 if [[ " ${install_args[*]} " == *' --dry-run '* ]]; then
   echo 'Dry-run: skipping the selected web-server build and previewing the host plan.'
   if (( existing_install )); then
-    "$sudo_bin" ./install.sh "${install_args[@]}"
+    privileged_install ./install.sh "${install_args[@]}"
   elif (( config_seen )); then
-    "$sudo_bin" ./install.sh "${install_args[@]}"
+    privileged_install ./install.sh "${install_args[@]}"
   else
-    "$sudo_bin" ./install.sh --config "$config_path" "${install_args[@]}"
+    privileged_install ./install.sh --config "$config_path" "${install_args[@]}"
   fi
   exit $?
 fi
@@ -367,11 +379,11 @@ fi
 # installer shows that plan and asks before it changes anything.
 if (( existing_install )); then
   echo 'Build complete. Starting the native upgrade.'
-  "$sudo_bin" ./install.sh --confirm-plan "${install_args[@]}"
+  privileged_install ./install.sh --confirm-plan "${install_args[@]}"
 elif (( config_seen )); then
   echo 'Build complete. Starting the native installer with the saved settings.'
-  "$sudo_bin" ./install.sh --confirm-plan "${install_args[@]}"
+  privileged_install ./install.sh --confirm-plan "${install_args[@]}"
 else
   echo 'Build complete. Starting the native installer with the collected settings.'
-  "$sudo_bin" ./install.sh --config "$config_path" --confirm-plan "${install_args[@]}"
+  privileged_install ./install.sh --config "$config_path" --confirm-plan "${install_args[@]}"
 fi

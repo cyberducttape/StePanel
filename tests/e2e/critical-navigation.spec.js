@@ -887,6 +887,25 @@ test('navigation: cPanel migration controls render', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Import a cpmove backup' })).toBeVisible();
 });
 
+test('cPanel staged upload remains available after revisiting migrations', async ({ page }) => {
+  await page.route('**/api/cpmove/uploads', (route) => route.fulfill({ json: {
+    uploads: [{ id: 'saved-upload', filename: 'customer-backup.tar.gz', size: 2048, expires_at: new Date(Date.now() + 3600000).toISOString() }],
+  } }));
+  await page.route('**/api/cpmove/inspect', (route) => route.fulfill({ json: {
+    upload_id: 'saved-upload', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
+    mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+    components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+    dns_cutover_checklist: [], source_scan_recommended: false,
+  } }));
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  const resume = page.getByRole('button', { name: /Continue customer-backup\.tar\.gz/ });
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup.tar.gz');
+  await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toContainText('Transfer plan');
+  await expect(page.locator('#cpmoveStatus')).toContainText('Saved archive ready');
+});
+
 test('high-risk change confirmation exposes the complete review plan', async ({ page }) => {
   await page.evaluate(() => {
     const opener = document.createElement('button');

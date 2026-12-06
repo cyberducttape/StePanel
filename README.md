@@ -77,6 +77,7 @@ Pick one. Each is a single command.
 | I want to… | Run this | What happens |
 | --- | --- | --- |
 | Check whether a server is suitable | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor` | Runs a read-only host check before StePanel or `stepanelctl` is installed. Add `--json` for a redacted machine-readable report. |
+| See the full setup stages without changing anything | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --plan-only` | Shows the ten installation phases and host diagnostics. It does not download code, install packages, prompt for credentials, build binaries, or write files. |
 | Preview StePanel locally, no system configuration | [Run it locally](#local-evaluation) | Downloads/builds the panel and keeps disposable demo data in the checkout; does not configure system services. |
 | Try StePanel on a server | [Install on a server](#install-on-a-server) | Starts the current-source Beta on a disposable staging host after showing a bootstrap plan. |
 
@@ -112,6 +113,10 @@ to receive a support report without credentials or personal account data:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor --json
 ```
+
+Use `--plan-only` when you want the complete ten-phase installation outline
+alongside the host diagnostics without starting a checkout or setup session.
+The same phase names appear later in `sudo stepanelctl install status`.
 
 The JSON report includes OS family/version, architecture, virtualization,
 known conflicting panels, required command availability, filesystem types,

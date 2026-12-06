@@ -58,11 +58,15 @@ type installationCheck struct {
 }
 
 type recoveryJournalSummary struct {
-	Mutation      bool
-	Committed     bool
-	Acknowledged  bool
-	PanelHostname string
-	Tail          []string
+	Mutation          bool
+	Committed         bool
+	Acknowledged      bool
+	RollbackAttempted bool
+	PanelHostname     string
+	ChangedPhases     []string
+	RetainedPhases    []string
+	ManualPhases      []string
+	Tail              []string
 }
 
 func runInstallDoctor(out io.Writer) error {
@@ -695,6 +699,19 @@ func summarizeRecoveryJournal(input io.Reader) (recoveryJournalSummary, error) {
 				}
 			}
 			phase, status := columns[1], columns[2]
+			recoveryClass := columns[3]
+			if phase != "inventory" && phase != "preflight" && phase != "commit" && phase != "recovery" {
+				summary.ChangedPhases = appendUnique(summary.ChangedPhases, recoveryPhaseLabel(phase))
+			}
+			if recoveryClass == "retained" {
+				summary.RetainedPhases = appendUnique(summary.RetainedPhases, recoveryPhaseLabel(phase))
+			}
+			if recoveryClass == "manual" && phase != "recovery" {
+				summary.ManualPhases = appendUnique(summary.ManualPhases, recoveryPhaseLabel(phase))
+			}
+			if phase == "recovery" && status == "started" {
+				summary.RollbackAttempted = true
+			}
 			if phase == "preflight" && status == "complete" {
 				for _, field := range strings.Fields(columns[4]) {
 					if strings.HasPrefix(field, "panel_hostname=") {
@@ -1136,13 +1153,65 @@ func runInstallationReport(state installationState, liveChecks func() []installa
 		checks = liveChecks()
 		state = applyInstallationProgress(state, checks)
 	}
+	recovery := installationRecoveryReport{Status: "unavailable", NextAction: "Review the installer journal and docs/INSTALLER_RECOVERY.md before making host changes."}
+	if journalName, err := latestRecoveryJournalName(); err == nil {
+		journal, summary, readErr := readRecoveryJournal(filepath.Join("/var/lib/stepanel/install-journal", journalName))
+		if readErr == nil {
+			journal.Close()
+			recovery = installationRecoveryReport{
+				Journal: journalName, Status: "committed", HostChangesObserved: summary.Mutation,
+				RollbackAttempted: summary.RollbackAttempted, Changed: summary.ChangedPhases,
+				Retained: summary.RetainedPhases, ManualReview: summary.ManualPhases,
+				NextAction: "Run `sudo stepanelctl install verify`; review any retained or manual host changes listed above.",
+			}
+			if summary.RollbackAttempted {
+				recovery.RollbackSummary = "Installer attempted to restore registered StePanel files, the control-plane database, and core service state where possible. Packages and unregistered host configuration may remain and require manual review."
+			}
+			if state.State == "requires_attention" || state.State == "ambiguous" {
+				recovery.Status = state.State
+				recovery.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md before acknowledging recovery or retrying setup."
+			} else if !summary.Mutation {
+				recovery.Status = "no_host_changes_recorded"
+				recovery.NextAction = "Review the installation plan and rerun setup when ready; this journal records no host changes."
+			} else if !summary.Committed {
+				recovery.Status = "interrupted"
+				recovery.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md, repair retained host changes, then run `sudo stepanelctl install acknowledge-recovery` before resuming."
+			}
+		}
+	}
 	report := struct {
-		Installation installationState   `json:"installation"`
-		Checks       []installationCheck `json:"checks"`
-	}{state, checks}
+		Installation installationState          `json:"installation"`
+		Checks       []installationCheck        `json:"checks"`
+		Recovery     installationRecoveryReport `json:"recovery"`
+	}{state, checks, recovery}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(report)
+}
+
+type installationRecoveryReport struct {
+	Journal             string   `json:"journal,omitempty"`
+	Status              string   `json:"status"`
+	HostChangesObserved bool     `json:"host_changes_observed"`
+	RollbackAttempted   bool     `json:"rollback_attempted"`
+	RollbackSummary     string   `json:"rollback_summary,omitempty"`
+	Changed             []string `json:"changed_phases,omitempty"`
+	Retained            []string `json:"retained_or_unreverted_phases,omitempty"`
+	ManualReview        []string `json:"manual_review_phases,omitempty"`
+	NextAction          string   `json:"next_safe_action"`
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+func recoveryPhaseLabel(phase string) string {
+	return strings.ToLower(installationPhaseLabel(phase))
 }
 
 func runInstallationPlan(state installationState, liveChecks func() []installationCheck, out io.Writer) error {
