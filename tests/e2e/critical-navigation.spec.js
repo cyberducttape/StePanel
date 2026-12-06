@@ -944,6 +944,81 @@ test('staged upload inventory distinguishes empty and unavailable states and can
   expect(calls).toBeGreaterThanOrEqual(2);
 });
 
+test('only the latest staged archive and destination plan can update migration state', async ({ page }) => {
+  let releaseFirstInspect;
+  let releasePlan;
+  let markFirstInspectStarted;
+  let markFirstInspectFinished;
+  let markPlanStarted;
+  const firstInspectGate = new Promise((resolve) => { releaseFirstInspect = resolve; });
+  const planGate = new Promise((resolve) => { releasePlan = resolve; });
+  const firstInspectStarted = new Promise((resolve) => { markFirstInspectStarted = resolve; });
+  const firstInspectFinished = new Promise((resolve) => { markFirstInspectFinished = resolve; });
+  const planStarted = new Promise((resolve) => { markPlanStarted = resolve; });
+  let firstA = true;
+  await page.route('**/api/cpmove/uploads', (route) => route.fulfill({ json: { uploads: [
+    { id: 'archive-a', filename: 'archive-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+    { id: 'archive-b', filename: 'archive-b.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  await page.route('**/api/cpmove/inspect', async (route) => {
+    const uploadId = route.request().postDataJSON().upload_id;
+    if (uploadId === 'archive-a' && firstA) {
+      firstA = false;
+      markFirstInspectStarted();
+      await firstInspectGate;
+      try {
+        await route.fulfill({ json: {
+          upload_id: uploadId, archive_bytes: 2048, expanded_bytes: 4096, database_count: 0,
+          mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+          components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+          dns_cutover_checklist: [], source_scan_recommended: false,
+        } });
+      } catch (_) { /* the browser may already have aborted this stale request */ }
+      markFirstInspectFinished();
+      return;
+    }
+    return route.fulfill({ json: {
+      upload_id: uploadId, archive_bytes: 2048, expanded_bytes: 4096, database_count: 0,
+      mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+      components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+      dns_cutover_checklist: [], source_scan_recommended: false,
+    } });
+  });
+  await page.route('**/api/cpmove/plan', async (route) => {
+    const uploadId = route.request().postDataJSON().upload_id;
+    if (uploadId === 'archive-a') {
+      markPlanStarted();
+      await planGate;
+    }
+    return route.fulfill({ json: {
+      status: 'ready', preview_token: `token-${uploadId}`, target_account: 'customer',
+      archive_bytes: 2048, expanded_bytes: 4096, required_free_bytes: 8192,
+      restore_databases: false, domain_mappings: [], blockers: [], warnings: [], rollback_plan: [],
+    } });
+  });
+
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue archive-a\.tar\.gz/ }).click();
+  await firstInspectStarted;
+  await page.getByRole('button', { name: /Continue archive-b\.tar\.gz/ }).click();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: archive-b.tar.gz');
+  releaseFirstInspect();
+  await firstInspectFinished;
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: archive-b.tar.gz');
+
+  await page.getByRole('button', { name: /Continue archive-a\.tar\.gz/ }).click();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: archive-a.tar.gz');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await planStarted;
+  await page.getByRole('button', { name: /Continue archive-b\.tar\.gz/ }).click();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: archive-b.tar.gz');
+  const stalePlanResponse = page.waitForResponse((response) => response.url().includes('/api/cpmove/plan') && response.request().postDataJSON()?.upload_id === 'archive-a');
+  releasePlan();
+  await stalePlanResponse;
+  await page.waitForTimeout(50);
+  await expect(page.locator('#cpmoveForm button[type="submit"]')).toBeDisabled();
+});
+
 test('cPanel interrupted uploads resume from the server-saved byte offset', async ({ page }) => {
   const offsets = [];
   await page.route('**/api/cpmove/uploads', (route) => {

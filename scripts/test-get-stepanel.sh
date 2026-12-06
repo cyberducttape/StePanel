@@ -48,7 +48,11 @@ reject_mode_pair() {
 }
 reject_mode_pair --doctor --preview
 reject_mode_pair --preview --doctor
-[[ ! -e $tmp/doctor-mutations ]] || { echo 'invalid doctor/preview combination attempted a mutation' >&2; exit 1; }
+reject_mode_pair --preview --plan-only
+reject_mode_pair --plan-only --preview
+reject_mode_pair --doctor --plan-only
+reject_mode_pair --plan-only --doctor
+[[ ! -e $tmp/doctor-mutations ]] || { echo 'invalid mode combination attempted a mutation' >&2; exit 1; }
 incomplete_stubs="$tmp/incomplete-doctor-stubs"
 mkdir -p "$incomplete_stubs"
 for tool in findmnt ss; do

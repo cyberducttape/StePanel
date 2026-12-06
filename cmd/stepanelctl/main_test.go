@@ -453,6 +453,45 @@ func TestInstallationRecoveryReportCheckIsActionable(t *testing.T) {
 	}
 }
 
+func TestInstallationRecoveryReportSeparatesCommittedPreviewAndInterruptedJournals(t *testing.T) {
+	state := installationState{State: "operational"}
+	committed := &namedRecoveryJournal{
+		Name:    "20261206T100000Z.tsv",
+		Summary: recoveryJournalSummary{Mutation: true, Committed: true, ChangedPhases: []string{"services"}},
+	}
+	preview := &namedRecoveryJournal{Name: "20261206T110000Z.tsv", Summary: recoveryJournalSummary{}}
+	report := installationRecoveryReportForJournals(state, installationJournalReportSnapshot{
+		Latest: preview, Committed: committed, NonMutating: preview,
+	})
+	if report.Status != "committed" || report.Journal != committed.Name || report.LatestCommittedJournal != committed.Name || report.LatestNonMutatingJournal != preview.Name || !report.HostChangesObserved {
+		t.Fatalf("read-only preview displaced committed installation report: %+v", report)
+	}
+	olderAttempt := &namedRecoveryJournal{Name: "20261206T090000Z.tsv", Summary: recoveryJournalSummary{Mutation: true}}
+	if pendingRecoveryJournal(installationJournalReportSnapshot{Latest: preview, Committed: committed, Pending: olderAttempt}) != nil {
+		t.Fatal("a completed later installation was treated as pending recovery")
+	}
+
+	pending := &namedRecoveryJournal{
+		Name:    "20261206T120000Z.tsv",
+		Summary: recoveryJournalSummary{Mutation: true, RollbackAttempted: true, RetainedPhases: []string{"packages"}},
+	}
+	laterPreview := &namedRecoveryJournal{Name: "20261206T130000Z.tsv", Summary: recoveryJournalSummary{}}
+	report = installationRecoveryReportForJournals(state, installationJournalReportSnapshot{
+		Latest: laterPreview, Committed: committed, Pending: pending, NonMutating: laterPreview,
+	})
+	if report.Status != "interrupted" || report.Journal != pending.Name || report.PendingRecoveryJournal != pending.Name || report.LatestCommittedJournal != committed.Name || report.LatestNonMutatingJournal != laterPreview.Name || !report.RollbackAttempted || len(report.Retained) != 1 {
+		t.Fatalf("pending mutation and read-only preview were not reported separately: %+v", report)
+	}
+	if got := pendingRecoveryJournal(installationJournalReportSnapshot{Latest: laterPreview, Committed: committed, Pending: pending}); got == nil || got.Name != pending.Name {
+		t.Fatalf("latest read-only preview hid pending mutation: %+v", got)
+	}
+
+	report = installationRecoveryReportForJournals(installationState{}, installationJournalReportSnapshot{Latest: preview, NonMutating: preview})
+	if report.Status != "no_host_changes_recorded" || report.Journal != preview.Name {
+		t.Fatalf("preview-only host was misclassified: %+v", report)
+	}
+}
+
 func TestInterruptedInstallDiagnosticsDoNotRunLiveProbes(t *testing.T) {
 	state := installationState{
 		InstallationID: "install-1",

@@ -380,10 +380,15 @@ func acknowledgeInstallationRecovery(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	journalName, err := latestRecoveryJournalName()
+	journals, err := readInstallationJournalReportSnapshot("/var/lib/stepanel/install-journal")
 	if err != nil {
 		return err
 	}
+	pending := pendingRecoveryJournal(journals)
+	if pending == nil {
+		return errors.New("the newest installation attempt has no unacknowledged incomplete transaction")
+	}
+	journalName := pending.Name
 	state.SourceJournal = journalName
 	journalPath := filepath.Join("/var/lib/stepanel/install-journal", journalName)
 	journal, summary, err := readRecoveryJournal(journalPath)
@@ -545,36 +550,6 @@ func removeInstallationPhase(phases []string, target string) []string {
 		}
 	}
 	return remaining
-}
-
-func latestRecoveryJournalName() (string, error) {
-	const directory = "/var/lib/stepanel/install-journal"
-	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("installer journal directory is unavailable or unsafe")
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
-		return "", errors.New("installer journal directory has unsafe ownership or permissions")
-	}
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return "", err
-	}
-	latest := ""
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".tsv") {
-			return "", fmt.Errorf("installer journal directory contains unexpected entry %q", name)
-		}
-		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
-			return "", errors.New("installer journal directory contains an unsafe entry")
-		}
-		latest = name // ReadDir returns names in lexical order; journal names are timestamped.
-	}
-	if latest == "" {
-		return "", errors.New("installer journal directory contains no journal")
-	}
-	return latest, nil
 }
 
 // latestCommittedInstallationJournalName ignores later read-only previews but
@@ -1153,31 +1128,10 @@ func runInstallationReport(state installationState, liveChecks func() []installa
 		checks = liveChecks()
 		state = applyInstallationProgress(state, checks)
 	}
-	recovery := installationRecoveryReport{Status: "unavailable", NextAction: "Review the installer journal and docs/INSTALLER_RECOVERY.md before making host changes."}
-	if journalName, err := latestRecoveryJournalName(); err == nil {
-		journal, summary, readErr := readRecoveryJournal(filepath.Join("/var/lib/stepanel/install-journal", journalName))
-		if readErr == nil {
-			journal.Close()
-			recovery = installationRecoveryReport{
-				Journal: journalName, Status: "committed", HostChangesObserved: summary.Mutation,
-				RollbackAttempted: summary.RollbackAttempted, Changed: summary.ChangedPhases,
-				Retained: summary.RetainedPhases, ManualReview: summary.ManualPhases,
-				NextAction: "Run `sudo stepanelctl install verify`; review any retained or manual host changes listed above.",
-			}
-			if summary.RollbackAttempted {
-				recovery.RollbackSummary = "Installer attempted to restore registered StePanel files, the control-plane database, and core service state where possible. Packages and unregistered host configuration may remain and require manual review."
-			}
-			if state.State == "requires_attention" || state.State == "ambiguous" {
-				recovery.Status = state.State
-				recovery.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md before acknowledging recovery or retrying setup."
-			} else if !summary.Mutation {
-				recovery.Status = "no_host_changes_recorded"
-				recovery.NextAction = "Review the installation plan and rerun setup when ready; this journal records no host changes."
-			} else if !summary.Committed {
-				recovery.Status = "interrupted"
-				recovery.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md, repair retained host changes, then run `sudo stepanelctl install acknowledge-recovery` before resuming."
-			}
-		}
+	journals, journalErr := readInstallationJournalReportSnapshot("/var/lib/stepanel/install-journal")
+	recovery := installationRecoveryReportForJournals(state, journals)
+	if journalErr != nil {
+		recovery = installationRecoveryReport{Status: "unavailable", NextAction: "Review the installer journal and docs/INSTALLER_RECOVERY.md before making host changes."}
 	}
 	report := struct {
 		Installation installationState          `json:"installation"`
@@ -1190,15 +1144,130 @@ func runInstallationReport(state installationState, liveChecks func() []installa
 }
 
 type installationRecoveryReport struct {
-	Journal             string   `json:"journal,omitempty"`
-	Status              string   `json:"status"`
-	HostChangesObserved bool     `json:"host_changes_observed"`
-	RollbackAttempted   bool     `json:"rollback_attempted"`
-	RollbackSummary     string   `json:"rollback_summary,omitempty"`
-	Changed             []string `json:"changed_phases,omitempty"`
-	Retained            []string `json:"retained_or_unreverted_phases,omitempty"`
-	ManualReview        []string `json:"manual_review_phases,omitempty"`
-	NextAction          string   `json:"next_safe_action"`
+	Journal                  string   `json:"journal,omitempty"`
+	LatestCommittedJournal   string   `json:"latest_committed_journal,omitempty"`
+	LatestNonMutatingJournal string   `json:"latest_non_mutating_journal,omitempty"`
+	PendingRecoveryJournal   string   `json:"pending_recovery_journal,omitempty"`
+	Status                   string   `json:"status"`
+	HostChangesObserved      bool     `json:"host_changes_observed"`
+	RollbackAttempted        bool     `json:"rollback_attempted"`
+	RollbackSummary          string   `json:"rollback_summary,omitempty"`
+	Changed                  []string `json:"changed_phases,omitempty"`
+	Retained                 []string `json:"retained_or_unreverted_phases,omitempty"`
+	ManualReview             []string `json:"manual_review_phases,omitempty"`
+	NextAction               string   `json:"next_safe_action"`
+}
+
+type namedRecoveryJournal struct {
+	Name    string
+	Summary recoveryJournalSummary
+}
+
+type installationJournalReportSnapshot struct {
+	Latest      *namedRecoveryJournal
+	Committed   *namedRecoveryJournal
+	NonMutating *namedRecoveryJournal
+	Pending     *namedRecoveryJournal
+}
+
+func readInstallationJournalReportSnapshot(directory string) (installationJournalReportSnapshot, error) {
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return installationJournalReportSnapshot{}, errors.New("installer journal directory is unavailable or unsafe")
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
+		return installationJournalReportSnapshot{}, errors.New("installer journal directory has unsafe ownership or permissions")
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return installationJournalReportSnapshot{}, err
+	}
+	var snapshot installationJournalReportSnapshot
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".tsv") || entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
+			return installationJournalReportSnapshot{}, fmt.Errorf("installer journal directory contains an unexpected or unsafe entry %q", entry.Name())
+		}
+	}
+	for index := len(entries) - 1; index >= 0; index-- {
+		name := entries[index].Name()
+		journal, summary, err := readRecoveryJournal(filepath.Join(directory, name))
+		if err != nil {
+			return installationJournalReportSnapshot{}, err
+		}
+		journal.Close()
+		entry := &namedRecoveryJournal{Name: name, Summary: summary}
+		if snapshot.Latest == nil {
+			snapshot.Latest = entry
+		}
+		if snapshot.Committed == nil && summary.Committed {
+			snapshot.Committed = entry
+		}
+		if snapshot.NonMutating == nil && !summary.Mutation {
+			snapshot.NonMutating = entry
+		}
+		if snapshot.Pending == nil && summary.Mutation && !summary.Committed {
+			snapshot.Pending = entry
+		}
+	}
+	return snapshot, nil
+}
+
+func installationRecoveryReportForJournals(state installationState, journals installationJournalReportSnapshot) installationRecoveryReport {
+	report := installationRecoveryReport{Status: "unavailable", NextAction: "Review the installer journal and docs/INSTALLER_RECOVERY.md before making host changes."}
+	pending := pendingRecoveryJournal(journals)
+	selected := journals.Committed
+	if pending != nil {
+		selected = pending
+		report.PendingRecoveryJournal = pending.Name
+	} else if selected == nil {
+		selected = journals.Latest
+	}
+	if journals.Committed != nil {
+		report.LatestCommittedJournal = journals.Committed.Name
+	}
+	if journals.NonMutating != nil && (journals.Committed == nil || journals.NonMutating.Name > journals.Committed.Name) {
+		report.LatestNonMutatingJournal = journals.NonMutating.Name
+	}
+	if selected == nil {
+		return report
+	}
+	summary := selected.Summary
+	report.Journal = selected.Name
+	report.HostChangesObserved = summary.Mutation
+	report.RollbackAttempted = summary.RollbackAttempted
+	report.Changed = summary.ChangedPhases
+	report.Retained = summary.RetainedPhases
+	report.ManualReview = summary.ManualPhases
+	report.Status = "committed"
+	report.NextAction = "Run `sudo stepanelctl install verify`; review any retained or manual host changes listed above."
+	if summary.RollbackAttempted {
+		report.RollbackSummary = "Installer attempted to restore registered StePanel files, the control-plane database, and core service state where possible. Packages and unregistered host configuration may remain and require manual review."
+	}
+	if state.State == "requires_attention" || state.State == "ambiguous" {
+		report.Status = state.State
+		report.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md before acknowledging recovery or retrying setup."
+	} else if pending != nil {
+		report.Status = "interrupted"
+		if summary.Acknowledged {
+			report.NextAction = "The interrupted installation was acknowledged. Review its retained changes, then rerun guided setup to continue."
+		} else {
+			report.NextAction = "Review the interrupted journal and docs/INSTALLER_RECOVERY.md, repair retained host changes, then run `sudo stepanelctl install acknowledge-recovery` before resuming."
+		}
+	} else if journals.Committed == nil && !summary.Mutation {
+		report.Status = "no_host_changes_recorded"
+		report.NextAction = "Review the installation plan and rerun setup when ready; the available journal records no host changes."
+	} else if journals.Committed == nil && !summary.Committed {
+		report.Status = "interrupted"
+		report.NextAction = "Review the journal and docs/INSTALLER_RECOVERY.md, repair retained host changes, then run `sudo stepanelctl install acknowledge-recovery` before resuming."
+	}
+	return report
+}
+
+func pendingRecoveryJournal(journals installationJournalReportSnapshot) *namedRecoveryJournal {
+	if journals.Pending == nil || journals.Committed != nil && journals.Pending.Name <= journals.Committed.Name {
+		return nil
+	}
+	return journals.Pending
 }
 
 func appendUnique(values []string, value string) []string {

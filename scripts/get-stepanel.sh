@@ -35,13 +35,23 @@ main() {
   # Interactive steps read from the terminal, not from the curl pipe.
   tty=${STEPANEL_GET_TTY:-/dev/tty}
   local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0 doctor_json=0
+  local mode_selected=0
   local -a passthrough=()
 
   while (($#)); do
     case $1 in
-      --preview) [[ $mode == install ]] || usage_error; mode=preview ;;
-      --plan-only) [[ $mode == install ]] || usage_error; mode=plan ;;
-      --doctor) [[ $mode == install ]] || usage_error; mode=doctor ;;
+      --preview)
+        (( mode_selected == 0 )) || usage_error
+        mode=preview; mode_selected=1
+        ;;
+      --plan-only)
+        (( mode_selected == 0 )) || usage_error
+        mode=plan; mode_selected=1
+        ;;
+      --doctor)
+        (( mode_selected == 0 )) || usage_error
+        mode=doctor; mode_selected=1
+        ;;
       --json) doctor_json=1 ;;
       --edge|--stable|--nightly|--source)
         (( channel_selected == 0 )) || usage_error

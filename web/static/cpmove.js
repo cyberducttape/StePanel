@@ -264,11 +264,18 @@
   };
   stagedRefresh.addEventListener('click', loadStagedUploads);
   loadStagedUploads();
+  let lastMigrationNavigationRefresh = 0;
+  const refreshStagedUploadsOnNavigation = () => {
+    const now = Date.now();
+    if (now - lastMigrationNavigationRefresh < 100) return;
+    lastMigrationNavigationRefresh = now;
+    loadStagedUploads();
+  };
   window.addEventListener('hashchange', () => {
-    if (location.hash === '#migrations') loadStagedUploads();
+    if (location.hash === '#migrations') refreshStagedUploadsOnNavigation();
   });
   document.querySelectorAll('.workspace-nav a[href="#migrations"]').forEach((link) => {
-    link.addEventListener('click', loadStagedUploads);
+    link.addEventListener('click', refreshStagedUploadsOnNavigation);
   });
 
   const renderTable = (parent, titleText, rows, columns) => {
