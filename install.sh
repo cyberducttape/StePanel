@@ -506,6 +506,9 @@ if (( UNSAFE_LAB == 0 )); then
   else
     echo 'OPTIONAL HOST CAPABILITY: project quotas are not active; Git deployments and release pipelines will be unavailable.'
     echo '  To enable them, mount /var/www with prjquota; ext4 also needs the project and quota filesystem features.'
+    if [[ ${STEPANEL_GIT_DEPLOYMENTS_INTENDED:-0} == 1 ]]; then
+      echo '  YOUR SELECTED FEATURES: Git deployments requested, but they will remain disabled until project quotas are active and verified. The installer will not weaken the required user quotas.'
+    fi
   fi
 fi
 preflight_db_package=$DB_PACKAGE

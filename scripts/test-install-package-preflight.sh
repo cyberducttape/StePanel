@@ -32,6 +32,8 @@ package_mutation_line=$(grep -n 'apt_update; apt-get install' "$ROOT_DIR/install
 grep -Fq 'PHP_CURL_PACKAGE=$(install_php_curl_package "$PKG" web_package_available 2>/dev/null)' "$ROOT_DIR/install.sh"
 grep -Fq '"$PHP_CURL_PACKAGE"' "$ROOT_DIR/install.sh"
 grep -Fq 'extension_loaded("curl")' "$ROOT_DIR/install.sh"
+grep -Fq 'STEPANEL_GIT_DEPLOYMENTS_INTENDED' "$ROOT_DIR/install.sh"
+grep -Fq 'Git deployments requested, but they will remain disabled until project quotas are active and verified' "$ROOT_DIR/install.sh"
 missing_package=
 package_available() {
   [[ $1 != "$missing_package" ]]

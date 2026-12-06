@@ -162,7 +162,7 @@ func run(t *testing.T, host *fakeHost, lines []string, secrets []string) (Answer
 func TestGuideAcceptsDefaults(t *testing.T) {
 	host := newHost()
 	answers, out, err := run(t, host,
-		[]string{"", "", "", "", "", "123456", "", "", ""},
+		[]string{"", "", "", "", "", "123456", "", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -173,6 +173,8 @@ func TestGuideAcceptsDefaults(t *testing.T) {
 		"This wizard is for a native host installation",
 		"Operator Beta, not production-certified",
 		"Ubuntu 24.04 + Caddy + MariaDB",
+		"Do you plan to use Git deployments for customer websites?",
+		"mandatory user quotas remain required",
 		"Recommended",
 		"Caddy + MariaDB",
 		"Scan this QR code in your authenticator app",
@@ -193,6 +195,9 @@ func TestGuideAcceptsDefaults(t *testing.T) {
 	}
 	if answers.AdminPasswordHash != "hash-of-"+password || len(answers.TOTPSecret) != 32 {
 		t.Fatalf("credentials = %q %q", answers.AdminPasswordHash, answers.TOTPSecret)
+	}
+	if answers.GitDeploymentsIntended {
+		t.Fatal("Git deployment intent should default to no")
 	}
 	if answers.OffsiteTarget != "b2:stepanel-backups" || host.probed[0] != "b2:stepanel-backups" || answers.RcloneConfig == "" {
 		t.Fatalf("offsite = %q probed %v", answers.OffsiteTarget, host.probed)
@@ -221,7 +226,7 @@ func TestStagingOnlyGuideDoesNotRequireOrConfigureOffsiteStorage(t *testing.T) {
 	host.rclone = false
 	var out bytes.Buffer
 	answers, err := NewGuideWithProfile(
-		&script{lines: []string{"", "", "", "", "123456", "", "", ""}, secrets: []string{password, password}},
+		&script{lines: []string{"", "", "", "", "123456", "", "", "", ""}, secrets: []string{password, password}},
 		&out, host, "staging-only",
 	).Run()
 	if err != nil {
@@ -262,7 +267,7 @@ func TestGuideRepromptsInvalidAnswers(t *testing.T) {
 			"bad user!", "ops", // username
 			"12345", "000000", "123456", // TOTP: malformed, wrong, right
 			"y", "y", "not-an-ip", "198.51.100.0/24 2001:db8::1", "y", "n", "y", // extras
-			"", "y", // skip alert setup, then save
+			"", "y", "y", // skip alert setup, select Git deployments, then save
 		},
 		[]string{"short", "short", password, "different password!", password, password})
 	if err != nil {
@@ -271,10 +276,10 @@ func TestGuideRepromptsInvalidAnswers(t *testing.T) {
 	if answers.PanelHostname != "panel.example.com" || answers.WebServer != "apache" || answers.InstallTLS || answers.DBEngine != "postgresql" || answers.AdminUsername != "ops" {
 		t.Fatalf("answers = %+v", answers)
 	}
-	if answers.OffsiteTarget != "b2:sites" || !answers.Fail2ban || answers.Fail2banIgnoreIP != "198.51.100.0/24 2001:db8::1" || !answers.InstallNode || answers.InstallSecurity || !answers.InstallDBAdmin {
+	if answers.OffsiteTarget != "b2:sites" || !answers.Fail2ban || answers.Fail2banIgnoreIP != "198.51.100.0/24 2001:db8::1" || !answers.InstallNode || answers.InstallSecurity || !answers.InstallDBAdmin || !answers.GitDeploymentsIntended {
 		t.Fatalf("answers = %+v", answers)
 	}
-	for _, want := range []string{"not one of the configured remotes", "access denied", "do not match", "does not match", "phpPgAdmin", "is not an IP address", "outside the current", "Continue outside the tested host matrix?"} {
+	for _, want := range []string{"not one of the configured remotes", "access denied", "do not match", "does not match", "phpPgAdmin", "is not an IP address", "outside the current", "Continue outside the tested host matrix?", "Do you plan to use Git deployments for customer websites?"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("transcript missing %q", want)
 		}
@@ -333,7 +338,7 @@ func TestGuideShowsExactHostTierAndDeclinesBeforeSecrets(t *testing.T) {
 func TestGuideExplainsClockAfterRepeatedCodeFailures(t *testing.T) {
 	host := newHost()
 	_, out, err := run(t, host,
-		[]string{"", "", "", "", "", "111111", "222222", "333333", "123456", "", "", ""},
+		[]string{"", "", "", "", "", "111111", "222222", "333333", "123456", "", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +376,7 @@ func TestGuideConfiguresRcloneAfterSupportReview(t *testing.T) {
 	host := newHost()
 	host.remotes = nil
 	_, out, err := run(t, host,
-		[]string{"", "", "", "y", "", "", "123456", "", "", ""},
+		[]string{"", "", "", "y", "", "", "123456", "", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -448,7 +453,7 @@ func TestEncodeEnvFileMatchesInstallerFormat(t *testing.T) {
 }
 
 func TestAnswersEnvIncludesEverythingTheInstallerRequires(t *testing.T) {
-	answers, _, err := run(t, newHost(), []string{"", "", "", "", "", "", "123456", "", "", ""}, []string{password, password})
+	answers, _, err := run(t, newHost(), []string{"", "", "", "", "", "", "123456", "", "", "", ""}, []string{password, password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,6 +466,7 @@ func TestAnswersEnvIncludesEverythingTheInstallerRequires(t *testing.T) {
 		"STEPANEL_ACCOUNT_KEY", "STEPANEL_ENVIRONMENT_KEY", "STEPANEL_BACKUP_SIGNING_KEY",
 		"STEPANEL_BACKUP_ENCRYPTION_KEY", "STEPANEL_AUDIT_KEY", "STEPANEL_SESSION_SECRET",
 		"STEPANEL_REQUIRE_OFFSITE_BACKUP", "STEPANEL_OFFSITE_TARGET", "STEPANEL_WEBSERVER", "STEPANEL_DB_ENGINE",
+		"STEPANEL_GIT_DEPLOYMENTS_INTENDED",
 	} {
 		if env[required] == "" {
 			t.Errorf("installer setting %s is missing", required)
@@ -517,7 +523,7 @@ func TestGuideChecksPanelDNSAndLetsTheOperatorChooseAnotherName(t *testing.T) {
 		"stale.example.org": {IPv4: []string{"198.51.100.7"}, IPv6: []string{"2001:db8::1"}, ServerIPv4: []string{"198.51.100.7"}},
 	}
 	answers, out, err := run(t, host,
-		[]string{"1", "stale.example.org", "e", "good.example.org", "", "", "", "123456", "", "", ""},
+		[]string{"1", "stale.example.org", "e", "good.example.org", "", "", "", "123456", "", "", "", ""},
 		[]string{password, password})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -545,7 +551,7 @@ func TestGuideContinuesWhenPanelDNSIsNotReady(t *testing.T) {
 	host := newHost()
 	host.dns = map[string]DNSReport{"later.example.org": {ServerIPv4: []string{"198.51.100.7"}}}
 	answers, out, err := run(t, host,
-		[]string{"1", "later.example.org", "r", "", "", "", "", "123456", "", "", ""},
+		[]string{"1", "later.example.org", "r", "", "", "", "", "123456", "", "", "", ""},
 		[]string{password, password})
 	if err != nil || answers.PanelHostname != "later.example.org" {
 		t.Fatalf("answers = %+v, err = %v\n%s", answers, err, out)
@@ -558,7 +564,7 @@ func TestGuideContinuesWhenPanelDNSIsNotReady(t *testing.T) {
 	}
 	host = newHost()
 	host.dnsErr = errors.New("network unreachable")
-	answers, out, err = run(t, host, []string{"", "", "", "", "", "123456", "", "", ""}, []string{password, password})
+	answers, out, err = run(t, host, []string{"", "", "", "", "", "123456", "", "", "", ""}, []string{password, password})
 	if err != nil || answers.PanelHostname != "panel.example.org" || !strings.Contains(out, "Could not check public DNS for panel.example.org") {
 		t.Fatalf("unchecked DNS blocked setup: %+v, %v\n%s", answers, err, out)
 	}
@@ -571,7 +577,7 @@ func TestGuideGeneratesAdministratorPassword(t *testing.T) {
 	// The fake host's first random draw is all 0x01 bytes: every symbol is 'b'.
 	const generated = "bbbb-bbbb-bbbb-bbbb-bbbb"
 	answers, out, err := run(t, host,
-		[]string{"", "", "", "", "", "123456", "", "", ""},
+		[]string{"", "", "", "", "", "123456", "", "", "", ""},
 		[]string{"", "wrong-password", "", generated})
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)

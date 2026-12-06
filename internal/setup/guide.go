@@ -104,30 +104,31 @@ type Terminal interface {
 
 // Answers is the complete result of the guide.
 type Answers struct {
-	InstallProfile     string
-	PanelHostname      string
-	DNSMode            string
-	WebServer          string
-	InstallTLS         bool
-	DBEngine           string
-	AdminUsername      string
-	AdminPasswordHash  string
-	TOTPSecret         string
-	OffsiteTarget      string
-	RcloneConfig       string
-	Fail2ban           bool
-	Fail2banIgnoreIP   string
-	InstallNode        bool
-	InstallSecurity    bool
-	InstallDBAdmin     bool
-	AlertEmailTo       string
-	AlertEmailFrom     string
-	AlertSMTPHost      string
-	AlertSMTPPort      string
-	AlertSMTPUser      string
-	AlertSMTPPassword  string
-	AlertWebhookURL    string
-	AlertWebhookSecret string
+	InstallProfile         string
+	PanelHostname          string
+	DNSMode                string
+	WebServer              string
+	InstallTLS             bool
+	DBEngine               string
+	AdminUsername          string
+	AdminPasswordHash      string
+	TOTPSecret             string
+	OffsiteTarget          string
+	RcloneConfig           string
+	Fail2ban               bool
+	Fail2banIgnoreIP       string
+	InstallNode            bool
+	InstallSecurity        bool
+	InstallDBAdmin         bool
+	GitDeploymentsIntended bool
+	AlertEmailTo           string
+	AlertEmailFrom         string
+	AlertSMTPHost          string
+	AlertSMTPPort          string
+	AlertSMTPUser          string
+	AlertSMTPPassword      string
+	AlertWebhookURL        string
+	AlertWebhookSecret     string
 	// Keys maps installer variable names to generated key material.
 	Keys map[string]string
 }
@@ -188,6 +189,7 @@ func (a Answers) Env() [][2]string {
 		[2]string{"STEPANEL_INSTALL_NODE", flag(a.InstallNode)},
 		[2]string{"STEPANEL_INSTALL_SECURITY", flag(a.InstallSecurity)},
 		[2]string{"STEPANEL_INSTALL_DB_ADMIN", flag(a.InstallDBAdmin)},
+		[2]string{"STEPANEL_GIT_DEPLOYMENTS_INTENDED", flag(a.GitDeploymentsIntended)},
 	)
 	if a.Fail2ban {
 		env = append(env, [2]string{"STEPANEL_FAIL2BAN_IGNORE_IP", a.Fail2banIgnoreIP})
@@ -416,6 +418,14 @@ func (g *Guide) Run() (Answers, error) {
 	if err := g.notifications(&answers); err != nil {
 		return Answers{}, err
 	}
+	g.say("")
+	g.say("Git deployments are optional and require enforced project quotas on /var/www.")
+	g.say("Host preflight checks this before system changes. If project quotas are not active, Git deployments and release pipelines stay unavailable; mandatory user quotas remain required.")
+	gitDeploymentsIntended, err := g.confirm("Do you plan to use Git deployments for customer websites?", false)
+	if err != nil {
+		return Answers{}, err
+	}
+	answers.GitDeploymentsIntended = gitDeploymentsIntended
 	for _, name := range generatedKeys {
 		raw, err := g.host.Random(32)
 		if err != nil {
@@ -1286,5 +1296,6 @@ func (g *Guide) review(a Answers) {
 	g.say("  Node.js           %s", yes(a.InstallNode))
 	g.say("  Malware scanning  %s", yes(a.InstallSecurity))
 	g.say("  Database tool     %s", yes(a.InstallDBAdmin))
+	g.say("  Git deployments   intended: %s (requires enforced project quotas)", yes(a.GitDeploymentsIntended))
 	g.say("  Keys              %d generated (session, audit, account, environment, backup signing, backup encryption)", len(generatedKeys))
 }
