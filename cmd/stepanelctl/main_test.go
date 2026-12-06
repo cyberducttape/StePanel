@@ -218,9 +218,12 @@ func TestExternalLoginMustBeConfirmedForFirstLoginPhase(t *testing.T) {
 
 func TestStagingInstallDefersOffsiteBackupCheck(t *testing.T) {
 	staging := installationState{
-		State:             "partially_configured",
-		Profile:           map[string]string{"install_profile": "staging-only"},
-		CompletedPhases:   append([]string(nil), installationPhases[:6]...),
+		State:   "partially_configured",
+		Profile: map[string]string{"install_profile": "staging-only"},
+		CompletedPhases: []string{
+			"host_discovery", "installation_profile", "dependency_preflight",
+			"administrator_enrollment", "change_review",
+		},
 		NeedsRevalidation: []string{"offsite_backup_access"},
 	}
 	check := verifyInstallationOffsiteStorage(staging)
