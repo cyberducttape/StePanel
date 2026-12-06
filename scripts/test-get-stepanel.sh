@@ -100,6 +100,10 @@ grep -Fq '07/10  Install and configure services' "$tmp/plan.txt"
 grep -Fq '10/10  Test backup recovery' "$tmp/plan.txt"
 grep -Fq 'Plan only complete. No files or host settings were changed.' "$tmp/plan.txt"
 grep -Fq 'the bootstrap will not grant access to an existing account' "$get"
+if grep -Fq "An existing account's password is replaced only if it is locked or empty" "$get"; then
+  echo 'bootstrap plan promises to change an existing account password' >&2
+  exit 1
+fi
 if grep -Fq 'if it exists without sudo access, add it to the sudo/wheel group' "$get"; then
   echo 'bootstrap plan promises to grant sudo authorization to an existing account' >&2
   exit 1

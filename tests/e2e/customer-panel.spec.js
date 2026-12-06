@@ -384,6 +384,17 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#panelOnboardingList')).toContainText('Open your website workspace');
   await expect(page.locator('#panelOnboardingList')).toContainText('No backup is recorded for e2e-shop');
   await expect(page.locator('#panelOnboardingList').getByRole('link', { name: 'Review e2e-shop backups' })).toHaveAttribute('href', '#site=e2e-shop&tab=backups');
+  customerBackups = [
+    { site: 'e2e-main', name: 'bad-main', verification_state: 'verified', verified_at: 'not-a-date' },
+    { site: 'e2e-shop', name: 'bad-shop', verification_state: 'unknown-state', verified_at: 'not-a-date' },
+  ];
+  await page.locator('#panelOnboardingRefresh').click();
+  await expect(page.locator('#panelOnboardingList')).toContainText('StePanel could not confirm a valid integrity result');
+  await expect(page.locator('#panelOnboardingList')).not.toContainText('Every website has a backup that StePanel checked');
+  expect(pageErrors).toEqual([]);
+  customerBackups = [{ site: 'e2e-main', name: 'older-backup', verification_state: 'verification_pending' }];
+  await page.locator('#panelOnboardingRefresh').click();
+  await expect(page.locator('#panelOnboardingList')).toContainText('No backup is recorded for e2e-shop');
   await expect(page.locator('#panelOnboardingList')).toContainText('e2e-shop is not connected to a domain yet');
   await expect(page.locator('#panelPrimaryAction')).toHaveAttribute('href', '#site=e2e-shop&tab=domains');
   await expect(page.locator('#panelSiteList')).toContainText('public_html');

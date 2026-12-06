@@ -35,6 +35,8 @@ test('login and overview accessibility', async ({ page }) => {
 
 test('first-run primary action follows the next unresolved setup step', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   let healthResponse = {
     operational: false,
     checks: { broker: { ready: false, detail: 'broker is unavailable' } },
@@ -243,6 +245,21 @@ test('first-run primary action follows the next unresolved setup step', async ({
   await expect(restoreStep).toHaveClass(/setup-step-done/);
   await expect(restoreStep).toContainText('passed a full restore test in 42 seconds');
   await expect(restoreStep.getByRole('link', { name: 'Review restore test' })).toHaveAttribute('href', '#site=setup-a&tab=backups');
+
+  currentBackups = [
+    { site: 'setup-a', verified_at: 'not-a-date', verification_state: 'verified' },
+    { site: 'setup-b', verified_at: '2026-11-20T13:00:00Z', verification_state: 'unrecognized-state' },
+  ];
+  await page.locator('#refreshOnboarding').click();
+  await expect(recoveryStep).toHaveClass(/setup-step-unknown/);
+  await expect(recoveryStep).toContainText('could not confirm a valid integrity result');
+  await expect(recoveryStep).not.toContainText('Every active site has a backup');
+  expect(pageErrors).toEqual([]);
+  currentBackups = [
+    { site: 'setup-a', verified_at: '2026-11-20T12:00:00Z', verification_state: 'verified' },
+    { site: 'setup-b', verified_at: '2026-11-20T13:00:00Z', verification_state: 'verified' },
+  ];
+  await page.locator('#refreshOnboarding').click();
 
   await page.locator('#siteCreateTemplate').selectOption('wordpress');
   await expect(page.locator('#wordpressCreateFields')).toContainText('Before you create this site');
@@ -1483,7 +1500,7 @@ test('overview shows recovery readiness across every website, not just the first
     summaries: [
       { site: 'alpha', backup_count: 2, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-01T10:00:00Z' } },
       { site: 'bravo', backup_count: 2, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-02T10:00:00Z' } },
-      { site: 'charlie', backup_count: 0, verification_state: 'no_backups' },
+      { site: 'charlie', backup_count: 1, verification_state: 'verified', last_verified_backup: { verified_at: '2026-12-03T10:00:00Z' } },
     ],
   })));
   await page.route('**/api/install/progress', (route) => route.fulfill(json({
@@ -1491,6 +1508,9 @@ test('overview shows recovery readiness across every website, not just the first
     latest_backup_restore_passed_site_count: 1,
     latest_backup_offsite_restore_passed_site_count: 0,
     recovery_evidence_expired_site_count: 0,
+    // The summary endpoint above is intentionally inconsistent. The recovery
+    // panel must use this single authoritative per-site snapshot for backup,
+    // restore, and freshness evidence instead of combining two samples.
     recovery_sites: [
       { site: 'alpha', latest_backup: 'alpha-new', latest_backup_verified_at: '2026-12-01T10:00:00Z', backup_integrity_state: 'verified', latest_backup_restore_passed: false, latest_backup_offsite_restore_passed: false },
       { site: 'bravo', latest_backup: 'bravo-new', latest_backup_verified_at: '2026-12-02T10:00:00Z', backup_integrity_state: 'verified', latest_backup_restore_passed: true, latest_backup_offsite_restore_passed: false },

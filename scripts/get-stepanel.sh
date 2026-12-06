@@ -720,7 +720,6 @@ show_bootstrap_plan() {
     note "Package manager: $([[ $family == apt ]] && printf apt-get || printf dnf); packages checked/installed: $package_list"
     if (( root_bootstrap )); then
       note "Sudo account: reuse an existing $admin_user only if it already has sudo/wheel authorization and passes an authenticated sudo check; the bootstrap will not grant access to an existing account. If the account does not exist, the bootstrap creates it and asks you to set its password."
-      note "An existing account's password is replaced only if it is locked or empty, and only after you confirm."
     else
       note 'Sudo account: already exists; no account changes are planned.'
     fi
