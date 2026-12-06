@@ -425,6 +425,9 @@ type cpmoveUpload struct {
 	SourceFingerprint      string                   `json:"source_fingerprint,omitempty"`
 	Inspection             *CPMoveInfo              `json:"inspection,omitempty"`
 	FileModTimeUnixNano    int64                    `json:"file_mod_time_unix_nano,omitempty"`
+	InspectionState        string                   `json:"inspection_state,omitempty"`
+	InspectionJobID        string                   `json:"inspection_job_id,omitempty"`
+	InspectionError        string                   `json:"inspection_error,omitempty"`
 	Owner                  string                   `json:"owner"`
 	CreatedAt              time.Time                `json:"created_at"`
 	ExpiresAt              time.Time                `json:"expires_at"`
@@ -500,11 +503,13 @@ func readCPMoveUpload(root, id string) (cpmoveUpload, error) {
 		return cpmoveUpload{}, err
 	}
 	var upload cpmoveUpload
-	if err := json.Unmarshal(data, &upload); err != nil || upload.ID != id || upload.Owner == "" || upload.Size < 0 || upload.ExpandedBytes < 0 || upload.DatabaseBytes < 0 || len(upload.SHA256) != 2*sha256.Size || upload.SourceFingerprint != "" && len(upload.SourceFingerprint) != 2*sha256.Size {
+	if err := json.Unmarshal(data, &upload); err != nil || upload.ID != id || upload.Owner == "" || upload.Size < 0 || upload.ExpandedBytes < 0 || upload.DatabaseBytes < 0 || upload.InspectionState != "" && upload.InspectionState != "pending" && upload.InspectionState != "ready" && upload.InspectionState != "failed" || upload.InspectionState == "pending" && upload.SHA256 != "" && len(upload.SHA256) != 2*sha256.Size || (upload.InspectionState == "" || upload.InspectionState == "ready" || upload.InspectionState == "failed") && len(upload.SHA256) != 2*sha256.Size || upload.SourceFingerprint != "" && len(upload.SourceFingerprint) != 2*sha256.Size {
 		return cpmoveUpload{}, errors.New("invalid upload metadata")
 	}
-	if _, err := hex.DecodeString(upload.SHA256); err != nil {
-		return cpmoveUpload{}, errors.New("invalid upload checksum")
+	if upload.SHA256 != "" {
+		if _, err := hex.DecodeString(upload.SHA256); err != nil {
+			return cpmoveUpload{}, errors.New("invalid upload checksum")
+		}
 	}
 	if time.Now().After(upload.ExpiresAt) {
 		return cpmoveUpload{}, errors.New("upload has expired")
@@ -520,6 +525,12 @@ func readCPMoveUpload(root, id string) (cpmoveUpload, error) {
 // much later; metadata and byte length alone are not sufficient to prove that
 // the staged archive is still the one that was inspected.
 func verifyCPMoveUpload(upload cpmoveUpload) error {
+	if upload.InspectionState == "pending" || upload.SHA256 == "" {
+		return errors.New("staged cpmove archive inspection has not completed")
+	}
+	if upload.InspectionState == "failed" {
+		return errors.New("staged cpmove archive failed inspection")
+	}
 	info, err := os.Stat(upload.Path)
 	if err != nil {
 		return fmt.Errorf("inspect staged cpmove archive: %w", err)

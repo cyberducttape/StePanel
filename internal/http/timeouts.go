@@ -258,6 +258,9 @@ func (tc TimeoutConfiguration) Middleware() func(http.Handler) http.Handler {
 				if timeout <= 0 {
 					timeout = 12 * time.Minute
 				}
+				if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + time.Minute)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+					log.Printf("extend write deadline for %s: %v", r.URL.Path, err)
+				}
 			case IsCPMoveUploadFinalize(r):
 				timeout = tc.UploadFinalize
 				if timeout <= 0 {

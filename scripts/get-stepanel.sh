@@ -251,14 +251,27 @@ bootstrap_doctor() {
     if [[ -n $family ]]; then
       case "$id:$version" in
         ubuntu:24.04|debian:12|almalinux:9*|rocky:9*)
-          doctor_add 'Supported Linux distribution' PASS "$id $version is in the supported host set (package family: $family)." '' ;;
-        *) doctor_add 'Supported Linux distribution' UNSUPPORTED "$id $version has a recognized package family ($family), but is outside the currently documented host test set." 'Use Ubuntu 24.04, Debian 12, AlmaLinux 9, or Rocky Linux 9.' ;;
+          if [[ $family == apt ]] && command -v apt-get >/dev/null 2>&1 || [[ $family == dnf ]] && command -v dnf >/dev/null 2>&1; then
+            doctor_add 'Linux distribution and package manager' PASS "$id $version has the package manager used by the installer ($family). The selected stack's smoke-test coverage is shown during setup." ''
+          else
+            doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version is recognized, but its package manager is unavailable." 'Restore apt-get (Ubuntu/Debian) or dnf (RHEL family), then rerun the doctor.'
+          fi ;;
+        *)
+          if [[ $family == apt ]] && command -v apt-get >/dev/null 2>&1 || [[ $family == dnf ]] && command -v dnf >/dev/null 2>&1; then
+            doctor_add 'Linux distribution and package manager' INFO "$id $version has an installer-supported package manager ($family) but is outside the documented smoke-test baseline; operator validation may be needed." 'Review the support tier and package requirements before continuing.'
+          else
+            doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version package manager is unavailable." 'Use a Linux host with apt-get or dnf.'
+          fi ;;
       esac
     else
-      doctor_add 'Supported Linux distribution' UNSUPPORTED "$id $version is not in the supported Ubuntu/Debian or RHEL family." 'Use Ubuntu 24.04, Debian 12, AlmaLinux 9, or Rocky Linux 9.'
+      if command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; then
+        doctor_add 'Linux distribution and package manager' INFO "$id $version is outside the tested distribution baseline, but an installer-supported package manager is present." 'Review the support tier and package requirements before continuing.'
+      else
+        doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version has no installer-supported package manager." 'Use a Linux host with apt-get or dnf.'
+      fi
     fi
   else
-    doctor_add 'Supported Linux distribution' UNSUPPORTED "Cannot read $os_release." 'Use a supported Linux distribution with /etc/os-release.'
+    doctor_add 'Linux distribution and package manager' UNSUPPORTED "Cannot read $os_release." 'Use a Linux host with a readable /etc/os-release and apt-get or dnf.'
   fi
   if [[ $(uname -s 2>/dev/null || printf unknown) == Linux ]]; then
     doctor_add 'Operating system' PASS 'Linux kernel detected.' ''

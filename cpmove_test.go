@@ -42,6 +42,23 @@ func TestVerifyCPMoveUploadRejectsSameSizeMutation(t *testing.T) {
 	}
 }
 
+func TestVerifyCPMoveUploadRequiresSuccessfulInspection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upload.tar.gz")
+	if err := os.WriteFile(path, []byte("archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum, err := fileSHA256(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"pending", "failed"} {
+		upload := cpmoveUpload{Path: path, Size: int64(len("archive")), SHA256: checksum, InspectionState: state}
+		if err := verifyCPMoveUpload(upload); err == nil {
+			t.Errorf("upload with %q inspection state was accepted", state)
+		}
+	}
+}
+
 func TestReadCPMoveUploadRejectsPathTraversalID(t *testing.T) {
 	if _, err := readCPMoveUpload(t.TempDir(), "../outside"); err == nil {
 		t.Fatal("path traversal upload ID was accepted")

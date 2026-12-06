@@ -237,6 +237,14 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload is missing, expired, or belongs to another operator", 404)
 		return
 	}
+	if upload.InspectionState == "pending" || upload.Inspection == nil {
+		http.Error(w, "archive inspection is still pending; wait for verification before planning the import", http.StatusConflict)
+		return
+	}
+	if upload.InspectionState == "failed" {
+		http.Error(w, "archive failed inspection and cannot be imported", http.StatusUnprocessableEntity)
+		return
+	}
 	plan, err := a.makeCPMoveDestinationPlan(upload, request.User, request.RestoreDatabases)
 	if err != nil {
 		http.Error(w, "could not validate destination plan", http.StatusServiceUnavailable)

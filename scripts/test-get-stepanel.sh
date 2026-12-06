@@ -40,6 +40,29 @@ assert report["status"] in {"READY", "NEEDS_ATTENTION", "INCOMPLETE", "UNSUPPORT
 assert report["checks"] and all({"name", "status", "message", "remediation"} <= check.keys() for check in report["checks"])
 PY
 [[ ! -e $tmp/doctor-mutations ]] || { echo 'bootstrap doctor attempted installation or compilation' >&2; exit 1; }
+# The bootstrap doctor and guided installer must agree on package-manager
+# admission for identical host fixtures. Smoke-test coverage is advisory, not
+# a second installer admission rule.
+support_lib="$ROOT_DIR/deploy/lib/install-support-tier.sh"
+for fixture in 'ubuntu 24.04 PASS' 'debian 12 PASS' 'ubuntu 22.04 INFO' 'customlinux 1 INFO'; do
+  read -r fixture_id fixture_version expected <<<"$fixture"
+  release="$tmp/os-release-$fixture_id-$fixture_version"
+  printf 'ID=%s\nVERSION_ID=%s\nPRETTY_NAME="%s %s"\n' "$fixture_id" "$fixture_version" "$fixture_id" "$fixture_version" >"$release"
+  if ! bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/admission.out" 2>&1; then
+    echo "guided installer rejected package-manager fixture $fixture_id $fixture_version" >&2
+    exit 1
+  fi
+  fixture_rc=0
+  PATH="$doctor_stubs:$PATH" STEPANEL_GET_OS_RELEASE="$release" bash "$get" --doctor --json >"$tmp/policy.json" || fixture_rc=$?
+  [[ $fixture_rc -ne 3 ]] || { echo "bootstrap doctor classified installer-admitted fixture $fixture_id $fixture_version as unsupported" >&2; exit 1; }
+  python3 - "$tmp/policy.json" "$expected" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+check = next(item for item in report["checks"] if item["name"] == "Linux distribution and package manager")
+assert check["status"] == sys.argv[2], (check, sys.argv[2])
+PY
+done
 reject_mode_pair() {
   local first=$1 second=$2 rc=0
   HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
@@ -77,13 +100,12 @@ PY
 control_os="$tmp/control-os-release"
 printf 'ID="host\013name"\nVERSION_ID="1"\n' > "$control_os"
 control_rc=0
-STEPANEL_GET_OS_RELEASE="$control_os" bash "$get" --doctor --json > "$tmp/control-doctor.json" || control_rc=$?
-[[ $control_rc == 3 ]] || { echo "unsupported control-character host returned doctor status $control_rc" >&2; exit 1; }
+PATH="$doctor_stubs:$PATH" STEPANEL_GET_OS_RELEASE="$control_os" bash "$get" --doctor --json > "$tmp/control-doctor.json" || control_rc=$?
+[[ $control_rc =~ ^[0-3]$ ]] || { echo "control-character host returned invalid doctor status $control_rc" >&2; exit 1; }
 python3 - "$tmp/control-doctor.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as report_file:
     report = json.load(report_file)
-assert report["status"] == "UNSUPPORTED"
 assert any("host\vname" in check["message"] for check in report["checks"])
 PY
 if HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" bash "$get" --json > /dev/null 2>&1; then

@@ -3,6 +3,7 @@ package stepanel
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -1068,7 +1069,11 @@ func TestStagedCPMoveUploadsAreOwnerScopedAndCanBeReinspected(t *testing.T) {
 	if err := writeAtomic(cpmoveUploadMetadataPath(cfg.ImportRoot, id), metadata, 0600); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
 	list := httptest.NewRecorder()
 	app.cpmoveUploads(list, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
 	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), id) || strings.Contains(list.Body.String(), stagedPath) || strings.Contains(list.Body.String(), checksum) {
@@ -1078,8 +1083,26 @@ func TestStagedCPMoveUploadsAreOwnerScopedAndCanBeReinspected(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	inspected := httptest.NewRecorder()
 	app.inspect(inspected, request)
-	if inspected.Code != http.StatusOK || !strings.Contains(inspected.Body.String(), `"upload_id":"`+id+`"`) {
+	if inspected.Code != http.StatusAccepted {
 		t.Fatalf("staged reinspection status=%d body=%s", inspected.Code, inspected.Body.String())
+	}
+	var queued map[string]any
+	if err := json.Unmarshal(inspected.Body.Bytes(), &queued); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := jobs.Get(queued["inspection_job_id"].(string))
+	if !ok {
+		t.Fatal("staged reinspection did not create a durable job")
+	}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err != nil {
+		t.Fatalf("staged reinspection job failed: %v", err)
+	}
+	inspected = httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/api/cpmove/inspect", strings.NewReader(`{"upload_id":"`+id+`"}`))
+	request.Header.Set("Content-Type", "application/json")
+	app.inspect(inspected, request)
+	if inspected.Code != http.StatusOK || !strings.Contains(inspected.Body.String(), `"upload_id":"`+id+`"`) {
+		t.Fatalf("cached staged reinspection status=%d body=%s", inspected.Code, inspected.Body.String())
 	}
 
 	app.Auth.Username = "bob"

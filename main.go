@@ -1249,45 +1249,47 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "staged upload is unavailable", http.StatusNotFound)
 			return
 		}
-		var info CPMoveInfo
-		cached := false
-		if upload.Inspection != nil && upload.FileModTimeUnixNano != 0 {
+		if upload.InspectionState == "failed" {
+			http.Error(w, upload.InspectionError, http.StatusUnprocessableEntity)
+			return
+		}
+		if upload.InspectionState == "ready" && upload.Inspection != nil && upload.FileModTimeUnixNano != 0 {
 			if stat, statErr := os.Stat(upload.Path); statErr == nil && stat.Mode().IsRegular() && stat.Size() == upload.Size && stat.ModTime().UnixNano() == upload.FileModTimeUnixNano {
-				info, cached = *upload.Inspection, true
+				info := *upload.Inspection
+				info.UploadID = upload.ID
 				info.pathObjects = upload.PathObjects
-			}
-		}
-		if !cached {
-			if err := verifyCPMoveUpload(upload); err != nil {
-				http.Error(w, "staged archive validation failed; upload it again", http.StatusConflict)
+				if required, _, e := cpmoveRequiredFreeBytes(a.Config, upload.Size, info.ExpandedBytes, info.pathObjects); e == nil {
+					info.RequiredFreeBytes = int64(required)
+				}
+				response := info.response(upload.ID, a.Config)
+				response.Compatibility = cpmoveCompatibilityChecks(a.Config, info)
+				writeJSON(w, http.StatusOK, response)
 				return
 			}
-			stored, err := os.Open(upload.Path)
-			if err != nil {
-				http.Error(w, "could not inspect staged upload", http.StatusInternalServerError)
-				return
-			}
-			var inspectErr error
-			info, inspectErr = InspectCPMove(stored, &multipart.FileHeader{Filename: upload.Filename, Size: upload.Size})
-			closeErr := stored.Close()
-			if inspectErr != nil || closeErr != nil {
-				http.Error(w, "staged backup archive could not be inspected", http.StatusUnprocessableEntity)
-				return
-			}
-			if stat, err := os.Stat(upload.Path); err == nil {
-				upload.Inspection = &info
-				upload.FileModTimeUnixNano = stat.ModTime().UnixNano()
-				payload, _ := json.Marshal(upload)
-				_ = writeAtomic(cpmoveUploadMetadataPath(a.Config.ImportRoot, upload.ID), payload, 0600)
-			}
 		}
-		if required, _, err := cpmoveRequiredFreeBytes(a.Config, upload.Size, info.ExpandedBytes, info.pathObjects); err == nil {
-			info.RequiredFreeBytes = int64(required)
+		lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, false)
+		if lockErr != nil {
+			http.Error(w, "staged archive inspection is unavailable", http.StatusServiceUnavailable)
+			return
 		}
-		info.UploadID = upload.ID
-		response := info.response(upload.ID, a.Config)
-		response.Compatibility = cpmoveCompatibilityChecks(a.Config, info)
-		writeJSON(w, http.StatusOK, response)
+		upload, err = readCPMoveUpload(a.Config.ImportRoot, upload.ID)
+		if err != nil || upload.Owner != a.Auth.UsernameForRequest(r) {
+			lock.Close()
+			http.Error(w, "staged upload is unavailable", http.StatusNotFound)
+			return
+		}
+		if upload.InspectionState == "failed" {
+			lock.Close()
+			http.Error(w, upload.InspectionError, http.StatusUnprocessableEntity)
+			return
+		}
+		job, queueErr := a.ensureCPMoveInspectionJobLocked(&upload)
+		closeErr := lock.Close()
+		if queueErr != nil || closeErr != nil {
+			http.Error(w, "could not queue archive verification", http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": upload.ID, "inspection_state": "pending", "inspection_job_id": job.ID})
 		return
 	}
 	uploadID, err := randomSecret()
@@ -1769,6 +1771,8 @@ func (a *App) handleDurableJob(ctx context.Context, item Job) ([]byte, error) {
 	switch item.Kind {
 	case "cpmove.restore":
 		return a.handleCPMoveJob(ctx, item)
+	case "cpmove.inspect":
+		return a.handleCPMoveInspectionJob(ctx, item)
 	case "site.backup":
 		return a.handleBackupJob(ctx, item)
 	case "certificate.issue":
@@ -1812,7 +1816,7 @@ func durableWorkloadClass(kind string) string {
 		return "restore"
 	case "site.backup":
 		return "backup"
-	case "archive.inspect", "archive.import", "migration.analysis", "site.create":
+	case "cpmove.inspect", "archive.inspect", "archive.import", "migration.analysis", "site.create":
 		return "extract"
 	case "cloud.action", "certificate.issue", "node.deployment", siteOperationKind, auditCheckpointJobKind:
 		return "build"

@@ -2,6 +2,7 @@ package stepanel
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -342,6 +343,155 @@ func (a *App) discardCPMoveUpload(w http.ResponseWriter, r *http.Request, owner 
 	http.NotFound(w, r)
 }
 
+type durableCPMoveInspectionRequest struct {
+	UploadID string `json:"upload_id"`
+	Owner    string `json:"owner"`
+}
+
+// ensureCPMoveInspectionJobLocked must be called while holding the stable
+// per-upload lock. The idempotency key binds one inspection job to the exact
+// published file identity so process restarts and request retries recover it.
+func (a *App) ensureCPMoveInspectionJobLocked(upload *cpmoveUpload) (Job, error) {
+	if a.Jobs == nil {
+		return Job{}, errors.New("durable inspection queue is unavailable")
+	}
+	if upload.InspectionState == "failed" {
+		return Job{}, errors.New(upload.InspectionError)
+	}
+	info, err := os.Stat(upload.Path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != upload.Size {
+		return Job{}, errors.New("staged archive is unavailable for inspection")
+	}
+	if upload.InspectionState == "ready" && upload.Inspection != nil && upload.FileModTimeUnixNano == info.ModTime().UnixNano() {
+		if upload.InspectionJobID != "" {
+			job, ok, getErr := a.Jobs.GetWithError(upload.InspectionJobID)
+			if getErr == nil && ok {
+				return job, nil
+			}
+		}
+		return Job{}, nil
+	}
+	if upload.InspectionState == "pending" && upload.InspectionJobID != "" {
+		job, ok, getErr := a.Jobs.GetWithError(upload.InspectionJobID)
+		if getErr == nil && ok && job.State != "failed" && job.State != "dead-letter" && job.State != "cancelled" {
+			return job, nil
+		}
+	}
+	if upload.InspectionState != "pending" {
+		upload.InspectionState = "pending"
+		upload.InspectionError = ""
+	}
+	if err := persistCPMoveUpload(a.Config.ImportRoot, *upload); err != nil {
+		return Job{}, fmt.Errorf("persist pending archive inspection: %w", err)
+	}
+	payload, err := json.Marshal(durableCPMoveInspectionRequest{UploadID: upload.ID, Owner: upload.Owner})
+	if err != nil {
+		return Job{}, err
+	}
+	operationKey := fmt.Sprintf("cpmove.inspect:%s:%d:%d", upload.ID, upload.Size, info.ModTime().UnixNano())
+	if upload.InspectionJobID != "" {
+		operationKey += ":retry:" + time.Now().UTC().Format("20060102T150405.000000000")
+	}
+	job, _, err := a.Jobs.EnqueueIdempotent("cpmove.inspect", upload.Owner, operationKey, payload, 3)
+	if err != nil {
+		return Job{}, err
+	}
+	upload.InspectionJobID = job.ID
+	upload.FileModTimeUnixNano = info.ModTime().UnixNano()
+	if err := persistCPMoveUpload(a.Config.ImportRoot, *upload); err != nil {
+		return Job{}, fmt.Errorf("persist archive inspection job ID: %w", err)
+	}
+	return job, nil
+}
+
+func (a *App) handleCPMoveInspectionJob(ctx context.Context, job Job) ([]byte, error) {
+	var request durableCPMoveInspectionRequest
+	if err := json.Unmarshal(job.Payload, &request); err != nil || request.Owner == "" || job.User != request.Owner || !cpmoveUploadIDPattern.MatchString(request.UploadID) {
+		return nil, errors.New("invalid durable cPanel inspection request")
+	}
+	lock, err := acquireCPMoveUploadLock(a.Config.ImportRoot, request.UploadID, false)
+	if err != nil {
+		return nil, fmt.Errorf("lock staged cPanel archive for inspection: %w", err)
+	}
+	defer lock.Close()
+	upload, err := readCPMoveUpload(a.Config.ImportRoot, request.UploadID)
+	if err != nil || upload.Owner != request.Owner {
+		return nil, errors.New("staged cPanel archive is unavailable to the inspection job")
+	}
+	if upload.InspectionState == "ready" && upload.Inspection != nil && upload.FileModTimeUnixNano != 0 {
+		if info, statErr := os.Stat(upload.Path); statErr == nil && info.Size() == upload.Size && info.ModTime().UnixNano() == upload.FileModTimeUnixNano {
+			response := upload.Inspection.response(upload.ID, a.Config)
+			response.Compatibility = cpmoveCompatibilityChecks(a.Config, *upload.Inspection)
+			return json.Marshal(response)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	stat, err := os.Stat(upload.Path)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() != upload.Size {
+		return nil, errors.New("staged cPanel archive changed before inspection")
+	}
+	originalModTime := stat.ModTime()
+	checksum, err := fileSHA256(upload.Path)
+	if err != nil {
+		return nil, fmt.Errorf("hash staged cPanel archive: %w", err)
+	}
+	stored, err := os.Open(upload.Path)
+	if err != nil {
+		return nil, fmt.Errorf("open staged cPanel archive: %w", err)
+	}
+	inspection, inspectErr := InspectCPMove(stored, &multipart.FileHeader{Filename: upload.Filename, Size: upload.Size})
+	closeErr := stored.Close()
+	if closeErr != nil {
+		return nil, fmt.Errorf("close staged cPanel archive: %w", closeErr)
+	}
+	if inspectErr != nil {
+		upload.SHA256 = checksum
+		upload.InspectionState = "failed"
+		upload.InspectionError = "backup archive could not be inspected"
+		if persistErr := persistCPMoveUpload(a.Config.ImportRoot, upload); persistErr != nil {
+			return nil, fmt.Errorf("persist failed cPanel archive inspection: %w", persistErr)
+		}
+		result, _ := json.Marshal(map[string]any{"success": false, "error": upload.InspectionError})
+		return result, nil
+	}
+	if required, _, freeErr := cpmoveRequiredFreeBytes(a.Config, upload.Size, inspection.ExpandedBytes, inspection.pathObjects); freeErr == nil {
+		inspection.RequiredFreeBytes = int64(required)
+	}
+	inspection.UploadID = upload.ID
+	if err := a.checkCPMoveCapacity(inspection.ExpandedBytes, inspection.DatabaseBytes, false, inspection.pathObjects); err != nil {
+		return nil, fmt.Errorf("archive inspection capacity check: %w", err)
+	}
+	stat, err = os.Stat(upload.Path)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() != upload.Size || !stat.ModTime().Equal(originalModTime) {
+		return nil, errors.New("staged cPanel archive changed during inspection")
+	}
+	upload.SHA256 = checksum
+	upload.ExpandedBytes = inspection.ExpandedBytes
+	upload.DatabaseBytes = inspection.DatabaseBytes
+	upload.PathObjects = inspection.pathObjects
+	upload.Inspection = &inspection
+	upload.FileModTimeUnixNano = stat.ModTime().UnixNano()
+	upload.InspectionState = "ready"
+	upload.InspectionJobID = job.ID
+	upload.InspectionError = ""
+	if err := persistCPMoveUpload(a.Config.ImportRoot, upload); err != nil {
+		return nil, fmt.Errorf("persist cPanel inspection result: %w", err)
+	}
+	response := inspection.response(upload.ID, a.Config)
+	response.Compatibility = cpmoveCompatibilityChecks(a.Config, inspection)
+	return json.Marshal(response)
+}
+
+func persistCPMoveUpload(root string, upload cpmoveUpload) error {
+	payload, err := json.Marshal(upload)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(cpmoveUploadMetadataPath(root, upload.ID), payload, 0600)
+}
+
 func (a *App) startCPMoveUpload(w http.ResponseWriter, r *http.Request, owner string) {
 	var request struct {
 		Filename    string   `json:"filename"`
@@ -613,9 +763,8 @@ func (a *App) cpmoveUploadChunk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"uploaded_bytes": offset + written, "size": partial.Size})
 }
 
-// completeCPMoveUpload verifies and atomically promotes a fully received
-// partial archive into the same immutable, inspected upload format used by the
-// existing migration preview and restore pipeline.
+// completeCPMoveUpload promotes the committed archive and schedules its
+// potentially expensive checksum and archive inspection as durable work.
 func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, owner string) {
 	coord, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, id, false)
 	if lockErr != nil {
@@ -626,20 +775,23 @@ func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, o
 	if existing, err := readCPMoveUpload(a.Config.ImportRoot, id); err == nil && existing.Owner == owner {
 		stat, statErr := os.Stat(existing.Path)
 		if errors.Is(statErr, os.ErrNotExist) {
-			partialPath := cpmovePartialPath(a.Config.ImportRoot, id)
-			partial, openErr := os.Open(partialPath)
+			partial, openErr := os.OpenFile(cpmovePartialPath(a.Config.ImportRoot, id), os.O_RDONLY, 0)
 			if openErr != nil {
 				http.Error(w, "staged archive is unavailable", http.StatusConflict)
 				return
 			}
 			partialInfo, statErr := partial.Stat()
-			checksum, hashErr := fileSHA256(partialPath)
 			closeErr := partial.Close()
-			if statErr != nil || !partialInfo.Mode().IsRegular() || partialInfo.Size() != existing.Size || hashErr != nil || closeErr != nil || !strings.EqualFold(checksum, existing.SHA256) {
+			if statErr != nil || closeErr != nil || !partialInfo.Mode().IsRegular() || partialInfo.Size() != existing.Size {
 				http.Error(w, "staged archive could not be recovered safely", http.StatusConflict)
 				return
 			}
-			if err := os.Rename(partialPath, existing.Path); err != nil {
+			partialMeta, metaErr := readResumableCPMoveUpload(a.Config.ImportRoot, id)
+			if metaErr != nil || partialMeta.Owner != owner || partialMeta.CommittedBytes != partialMeta.Size || verifyCPMovePartialSource(cpmovePartialPath(a.Config.ImportRoot, id), partialMeta) != nil {
+				http.Error(w, "staged archive could not be recovered safely", http.StatusConflict)
+				return
+			}
+			if err := os.Rename(cpmovePartialPath(a.Config.ImportRoot, id), existing.Path); err != nil {
 				http.Error(w, "staged archive could not be recovered safely", http.StatusInternalServerError)
 				return
 			}
@@ -656,15 +808,22 @@ func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, o
 			return
 		}
 		var response any
-		if existing.Inspection != nil {
+		if existing.InspectionState == "ready" && existing.Inspection != nil && existing.FileModTimeUnixNano == statOrZero(existing.Path) {
 			info := *existing.Inspection
 			info.UploadID = id
 			info.pathObjects = existing.PathObjects
 			result := info.response(id, a.Config)
 			result.Compatibility = cpmoveCompatibilityChecks(a.Config, info)
 			response = result
+			writeJSON(w, http.StatusOK, map[string]any{"upload_id": id, "complete": true, "inspection": response})
+			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"upload_id": id, "complete": true, "inspection": response})
+		job, err := a.ensureCPMoveInspectionJobLocked(&existing)
+		if err != nil {
+			http.Error(w, "could not queue archive verification: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": id, "complete": true, "inspection_state": "pending", "inspection_job_id": job.ID})
 		return
 	}
 	partial, err := readResumableCPMoveUpload(a.Config.ImportRoot, id)
@@ -679,65 +838,72 @@ func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, o
 		return
 	}
 	defer file.Close()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
-		http.Error(w, "could not lock upload state", 503)
-		return
-	}
-	defer syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 	info, err := file.Stat()
 	if err != nil || partial.CommitVersion != 1 || partial.CommittedBytes != partial.Size || info.Size() != partial.Size {
 		http.Error(w, "upload is incomplete", http.StatusConflict)
 		return
 	}
+	if err := file.Sync(); err != nil {
+		http.Error(w, "could not synchronize completed upload", http.StatusInternalServerError)
+		return
+	}
 	archivePath := cpmoveUploadPath(a.Config.ImportRoot, id)
-	inspection, inspectErr := InspectCPMove(file, &multipart.FileHeader{Filename: partial.Filename, Size: partial.Size})
-	if inspectErr != nil {
-		_ = os.Remove(partPath)
-		_ = os.Remove(cpmovePartialMetadataPath(a.Config.ImportRoot, id))
-		a.Metrics.ObserveUploadRejected(uploadRejectInvalid)
-		http.Error(w, "backup archive could not be inspected", http.StatusUnprocessableEntity)
-		return
-	}
-	if err := a.checkCPMoveCapacity(inspection.ExpandedBytes, inspection.DatabaseBytes, false, inspection.pathObjects); err != nil {
-		a.writeUploadError(w, r, err)
-		return
-	}
-	if required, _, err := cpmoveRequiredFreeBytes(a.Config, partial.Size, inspection.ExpandedBytes, inspection.pathObjects); err == nil {
-		inspection.RequiredFreeBytes = int64(required)
-	}
-	checksum, err := fileSHA256(partPath)
-	if err != nil {
-		http.Error(w, "could not verify staged archive", 500)
-		return
-	}
-	infoAfter, statErr := file.Stat()
-	if statErr != nil {
-		http.Error(w, "could not record staged archive", 500)
-		return
-	}
-	upload := cpmoveUpload{ID: id, Path: archivePath, Filename: partial.Filename, Size: partial.Size, ExpandedBytes: inspection.ExpandedBytes, DatabaseBytes: inspection.DatabaseBytes, PathObjects: inspection.pathObjects, SHA256: checksum, SourceFingerprint: partial.SourceFingerprint, Inspection: &inspection, FileModTimeUnixNano: infoAfter.ModTime().UnixNano(), Owner: owner, CreatedAt: partial.CreatedAt, ExpiresAt: time.Now().UTC().Add(24 * time.Hour), DomainMappings: inspection.DomainMappings, DomainInventoryStatus: inspection.DomainInventoryStatus, DomainInventoryDetails: inspection.DomainInventoryDetails, DNSZones: inspection.DNSZones, DNSZoneOmitted: inspection.DNSZoneOmitted}
-	payload, err := json.Marshal(upload)
-	if err == nil {
-		err = writeAtomic(cpmoveUploadMetadataPath(a.Config.ImportRoot, id), payload, 0600)
-	}
-	if err != nil {
+	upload := cpmoveUpload{ID: id, Path: archivePath, Filename: partial.Filename, Size: partial.Size, SourceFingerprint: partial.SourceFingerprint, Owner: owner, CreatedAt: partial.CreatedAt, ExpiresAt: time.Now().UTC().Add(24 * time.Hour), FileModTimeUnixNano: info.ModTime().UnixNano(), InspectionState: "pending"}
+	if err := persistCPMoveUpload(a.Config.ImportRoot, upload); err != nil {
 		http.Error(w, "could not persist staged archive", 500)
 		return
 	}
-	// Publish metadata before renaming the bytes. If the process stops between
-	// these operations, the existing partial record remains resumable and a
-	// retry can finish the atomic rename rather than losing a complete upload.
 	if err := os.Rename(partPath, archivePath); err != nil {
-		_ = os.Remove(cpmoveUploadMetadataPath(a.Config.ImportRoot, id))
 		http.Error(w, "could not finalize staged archive", 500)
 		return
 	}
-	_ = os.Remove(cpmovePartialMetadataPath(a.Config.ImportRoot, id))
+	if err := syncDirectory(a.Config.ImportRoot); err != nil {
+		http.Error(w, "staged archive was published but directory synchronization failed", http.StatusInternalServerError)
+		return
+	}
+	if err := os.Remove(cpmovePartialMetadataPath(a.Config.ImportRoot, id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		http.Error(w, "staged archive was published but upload cleanup failed", http.StatusInternalServerError)
+		return
+	}
 	a.Metrics.ObserveUploadStaged(partial.Size)
-	inspection.UploadID = id
-	response := inspection.response(id, a.Config)
-	response.Compatibility = cpmoveCompatibilityChecks(a.Config, inspection)
-	writeJSON(w, http.StatusOK, map[string]any{"upload_id": id, "complete": true, "inspection": response})
+	job, err := a.ensureCPMoveInspectionJobLocked(&upload)
+	if err != nil {
+		http.Error(w, "archive was uploaded but inspection could not be queued: "+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": id, "complete": true, "inspection_state": "pending", "inspection_job_id": job.ID})
+}
+
+func statOrZero(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().UnixNano()
+}
+
+func verifyCPMovePartialSource(path string, partial resumableCPMoveUpload) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	buf := make([]byte, cpmoveUploadChunkBytes)
+	for i, expected := range partial.ChunkSHA256 {
+		length := int64(len(buf))
+		remaining := partial.Size - int64(i)*cpmoveUploadChunkBytes
+		if remaining < length {
+			length = remaining
+		}
+		if _, err := io.ReadFull(file, buf[:length]); err != nil {
+			return err
+		}
+		sum := sha256.Sum256(buf[:length])
+		if !strings.EqualFold(hex.EncodeToString(sum[:]), expected) {
+			return errors.New("committed bytes do not match source manifest")
+		}
+	}
+	return nil
 }
 
 func (a *App) cpmoveUploadItem(w http.ResponseWriter, r *http.Request) {

@@ -513,4 +513,15 @@ func TestInstallationProgressCountsOnlyApplicationRestoreTests(t *testing.T) {
 	if got := progress(); got.ApplicationTestedSiteCount != 1 {
 		t.Fatalf("after an application restore test: %+v, want 1 application-tested", got)
 	}
+	// A backup created after the successful restore must not inherit that
+	// restore evidence, even though each individual result is valid.
+	writeTestFile(t, filepath.Join(f.app.Config.WebRoot, "sites", "account", "public", "index.html"), "newer backup")
+	newest, err := CreateSiteBackup(f.app.Config, AuthorizedSite{site: "account"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := progress()
+	if got.SiteCount != 1 || len(got.RecoverySites) != 1 || got.RecoverySites[0].LatestBackup != filepath.Base(newest.Path) || got.RecoverySites[0].ApplicationRestoreBackup != f.backup || got.RecoverySites[0].LatestBackupRestorePassed {
+		t.Fatalf("recovery snapshot attributed an older restore to the newest backup: %+v", got)
+	}
 }

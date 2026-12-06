@@ -204,6 +204,11 @@ func CleanupImportStages(root string, maxAge time.Duration) error {
 	for _, entry := range entries {
 		info, err := entry.Info()
 		if err != nil {
+			// A paired cPanel artifact earlier in this directory walk may have
+			// removed this entry while cleaning the upload as one lifecycle unit.
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return err
 		}
 		path := filepath.Join(root, entry.Name())
@@ -328,7 +333,10 @@ func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff t
 		return false, nil
 	}
 	if !cpmoveUploadIDPattern.MatchString(id) {
-		return true, nil
+		// Legacy/orphan artifacts without a valid upload ID are not part of a
+		// coordinated upload lifecycle. Let the generic orphan cleanup below
+		// remove them once their own retention cutoff has passed.
+		return false, nil
 	}
 	lock, err := acquireCPMoveUploadLock(root, id, true)
 	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {

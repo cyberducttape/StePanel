@@ -2,6 +2,7 @@ package stepanel
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,7 +26,11 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
 
 	start := func(app *App, resumeID string) map[string]any {
 		sum := sha256.Sum256(archive)
@@ -100,7 +105,7 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 
 	// A newly constructed application reads only durable partial metadata and
 	// file size; the process that accepted the first half is no longer needed.
-	app = &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}}
+	app = &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
 	resumed := start(app, id)
 	if resumed["upload_id"] != id || int(resumed["uploaded_bytes"].(float64)) != len(archive) {
 		t.Fatalf("resume state=%v, want id %s offset %d", resumed, id, len(archive))
@@ -123,8 +128,19 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	app.Auth.Username = "alice"
 	complete := httptest.NewRecorder()
 	app.cpmoveUploadItem(complete, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads/"+id, nil))
-	if complete.Code != http.StatusOK {
+	if complete.Code != http.StatusAccepted {
 		t.Fatalf("complete status=%d body=%s", complete.Code, complete.Body.String())
+	}
+	var finalize map[string]any
+	if err := json.Unmarshal(complete.Body.Bytes(), &finalize); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := app.Jobs.Get(finalize["inspection_job_id"].(string))
+	if !ok {
+		t.Fatal("durable cPanel inspection job was not enqueued")
+	}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err != nil {
+		t.Fatalf("durable inspection failed: %v", err)
 	}
 	upload, err := readCPMoveUpload(cfg.ImportRoot, id)
 	if err != nil {
@@ -132,6 +148,14 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	}
 	if upload.Size != int64(len(archive)) {
 		t.Fatalf("final size=%d want=%d", upload.Size, len(archive))
+	}
+	if upload.InspectionState != "ready" || upload.Inspection == nil || upload.SHA256 == "" {
+		t.Fatalf("inspection result was not durably persisted: %+v", upload)
+	}
+	retryFinalize := httptest.NewRecorder()
+	app.cpmoveUploadItem(retryFinalize, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads/"+id, nil))
+	if retryFinalize.Code != http.StatusOK || !bytes.Contains(retryFinalize.Body.Bytes(), []byte(`"inspection"`)) {
+		t.Fatalf("idempotent finalization status=%d body=%s", retryFinalize.Code, retryFinalize.Body.String())
 	}
 	if _, err := os.Stat(filepath.Join(cfg.ImportRoot, "upload-"+id+".partial.json")); !os.IsNotExist(err) {
 		t.Fatalf("partial metadata remained after completion: %v", err)

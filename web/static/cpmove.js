@@ -84,6 +84,17 @@
     return `${Math.floor(seconds / 86400)} days`;
   };
 
+  const awaitCPMoveInspection = async (result) => {
+    if (result?.inspection) return result.inspection;
+    if (!result?.inspection_job_id) throw new Error('StePanel did not return a durable archive verification job. Refresh Staged uploads and try again.');
+    const job = await StepanelJobs.wait(result.inspection_job_id);
+    if (job.state !== 'completed') throw new Error(job.error || `Archive verification ${job.state}. Check Operations before retrying.`);
+    if (job.output?.success === false) throw Object.assign(new Error(job.output.error || 'Backup archive could not be inspected.'), { status: 422 });
+    const inspection = job.output;
+    if (!inspection || !inspection.upload_id) throw new Error('Archive verification completed without an inspection result. Refresh Staged uploads.');
+    return inspection;
+  };
+
   const summary = (info) => [
     info.has_home ? 'website files found' : 'no website files detected',
     window.StepanelUI.plural(info.database_count || 0, 'database dump'),
@@ -267,9 +278,10 @@
           const controller = new AbortController();
           inspection = controller;
           try {
-            const info = await StepanelAPI.request('/api/cpmove/inspect', {
+            const inspectionResult = await StepanelAPI.request('/api/cpmove/inspect', {
               method: 'POST', json: { upload_id: upload.id }, signal: controller.signal,
             });
+            const info = await awaitCPMoveInspection(inspectionResult);
             if (revision !== archiveSelectionRevision) return;
             uploadID = info.upload_id;
             currentPreview = info;
@@ -535,8 +547,7 @@
       }
       StepanelUI.setStatus(status, 'Upload received; validating archive contents…', 'pending');
       const finalized = await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, { method: 'POST', json: {}, signal: controller.signal, timeout: 31 * 60 * 1000 });
-      const info = finalized.inspection;
-      if (!info) throw new Error('StePanel saved the upload but could not load its inspection result. Refresh Staged uploads and continue from there.');
+      const info = await awaitCPMoveInspection(finalized);
       if (revision !== archiveSelectionRevision) return;
       uploadID = info.upload_id;
       info.archive = chosen.name;

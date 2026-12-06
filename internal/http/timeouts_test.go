@@ -16,6 +16,16 @@ import (
 	"github.com/cyberducttape/StePanel/internal/sitefiles"
 )
 
+type writeDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
+}
+
 func TestTimeoutMiddlewareUsesRouteClass(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -120,9 +130,15 @@ func TestCPMoveUploadChunkTimeoutIsMethodAware(t *testing.T) {
 				got = time.Until(deadline)
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(test.method, test.path, nil))
+			response := &writeDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			handler.ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
 			if got < test.want-2*time.Second || got > test.want+2*time.Second {
 				t.Fatalf("context deadline was %s from now, want about %s", got, test.want)
+			}
+			if test.name == "chunk body" || test.name == "finalize request" {
+				if remaining := time.Until(response.deadline); remaining < test.want+time.Minute-2*time.Second {
+					t.Fatalf("response write deadline was only %s from now, want at least timeout plus one minute", remaining)
+				}
 			}
 		})
 	}
