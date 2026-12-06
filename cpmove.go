@@ -423,6 +423,7 @@ type cpmoveUpload struct {
 	PathObjects            int                      `json:"path_objects,omitempty"`
 	SHA256                 string                   `json:"sha256"`
 	SourceFingerprint      string                   `json:"source_fingerprint,omitempty"`
+	SourceChunkSHA256      []string                 `json:"source_chunk_sha256,omitempty"`
 	Inspection             *CPMoveInfo              `json:"inspection,omitempty"`
 	FileModTimeUnixNano    int64                    `json:"file_mod_time_unix_nano,omitempty"`
 	InspectionState        string                   `json:"inspection_state,omitempty"`
@@ -503,7 +504,7 @@ func readCPMoveUpload(root, id string) (cpmoveUpload, error) {
 		return cpmoveUpload{}, err
 	}
 	var upload cpmoveUpload
-	if err := json.Unmarshal(data, &upload); err != nil || upload.ID != id || upload.Owner == "" || upload.Size < 0 || upload.ExpandedBytes < 0 || upload.DatabaseBytes < 0 || upload.InspectionState != "" && upload.InspectionState != "pending" && upload.InspectionState != "ready" && upload.InspectionState != "failed" || upload.InspectionState == "pending" && upload.SHA256 != "" && len(upload.SHA256) != 2*sha256.Size || (upload.InspectionState == "" || upload.InspectionState == "ready" || upload.InspectionState == "failed") && len(upload.SHA256) != 2*sha256.Size || upload.SourceFingerprint != "" && len(upload.SourceFingerprint) != 2*sha256.Size {
+	if err := json.Unmarshal(data, &upload); err != nil || upload.ID != id || upload.Owner == "" || upload.Size < 0 || upload.ExpandedBytes < 0 || upload.DatabaseBytes < 0 || upload.InspectionState != "" && upload.InspectionState != "pending" && upload.InspectionState != "ready" && upload.InspectionState != "failed" || upload.InspectionState == "pending" && upload.SHA256 != "" && len(upload.SHA256) != 2*sha256.Size || (upload.InspectionState == "" || upload.InspectionState == "ready") && len(upload.SHA256) != 2*sha256.Size || upload.InspectionState == "failed" && upload.SHA256 != "" && len(upload.SHA256) != 2*sha256.Size || upload.SourceFingerprint != "" && len(upload.SourceFingerprint) != 2*sha256.Size || len(upload.SourceChunkSHA256) > 0 && (!validCPMoveChunkManifest(upload.Size, upload.SourceChunkSHA256) || upload.SourceFingerprint == "" || upload.SourceFingerprint != cpmoveSourceFingerprint(upload.Size, upload.SourceChunkSHA256)) {
 		return cpmoveUpload{}, errors.New("invalid upload metadata")
 	}
 	if upload.SHA256 != "" {
@@ -525,11 +526,11 @@ func readCPMoveUpload(root, id string) (cpmoveUpload, error) {
 // much later; metadata and byte length alone are not sufficient to prove that
 // the staged archive is still the one that was inspected.
 func verifyCPMoveUpload(upload cpmoveUpload) error {
-	if upload.InspectionState == "pending" || upload.SHA256 == "" {
-		return errors.New("staged cpmove archive inspection has not completed")
-	}
 	if upload.InspectionState == "failed" {
 		return errors.New("staged cpmove archive failed inspection")
+	}
+	if upload.InspectionState == "pending" || upload.SHA256 == "" {
+		return errors.New("staged cpmove archive inspection has not completed")
 	}
 	info, err := os.Stat(upload.Path)
 	if err != nil {

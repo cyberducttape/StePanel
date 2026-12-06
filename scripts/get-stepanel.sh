@@ -228,12 +228,13 @@ bootstrap_plan_only() {
 bootstrap_doctor() {
   local json=$1 os_release=${STEPANEL_GET_OS_RELEASE:-/etc/os-release}
   local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state
-  local action_required=0 incomplete=0 unsupported=0 exit_status=0 result_status=READY i
+  local action_required=0 incomplete=0 unsupported=0 unvalidated=0 exit_status=0 result_status=READY host_readiness=READY support_status=BASELINE i
   local -a names=() statuses=() details=() remediations=()
   doctor_add() {
     names+=("$1"); statuses+=("$2"); details+=("$3"); remediations+=("$4")
     case $2 in
       PASS|INFO) ;;
+      UNVALIDATED) unvalidated=$((unvalidated + 1)) ;;
       ACTION_REQUIRED) action_required=$((action_required + 1)) ;;
       INCOMPLETE) incomplete=$((incomplete + 1)) ;;
       UNSUPPORTED) unsupported=$((unsupported + 1)) ;;
@@ -258,14 +259,14 @@ bootstrap_doctor() {
           fi ;;
         *)
           if [[ $family == apt ]] && command -v apt-get >/dev/null 2>&1 || [[ $family == dnf ]] && command -v dnf >/dev/null 2>&1; then
-            doctor_add 'Linux distribution and package manager' INFO "$id $version has an installer-supported package manager ($family) but is outside the documented smoke-test baseline; operator validation may be needed." 'Review the support tier and package requirements before continuing.'
+            doctor_add 'Linux distribution and package manager' UNVALIDATED "$id $version has an installer-supported package manager ($family) but is outside the documented host baseline." 'Use a baseline distribution or proceed only on a disposable staging host after reviewing package and feature compatibility.'
           else
             doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version package manager is unavailable." 'Use a Linux host with apt-get or dnf.'
           fi ;;
       esac
     else
       if command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; then
-        doctor_add 'Linux distribution and package manager' INFO "$id $version is outside the tested distribution baseline, but an installer-supported package manager is present." 'Review the support tier and package requirements before continuing.'
+        doctor_add 'Linux distribution and package manager' UNVALIDATED "$id $version is outside the documented host baseline, though an installer-supported package manager is present." 'Use a baseline distribution or proceed only on a disposable staging host after reviewing package and feature compatibility.'
       else
         doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version has no installer-supported package manager." 'Use a Linux host with apt-get or dnf.'
       fi
@@ -412,13 +413,21 @@ bootstrap_doctor() {
     doctor_add 'Web ports 80/443' INCOMPLETE 'The ss socket inspection tool is missing.' 'Install iproute2 (Ubuntu/Debian) or iproute (RHEL family), then rerun.'
   fi
 
-  if (( unsupported > 0 )); then result_status=UNSUPPORTED; exit_status=3
-  elif (( incomplete > 0 )); then result_status=INCOMPLETE; exit_status=2
-  elif (( action_required > 0 )); then result_status=NEEDS_ATTENTION; exit_status=1
+  if (( unsupported > 0 )); then host_readiness=UNSUPPORTED; exit_status=3
+  elif (( incomplete > 0 )); then host_readiness=INCOMPLETE; exit_status=2
+  elif (( action_required > 0 )); then host_readiness=NEEDS_ATTENTION; exit_status=1
+  fi
+  result_status=$host_readiness
+  if (( unvalidated > 0 )); then
+    support_status=UNVALIDATED
+    if [[ $host_readiness == READY ]]; then
+      result_status=UNVALIDATED
+      exit_status=4
+    fi
   fi
 
   if (( json )); then
-    printf '{"schema_version":1,"source":"get-stepanel-bootstrap-doctor","read_only":true,"status":"%s","checks":[' "$result_status"
+    printf '{"schema_version":1,"source":"get-stepanel-bootstrap-doctor","read_only":true,"status":"%s","host_readiness":"%s","support_status":"%s","checks":[' "$result_status" "$host_readiness" "$support_status"
     for ((i=0; i<${#names[@]}; i++)); do
       (( i == 0 )) || printf ','
       printf '{"name":"%s","status":"%s","message":"%s","remediation":"%s"}' \
@@ -427,6 +436,7 @@ bootstrap_doctor() {
     printf ']}'$'\n'
   else
     printf 'StePanel bootstrap doctor (read-only)\n\n'
+    printf 'Distribution support: %s\n\n' "$support_status"
     for ((i=0; i<${#names[@]}; i++)); do
       printf '%-17s %s: %s\n' "${statuses[i]}" "${names[i]}" "${details[i]}"
       [[ -z ${remediations[i]} ]] || printf '  Fix: %s\n' "${remediations[i]}"
@@ -435,6 +445,7 @@ bootstrap_doctor() {
       UNSUPPORTED) printf '\nThis host is unsupported. Nothing was installed or changed.\n' ;;
       INCOMPLETE) printf '\nSome required host checks could not be confirmed. Nothing was installed or changed.\n' ;;
       NEEDS_ATTENTION) printf '\n%d check(s) need changes before installation. Nothing was installed or changed.\n' "$action_required" ;;
+      UNVALIDATED) printf '\nHost prerequisites pass, but this distribution is unvalidated. Use a documented baseline or a disposable staging host. Nothing was installed or changed.\n' ;;
       READY) printf '\nHost checks passed. Installation will recheck requirements before any changes.\n' ;;
     esac
   fi

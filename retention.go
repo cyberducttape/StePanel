@@ -296,6 +296,12 @@ func CleanupImportStages(root string, maxAge time.Duration, jobStores ...*Jobs) 
 			}
 			continue
 		}
+		if handled, err := cleanupCPMoveUploadLockArtifact(root, entry.Name()); handled || err != nil {
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if info.ModTime().After(cutoff) {
 			continue
 		}

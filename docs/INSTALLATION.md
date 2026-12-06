@@ -22,6 +22,13 @@ is read-only and returns a nonzero exit status when a requirement needs
 attention. Quota state that cannot be verified without root or quota tools is
 reported for follow-up, never treated as ready.
 
+The report separates `host_readiness` from `support_status`. A host can have
+all prerequisites confirmed while its distribution remains `UNVALIDATED`; in
+that case the overall status is `UNVALIDATED` and the doctor exits 4. Use a
+documented baseline for normal installation, or reserve unvalidated systems
+for disposable staging. Exit statuses are 0 ready, 1 changes needed, 2
+required checks incomplete, 3 unsupported, and 4 unvalidated distribution.
+
 On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
 
 ```sh

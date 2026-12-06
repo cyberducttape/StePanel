@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -227,6 +228,72 @@ func TestQueuedRestorePinsCPMoveArchiveAgainstDiscardAndRetention(t *testing.T) 
 	}
 }
 
+func TestInspectionRejectsArchiveChangedAfterFinalization(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "tampered-finalized-archive"
+	source := []byte("original archive data")
+	sourceHash := sha256.Sum256(source)
+	chunks := []string{hex.EncodeToString(sourceHash[:])}
+	path := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(path, []byte("tampered archive data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveInspectionRequest{UploadID: id, Owner: "alice"})
+	job, err := jobs.Enqueue("cpmove.inspect", "alice", "inspection-tampered-finalized", payload, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := cpmoveUpload{ID: id, Path: path, Filename: "archive.tar.gz", Size: int64(len(source)), SourceFingerprint: cpmoveSourceFingerprint(int64(len(source)), chunks), SourceChunkSHA256: chunks, Owner: "alice", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), InspectionState: "pending"}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Jobs: jobs}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err == nil || !isNonRetryableJobError(err) {
+		t.Fatalf("modified finalized archive error = %v, want permanent integrity failure", err)
+	}
+	stored, err := readCPMoveUpload(cfg.ImportRoot, id)
+	if err != nil || stored.InspectionState != "failed" || stored.SHA256 != "" {
+		t.Fatalf("corrupted bytes became the accepted checksum baseline: metadata=%+v err=%v", stored, err)
+	}
+}
+
+func TestInvalidArchiveInspectionIsPermanentJobFailure(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "invalid-archive-content"
+	content := []byte("not an archive")
+	checksum := sha256.Sum256(content)
+	chunks := []string{hex.EncodeToString(checksum[:])}
+	path := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveInspectionRequest{UploadID: id, Owner: "alice"})
+	job, err := jobs.Enqueue("cpmove.inspect", "alice", "inspection-invalid-archive", payload, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := cpmoveUpload{ID: id, Path: path, Filename: "invalid.tar.gz", Size: int64(len(content)), SourceFingerprint: cpmoveSourceFingerprint(int64(len(content)), chunks), SourceChunkSHA256: chunks, Owner: "alice", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), InspectionState: "pending"}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Jobs: jobs}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err == nil || !isNonRetryableJobError(err) {
+		t.Fatalf("invalid archive error = %v, want permanent job failure", err)
+	}
+	stored, err := readCPMoveUpload(cfg.ImportRoot, id)
+	if err != nil || stored.InspectionState != "failed" || stored.InspectionError == "" {
+		t.Fatalf("invalid archive failure was not persisted: metadata=%+v err=%v", stored, err)
+	}
+}
+
 func TestInspectionRequestReturnsExistingJobWithoutWaitingForWorkerLock(t *testing.T) {
 	cfg := uploadTestConfig(t)
 	const id = "inspection-already-queued"
@@ -269,6 +336,36 @@ func TestInspectionRequestReturnsExistingJobWithoutWaitingForWorkerLock(t *testi
 	case <-time.After(250 * time.Millisecond):
 		t.Fatal("inspection request blocked behind the worker's archive lock")
 	}
+}
+
+func TestExpiredUploadLockFilesAreReclaimedOnlyWhenIdle(t *testing.T) {
+	root := t.TempDir()
+	const id = "reclaimable-lock"
+	lockPath := cpmoveUploadLockPath(root, id)
+	active, err := acquireCPMoveUploadLock(root, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupImportStages(root, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("cleanup removed a lock that was held: %v", err)
+	}
+	if err := active.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupImportStages(root, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("idle lock file was not reclaimed: %v", err)
+	}
+	reopened, err := acquireCPMoveUploadLock(root, id, false)
+	if err != nil {
+		t.Fatalf("lock could not be safely recreated after reclamation: %v", err)
+	}
+	_ = reopened.Close()
 }
 
 func TestCPMoveChunkIdleBodyGuardTimesOutStalledClient(t *testing.T) {

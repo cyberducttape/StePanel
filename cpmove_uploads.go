@@ -24,6 +24,8 @@ import (
 const cpmoveUploadChunkBytes int64 = 32 << 20
 const cpmovePartialMetadataBytes int64 = 256 << 10
 
+var errCPMoveSourceIntegrityMismatch = errors.New("committed archive does not match its original source manifest")
+
 // resumableCPMoveUploadDemands reserves the bytes still to be uploaded plus
 // the full archive expansion and site staging space. Bytes already uploaded
 // consume real disk space and are therefore not reserved a second time.
@@ -87,24 +89,120 @@ func cpmovePartialMetadataPath(root, id string) string {
 	return filepath.Join(root, "upload-"+id+".partial.json")
 }
 
+const cpmoveUploadLockCoordinationName = ".cpmove-upload-lock-coordination.lock"
+
 func acquireCPMoveUploadLock(root, id string, nonblocking bool) (*os.File, error) {
 	if !cpmoveUploadIDPattern.MatchString(id) {
 		return nil, errors.New("invalid upload ID")
 	}
-	fd, err := syscall.Open(cpmoveUploadLockPath(root, id), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+	coordFD, err := syscall.Open(filepath.Join(root, cpmoveUploadLockCoordinationName), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
 	}
-	lock := os.NewFile(uintptr(fd), "cpmove-upload-lock")
-	flags := syscall.LOCK_EX
-	if nonblocking {
-		flags |= syscall.LOCK_NB
+	coord := os.NewFile(uintptr(coordFD), "cpmove-upload-lock-coordination")
+	if coord == nil {
+		_ = syscall.Close(coordFD)
+		return nil, errors.New("could not open cPanel upload lock coordination")
 	}
-	if err := syscall.Flock(int(lock.Fd()), flags); err != nil {
-		_ = lock.Close()
-		return nil, err
+	for {
+		if err := syscall.Flock(int(coord.Fd()), syscall.LOCK_EX); err != nil {
+			_ = coord.Close()
+			return nil, err
+		}
+		fd, openErr := syscall.Open(cpmoveUploadLockPath(root, id), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+		if openErr != nil {
+			_ = syscall.Flock(int(coord.Fd()), syscall.LOCK_UN)
+			_ = coord.Close()
+			return nil, openErr
+		}
+		lock := os.NewFile(uintptr(fd), "cpmove-upload-lock")
+		if lock == nil {
+			_ = syscall.Close(fd)
+			_ = syscall.Flock(int(coord.Fd()), syscall.LOCK_UN)
+			_ = coord.Close()
+			return nil, errors.New("could not open cPanel upload lock")
+		}
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			if closeErr := coord.Close(); closeErr != nil {
+				_ = lock.Close()
+				return nil, closeErr
+			}
+			return lock, nil
+		} else {
+			_ = lock.Close()
+			unlockErr := syscall.Flock(int(coord.Fd()), syscall.LOCK_UN)
+			if unlockErr != nil {
+				_ = coord.Close()
+				return nil, unlockErr
+			}
+			if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+				_ = coord.Close()
+				return nil, err
+			}
+			if nonblocking {
+				_ = coord.Close()
+				return nil, err
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
-	return lock, nil
+}
+
+// cleanupCPMoveUploadLockArtifact reclaims an idle per-upload lock file while
+// holding the same root coordination lock used by acquireCPMoveUploadLock.
+// No process can have opened a competing inode during reclamation.
+func cleanupCPMoveUploadLockArtifact(root, name string) (bool, error) {
+	if !strings.HasPrefix(name, "upload-") || !strings.HasSuffix(name, ".lock") {
+		return false, nil
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(name, "upload-"), ".lock")
+	if !cpmoveUploadIDPattern.MatchString(id) {
+		return true, nil
+	}
+	coordFD, err := syscall.Open(filepath.Join(root, cpmoveUploadLockCoordinationName), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return true, err
+	}
+	coord := os.NewFile(uintptr(coordFD), "cpmove-upload-lock-coordination")
+	if coord == nil {
+		_ = syscall.Close(coordFD)
+		return true, errors.New("could not open cPanel upload lock coordination")
+	}
+	defer coord.Close()
+	if err := syscall.Flock(int(coord.Fd()), syscall.LOCK_EX); err != nil {
+		return true, err
+	}
+	defer syscall.Flock(int(coord.Fd()), syscall.LOCK_UN)
+	lockFD, err := syscall.Open(cpmoveUploadLockPath(root, id), syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return true, nil
+		}
+		return true, err
+	}
+	lock := os.NewFile(uintptr(lockFD), "cpmove-upload-lock-cleanup")
+	if lock == nil {
+		_ = syscall.Close(lockFD)
+		return true, errors.New("could not open cPanel upload lock for cleanup")
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return true, nil
+		}
+		return true, err
+	}
+	info, err := lock.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return true, errors.New("cPanel upload lock is not a regular file")
+	}
+	if err := os.Remove(cpmoveUploadLockPath(root, id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return true, err
+	}
+	return true, nil
 }
 
 func readResumableCPMoveUpload(root, id string) (resumableCPMoveUpload, error) {
@@ -480,9 +578,20 @@ func (a *App) handleCPMoveInspectionJob(ctx context.Context, job Job) ([]byte, e
 		return nil, errors.New("staged cPanel archive changed before inspection")
 	}
 	originalModTime := stat.ModTime()
-	checksum, err := fileSHA256(upload.Path)
-	if err != nil {
-		return nil, fmt.Errorf("hash staged cPanel archive: %w", err)
+	var checksum string
+	if len(upload.SourceChunkSHA256) > 0 {
+		checksum, err = verifyCPMoveSourceManifestAndSHA(upload.Path, upload.Size, upload.SourceChunkSHA256)
+		if errors.Is(err, errCPMoveSourceIntegrityMismatch) {
+			return nil, a.failCPMoveInspection(&upload, "uploaded archive failed source integrity verification", err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("verify source archive manifest: %w", err)
+		}
+	} else {
+		checksum, err = fileSHA256(upload.Path)
+		if err != nil {
+			return nil, fmt.Errorf("hash staged cPanel archive: %w", err)
+		}
 	}
 	stored, err := os.Open(upload.Path)
 	if err != nil {
@@ -495,13 +604,7 @@ func (a *App) handleCPMoveInspectionJob(ctx context.Context, job Job) ([]byte, e
 	}
 	if inspectErr != nil {
 		upload.SHA256 = checksum
-		upload.InspectionState = "failed"
-		upload.InspectionError = "backup archive could not be inspected"
-		if persistErr := persistCPMoveUpload(a.Config.ImportRoot, upload); persistErr != nil {
-			return nil, fmt.Errorf("persist failed cPanel archive inspection: %w", persistErr)
-		}
-		result, _ := json.Marshal(map[string]any{"success": false, "error": upload.InspectionError})
-		return result, nil
+		return nil, a.failCPMoveInspection(&upload, "backup archive could not be inspected", inspectErr)
 	}
 	if required, _, freeErr := cpmoveRequiredFreeBytes(a.Config, upload.Size, inspection.ExpandedBytes, inspection.pathObjects); freeErr == nil {
 		inspection.RequiredFreeBytes = int64(required)
@@ -523,12 +626,25 @@ func (a *App) handleCPMoveInspectionJob(ctx context.Context, job Job) ([]byte, e
 	return json.Marshal(response)
 }
 
+func (a *App) failCPMoveInspection(upload *cpmoveUpload, message string, cause error) error {
+	upload.InspectionState = "failed"
+	upload.InspectionError = message
+	if err := persistCPMoveUpload(a.Config.ImportRoot, *upload); err != nil {
+		return fmt.Errorf("persist failed cPanel archive inspection: %w (inspection cause: %v)", err, cause)
+	}
+	return doNotRetry(fmt.Errorf("%s: %w", message, cause))
+}
+
 // applyCPMoveInspection is the single metadata mapping for both multipart
 // uploads and resumable uploads inspected by a durable worker. Keep planning
 // inputs and the user-facing inspection snapshot in sync.
 func applyCPMoveInspection(upload *cpmoveUpload, info CPMoveInfo, checksum string, modified time.Time, jobID string) {
 	info.UploadID = upload.ID
 	upload.SHA256 = checksum
+	// The source manifest is needed until the permanent archive checksum has
+	// been established. Drop it after successful verification to keep staged
+	// metadata bounded independently of the original upload chunk count.
+	upload.SourceChunkSHA256 = nil
 	upload.ExpandedBytes = info.ExpandedBytes
 	upload.DatabaseBytes = info.DatabaseBytes
 	upload.PathObjects = info.pathObjects
@@ -908,7 +1024,7 @@ func (a *App) completeCPMoveUpload(w http.ResponseWriter, r *http.Request, id, o
 		return
 	}
 	archivePath := cpmoveUploadPath(a.Config.ImportRoot, id)
-	upload := cpmoveUpload{ID: id, Path: archivePath, Filename: partial.Filename, Size: partial.Size, SourceFingerprint: partial.SourceFingerprint, Owner: owner, CreatedAt: partial.CreatedAt, ExpiresAt: time.Now().UTC().Add(24 * time.Hour), FileModTimeUnixNano: info.ModTime().UnixNano(), InspectionState: "pending"}
+	upload := cpmoveUpload{ID: id, Path: archivePath, Filename: partial.Filename, Size: partial.Size, SourceFingerprint: partial.SourceFingerprint, SourceChunkSHA256: append([]string(nil), partial.ChunkSHA256...), Owner: owner, CreatedAt: partial.CreatedAt, ExpiresAt: time.Now().UTC().Add(24 * time.Hour), FileModTimeUnixNano: info.ModTime().UnixNano(), InspectionState: "pending"}
 	if err := persistCPMoveUpload(a.Config.ImportRoot, upload); err != nil {
 		http.Error(w, "could not persist staged archive", 500)
 		return
@@ -943,27 +1059,48 @@ func statOrZero(path string) int64 {
 }
 
 func verifyCPMovePartialSource(path string, partial resumableCPMoveUpload) error {
+	return verifyCPMoveSourceManifest(path, partial.Size, partial.ChunkSHA256)
+}
+
+func verifyCPMoveSourceManifest(path string, size int64, chunks []string) error {
+	_, err := verifyCPMoveSourceManifestAndSHA(path, size, chunks)
+	return err
+}
+
+func verifyCPMoveSourceManifestAndSHA(path string, size int64, chunks []string) (string, error) {
+	if !validCPMoveChunkManifest(size, chunks) {
+		return "", errors.New("source chunk manifest is invalid")
+	}
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer file.Close()
 	buf := make([]byte, cpmoveUploadChunkBytes)
-	for i, expected := range partial.ChunkSHA256 {
+	archiveHash := sha256.New()
+	for i, expected := range chunks {
 		length := int64(len(buf))
-		remaining := partial.Size - int64(i)*cpmoveUploadChunkBytes
+		remaining := size - int64(i)*cpmoveUploadChunkBytes
 		if remaining < length {
 			length = remaining
 		}
 		if _, err := io.ReadFull(file, buf[:length]); err != nil {
-			return err
+			return "", err
 		}
 		sum := sha256.Sum256(buf[:length])
 		if !strings.EqualFold(hex.EncodeToString(sum[:]), expected) {
-			return errors.New("committed bytes do not match source manifest")
+			return "", fmt.Errorf("%w at chunk %d", errCPMoveSourceIntegrityMismatch, i)
 		}
+		_, _ = archiveHash.Write(buf[:length])
 	}
-	return nil
+	var extra [1]byte
+	if n, err := file.Read(extra[:]); n != 0 || !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("archive grew beyond its declared size")
+		}
+		return "", err
+	}
+	return hex.EncodeToString(archiveHash.Sum(nil)), nil
 }
 
 func (a *App) cpmoveUploadItem(w http.ResponseWriter, r *http.Request) {

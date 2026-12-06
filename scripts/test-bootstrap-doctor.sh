@@ -19,7 +19,7 @@ done
 doctor_rc=0
 HOME="$tmp/home" PATH="$stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/mutations" STEPANEL_GET_ARCH=$'odd"\\arch\nline' \
   bash "$root/scripts/get-stepanel.sh" --doctor --json > "$tmp/report.json" || doctor_rc=$?
-[[ $doctor_rc == 0 || $doctor_rc == 1 ]] || { echo "unexpected doctor exit: $doctor_rc" >&2; exit 1; }
+[[ $doctor_rc =~ ^[0-4]$ ]] || { echo "unexpected doctor exit: $doctor_rc" >&2; exit 1; }
 python3 - "$tmp/report.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as report_file:
@@ -27,7 +27,9 @@ with open(sys.argv[1], encoding="utf-8") as report_file:
 assert report["schema_version"] == 1
 assert report["source"] == "get-stepanel-bootstrap-doctor"
 assert report["read_only"] is True
-assert report["status"] in {"READY", "NEEDS_ATTENTION"}
+assert report["status"] in {"READY", "NEEDS_ATTENTION", "INCOMPLETE", "UNSUPPORTED", "UNVALIDATED"}
+assert report["host_readiness"] in {"READY", "NEEDS_ATTENTION", "INCOMPLETE", "UNSUPPORTED"}
+assert report["support_status"] in {"BASELINE", "UNVALIDATED"}
 assert report["checks"]
 assert all({"name", "status", "message", "remediation"} <= check.keys() for check in report["checks"])
 assert any('odd"\\arch\nline' in check["message"] for check in report["checks"])
@@ -37,7 +39,7 @@ PY
 doctor_rc=0
 HOME="$tmp/home" PATH="$stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/mutations" \
   bash "$root/scripts/get-stepanel.sh" --doctor > "$tmp/report.txt" || doctor_rc=$?
-[[ $doctor_rc == 0 || $doctor_rc == 1 ]]
+[[ $doctor_rc =~ ^[0-4]$ ]]
 grep -Fq 'StePanel bootstrap doctor (read-only)' "$tmp/report.txt"
 grep -Fq 'Nothing was installed or changed' "$tmp/report.txt" || grep -Fq 'Installation will recheck requirements' "$tmp/report.txt"
 [[ ! -e $tmp/mutations ]]
