@@ -2182,13 +2182,12 @@ func (a *App) acceptAccountInvitation(w http.ResponseWriter, r *http.Request) {
 		refuseWithoutSecurityAudit(w)
 		return
 	}
-	account, err := a.Accounts.Create(invitation.Username, input.Password, "", invitation.Plan, nil)
-	if err != nil {
+	if _, err := a.Accounts.Create(invitation.Username, input.Password, "", invitation.Plan, nil); err != nil {
 		intent.Failed(err.Error())
 		http.Error(w, "unable to activate customer account: "+err.Error(), http.StatusConflict)
 		return
 	}
-	account, err = a.Accounts.SetPassword(invitation.Username, input.Password)
+	account, err := a.Accounts.SetPassword(invitation.Username, input.Password)
 	if err != nil {
 		_ = a.Accounts.RemoveLogin(invitation.Username)
 		intent.Failed("save customer-selected password: " + err.Error())
