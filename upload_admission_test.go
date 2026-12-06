@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1157,21 +1158,10 @@ func TestDestinationPlanReturnsPlanForReadyInspectionInsteadOfPending(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	stat, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	upload := cpmoveUpload{
 		ID: id, Path: path, Filename: "cpmove-alice.tar.gz", Size: int64(len(archive)), SHA256: checksum,
-		Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(),
+		Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(), InspectionState: "pending",
 	}
-	archiveFile, header := openMultipartArchive(t, path, upload.Filename)
-	inspection, inspectErr := InspectCPMove(archiveFile, header)
-	closeErr := archiveFile.Close()
-	if inspectErr != nil || closeErr != nil {
-		t.Fatalf("inspect fixture: %v (close: %v)", inspectErr, closeErr)
-	}
-	applyCPMoveInspection(&upload, inspection, checksum, stat.ModTime(), "completed-inspection-job")
 	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
 		t.Fatal(err)
 	}
@@ -1180,22 +1170,59 @@ func TestDestinationPlanReturnsPlanForReadyInspectionInsteadOfPending(t *testing
 		t.Fatal(err)
 	}
 	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
-	lock, err := acquireCPMoveUploadLock(cfg.ImportRoot, id, false)
+	coordPath := filepath.Join(cfg.ImportRoot, cpmoveUploadLockCoordinationName)
+	coordFD, err := os.OpenFile(coordPath, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := app.ensureCPMoveInspectionJobLocked(&upload)
-	if err != nil || job.ID != "" {
-		_ = lock.Close()
-		t.Fatalf("ready inspection unexpectedly queued another job: job=%+v err=%v", job, err)
-	}
-	if err := lock.Close(); err != nil {
+	if err := syscall.Flock(int(coordFD.Fd()), syscall.LOCK_EX); err != nil {
+		_ = coordFD.Close()
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/cpmove/plan", strings.NewReader(`{"upload_id":"`+id+`","username":"alice"}`))
 	request.Header.Set("Content-Type", "application/json")
-	app.cpmovePlan(response, request)
+	done := make(chan struct{})
+	go func() {
+		app.cpmovePlan(response, request)
+		close(done)
+	}()
+	// The coordination lock holds the request after its initial pending read.
+	// Publish the completed inspection before allowing its per-upload lock
+	// acquisition to proceed.
+	time.Sleep(50 * time.Millisecond)
+	stat, err := os.Stat(path)
+	if err != nil {
+		_ = syscall.Flock(int(coordFD.Fd()), syscall.LOCK_UN)
+		_ = coordFD.Close()
+		t.Fatal(err)
+	}
+	archiveFile, header := openMultipartArchive(t, path, upload.Filename)
+	inspection, inspectErr := InspectCPMove(archiveFile, header)
+	closeErr := archiveFile.Close()
+	if inspectErr != nil || closeErr != nil {
+		_ = syscall.Flock(int(coordFD.Fd()), syscall.LOCK_UN)
+		_ = coordFD.Close()
+		t.Fatalf("inspect fixture: %v (close: %v)", inspectErr, closeErr)
+	}
+	applyCPMoveInspection(&upload, inspection, checksum, stat.ModTime(), "completed-inspection-job")
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		_ = syscall.Flock(int(coordFD.Fd()), syscall.LOCK_UN)
+		_ = coordFD.Close()
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(coordFD.Fd()), syscall.LOCK_UN); err != nil {
+		_ = coordFD.Close()
+		t.Fatal(err)
+	}
+	if err := coordFD.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("destination plan request remained blocked")
+	}
 	if response.Code != http.StatusOK {
 		t.Fatalf("destination plan status=%d body=%s", response.Code, response.Body.String())
 	}

@@ -531,12 +531,22 @@ func TestInvalidArchiveInspectionIsPermanentJobFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{Config: cfg, Jobs: jobs}
-	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err == nil || !isNonRetryableJobError(err) {
+	claimed, ok, err := jobs.ClaimNext("inspection-worker", "cpmove.inspect")
+	if err != nil || !ok || claimed.ID != job.ID {
+		t.Fatalf("claim inspection job = (%+v, %t), %v", claimed, ok, err)
+	}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), claimed); err == nil || !isNonRetryableJobError(err) {
 		t.Fatalf("invalid archive error = %v, want permanent job failure", err)
+	} else if failErr := jobs.failClaim(claimed.ID, claimed.LeaseToken, err.Error(), false); failErr != nil {
+		t.Fatalf("persist permanent inspection failure: %v", failErr)
 	}
 	stored, err := readCPMoveUpload(cfg.ImportRoot, id)
 	if err != nil || stored.InspectionState != "failed" || stored.InspectionError == "" {
 		t.Fatalf("invalid archive failure was not persisted: metadata=%+v err=%v", stored, err)
+	}
+	failed, ok := jobs.Get(job.ID)
+	if !ok || failed.State != "dead-letter" || failed.Error == "" {
+		t.Fatalf("invalid archive did not appear as a failed operation: job=%+v found=%t", failed, ok)
 	}
 }
 

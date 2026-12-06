@@ -1251,7 +1251,10 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
     components: [{ category: 'website_files', source: 'home', planned_disposition: 'imported' }],
     compatibility: [{ name: 'PHP extensions', status: 'unknown', details: 'Run source scan.' }],
     database_versions: [{ database: 'acct_wp', source_family: 'MariaDB', source_version: '10.11.6', destination_version: '10.11.6', status: 'passed', details: 'Version line matches.' }],
-    domain_mappings: [{ source_domain: 'example.test', kind: 'main', source_document_root: '/home/acct/public_html', destination: 'public_html', status: 'planned', details: 'Provisional.' }],
+    domain_mappings: [
+      { source_domain: 'example.test', kind: 'main', source_document_root: '/home/acct/public_html', destination: 'public_html', status: 'planned', details: 'Provisional.' },
+      { source_domain: 'shop.example.test', kind: 'addon', source_document_root: '/home/acct/public_html/shop', destination: 'public_html/shop-example-test', status: 'planned', details: 'Provisional.' },
+    ],
     mailbox_validation: [{ address: 'web@example.test', maildir_layout: 'complete', message_files: 4, bytes: 2048, status: 'valid', details: 'Staged only.' }],
     dns_comparisons: [{ zone: 'example.test', source_status: 'archive_zone_found', destination_status: 'not_compared', details: 'Review the authoritative destination zone.' }],
     tls_certificates: [{ domains: ['example.test', 'www.example.test'], status: 'valid', destination_status: 'not_imported', fingerprint_sha256: 'abc123', details: 'Public metadata only.' }],
@@ -1259,12 +1262,23 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
     source_scan_recommended: false,
     } },
   });
+  await page.route('**/api/cpmove/plan', (route) => route.fulfill({ json: {
+    status: 'ready', preview_token: 'multi-domain-preview-token', target_account: 'acct',
+    archive_bytes: 1024, expanded_bytes: 2048, required_free_bytes: 4096,
+    restore_databases: true,
+    domain_mappings: [
+      { source_domain: 'example.test', kind: 'main', source_document_root: '/home/acct/public_html', destination: 'public_html', status: 'planned', details: 'Ready.' },
+      { source_domain: 'shop.example.test', kind: 'addon', source_document_root: '/home/acct/public_html/shop', destination: 'public_html/shop-example-test', status: 'planned', details: 'Ready.' },
+    ],
+    blockers: [], warnings: [], rollback_plan: ['Restore previous account snapshot.'],
+  } }));
   await page.getByRole('link', { name: 'Migrations' }).click();
   await page.locator('#cpmoveForm input[name="backup"]').setInputFiles({ name: 'cpmove-acct.tar.gz', mimeType: 'application/gzip', buffer: Buffer.from('archive') });
   await inspections.advance(page, 'fixture-upload');
   await expect(page.locator('#cpmoveStatus')).toContainText('Ready:');
   const preview = page.locator('.migration-preview[aria-label="Migration preview"]');
   await expect(preview).toContainText('example.test');
+  await expect(preview).toContainText('shop.example.test');
   await expect(preview).toContainText('MariaDB 10.11.6');
   await expect(preview).toContainText('Mail routing');
   await expect(preview).toContainText('DNS source and destination comparison');
@@ -1281,6 +1295,11 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
   await page.getByRole('link', { name: 'Download evidence (Markdown)' }).click();
   const markdown = await markdownPromise;
   expect(await fs.readFile(await markdown.path(), 'utf8')).toContain('DNS cutover checklist');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  const destinationPlan = preview.locator('.migration-destination-plan');
+  await expect(destinationPlan).toContainText('Ready for review');
+  await expect(destinationPlan).toContainText('shop.example.test');
+  await expect(destinationPlan).toContainText('public_html/shop-example-test');
 });
 
 test('navigation: Job Center opens', async ({ page }) => {
