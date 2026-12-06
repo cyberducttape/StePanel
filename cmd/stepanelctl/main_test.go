@@ -656,3 +656,12 @@ func TestSubcommandHelpExitsSuccessfullyWithoutPanel(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyOffsiteStorageRefusesOptionLikeTargets(t *testing.T) {
+	for _, target := range []string{"--config=/tmp/x:y", "-vv", "no-remote-separator", "s3:bucket\nother"} {
+		check := verifyOffsiteStorage(target)
+		if check.Status != "PENDING" || !strings.Contains(check.Detail, "not an rclone remote") {
+			t.Errorf("verifyOffsiteStorage(%q) = %+v, want a refusal before running rclone", target, check)
+		}
+	}
+}

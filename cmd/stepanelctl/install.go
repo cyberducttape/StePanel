@@ -1436,6 +1436,10 @@ func verifyOffsiteStorage(target string) installationCheck {
 	if target == "" {
 		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "no offsite destination is recorded; production installs require a verified remote"}
 	}
+	if strings.HasPrefix(target, "-") || !strings.Contains(target, ":") || strings.ContainsAny(target, "\x00\r\n") {
+		// The panel refuses such a target too; never hand rclone an option.
+		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "the recorded offsite destination is not an rclone remote such as s3:bucket/stepanel; rerun setup to choose it again"}
+	}
 	if _, err := exec.LookPath("rclone"); err != nil {
 		return installationCheck{Name: "offsite backup access", Status: "PENDING", Detail: "rclone is unavailable; reinstall it before retrying"}
 	}
