@@ -692,10 +692,6 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
-func managedDatabasesForSite(cfg Config, site string) ([]string, error) {
-	return managedDatabasesForSiteContext(context.Background(), cfg, site)
-}
-
 func managedDatabasesForSiteContext(parent context.Context, cfg Config, site string) ([]string, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err

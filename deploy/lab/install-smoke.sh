@@ -203,8 +203,9 @@ if [[ ! $worker_pid =~ ^[1-9][0-9]*$ ]]; then
   echo 'restarted worker has no valid main process ID' >&2
   exit 1
 fi
-if ! tr '\0' '\n' < "/proc/$worker_pid/environ" | grep -Fxq "RCLONE_CONFIG=$managed_rclone_config"; then
-  echo 'restarted worker is not using the persisted rclone credential file' >&2
+if ! grep -Fxq 'EnvironmentFile=/etc/ste-panel.env' /etc/systemd/system/stepanel-worker.service ||
+   ! grep -Fxq "RCLONE_CONFIG=\"$managed_rclone_config\"" /etc/ste-panel.env; then
+  echo 'restarted worker is not configured to use the persisted rclone credential file' >&2
   exit 1
 fi
 persisted_remotes=$(runuser -u stepanel -- env RCLONE_CONFIG="$managed_rclone_config" rclone listremotes)
