@@ -69,7 +69,7 @@ func scriptedInput(t *testing.T, lines ...string) *os.File {
 var defaultSetupAnswers = []string{
 	"", "", "", "", "", // DNS mode, hostname, install profile, backup location, username
 	"correct horse battery staple", "correct horse battery staple", // password twice
-	"123456", "", "", "", // TOTP code, skip extras, set up alerts later, save
+	"123456", "", "", "", "", // TOTP code, skip extras, set up alerts later, decline Git deployments, save
 }
 
 func TestSetupWritesPrivateInstallerSettings(t *testing.T) {
