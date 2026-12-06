@@ -47,7 +47,8 @@
     for (let offset = 0; offset < source.size; offset += chunkSize) {
       if (signal.aborted) throw { kind: 'aborted', message: 'Archive fingerprinting was cancelled.' };
       chunks.push(await sha256Hex(source.slice(offset, Math.min(offset + chunkSize, source.size))));
-      StepanelUI.setStatus(status, `Checking archive identity… ${Math.floor(Math.min(offset + chunkSize, source.size) * 100 / source.size)}%`, 'pending');
+      const checked = Math.min(offset + chunkSize, source.size);
+      StepanelUI.setStatus(status, `Fingerprinting archive for safe resumable upload… ${Math.floor(checked * 100 / source.size)}% (${formatBytes(checked)} of ${formatBytes(source.size)} read before transfer). You can cancel this preparation.`, 'pending');
     }
     return chunks;
   };
@@ -259,7 +260,20 @@
         discard.setAttribute('aria-label', `Discard ${upload.filename}`);
         discard.addEventListener('click', async () => {
           discard.disabled = true;
-          try { await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(upload.id)}`, { method: 'DELETE' }); await loadStagedUploads(); }
+          try {
+            await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(upload.id)}`, { method: 'DELETE' });
+            if (uploadID === upload.id) {
+              clearSelectedArchive();
+              resumeUpload = null;
+              file.value = '';
+              file.required = true;
+              label.textContent = 'Choose .tar.gz backup';
+              StepanelUI.setStatus(status, 'The selected staged archive was discarded. Choose another archive to continue.');
+            } else if (resumeUpload?.id === upload.id) {
+              resumeUpload = null;
+            }
+            await loadStagedUploads();
+          }
           catch (error) { stagedStatus.textContent = `Could not discard ${upload.filename}: ${error.message}`; discard.disabled = false; }
         });
         resume.addEventListener('click', async () => {
@@ -516,6 +530,7 @@
     let uploadExpiresAt = resume?.expires_at || '';
     try {
       const chunkSize = 32 * 1024 * 1024;
+      StepanelUI.setStatus(status, `Fingerprinting the local archive for safe resumable upload… 0% (0 B of ${formatBytes(chosen.size)} read before transfer).`, 'pending');
       const chunkSHA256 = await buildChunkManifest(chosen, chunkSize, controller.signal);
       const transfer = await StepanelAPI.request('/api/cpmove/uploads', {
         method: 'POST',

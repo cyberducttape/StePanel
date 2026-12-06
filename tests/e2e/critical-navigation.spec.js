@@ -945,6 +945,43 @@ test('cPanel staged upload remains available after revisiting migrations', async
   expect(inventoryCalls).toBeGreaterThan(0);
 });
 
+test('discarding the selected cPanel archive clears its migration plan', async ({ page }) => {
+  let archived = true;
+  await page.route('**/api/cpmove/uploads**', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      archived = false;
+      return route.fulfill({ json: { discarded: true } });
+    }
+    return route.fulfill({ json: { uploads: archived ? [
+      { id: 'selected-archive', filename: 'selected.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+    ] : [] } });
+  });
+  await page.route('**/api/cpmove/inspect', (route) => route.fulfill({ json: {
+    upload_id: 'selected-archive', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
+    mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+    components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+    dns_cutover_checklist: [], source_scan_recommended: false,
+  } }));
+  await page.route('**/api/cpmove/plan', (route) => route.fulfill({ json: {
+    status: 'ready', preview_token: 'selected-plan-token', target_account: 'customer', archive_bytes: 2048,
+    expanded_bytes: 4096, required_free_bytes: 8192, restore_databases: true,
+    domain_mappings: [], blockers: [], warnings: [], rollback_plan: [],
+  } }));
+
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue selected\.tar\.gz/ }).click();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: selected.tar.gz');
+  const importButton = page.locator('#cpmoveForm button[type="submit"]');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect(importButton).toBeEnabled();
+  await page.getByRole('button', { name: 'Discard selected.tar.gz' }).click();
+  await expect(importButton).toBeDisabled();
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Choose .tar.gz backup');
+  await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toBeEmpty();
+  await expect(page.locator('#cpmoveStatus')).toContainText('selected staged archive was discarded');
+  await expect(page.locator('.staged-migrations [role="status"]')).toContainText('No staged migration uploads');
+});
+
 test('staged upload inventory distinguishes empty and unavailable states and can be refreshed', async ({ page }) => {
   let available = false;
   let calls = 0;
