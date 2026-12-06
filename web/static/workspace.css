@@ -1993,4 +1993,6 @@ body[data-theme="default"][data-dark-mode="false"] .activity-time { color: #4e63
 }
 .preview-banner strong { display: block; margin-bottom: 4px; font-size: 15px; }
 .preview-banner p { margin: 0; font-size: 13px; line-height: 1.55; }
+.staging-only-banner { background: rgba(254, 226, 226, .92); color: #7f1d1d; border-color: rgba(185, 28, 28, .65); }
 body[data-theme] .preview-banner { background: var(--appearance-raised); color: var(--appearance-text); border-color: rgba(251, 191, 36, .55); }
+body[data-theme] .staging-only-banner { color: var(--appearance-text); border-color: #dc2626; }

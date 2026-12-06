@@ -1159,7 +1159,7 @@ func printInstallationLiveCheckNotice(out io.Writer) {
 func printInstallationPlan(state installationState, checks []installationCheck, out io.Writer) error {
 	fmt.Fprintf(out, "Installation %s · %s\n", state.InstallationID, installationStateLabel(state.State))
 	if len(state.Profile) != 0 {
-		for _, key := range []string{"os", "package_manager", "web_server", "database"} {
+		for _, key := range []string{"os", "package_manager", "web_server", "database", "install_profile"} {
 			if value := state.Profile[key]; value != "" {
 				fmt.Fprintf(out, "  %s: %s\n", strings.ReplaceAll(key, "_", " "), value)
 			}

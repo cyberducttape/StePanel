@@ -30,6 +30,19 @@ class InstallationStateTests(unittest.TestCase):
         self.assertNotIn("admin_password", encoded)
         self.assertNotIn("encryption_key", encoded)
 
+    def test_profile_is_visible_in_secret_free_installation_state(self):
+        records = [
+            ["2026-12-05T00:00:00Z", "inventory", "started", "retained",
+             "os=ubuntu:24.04 package_manager=apt web_server=caddy database=mariadb:11"],
+            ["2026-12-05T00:01:00Z", "preflight", "complete", "retained",
+             "install_profile=staging-only panel_hostname=panel.example.test offsite_target="],
+        ]
+
+        state = STATE_MODULE.derive_state(records, {}, "run.tsv")
+
+        self.assertEqual(state["profile"]["install_profile"], "staging-only")
+        self.assertNotIn("backup-encryption-secret", json.dumps(state))
+
     def test_new_journal_does_not_inherit_completed_phases(self):
         records = [
             ["2026-12-05T00:00:00Z", "inventory", "started", "retained",

@@ -46,6 +46,9 @@ def derive_state(records, old, source_journal, installer_path="", settings_path=
                 if external_login_hostname != hostname:
                     external_login_hostname = ""
                     external_login_verified_at = ""
+            match = re.search(r"(?:^| )install_profile=([^ ]+)", detail)
+            if match:
+                profile["install_profile"] = match.group(1)
             match = re.search(r"(?:^| )offsite_target=([^ ]+)", detail)
             if match:
                 offsite_target = match.group(1)

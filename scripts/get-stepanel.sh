@@ -3,6 +3,7 @@
 #
 # Install on a fresh Ubuntu 24.04 server (as root or as a sudo user):
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
+#   Add --staging-only only for a test server that must never host customer data.
 #
 # Preview the interface on your own Linux machine, with no host changes:
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --preview
@@ -43,7 +44,7 @@ main() {
         dir=$2; dir_set=1; shift
         ;;
       --dir=*) dir=${1#--dir=}; [[ -n $dir ]] || usage_error; dir_set=1 ;;
-      --dry-run|--take-over-host|--caddy-cache|--no-caddy-cache) passthrough+=("$1") ;;
+      --dry-run|--take-over-host|--caddy-cache|--no-caddy-cache|--staging-only) passthrough+=("$1") ;;
       -h|--help) usage; return 0 ;;
       *) usage_error ;;
     esac
@@ -56,6 +57,9 @@ main() {
   fi
 
   step 'StePanel setup'
+  if [[ " ${passthrough[*]} " == *' --staging-only '* ]]; then
+    note 'STAGING ONLY selected: no offsite backup readiness; never host customer production data. User quotas and service isolation remain required.'
+  fi
   if [[ $mode == preview ]]; then
     (( EUID != 0 )) || fail 'Run the preview as your normal user, not root.'
     need_commands git || fail 'The preview needs Git. Install it with your package manager (for example: sudo apt-get install -y git), then run this command again.'
@@ -110,11 +114,12 @@ main() {
 
 usage() {
   cat <<'USAGE'
-usage: get-stepanel.sh [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]
+usage: get-stepanel.sh [--preview] [--dir DIR] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]
 
   (no options)   Install StePanel on this server with the guided installer.
   --preview      Run a loopback-only preview on this machine; changes nothing.
   --dir DIR      Checkout location (default: ~/StePanel).
+  --staging-only Skip offsite-backup setup for a clearly labeled test host. User quotas stay required; never host customer production data.
   Other options are passed to scripts/install-guided.sh.
 USAGE
 }
@@ -143,11 +148,14 @@ need_commands() {
 install_packages() {
   local family=$1 runner=${2:-} packages
   if [[ $family == apt ]]; then
-    packages=(git curl tar coreutils rclone python3 util-linux iproute2 sudo)
+    packages=(git curl tar coreutils python3 util-linux iproute2 sudo)
   else
-    packages=(git curl tar coreutils rclone python3 util-linux iproute sudo)
+    packages=(git curl tar coreutils python3 util-linux iproute sudo)
   fi
-  if need_commands git curl tar sha256sum rclone python3 flock ss sudo; then
+  [[ " ${passthrough[*]:-} " == *' --staging-only '* ]] || packages+=(rclone)
+  local -a required=(git curl tar sha256sum python3 flock ss sudo)
+  [[ " ${passthrough[*]:-} " == *' --staging-only '* ]] || required+=(rclone)
+  if need_commands "${required[@]}"; then
     step 'Required packages are already installed'
     return 0
   fi

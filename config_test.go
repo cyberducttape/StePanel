@@ -456,6 +456,21 @@ func TestValidateConfigProductionRequiresMFAAndOffsitePolicy(t *testing.T) {
 	}
 }
 
+func TestValidateConfigStagingOnlyDefersOffsiteRequirementButKeepsProductionMode(t *testing.T) {
+	t.Setenv("STEPANEL_ENV", "production")
+	t.Setenv("STEPANEL_INSTALL_PROFILE", "staging-only")
+	t.Setenv("STEPANEL_REQUIRE_OFFSITE_BACKUP", "0")
+	t.Setenv("STEPANEL_OFFSITE_TARGET", "")
+	cfg := LoadConfig()
+	if !cfg.Production || cfg.InstallProfile != "staging-only" {
+		t.Fatalf("staging profile weakened production runtime mode: production=%v profile=%q", cfg.Production, cfg.InstallProfile)
+	}
+	err := ValidateConfig(cfg)
+	if err != nil && strings.Contains(err.Error(), "STEPANEL_REQUIRE_OFFSITE_BACKUP=1") {
+		t.Fatalf("staging profile still requires offsite storage: %v", err)
+	}
+}
+
 func TestValidateConfigAcceptsPostgreSQLAndAdminPath(t *testing.T) {
 	t.Setenv("STEPANEL_DB_ENGINE", "postgresql")
 	t.Setenv("STEPANEL_DB_VERSION", "16")

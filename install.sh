@@ -25,12 +25,14 @@ TAKE_OVER_HOST=0
 # by `stepanel setup` (or written by hand in the same KEY="value" format).
 GUIDED=0
 SETUP_ONLY=0
+INSTALL_PROFILE_OPTION=""
 CONFIG_FILE=""
-INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
+INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
 CADDY_CACHE_OPTION=""
 while (( $# > 0 )); do
   case $1 in
     --unsafe-lab) UNSAFE_LAB=1 ;;
+    --staging-only) INSTALL_PROFILE_OPTION=staging-only ;;
     --dry-run) DRY_RUN=1 ;;
     --package-preflight-only) PACKAGE_PREFLIGHT_ONLY=1 ;;
     --take-over-host) TAKE_OVER_HOST=1 ;;
@@ -158,7 +160,11 @@ if (( GUIDED == 1 )); then
   if [[ $reuse_answers != y ]]; then
     force_setup=()
     [[ -f $CONFIG_FILE ]] && force_setup=(--force)
-    install_run_as_invoking_user "$ROOT_DIR/stepanel" setup --output "$CONFIG_FILE" --from-installer "${force_setup[@]}" || exit $?
+    if [[ $INSTALL_PROFILE_OPTION == staging-only ]]; then
+      install_run_as_invoking_user "$ROOT_DIR/stepanel" setup --output "$CONFIG_FILE" --from-installer --staging-only "${force_setup[@]}" || exit $?
+    else
+      install_run_as_invoking_user "$ROOT_DIR/stepanel" setup --output "$CONFIG_FILE" --from-installer "${force_setup[@]}" || exit $?
+    fi
   fi
   echo
 fi
@@ -241,6 +247,7 @@ PANEL_HOSTNAME="${STEPANEL_PANEL_HOSTNAME:-}"
 STAGE_RETENTION_HOURS="${STEPANEL_STAGE_RETENTION_HOURS:-168}"
 MIN_FREE_BYTES="${STEPANEL_MIN_FREE_BYTES:-1073741824}"
 REQUIRE_OFFSITE_BACKUP="${STEPANEL_REQUIRE_OFFSITE_BACKUP:-0}"
+INSTALL_PROFILE="${STEPANEL_INSTALL_PROFILE:-production}"
 OFFSITE_OBJECT_LOCK="${STEPANEL_OFFSITE_OBJECT_LOCK:-0}"
 AUDIT_CHECKPOINT_TARGET="${STEPANEL_AUDIT_CHECKPOINT_TARGET:-}"
 AUDIT_CHECKPOINT_KEY_ID="${STEPANEL_AUDIT_CHECKPOINT_KEY_ID:-primary}"
@@ -338,9 +345,13 @@ if [[ "$REQUIRE_OFFSITE_BACKUP" == "1" ]] && ! command -v rclone >/dev/null 2>&1
   exit 1
 fi
 RCLONE_CONFIG=${RCLONE_CONFIG:-}
-if [[ -n "$RCLONE_CONFIG" && "$RCLONE_CONFIG" != /* ]]; then echo 'RCLONE_CONFIG must be an absolute path.' >&2; exit 1; fi
-if [[ -z "$RCLONE_CONFIG" ]] && command -v rclone >/dev/null 2>&1; then
-  RCLONE_CONFIG=$(rclone config file 2>/dev/null | awk 'NF { path=$0 } END { sub(/^[[:space:]]+/, "", path); sub(/[[:space:]]+$/, "", path); print path }') || RCLONE_CONFIG=
+if [[ "$INSTALL_PROFILE" == "staging-only" ]]; then
+  RCLONE_CONFIG=""
+else
+  if [[ -n "$RCLONE_CONFIG" && "$RCLONE_CONFIG" != /* ]]; then echo 'RCLONE_CONFIG must be an absolute path.' >&2; exit 1; fi
+  if [[ -z "$RCLONE_CONFIG" ]] && command -v rclone >/dev/null 2>&1; then
+    RCLONE_CONFIG=$(rclone config file 2>/dev/null | awk 'NF { path=$0 } END { sub(/^[[:space:]]+/, "", path); sub(/[[:space:]]+$/, "", path); print path }') || RCLONE_CONFIG=
+  fi
 fi
 if [[ "$REQUIRE_OFFSITE_BACKUP" == "1" ]]; then
   [[ -n "$RCLONE_CONFIG" && "$RCLONE_CONFIG" == /* ]] || { echo 'Could not locate an absolute rclone configuration path. Run `sudo rclone config`, then retry.' >&2; exit 1; }
@@ -367,8 +378,12 @@ if [[ ! "$MIN_FREE_BYTES" =~ ^[1-9][0-9]*$ ]]; then echo "STEPANEL_MIN_FREE_BYTE
 if [[ ! $MAX_UPLOAD_BYTES =~ ^[1-9][0-9]*$ ]] || (( MAX_UPLOAD_BYTES > 21474836480 )); then echo 'STEPANEL_MAX_UPLOAD_BYTES must be between 1 and 21474836480.' >&2; exit 1; fi
 if [[ ! $MAX_ARCHIVE_ENTRIES =~ ^[1-9][0-9]*$ ]] || (( MAX_ARCHIVE_ENTRIES > 1000000 )); then echo 'STEPANEL_MAX_ARCHIVE_ENTRIES must be between 1 and 1000000.' >&2; exit 1; fi
 if [[ ! $MAX_CONCURRENT_JOBS =~ ^[1-9][0-9]*$ ]] || (( MAX_CONCURRENT_JOBS > 32 )); then echo 'STEPANEL_MAX_CONCURRENT_JOBS must be between 1 and 32.' >&2; exit 1; fi
+if [[ "$INSTALL_PROFILE" != "production" && "$INSTALL_PROFILE" != "staging-only" ]]; then echo 'STEPANEL_INSTALL_PROFILE must be production or staging-only.' >&2; exit 1; fi
+if [[ "$INSTALL_PROFILE_OPTION" == "staging-only" && "$INSTALL_PROFILE" != "staging-only" ]]; then echo '--staging-only requires setup settings saved with the staging-only profile.' >&2; exit 1; fi
+if [[ "$INSTALL_PROFILE" == "staging-only" && $UNSAFE_LAB == 1 ]]; then echo 'The staging-only profile retains enforced quotas and cannot be combined with --unsafe-lab.' >&2; exit 1; fi
 if [[ "$REQUIRE_OFFSITE_BACKUP" != "0" && "$REQUIRE_OFFSITE_BACKUP" != "1" ]]; then echo 'STEPANEL_REQUIRE_OFFSITE_BACKUP must be 0 or 1.' >&2; exit 1; fi
-if [[ "$REQUIRE_OFFSITE_BACKUP" != "1" ]]; then echo 'Production installations require STEPANEL_REQUIRE_OFFSITE_BACKUP=1.' >&2; exit 1; fi
+if [[ "$INSTALL_PROFILE" == "production" && "$REQUIRE_OFFSITE_BACKUP" != "1" ]]; then echo 'Production installations require STEPANEL_REQUIRE_OFFSITE_BACKUP=1.' >&2; exit 1; fi
+if [[ "$INSTALL_PROFILE" == "staging-only" && ( "$REQUIRE_OFFSITE_BACKUP" != "0" || -n "${STEPANEL_OFFSITE_TARGET:-}" ) ]]; then echo 'Staging-only installs cannot claim offsite backup readiness; use STEPANEL_REQUIRE_OFFSITE_BACKUP=0 and leave STEPANEL_OFFSITE_TARGET unset.' >&2; exit 1; fi
 if [[ "$REQUIRE_OFFSITE_BACKUP" == "1" && -z "${STEPANEL_OFFSITE_TARGET:-}" ]]; then echo 'STEPANEL_REQUIRE_OFFSITE_BACKUP=1 requires STEPANEL_OFFSITE_TARGET.' >&2; exit 1; fi
 if [[ "$OFFSITE_OBJECT_LOCK" != "0" && "$OFFSITE_OBJECT_LOCK" != "1" ]]; then echo 'STEPANEL_OFFSITE_OBJECT_LOCK must be 0 or 1.' >&2; exit 1; fi
 if [[ "$INSTALL_DB_ADMIN" != "0" && "$INSTALL_DB_ADMIN" != "1" ]]; then echo 'STEPANEL_INSTALL_DB_ADMIN must be 0 or 1.' >&2; exit 1; fi
@@ -503,6 +518,11 @@ if (( PACKAGE_PREFLIGHT_ONLY == 1 )); then
   exit 0
 fi
 echo "DETECTED:"
+if [[ "$INSTALL_PROFILE" == "staging-only" ]]; then
+  echo '  STAGING ONLY: customer production data is prohibited; offsite backup readiness is disabled.'
+else
+  echo '  Production profile: verified offsite backups are required.'
+fi
 [[ -f "$ENV_FILE" ]] && echo "  existing StePanel installation ($ENV_FILE); this run is an upgrade"
 for web_service in apache2 httpd caddy lsws; do
   install_capture_service_state "$web_service"
@@ -678,7 +698,7 @@ for web_service in apache2 httpd caddy lsws; do
   fi
 done
 for package in "$WEB_PACKAGE" "$DB_PACKAGE" php-fpm; do install_journal_package "$package"; done
-install_journal_record preflight complete retained "take_over_host=$TAKE_OVER_HOST modsecurity=$INSTALL_MODSEC mail=$INSTALL_MAIL ftp=$INSTALL_FTP panel_hostname=$PANEL_HOSTNAME offsite_target=${STEPANEL_OFFSITE_TARGET:-}"
+install_journal_record preflight complete retained "take_over_host=$TAKE_OVER_HOST modsecurity=$INSTALL_MODSEC mail=$INSTALL_MAIL ftp=$INSTALL_FTP install_profile=$INSTALL_PROFILE panel_hostname=$PANEL_HOSTNAME offsite_target=${STEPANEL_OFFSITE_TARGET:-}"
 install_journal_record dependency_installation started manual "package and repository changes are retained if this run fails"
 install_journal_record configuration started partial "package scripts and subsequent host configuration may change services before the file transaction"
 install_journal_on_exit() {
@@ -1654,6 +1674,7 @@ env_tmp=$(mktemp /etc/ste-panel.env.XXXXXX)
 TXN_TEMPS+=("$env_tmp")
 {
   write_env STEPANEL_ENV production
+  write_env STEPANEL_INSTALL_PROFILE "$INSTALL_PROFILE"
   write_env STEPANEL_WEBSERVER "$WEB_SERVER"
   write_env STEPANEL_WEB_SERVER_MANAGED "$SELECTED_WEB_SERVICE"
   write_env STEPANEL_WEB_GROUP "$WEB_GROUP"
@@ -2083,6 +2104,9 @@ fi
 install_journal_record verification complete partial "core readiness passed; inspect post_install_status for optional integrations" || echo 'Could not append installer verification record.' >&2
 install_journal_record recovery contract manual "automatic rollback covers registered files, control-plane database and core service activation; see docs/INSTALLER_RECOVERY.md" || echo 'Could not append installer recovery-contract record.' >&2
 echo "StePanel installed with $WEB_SERVER and $DB_ENGINE ($DB_VERSION). Verify services with: systemctl status $APACHE_SERVICE $DB_SERVICE"
+if [[ "$INSTALL_PROFILE" == "staging-only" ]]; then
+  echo 'STAGING ONLY: this host has no offsite backup readiness and must not host customer production data. Install a separate production host with verified offsite storage.'
+fi
 install_print_verification_report "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)"
 install_print_first_login_steps "$PANEL_HOSTNAME" "$WEB_SERVER" "$([[ -x /usr/local/sbin/stepanel-certbot ]] && echo 1 || echo 0)" "$APACHE_SERVICE" "$DB_SERVICE" "${STEPANEL_ALERT_EMAIL_TO:-}"
 echo 'Optional integration status (independent of core panel readiness):'

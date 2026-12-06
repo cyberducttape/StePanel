@@ -13,12 +13,19 @@
 On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --staging-only
 ```
 
+This creates a clearly labeled test installation without requiring backup
+provider credentials. It keeps quota and service-isolation checks enabled.
+The panel displays a persistent staging warning; never put customer production
+data on this host. To also configure and verify offsite backup storage during
+setup, omit `--staging-only`. Production installs require tested offsite
+backups and are not yet certified by this project.
+
 [`scripts/get-stepanel.sh`](../scripts/get-stepanel.sh) installs the
-bootstrap and preflight packages (`git curl tar coreutils rclone python3
-util-linux iproute2 sudo`, or the `dnf` equivalents), offers the guided
+bootstrap and preflight packages (`git curl tar coreutils python3 util-linux
+iproute2 sudo`, plus `rclone` for the production profile), offers the guided
 [quota helper](#enable-quotas-on-a-typical-vps) when `/var/www` or `/home`
 lacks enforced user quotas (skipped with `--dry-run`), creates a
 `stepanel-admin` sudo account with
@@ -33,6 +40,8 @@ downloads or updates the checkout, builds local binaries, and may save guided
 settings or rclone credentials, so it is a host-installation plan preview, not
 a read-only run of the entire bootstrap. Options such as `--take-over-host` and
 `--no-caddy-cache` are passed through, and `--dir DIR` chooses the checkout.
+The `--staging-only` option omits rclone from bootstrap prerequisites and
+selects the persistent non-production profile described above.
 Add `--preview` (`… | bash -s -- --preview`) to run the loopback-only
 [local evaluation](../README.md#local-evaluation) instead. Prefer to read the
 script before running it? Download it with `curl -fsSLO` and read it before running it with `bash`.
@@ -290,8 +299,11 @@ The guided path has four phases:
    before installation. Pass `--take-over-host` only when you intend StePanel to take ports
    80 and 443 from that service.
 
-This native host path always requires a tested offsite backup destination and
-enforced user quotas. The local evaluation command above is the safe way to
+The production profile requires a tested offsite backup destination and
+enforced user quotas. The explicit `--staging-only` profile defers backup
+storage but retains enforced user quotas, production security settings, and
+tenant service isolation; it displays an always-visible warning and should be
+used only for test workloads. The local evaluation command above is the safe way to
 preview without host changes; it has no production login and must not receive
 customer data or be exposed to a network. If installation stops after host
 changes begin, do not immediately rerun it. The installer names a root-only
@@ -730,6 +742,7 @@ In an interactive terminal, the installer asks for the database engine and versi
 | `STEPANEL_GIT_RELEASE_MAX_TREE_BYTES` | Positive bytes | Maximum unpacked size of one Git checkout/build artifact; defaults to `1073741824` (1 GiB). A deploy reserves three times this for its staging quota plus `STEPANEL_MIN_FREE_BYTES`, so the default needs 8 GiB free; raise it only for repositories that need it |
 | `STEPANEL_RUNNERCTL` | Absolute helper path | Rootless Podman build-runner helper; defaults to `/usr/local/sbin/stepanel-runnerctl` |
 | `STEPANEL_INSTALL_SECURITY` | `0` or `1` | Install ClamAV and the PHP malware guard. The guard watches legacy sites under `/var/www/sites` only; sites placed in hosting accounts under `/home` are covered by the on-demand malware scan, not the background guard. |
+| `STEPANEL_INSTALL_PROFILE` | `production` or `staging-only` | The guided `--staging-only` mode skips offsite-backup setup but retains production security settings and quotas. It shows a persistent warning and must not host customer production data. Production requires verified offsite backup storage. |
 | `STEPANEL_OFFSITE_TARGET` | rclone destination | Offsite copy target, required for production installs, for example `s3:bucket/stepanel` |
 | `STEPANEL_OFFSITE_OBJECT_LOCK` | `0` or `1`, default `0` | `1` declares the target an S3 bucket with Object Lock and a default retention: uploads write straight to the final prefix (no staging copy to retain), and readiness fails unless the panel's credentials are refused when deleting an object version ([OFFSITE_OBJECT_LOCK.md](OFFSITE_OBJECT_LOCK.md)) |
 | `STEPANEL_AUDIT_CHECKPOINT_TARGET` | rclone destination | Optional destination for daily signed audit-chain checkpoints. Production startup requires a dedicated checkpoint-signing key when this target is set. Use a separately administered remote/account and restrict its policy to append/read where supported; do not point it at the backup target if independent evidence is required. A checkpoint proves the signed chain head at publication time, not completeness before the first checkpoint. |

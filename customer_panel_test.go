@@ -250,6 +250,22 @@ func TestLocalPreviewDashboardExplainsMissingHostIntegrations(t *testing.T) {
 	}
 }
 
+func TestStagingOnlyWarningIsVisibleToOperatorsAndCustomers(t *testing.T) {
+	a := newCustomerPanelApp(t)
+	a.Config.InstallProfile = "staging-only"
+	a.Auth = Auth{Username: "admin", Enabled: true}
+	operator := httptest.NewRecorder()
+	a.dashboard(operator, asCustomer(httptest.NewRequest(http.MethodGet, "/", nil), "admin"))
+	if operator.Code != http.StatusOK || !strings.Contains(operator.Body.String(), `id="stagingOnlyBanner"`) {
+		t.Fatalf("operator dashboard omitted staging warning: %d %s", operator.Code, operator.Body)
+	}
+	customer := httptest.NewRecorder()
+	a.customerPanel(customer, asCustomer(httptest.NewRequest(http.MethodGet, "/panel", nil), "alice"))
+	if customer.Code != http.StatusOK || !strings.Contains(customer.Body.String(), `id="stagingOnlyBanner"`) {
+		t.Fatalf("customer dashboard omitted staging warning: %d %s", customer.Code, customer.Body)
+	}
+}
+
 // The loopback preview queues jobs under the development audit actor; the
 // worker must accept it as the administrator, or the first site a new user
 // creates in the preview dead-letters.

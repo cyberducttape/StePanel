@@ -200,6 +200,39 @@ func TestGuideAcceptsDefaults(t *testing.T) {
 	}
 }
 
+func TestStagingOnlyGuideDoesNotRequireOrConfigureOffsiteStorage(t *testing.T) {
+	host := newHost()
+	host.rclone = false
+	var out bytes.Buffer
+	answers, err := NewGuideWithProfile(
+		&script{lines: []string{"", "", "", "123456", "", "", ""}, secrets: []string{password, password}},
+		&out, host, "staging-only",
+	).Run()
+	if err != nil {
+		t.Fatalf("staging setup: %v\n%s", err, out.String())
+	}
+	if answers.InstallProfile != "staging-only" || answers.OffsiteTarget != "" || answers.RcloneConfig != "" {
+		t.Fatalf("staging answers contain production storage configuration: %+v", answers)
+	}
+	for _, event := range host.events {
+		if event == "configure-rclone" || event == "probe" {
+			t.Fatalf("staging setup touched backup credentials: %v", host.events)
+		}
+	}
+	env := map[string]string{}
+	for _, pair := range answers.Env() {
+		env[pair[0]] = pair[1]
+	}
+	if env["STEPANEL_INSTALL_PROFILE"] != "staging-only" || env["STEPANEL_REQUIRE_OFFSITE_BACKUP"] != "0" || env["STEPANEL_OFFSITE_TARGET"] != "" {
+		t.Fatalf("staging settings are unsafe or incomplete: %#v", env)
+	}
+	for _, want := range []string{"STAGING-ONLY", "must not be hosted here", "not configured (staging only)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("staging setup output missing %q", want)
+		}
+	}
+}
+
 func TestGuideRepromptsInvalidAnswers(t *testing.T) {
 	host := newHost()
 	host.probeErrors["b2:bad"] = errors.New("access denied")

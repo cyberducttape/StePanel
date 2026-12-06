@@ -11,7 +11,7 @@ invoking_directory=$PWD
 while (($#)); do
   arg=$1
   case "$arg" in
-    --take-over-host|--dry-run) install_args+=("$arg") ;;
+    --take-over-host|--dry-run|--staging-only) install_args+=("$arg") ;;
     --caddy-cache)
       [[ $caddy_cache_option != 0 ]] || {
         echo '--caddy-cache and --no-caddy-cache cannot be combined' >&2
@@ -30,7 +30,7 @@ while (($#)); do
       ;;
     --config)
       [[ $# -ge 2 && -n $2 && $2 != --* && $config_seen == 0 ]] || {
-        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2
+        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]" >&2
         exit 64
       }
       config_path=$2
@@ -42,7 +42,7 @@ while (($#)); do
     --config=*)
       config_path=${arg#--config=}
       [[ -n $config_path && $config_seen == 0 ]] || {
-        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2
+        echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]" >&2
         exit 64
       }
       [[ $config_path == /* ]] || config_path="$invoking_directory/$config_path"
@@ -50,10 +50,10 @@ while (($#)); do
       config_seen=1
       ;;
     -h|--help)
-      echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]"
+      echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]"
       exit 0
       ;;
-    *) echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--caddy-cache | --no-caddy-cache]" >&2; exit 64 ;;
+    *) echo "usage: $0 [--config FILE] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache]" >&2; exit 64 ;;
   esac
   shift
 done
@@ -61,6 +61,9 @@ done
 if (( EUID == 0 )); then
   echo 'Run this command as your normal user; it uses sudo for host checks and installation.' >&2
   exit 1
+fi
+if [[ " ${install_args[*]} " == *' --staging-only '* ]]; then
+  echo 'STAGING ONLY selected: backup storage setup is skipped. This host must not host customer production data; user quotas and isolation checks remain mandatory.'
 fi
 if [[ " ${install_args[*]} " == *' --dry-run '* ]]; then
   echo 'Dry-run previews host installation changes only; this wrapper still builds local binaries, and guided setup may save settings or rclone credentials.'
@@ -81,6 +84,16 @@ if (( config_seen )); then
     echo "$config_path must be owned by root or the invoking user, private, and have one link." >&2
     exit 1
   }
+  config_profile=$(awk -F '"' '$1 == "STEPANEL_INSTALL_PROFILE=" { print $2; exit }' "$config_path")
+  case $config_profile in
+    ''|production) ;;
+    staging-only)
+      if [[ " ${install_args[*]} " != *' --staging-only '* ]]; then
+        install_args+=(--staging-only)
+      fi
+      ;;
+    *) echo "$config_path has unsupported STEPANEL_INSTALL_PROFILE '$config_profile'." >&2; exit 1 ;;
+  esac
 fi
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -166,7 +179,11 @@ else
   # Fail before downloading a compiler or building binaries when this host
   # cannot run a fresh native installation. The check is read-only; install.sh
   # repeats it before making any host changes.
-  if ! "$sudo_bin" bash "$repo_root/scripts/install-host-preflight.sh"; then
+  if [[ " ${install_args[*]} " == *' --staging-only '* ]]; then
+    if ! "$sudo_bin" env STEPANEL_INSTALL_PROFILE=staging-only bash "$repo_root/scripts/install-host-preflight.sh"; then
+      preflight_failed=1
+    fi
+  elif ! "$sudo_bin" bash "$repo_root/scripts/install-host-preflight.sh"; then
     preflight_failed=1
   fi
 fi

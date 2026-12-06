@@ -77,7 +77,7 @@ Pick one. Each is a single command.
 | I want to… | Run this | What happens |
 | --- | --- | --- |
 | Preview StePanel locally, no host setup | [Run it locally](#local-evaluation) | Builds and opens the panel on `127.0.0.1` in your browser. No sign-in, no host changes. |
-| Install it on a server | [Install on a server](#install-on-a-server) | Installs packages, downloads StePanel, and starts a guided installer that checks the host and asks before every change. |
+| Try it on a server | [Install on a server](#install-on-a-server) | Installs a clearly labeled staging host, checks quotas and isolation, and asks before every host change. |
 
 ### Preview on your computer (no host changes)
 
@@ -97,18 +97,19 @@ Use a **fresh, disposable Ubuntu 24.04 server** that you can reach over SSH or
 the provider's web console. Then run, as root or as a sudo user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
+curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --staging-only
 ```
 
 That one command:
 
-1. installs the few packages it needs (Git, curl, rclone, Python 3);
+1. installs the few packages it needs (Git, curl, Python 3; no backup provider is needed for staging);
 2. on a root-only server, creates a `stepanel-admin` sudo account and asks you
    to set its password (StePanel is never built as root);
 3. downloads StePanel into `~/StePanel`;
 4. starts the guided installer, which checks the host, asks for your panel
-   hostname, admin login, and an off-site backup destination, shows every
-   change it will make, and only then installs.
+   hostname and admin login, shows every change it will make, and only then
+   installs. The panel labels this server **STAGING ONLY** and warns every
+   operator and customer not to use it for production data.
 
 When it finishes it prints your sign-in address. Point your hostname's DNS at
 the server, open ports 80 and 443, sign in, and follow the **First-run
@@ -122,9 +123,11 @@ still downloads or updates the checkout, builds local binaries, and may save
 guided settings or rclone credentials. It previews host installation changes;
 it does not make the whole bootstrap read-only.
 
-**What you need ready:** a domain name for the panel, an authenticator app for
-two-factor sign-in, and somewhere for off-site backups (any rclone remote, for
-example S3, Backblaze B2, or SFTP). StePanel also needs disk quotas, which
+**What you need ready:** a domain name for the panel and an authenticator app
+for two-factor sign-in. To test backup and restore workflows, also prepare an
+off-site destination such as S3, Backblaze B2, Google Drive, OneDrive, or SFTP,
+then run the same command without `--staging-only`. Never put customer
+production data on a staging-only host. StePanel also needs disk quotas, which
 most fresh servers do not have yet: on the usual ext4 disk the command offers
 to turn them on for you (it shows the one-line `/etc/fstab` change and asks
 first; no reboot). On other filesystems the installer stops before changing

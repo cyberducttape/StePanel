@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 guided="$ROOT_DIR/scripts/install-guided.sh"
 smoke_workflow="$ROOT_DIR/.github/workflows/install-smoke.yml"
-preflight_line=$(grep -n 'install-host-preflight.sh' "$guided" | cut -d: -f1)
+preflight_line=$(grep -n 'install-host-preflight.sh' "$guided" | head -n1 | cut -d: -f1)
 build_preflight_line=$(grep -n 'install-build-preflight.sh' "$guided" | cut -d: -f1)
 toolchain_line=$(grep -n 'stepanel_prepare_go ' "$guided" | cut -d: -f1)
 build_line=$(grep -n 'run_go build' "$guided" | head -n1 | cut -d: -f1)

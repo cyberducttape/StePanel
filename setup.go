@@ -43,6 +43,7 @@ func runSetup(args []string, in *os.File, out io.Writer, host setupguide.Host, e
 	output := flags.String("output", "stepanel-install.env", "where to write the installer settings")
 	force := flags.Bool("force", false, "replace an existing settings file")
 	fromInstaller := flags.Bool("from-installer", false, "invoked by install.sh --guided")
+	stagingOnly := flags.Bool("staging-only", false, "configure a clearly labeled staging-only install without offsite backup readiness")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -59,7 +60,11 @@ func runSetup(args []string, in *os.File, out io.Writer, host setupguide.Host, e
 		_, preview, install := setupInstallCommands(quotedOutput)
 		return fmt.Errorf("%s already exists; continue with the saved settings:\n  Preview: %s\n  Install: %s\nPass --force to replace it; its keys will be lost", *output, preview, install)
 	}
-	answers, err := setupguide.NewGuide(newSetupTerminal(in), out, host).Run()
+	profile := "production"
+	if *stagingOnly {
+		profile = "staging-only"
+	}
+	answers, err := setupguide.NewGuideWithProfile(newSetupTerminal(in), out, host, profile).Run()
 	if err != nil {
 		return err
 	}
@@ -77,6 +82,9 @@ func runSetup(args []string, in *os.File, out io.Writer, host setupguide.Host, e
 	fmt.Fprintf(out, "\n✓ Settings saved to %s (readable only by its owner).\n", path)
 	fmt.Fprintln(out, "  Keep a copy somewhere safe and offline: it holds the backup encryption")
 	fmt.Fprintln(out, "  key, and without it encrypted backups cannot be restored.")
+	if *stagingOnly {
+		fmt.Fprintln(out, "  STAGING ONLY: this install has no offsite backup readiness and must not host customer production data.")
+	}
 	if !*fromInstaller {
 		fmt.Fprintln(out, "\nNext:")
 		quotedPath := shellQuoteCommandArg(path)

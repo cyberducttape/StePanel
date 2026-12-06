@@ -99,13 +99,18 @@ grep -Fq '(( dry_run == 0 )) || fail "--dry-run needs an existing sudo account.'
 
 # Rerun: a clean checkout is fast-forwarded, not recloned.
 out=$(run_get "$log" "$ubuntu" 2>&1)
-grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils rclone python3 util-linux iproute2 sudo' "$log"
+grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils python3 util-linux iproute2 sudo rclone' "$log"
 grep -Fq "git -C $tmp/home/StePanel pull --ff-only --quiet" "$log"
 ! grep -Fq 'git clone' "$log"
 grep -Fxq 'install-guided ' "$log"
 # Missing quotas are offered before the installer starts.
 grep -Fxq 'enable-quotas ' "$log"
 [[ $(grep -n 'enable-quotas \|install-guided' "$log" | head -1) == *enable-quotas* ]]
+# A staging-only bootstrap must not install rclone just to get through setup.
+out=$(run_get "$log" "$ubuntu" --staging-only 2>&1)
+! grep -Eq 'apt-get -q install.*rclone|dnf -q install.*rclone' "$log"
+grep -Fxq 'install-guided --staging-only' "$log"
+grep -Fq 'STAGING ONLY' <<<"$out"
 # Ready quotas are left alone.
 out=$(QUOTAS_READY=1 run_get "$log" "$ubuntu" 2>&1)
 grep -Fxq 'enable-quotas --check' "$log"
@@ -120,7 +125,7 @@ rm -f "$tmp/home/StePanel/DIRTY"
 
 # RHEL family uses dnf and is told about the recommended host.
 out=$(run_get "$log" "$rocky" --dir "$tmp/rocky-checkout" 2>&1)
-grep -Fq 'sudo dnf -q install -y git curl tar coreutils rclone python3 util-linux iproute sudo' "$log"
+grep -Fq 'sudo dnf -q install -y git curl tar coreutils python3 util-linux iproute sudo rclone' "$log"
 grep -Fq "$tmp/rocky-checkout" "$log"
 grep -Fq 'recommended, best-tested choice is Ubuntu 24.04' <<<"$out"
 

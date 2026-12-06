@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Staging-only host setup.** `get-stepanel.sh --staging-only` skips backup
+  provider setup while retaining enforced user quotas, production security
+  settings, and tenant service isolation. The operator and customer workspaces
+  display a persistent warning that the host must not carry production data;
+  installation status records the selected profile.
+
 - **External first-login verification.** Install status now keeps the access
   phase pending until an operator confirms the panel login page from a
   separate network. The hostname-bound confirmation is recorded in the

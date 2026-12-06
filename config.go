@@ -89,8 +89,11 @@ type Config struct {
 	// TLSAlreadyTerminated=1 and this is empty, the runtime defaults to
 	// loopback (127.0.0.1/32 and ::1/128) — safe when the reverse proxy
 	// is co-located, and forces explicit configuration when it is not.
-	TrustedProxyCIDRs                                                       string
-	Production                                                              bool
+	TrustedProxyCIDRs string
+	Production        bool
+	// InstallProfile distinguishes a production-ready backup configuration
+	// from a deliberately incomplete staging-only host.
+	InstallProfile                                                          string
 	WorkerMode                                                              string
 	MaxUpload                                                               int64
 	CPMoveMaxUpload                                                         int64
@@ -345,6 +348,10 @@ func LoadConfig() Config {
 	}
 	c.TrustedProxyCIDRs = strings.TrimSpace(os.Getenv("STEPANEL_TRUSTED_PROXY_CIDRS"))
 	c.Production = os.Getenv("STEPANEL_ENV") == "production"
+	c.InstallProfile = strings.TrimSpace(os.Getenv("STEPANEL_INSTALL_PROFILE"))
+	if c.InstallProfile == "" {
+		c.InstallProfile = "production"
+	}
 	c.WorkerMode = strings.ToLower(strings.TrimSpace(os.Getenv("STEPANEL_WORKER_MODE")))
 	if c.WorkerMode == "" {
 		c.WorkerMode = "embedded"
@@ -537,6 +544,18 @@ func ValidateConfig(c Config) error {
 	default:
 		problems = append(problems, fmt.Errorf("STEPANEL_ENV %q is invalid; use development, lab, test, or production", environment))
 	}
+	switch c.InstallProfile {
+	case "", "production":
+	case "staging-only":
+		if os.Getenv("STEPANEL_ENV") != "production" {
+			problems = append(problems, errors.New("staging-only installs must retain STEPANEL_ENV=production security settings"))
+		}
+		if c.RequireOffsiteBackup || c.OffsiteTarget != "" {
+			problems = append(problems, errors.New("staging-only profile cannot configure offsite backup readiness; select the production profile to enable it"))
+		}
+	default:
+		problems = append(problems, errors.New("STEPANEL_INSTALL_PROFILE must be production or staging-only"))
+	}
 	if host, port, err := net.SplitHostPort(c.Listen); err != nil {
 		problems = append(problems, fmt.Errorf("STEPANEL_LISTEN: %w", err))
 	} else if value, err := strconv.Atoi(port); err != nil || value < 1 || value > 65535 {
@@ -684,7 +703,7 @@ func ValidateConfig(c Config) error {
 		if strings.TrimSpace(os.Getenv("STEPANEL_ADMIN_TOTP_SECRET")) == "" {
 			problems = append(problems, errors.New("production requires STEPANEL_ADMIN_TOTP_SECRET for administrator MFA"))
 		}
-		if !c.RequireOffsiteBackup || c.OffsiteTarget == "" {
+		if c.InstallProfile != "staging-only" && (!c.RequireOffsiteBackup || c.OffsiteTarget == "") {
 			problems = append(problems, errors.New("production requires STEPANEL_REQUIRE_OFFSITE_BACKUP=1 and STEPANEL_OFFSITE_TARGET"))
 		}
 		if raw := os.Getenv("STEPANEL_TLS_TERMINATED"); raw != "" && raw != "0" && raw != "1" {

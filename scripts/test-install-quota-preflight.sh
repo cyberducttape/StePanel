@@ -9,7 +9,7 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=../deploy/lib/install-quota-preflight.sh
 . "$ROOT_DIR/deploy/lib/install-quota-preflight.sh"
 quota_check_line=$(grep -n 'install_preflight_user_quotas /var/www /home' "$ROOT_DIR/install.sh" | sed -n '1p' | cut -d: -f1)
-guided_setup_line=$(grep -n 'stepanel" setup --output' "$ROOT_DIR/install.sh" | cut -d: -f1)
+guided_setup_line=$(grep -n 'stepanel" setup --output' "$ROOT_DIR/install.sh" | head -n1 | cut -d: -f1)
 package_mutation_line=$(grep -n 'apt_update; apt-get install' "$ROOT_DIR/install.sh" | cut -d: -f1)
 (( quota_check_line < guided_setup_line && quota_check_line < package_mutation_line ))
 web_root=/tmp/stepanel-test-web
@@ -57,7 +57,7 @@ grep -Fq 'HOST REQUIREMENT (VERIFICATION DEFERRED):' <<<"$report"
 quota_report_count=$(grep -Fc 'install_print_quota_preflight "$quota_preflight"' "$ROOT_DIR/install.sh")
 [[ $quota_report_count == 2 ]]
 quota_check_line=$(grep -n 'install_preflight_user_quotas /var/www /home' "$ROOT_DIR/install.sh" | sed -n '1p' | cut -d: -f1)
-guided_setup_line=$(grep -n 'stepanel" setup --output' "$ROOT_DIR/install.sh" | cut -d: -f1)
+guided_setup_line=$(grep -n 'stepanel" setup --output' "$ROOT_DIR/install.sh" | head -n1 | cut -d: -f1)
 (( quota_check_line < guided_setup_line ))
 if quota_report=$(install_print_quota_preflight 'user quotas are active'); then
   [[ $quota_report == 'HOST REQUIREMENT: user quotas are active' ]]

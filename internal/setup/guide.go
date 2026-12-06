@@ -69,6 +69,7 @@ type Terminal interface {
 
 // Answers is the complete result of the guide.
 type Answers struct {
+	InstallProfile     string
 	PanelHostname      string
 	WebServer          string
 	InstallTLS         bool
@@ -115,6 +116,10 @@ func (a Answers) Env() [][2]string {
 		}
 		return "0"
 	}
+	requireOffsite := "1"
+	if a.InstallProfile == "staging-only" {
+		requireOffsite = "0"
+	}
 	env := [][2]string{
 		{"STEPANEL_PANEL_HOSTNAME", a.PanelHostname},
 		{"STEPANEL_WEBSERVER", a.WebServer},
@@ -124,10 +129,11 @@ func (a Answers) Env() [][2]string {
 		{"STEPANEL_ADMIN_USERNAME", a.AdminUsername},
 		{"STEPANEL_ADMIN_PASSWORD_HASH", a.AdminPasswordHash},
 		{"STEPANEL_ADMIN_TOTP_SECRET", a.TOTPSecret},
-		{"STEPANEL_REQUIRE_OFFSITE_BACKUP", "1"},
+		{"STEPANEL_REQUIRE_OFFSITE_BACKUP", requireOffsite},
 		{"STEPANEL_OFFSITE_TARGET", a.OffsiteTarget},
 	}
 	for _, pair := range [][2]string{
+		{"STEPANEL_INSTALL_PROFILE", a.InstallProfile},
 		{"STEPANEL_ALERT_EMAIL_TO", a.AlertEmailTo}, {"STEPANEL_ALERT_EMAIL_FROM", a.AlertEmailFrom},
 		{"STEPANEL_ALERT_SMTP_HOST", a.AlertSMTPHost}, {"STEPANEL_ALERT_SMTP_PORT", a.AlertSMTPPort},
 		{"STEPANEL_ALERT_SMTP_USER", a.AlertSMTPUser}, {"STEPANEL_ALERT_SMTP_PASSWORD", a.AlertSMTPPassword},
@@ -180,15 +186,26 @@ func EncodeEnvFile(env [][2]string) ([]byte, error) {
 
 // Guide runs the interactive setup.
 type Guide struct {
-	term          Terminal
-	out           io.Writer
-	host          Host
-	rcloneRemotes []string
-	rcloneConfig  string
+	term           Terminal
+	out            io.Writer
+	host           Host
+	installProfile string
+	totalSteps     int
+	stepOffset     int
+	rcloneRemotes  []string
+	rcloneConfig   string
 }
 
 func NewGuide(term Terminal, out io.Writer, host Host) *Guide {
-	return &Guide{term: term, out: out, host: host}
+	return NewGuideWithProfile(term, out, host, "production")
+}
+
+func NewGuideWithProfile(term Terminal, out io.Writer, host Host, profile string) *Guide {
+	steps, offset := totalSteps, 0
+	if profile == "staging-only" {
+		steps, offset = totalSteps-1, 1
+	}
+	return &Guide{term: term, out: out, host: host, installProfile: profile, totalSteps: steps, stepOffset: offset}
 }
 
 func (g *Guide) say(format string, args ...any) {
@@ -295,7 +312,7 @@ const totalSteps = 7
 // Run walks the operator through setup and returns the answers. Nothing is
 // written; the caller decides where the result goes.
 func (g *Guide) Run() (Answers, error) {
-	answers := Answers{Keys: map[string]string{}}
+	answers := Answers{Keys: map[string]string{}, InstallProfile: g.installProfile}
 	g.say("StePanel guided setup")
 	g.say("")
 	g.say("Only exploring? Stop here and run `bash scripts/evaluate-local.sh` from the checkout.")
@@ -303,22 +320,33 @@ func (g *Guide) Run() (Answers, error) {
 	g.say("this host. Do not use it for customer data or expose it to a network.")
 	g.say("")
 	g.say("This wizard is for a native host installation. It will configure system")
-	g.say("services and requires verified offsite backup storage.")
+	if answers.InstallProfile == "staging-only" {
+		g.say("services for a STAGING-ONLY server. Customer production data must not be hosted here.")
+		g.say("Offsite backup readiness is disabled until you install a verified backup destination.")
+	} else {
+		g.say("services and requires verified offsite backup storage.")
+	}
 	g.say("")
-	g.say("This walks through %d short steps, checking answers as you go.", totalSteps)
-	g.say("If rclone is installed without a remote, setup can open its storage")
-	g.say("configuration after you confirm the host and stack support tier.")
+	g.say("This walks through %d short steps, checking answers as you go.", g.totalSteps)
+	if answers.InstallProfile != "staging-only" {
+		g.say("If rclone is installed without a remote, setup can open its storage")
+		g.say("configuration after you confirm the host and stack support tier.")
+	}
 	g.say("Press Enter to accept a [default].")
 	g.say("This wizard does not install host packages or change system services.")
-	g.say("If you choose to configure a backup remote, rclone updates your user-level")
-	g.say("configuration immediately; that change remains if you cancel setup.")
+	if answers.InstallProfile != "staging-only" {
+		g.say("If you choose to configure a backup remote, rclone updates your user-level")
+		g.say("configuration immediately; that change remains if you cancel setup.")
+	}
 	g.say("The native installer asks separately before making system changes.")
 	g.say("")
 	g.say("Support status: StePanel is Operator Beta, not production-certified.")
 	g.say("Most-tested starting point: Ubuntu 24.04 + Caddy + MariaDB.")
 	g.say("Other choices have less or no installed-host evidence; see the installation support matrix.")
-	if err := g.checkOffsitePrerequisites(); err != nil {
-		return Answers{}, err
+	if answers.InstallProfile != "staging-only" {
+		if err := g.checkOffsitePrerequisites(); err != nil {
+			return Answers{}, err
+		}
 	}
 
 	if err := g.panelAddress(&answers); err != nil {
@@ -330,11 +358,13 @@ func (g *Guide) Run() (Answers, error) {
 	if err := g.confirmSupportChoice(answers); err != nil {
 		return Answers{}, err
 	}
-	if err := g.ensureOffsiteRemote(); err != nil {
-		return Answers{}, err
-	}
-	if err := g.offsite(&answers); err != nil {
-		return Answers{}, err
+	if answers.InstallProfile != "staging-only" {
+		if err := g.ensureOffsiteRemote(); err != nil {
+			return Answers{}, err
+		}
+		if err := g.offsite(&answers); err != nil {
+			return Answers{}, err
+		}
 	}
 	if err := g.administrator(&answers); err != nil {
 		return Answers{}, err
@@ -451,7 +481,7 @@ func (g *Guide) ensureOffsiteRemote() error {
 }
 
 func (g *Guide) panelAddress(a *Answers) error {
-	g.step(1, totalSteps, "Panel address")
+	g.step(1, g.totalSteps, "Panel address")
 	g.say("The name you will open in a browser, for example panel.yourcompany.com.")
 	g.say("Its DNS record must point at this server so HTTPS can be set up.")
 	g.say("This checks format only. Before first login, confirm public A/AAAA records point here and ports 80 and 443 are reachable; certificate issuance remains pending until then.")
@@ -484,7 +514,7 @@ var installProfiles = []choice{
 }
 
 func (g *Guide) platform(a *Answers) error {
-	g.step(2, totalSteps, "Web server and database")
+	g.step(2, g.totalSteps, "Web server and database")
 	profile, err := g.choose("Install profile", installProfiles, "recommended")
 	if err != nil {
 		return err
@@ -538,7 +568,7 @@ func (g *Guide) database(a *Answers) error {
 }
 
 func (g *Guide) administrator(a *Answers) error {
-	g.step(4, totalSteps, "Administrator account")
+	g.step(4-g.stepOffset, g.totalSteps, "Administrator account")
 	username, err := g.ask("Administrator username", "admin", func(value string) error {
 		if !adminUsernamePattern.MatchString(value) {
 			return errors.New("use 1-64 letters, digits, dots, dashes, or underscores")
@@ -585,7 +615,7 @@ func (g *Guide) administrator(a *Answers) error {
 const totpSecretBytes = 20
 
 func (g *Guide) twoFactor(a *Answers) error {
-	g.step(5, totalSteps, "Two-factor sign-in")
+	g.step(5-g.stepOffset, g.totalSteps, "Two-factor sign-in")
 	raw, err := g.host.Random(totpSecretBytes)
 	if err != nil {
 		return fmt.Errorf("generate authenticator secret: %w", err)
@@ -639,7 +669,7 @@ func (g *Guide) twoFactor(a *Answers) error {
 }
 
 func (g *Guide) offsite(a *Answers) error {
-	g.step(3, totalSteps, "Offsite backups")
+	g.step(3, g.totalSteps, "Offsite backups")
 	g.say("StePanel requires a copy of every backup outside this server, so a")
 	g.say("lost disk or server never means lost sites. It uses rclone, which")
 	g.say("supports S3, Backblaze B2, Google Drive, SFTP, and many more.")
@@ -741,7 +771,7 @@ func (g *Guide) offsiteFailureAction() (string, error) {
 }
 
 func (g *Guide) extras(a *Answers) error {
-	g.step(6, totalSteps, "Optional features")
+	g.step(6-g.stepOffset, g.totalSteps, "Optional features")
 	want, err := g.confirm("Review optional features now? (you can add them later)", false)
 	if err != nil || !want {
 		return err
@@ -788,7 +818,7 @@ func (g *Guide) extras(a *Answers) error {
 }
 
 func (g *Guide) notifications(a *Answers) error {
-	g.step(7, totalSteps, "Operator alerts")
+	g.step(7-g.stepOffset, g.totalSteps, "Operator alerts")
 	g.say("Alerts tell you when backups, storage, or host services need attention.")
 	g.say("Email is the easiest option if you have a mailbox provider with SMTP access.")
 	g.say("Use the provider's SMTP server and port 587; many providers require an app password.")
@@ -893,6 +923,11 @@ func (g *Guide) review(a Answers) {
 	g.say("")
 	g.say("Review")
 	g.say("%s", strings.Repeat("─", 48))
+	if a.InstallProfile == "staging-only" {
+		g.say("  INSTALL PROFILE    STAGING ONLY — no customer production data")
+	} else {
+		g.say("  Install profile   Production")
+	}
 	g.say("  Panel address     https://%s", a.PanelHostname)
 	g.say("  Web server        %s", a.WebServer)
 	if a.WebServer == "apache" {
@@ -900,7 +935,11 @@ func (g *Guide) review(a Answers) {
 	}
 	g.say("  Database          %s", a.DBEngine)
 	g.say("  Administrator     %s (password and authenticator confirmed)", a.AdminUsername)
-	g.say("  Offsite backups   %s", a.OffsiteTarget)
+	if a.OffsiteTarget != "" {
+		g.say("  Offsite backups   %s", a.OffsiteTarget)
+	} else {
+		g.say("  Offsite backups   not configured (staging only)")
+	}
 	if a.AlertEmailTo != "" {
 		g.say("  Operator alerts   email to %s via %s:%s", a.AlertEmailTo, a.AlertSMTPHost, a.AlertSMTPPort)
 	} else if a.AlertWebhookURL != "" {
