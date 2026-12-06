@@ -64,6 +64,7 @@ on:
       - 'scripts/install-build-preflight.sh'
       - 'scripts/install-guided.sh'
       - 'scripts/install-host-preflight.sh'
+      - 'scripts/prebuilt-binaries.sh'
       - 'cmd/stepanel-root/**'
       - '.github/workflows/install-smoke.yml'
   workflow_dispatch:

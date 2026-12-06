@@ -211,9 +211,35 @@ installation on Ubuntu 24.04; see [tagged release status](#tagged-release-status
 For current-source Beta installation, use the guided path below only on a
 disposable or staging host.
 
+### Pre-built binaries
+
+For each `main` commit that passes CI integration, the **Edge binaries**
+workflow publishes static Linux binaries (amd64 and arm64) of StePanel, its
+root broker, `stepanelctl` and StePanel's Caddy build on the `edge-builds`
+pre-release. When the checkout is a clean copy of the official repository,
+the guided installer downloads the bundle for exactly that commit instead of
+installing Go and compiling, which takes seconds and little memory. It uses
+the bundle only if:
+
+- the download is complete and matches its SHA-256 file;
+- it contains exactly the four expected programs, as regular files;
+- the StePanel programs record, in Go's build information, that they were
+  built from this exact commit with no local changes.
+
+Otherwise it says why and builds from source as below. The bundle comes from
+the same GitHub repository over HTTPS as the source checkout, so it rests on
+the same trust. Each bundle also carries a GitHub build-provenance
+attestation you can check independently:
+`gh attestation verify stepanel-edge-COMMIT-linux-amd64.tar.gz --repo cyberducttape/StePanel`.
+To always compile on the server, set `STEPANEL_BUILD_FROM_SOURCE=1`. Bundles
+appear shortly after CI passes, and the 30 newest commits are kept; an older
+or unpublished commit is built from source.
+
 ### Build resources
 
-Installing from source compiles StePanel and a custom Caddy on the server.
+When no pre-built bundle is used, installing from source compiles StePanel
+and a custom Caddy on the server. The one-command bootstrap checks first
+whether the bundle exists and applies the limits below only when it does not.
 Measured on 2026-12-06 with two compile jobs and cold build caches, as a
 2-CPU VPS runs it:
 
@@ -235,9 +261,7 @@ sudo mkswap /swapfile && sudo swapon /swapfile
 ```
 
 Add `/swapfile none swap sw 0 0` to `/etc/fstab` to keep it after a reboot.
-The running panel needs far less memory than the build. Verified prebuilt
-binaries will replace source builds as the default once a stable release
-passes its gates.
+The running panel needs far less memory than the build.
 
 The build uses only the Go version `go.mod` pins. An installed Go of exactly
 that version is used. Otherwise the pinned release is downloaded and checked

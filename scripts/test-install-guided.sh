@@ -23,6 +23,7 @@ cp "$repo/scripts/install-guided.sh" "$fake_repo/scripts/install-guided.sh"
 cp "$repo/scripts/install-build-preflight.sh" "$fake_repo/scripts/install-build-preflight.sh"
 cp "$repo/scripts/install-host-preflight.sh" "$fake_repo/scripts/install-host-preflight.sh"
 cp "$repo/scripts/go-toolchain.sh" "$fake_repo/scripts/go-toolchain.sh"
+cp "$repo/scripts/prebuilt-binaries.sh" "$fake_repo/scripts/prebuilt-binaries.sh"
 cat > "$fake_repo/scripts/build-caddy.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail

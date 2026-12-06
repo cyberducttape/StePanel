@@ -91,7 +91,7 @@ mkdir -p "$tmp/systemd" "$tmp/root"
 printf 'MemTotal:        2015000 kB\nSwapTotal:        1048576 kB\n' > "$tmp/meminfo"
 export STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_VIRT=none \
   STEPANEL_GET_ROOT="$tmp/root" STEPANEL_GET_MEMINFO="$tmp/meminfo" STEPANEL_GET_FREE_KIB=20000000 \
-  STEPANEL_GET_FSTYPE__var_www=ext4 STEPANEL_GET_FSTYPE__home=ext4
+  STEPANEL_GET_FSTYPE__var_www=ext4 STEPANEL_GET_FSTYPE__home=ext4 STEPANEL_GET_PREBUILT=0
 
 run_get() {
   local log=$1 os=$2
@@ -239,6 +239,24 @@ expect_refused filesystem '/home is on a btrfs filesystem' STEPANEL_GET_FSTYPE__
 printf 'MemTotal:        1000000 kB\nSwapTotal:              0 kB\n' > "$tmp/lowmem"
 expect_refused memory 'needs at least 2 GiB of RAM plus swap' STEPANEL_GET_MEMINFO="$tmp/lowmem"
 expect_refused disk 'needs about 3 GiB free' STEPANEL_GET_FREE_KIB=1000000
+
+# With this commit's verified binaries published nothing is compiled, so a
+# small server is not asked for build memory or build disk space.
+small_out=$(env STEPANEL_GET_PREBUILT=1 STEPANEL_GET_MEMINFO="$tmp/lowmem" STEPANEL_GET_FREE_KIB=1000000 HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --edge 2>&1 </dev/null) || true
+grep -Fq 'Pre-built binaries are published for this version' <<<"$small_out" || { echo "small server: pre-built binaries not noted: $small_out" >&2; exit 1; }
+if grep -Fq 'needs at least 2 GiB of RAM plus swap' <<<"$small_out" || grep -Fq 'needs about 3 GiB free' <<<"$small_out"; then
+  echo "small server: build requirements applied although nothing is compiled: $small_out" >&2; exit 1
+fi
+: > "$log"
+# The real lookup trusts only the official repository.
+# shellcheck disable=SC1090
+. <(sed -n '/^prebuilt_bundle_published() {/,/^}/p' "$get")
+if STEPANEL_GET_PREBUILT='' prebuilt_bundle_published https://github.com/someone/fork.git main x86_64; then
+  echo 'a fork was treated as having published binaries' >&2; exit 1
+fi
+if STEPANEL_GET_PREBUILT='' STEPANEL_BUILD_FROM_SOURCE=1 prebuilt_bundle_published https://github.com/cyberducttape/StePanel.git main x86_64; then
+  echo 'STEPANEL_BUILD_FROM_SOURCE=1 still skipped the build checks' >&2; exit 1
+fi
 
 # The bootstrap refuses a checkout with untracked files, so everything the
 # guided installer builds into the checkout must be ignored, or rerunning the

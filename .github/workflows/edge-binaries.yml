@@ -1,0 +1,111 @@
+name: Edge binaries
+
+# Publishes pre-built binaries for each main commit that passed CI
+# integration, so the guided installer can skip installing Go and compiling
+# on small servers. Each bundle is named by its full commit SHA, carries a
+# SHA-256 file and a GitHub build-provenance attestation, and is attached to
+# the rolling "edge-builds" pre-release. Older bundles are pruned.
+on:
+  workflow_run:
+    workflows:
+      - CI integration
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: stepanel-edge-binaries
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # workflow_run matches branches by name, which a fork can reuse: accept
+    # only successful pushes to this repository.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the tested commit
+        id: source
+        env:
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "expected a full commit SHA, got: $COMMIT" >&2; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" origin/main || { echo "$COMMIT is not on main" >&2; exit 1; }
+          git checkout --quiet --detach "$COMMIT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Build bundles
+        # Outside the checkout: Go marks a build from a tree with untracked
+        # files as modified, and the installer refuses modified builds.
+        env:
+          DIST: ${{ runner.temp }}/dist
+        run: |
+          mkdir -p "$DIST"
+          for arch in amd64 arm64; do
+            bash scripts/package-edge-binaries.sh "$arch" "$DIST"
+          done
+          ls -l "$DIST"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edge-binaries
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    # Runs no repository code: it only attests and uploads the built files.
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: edge-binaries
+          path: dist
+      - name: Verify bundle checksums
+        working-directory: dist
+        run: sha256sum -c -- *.sha256
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Publish to the edge-builds pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          if ! gh release view edge-builds >/dev/null 2>&1; then
+            gh release create edge-builds --prerelease --target "$COMMIT" --title 'Edge builds (pre-built binaries for tested main commits)' \
+              --notes 'Pre-built binaries the guided installer downloads for a matching main commit. Not a release: see docs/INSTALLATION.md.'
+          fi
+          gh release upload edge-builds --clobber dist/*
+          # Keep the 30 newest commits' bundles.
+          gh release view edge-builds --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[].name' |
+            sed -n 's/^stepanel-edge-\([0-9a-f]\{40\}\)-linux-.*/\1/p' | awk '!seen[$0]++' | tail -n +31 |
+            while read -r old; do
+              gh release view edge-builds --json assets --jq ".assets[].name | select(startswith(\"stepanel-edge-$old-\"))" |
+                while read -r asset; do gh release delete-asset edge-builds "$asset" --yes; done
+            done

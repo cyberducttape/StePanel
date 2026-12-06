@@ -66,7 +66,7 @@ if [[ " ${install_args[*]} " == *' --staging-only '* ]]; then
   echo 'STAGING ONLY selected: backup storage setup is skipped. This host must not host customer production data; user quotas and isolation checks remain mandatory.'
 fi
 if [[ " ${install_args[*]} " == *' --dry-run '* ]]; then
-  echo 'Dry-run previews host installation changes only; this wrapper still builds local binaries, and guided setup may save settings or rclone credentials.'
+  echo 'Dry-run previews host installation changes only; this wrapper still downloads or builds local binaries, and guided setup may save settings or rclone credentials.'
 fi
 
 if (( config_seen )); then
@@ -151,11 +151,29 @@ if (( config_seen )); then
   esac
 fi
 
-preflight_failed=0
-if ! bash "$repo_root/scripts/install-build-preflight.sh"; then
-  preflight_failed=1
-fi
+build_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-guided-build.XXXXXX")
+publish_tmps=()
+pending_journal=
+cleanup() {
+  local status=$?
+  recover_interrupted_publish || echo 'Could not recover the previous binary set; rerun the guided build to retry recovery.' >&2
+  local temporary
+  for temporary in "${publish_tmps[@]}"; do
+    [[ -z $temporary ]] || rm -f -- "$temporary"
+  done
+  [[ -z $pending_journal ]] || rm -rf -- "$pending_journal"
+  rm -rf -- "$build_dir"
+  return "$status"
+}
+trap cleanup EXIT
 
+case "$(uname -m)" in
+  x86_64|amd64) host_arch=amd64 ;;
+  aarch64|arm64) host_arch=arm64 ;;
+  *) host_arch=unsupported ;;
+esac
+
+preflight_failed=0
 existing_install=0
 # An attempt that stopped while only inspecting the host is safe to retry.
 # A mutating journal without a completed commit requires recovery review,
@@ -195,41 +213,46 @@ else
     preflight_failed=1
   fi
 fi
+# Prefer the verified pre-built binaries for this exact commit: no compiler
+# download and no compile, which is what makes a small VPS slow or fail. Only
+# when they are unavailable does the build need its memory and disk check.
+prebuilt=0
+prebuilt_dir="$build_dir/prebuilt"
+if (( ! preflight_failed )); then
+  . "$repo_root/scripts/prebuilt-binaries.sh"
+  mkdir -p -- "$prebuilt_dir"
+  if stepanel_fetch_prebuilt "$repo_root" "$prebuilt_dir" "$host_arch"; then
+    prebuilt=1
+  fi
+fi
+if (( ! prebuilt )) && ! bash "$repo_root/scripts/install-build-preflight.sh"; then
+  preflight_failed=1
+fi
 if (( preflight_failed )); then
   echo 'Prerequisite checks found blockers. Resolve every item above before downloading Go or building StePanel.' >&2
   exit 1
 fi
 
-build_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-guided-build.XXXXXX")
-publish_tmps=()
-pending_journal=
-cleanup() {
-  local status=$?
-  recover_interrupted_publish || echo 'Could not recover the previous binary set; rerun the guided build to retry recovery.' >&2
-  local temporary
-  for temporary in "${publish_tmps[@]}"; do
-    [[ -z $temporary ]] || rm -f -- "$temporary"
-  done
-  [[ -z $pending_journal ]] || rm -rf -- "$pending_journal"
-  rm -rf -- "$build_dir"
-  return "$status"
-}
-trap cleanup EXIT
-
-. "$repo_root/scripts/go-toolchain.sh"
-stepanel_prepare_go "$repo_root" "$build_dir"
-
-run_go() {
-  stepanel_go "$@"
-}
-
-echo 'Building StePanel with the repository-pinned Go toolchain as your user...'
-(
-  cd "$repo_root"
+if (( prebuilt )); then
   for binary in stepanel stepanel-root stepanelctl; do
-    run_go build -trimpath -o "$build_dir/$binary" "./cmd/$binary"
+    install -m 0755 -- "$prebuilt_dir/$binary" "$build_dir/$binary"
   done
-)
+else
+  . "$repo_root/scripts/go-toolchain.sh"
+  stepanel_prepare_go "$repo_root" "$build_dir"
+
+  run_go() {
+    stepanel_go "$@"
+  }
+
+  echo 'Building StePanel with the repository-pinned Go toolchain as your user...'
+  (
+    cd "$repo_root"
+    for binary in stepanel stepanel-root stepanelctl; do
+      run_go build -trimpath -o "$build_dir/$binary" "./cmd/$binary"
+    done
+  )
+fi
 
 # Prepare a durable rollback journal before any binary is published. If the
 # process is interrupted between renames, the next invocation restores the
@@ -308,20 +331,23 @@ elif [[ -n ${config_path:-} ]]; then
 fi
 selected_web_server=${selected_web_server:-caddy}
 if [[ $selected_web_server == caddy ]]; then
-  case "$(uname -m)" in
-    x86_64|amd64) caddy_arch=amd64 ;;
-    aarch64|arm64) caddy_arch=arm64 ;;
-    *) echo "Caddy build does not support $(uname -m)." >&2; exit 1 ;;
-  esac
-  echo "Building only the selected native Caddy cache binary for linux/$caddy_arch..."
-  (
-    cd "$repo_root"
-    # Build Caddy with the same verified compiler as StePanel itself.
-    GOTOOLCHAIN=local STEPANEL_CADDY_TARGETS="$caddy_arch" STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
-  )
+  [[ $host_arch != unsupported ]] || { echo "Caddy build does not support $(uname -m)." >&2; exit 1; }
+  caddy_arch=$host_arch
+  if (( prebuilt )); then
+    echo "Using the verified pre-built Caddy cache binary for linux/$caddy_arch."
+    caddy_source="$prebuilt_dir/caddy"
+  else
+    echo "Building only the selected native Caddy cache binary for linux/$caddy_arch..."
+    (
+      cd "$repo_root"
+      # Build Caddy with the same verified compiler as StePanel itself.
+      GOTOOLCHAIN=local STEPANEL_CADDY_TARGETS="$caddy_arch" STEPANEL_CADDY_BUILD_DIR="$build_dir/caddy-build" GO="$STEPANEL_GO_BIN" bash scripts/build-caddy.sh
+    )
+    caddy_source="$build_dir/caddy-build/caddy_linux_$caddy_arch"
+  fi
   caddy_tmp=$(mktemp "$repo_root/.caddy.XXXXXX")
   publish_tmps+=("$caddy_tmp")
-  install -m 0755 "$build_dir/caddy-build/caddy_linux_$caddy_arch" "$caddy_tmp"
+  install -m 0755 "$caddy_source" "$caddy_tmp"
   mv -f -- "$caddy_tmp" "$repo_root/caddy"
   publish_tmps=()
 fi

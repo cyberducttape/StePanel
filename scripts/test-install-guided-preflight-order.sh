@@ -36,7 +36,8 @@ for setup_path in \
   scripts/get-stepanel.sh \
   scripts/install-build-preflight.sh \
   scripts/install-guided.sh \
-  scripts/install-host-preflight.sh; do
+  scripts/install-host-preflight.sh \
+  scripts/prebuilt-binaries.sh; do
   grep -Fq "      - '$setup_path'" "$smoke_workflow" || {
     echo "installed-host smoke does not trigger for setup path $setup_path" >&2
     exit 1

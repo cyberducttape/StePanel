@@ -104,7 +104,7 @@ main() {
 
   # Read-only: refuse a host StePanel cannot run on before installing a
   # package, creating an account, or touching quotas.
-  check_host_compatibility
+  check_host_compatibility "$repo_url" "$branch"
 
   if (( EUID == 0 )); then
     root_handoff "$family" "$repo_url" "$branch" "$admin_user" "$dir" "$dir_set" "${passthrough[@]}"
@@ -161,14 +161,43 @@ need_commands() {
   done
 }
 
+# prebuilt_bundle_published REPO_URL BRANCH ARCH reports, read-only, whether
+# verified pre-built binaries exist for the commit this run will install, so
+# the server does not need to compile. Anything uncertain answers no, which
+# keeps the build requirements. STEPANEL_GET_PREBUILT=1|0 pins the answer for
+# scripts/test-get-stepanel.sh.
+prebuilt_bundle_published() {
+  local repo_url=$1 branch=$2 arch=$3 commit
+  case ${STEPANEL_GET_PREBUILT:-} in
+    1) return 0 ;;
+    0) return 1 ;;
+  esac
+  [[ ${STEPANEL_BUILD_FROM_SOURCE:-0} != 1 ]] || return 1
+  case $repo_url in
+    https://github.com/cyberducttape/StePanel|https://github.com/cyberducttape/StePanel.git) ;;
+    *) return 1 ;;
+  esac
+  case $arch in
+    x86_64|amd64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) return 1 ;;
+  esac
+  command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || return 1
+  commit=$(git ls-remote -- "$repo_url" "refs/heads/$branch" 2>/dev/null | awk 'NR == 1 { print $1 }') || return 1
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 1
+  curl --fail --silent --head --location --proto '=https' --max-time 15 --output /dev/null \
+    "https://github.com/cyberducttape/StePanel/releases/download/edge-builds/stepanel-edge-$commit-linux-$arch.tar.gz" 2>/dev/null
+}
+
 # check_host_compatibility inspects the host without changing it. Problems the
 # installer cannot fix (wrong architecture, no systemd, a container, another
 # control panel, an unsupported filesystem) stop here, before the first change.
 # Missing packages, quotas and swap are listed as things to prepare. Each fact
 # can be supplied by STEPANEL_GET_* for scripts/test-get-stepanel.sh.
 check_host_compatibility() {
+  local repo_url=${1:-} branch=${2:-main}
   local -a unsupported=() prepare=()
-  local arch virt mem_kib=0 swap_kib=0 key value _ free_kib fstype path existing marker
+  local arch virt mem_kib=0 swap_kib=0 key value _ free_kib fstype path existing marker prebuilt=0
   local root=${STEPANEL_GET_ROOT:-}
   step 'Checking this server (read-only)'
 
@@ -205,6 +234,15 @@ check_host_compatibility() {
     fi
   done
 
+  # Compiling is what needs 2 GiB of memory and 3 GiB of disk. When this
+  # commit's verified binaries are published, nothing is compiled here; if
+  # they turn out to be unusable later, the guided installer repeats the
+  # build checks before downloading a compiler.
+  if prebuilt_bundle_published "$repo_url" "$branch" "$arch"; then
+    prebuilt=1
+    note 'Pre-built binaries are published for this version, so nothing is compiled on this server.'
+  fi
+
   while IFS=': ' read -r key value _; do
     case $key in
       MemTotal) mem_kib=$value ;;
@@ -215,7 +253,7 @@ check_host_compatibility() {
     note "Memory: $(( mem_kib / 1024 )) MiB RAM, $(( swap_kib / 1024 )) MiB swap"
     # Building from source peaks near 2 GiB (the Caddy build, measured with
     # two compile jobs); see docs/INSTALLATION.md#build-resources.
-    if (( mem_kib + swap_kib < 2 * 1024 * 1024 )); then
+    if (( ! prebuilt && mem_kib + swap_kib < 2 * 1024 * 1024 )); then
       prepare+=("Building StePanel from source needs at least 2 GiB of RAM plus swap; this server has $(( (mem_kib + swap_kib) / 1024 )) MiB. Add swap first, for example: sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile (see docs/INSTALLATION.md#build-resources).")
     fi
   fi
@@ -224,7 +262,7 @@ check_host_compatibility() {
   if [[ -z $free_kib ]] && command -v df >/dev/null 2>&1; then
     free_kib=$(df -Pk -- "${HOME:-/}" 2>/dev/null | { read -r _; read -r _ _ _ value _; printf '%s' "${value:-}"; }) || free_kib=
   fi
-  if [[ $free_kib =~ ^[0-9]+$ ]]; then
+  if [[ $free_kib =~ ^[0-9]+$ ]] && (( ! prebuilt )); then
     note "Free disk space for the source build: $(( free_kib / 1024 )) MiB"
     (( free_kib >= 3 * 1024 * 1024 )) ||
       prepare+=("The source build needs about 3 GiB free (toolchain, module and build caches); free some space on the filesystem holding ${HOME:-/}.")
