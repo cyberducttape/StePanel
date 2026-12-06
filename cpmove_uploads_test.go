@@ -192,6 +192,85 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	}
 }
 
+func TestQueuedRestorePinsCPMoveArchiveAgainstDiscardAndRetention(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "pinned-restore-archive"
+	archivePath := cpmoveUploadPath(cfg.ImportRoot, id)
+	archive := []byte("validated archive")
+	if err := os.WriteFile(archivePath, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(archive)
+	upload := cpmoveUpload{ID: id, Path: archivePath, Filename: "customer.tar.gz", Size: int64(len(archive)), SHA256: hex.EncodeToString(checksum[:]), Owner: "alice", CreatedAt: time.Now().Add(-48 * time.Hour), ExpiresAt: time.Now().Add(-time.Hour)}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveRequest{UploadID: id, Filename: upload.Filename, Size: upload.Size, User: "alice", Actor: "alice"})
+	if _, err := jobs.Enqueue("cpmove.restore", "alice", "restore-pinned-archive", payload, 3); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	response := httptest.NewRecorder()
+	app.discardCPMoveUpload(response, httptest.NewRequest(http.MethodDelete, "/api/cpmove/uploads/"+id, nil), "alice")
+	if response.Code != http.StatusConflict {
+		t.Fatalf("discard status=%d body=%s, want active-restore conflict", response.Code, response.Body.String())
+	}
+	if err := CleanupImportStages(cfg.ImportRoot, time.Hour, jobs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(archivePath); err != nil {
+		t.Fatalf("retention removed an archive referenced by an active restore: %v", err)
+	}
+}
+
+func TestInspectionRequestReturnsExistingJobWithoutWaitingForWorkerLock(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "inspection-already-queued"
+	archivePath := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(archivePath, []byte("archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveInspectionRequest{UploadID: id, Owner: "alice"})
+	job, err := jobs.Enqueue("cpmove.inspect", "alice", "inspection-already-queued", payload, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := cpmoveUpload{ID: id, Path: archivePath, Filename: "customer.tar.gz", Size: int64(len("archive")), Owner: "alice", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), InspectionState: "pending", InspectionJobID: job.ID}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	workerLock, err := acquireCPMoveUploadLock(cfg.ImportRoot, id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workerLock.Close()
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	responseCh := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/cpmove/inspect", strings.NewReader(`{"upload_id":"`+id+`"}`))
+		request.Header.Set("Content-Type", "application/json")
+		app.inspect(response, request)
+		responseCh <- response
+	}()
+	select {
+	case response := <-responseCh:
+		if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), job.ID) {
+			t.Fatalf("inspection response status=%d body=%s", response.Code, response.Body.String())
+		}
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("inspection request blocked behind the worker's archive lock")
+	}
+}
+
 func TestCPMoveChunkIdleBodyGuardTimesOutStalledClient(t *testing.T) {
 	previous := uploadIdleTimeout
 	uploadIdleTimeout = 300 * time.Millisecond

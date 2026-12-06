@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
 )
@@ -237,12 +238,54 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload is missing, expired, or belongs to another operator", 404)
 		return
 	}
-	if upload.InspectionState == "pending" || upload.Inspection == nil {
-		http.Error(w, "archive inspection is still pending; wait for verification before planning the import", http.StatusConflict)
-		return
-	}
 	if upload.InspectionState == "failed" {
 		http.Error(w, "archive failed inspection and cannot be imported", http.StatusUnprocessableEntity)
+		return
+	}
+	if upload.InspectionState == "pending" && upload.InspectionJobID != "" {
+		if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, upload.InspectionJobID); jobErr != nil {
+			http.Error(w, "archive inspection status is unavailable", http.StatusServiceUnavailable)
+			return
+		} else if active {
+			writeCPMoveInspectionAccepted(w, upload.ID, upload.InspectionJobID)
+			return
+		}
+	}
+	if upload.Inspection == nil || upload.InspectionState == "pending" {
+		lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, true)
+		if lockErr != nil {
+			if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
+				if latest, readErr := readCPMoveUpload(a.Config.ImportRoot, upload.ID); readErr == nil && latest.Owner == actor && latest.InspectionState == "pending" && latest.InspectionJobID != "" {
+					if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, latest.InspectionJobID); jobErr == nil && active {
+						writeCPMoveInspectionAccepted(w, latest.ID, latest.InspectionJobID)
+						return
+					}
+				}
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "archive inspection is being scheduled; retry shortly", http.StatusConflict)
+				return
+			}
+			http.Error(w, "archive inspection is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		latest, readErr := readCPMoveUpload(a.Config.ImportRoot, upload.ID)
+		if readErr != nil || latest.Owner != actor {
+			_ = lock.Close()
+			http.Error(w, "upload is missing, expired, or belongs to another operator", http.StatusNotFound)
+			return
+		}
+		if latest.InspectionState == "failed" {
+			_ = lock.Close()
+			http.Error(w, latest.InspectionError, http.StatusUnprocessableEntity)
+			return
+		}
+		job, queueErr := a.ensureCPMoveInspectionJobLocked(&latest)
+		closeErr := lock.Close()
+		if queueErr != nil || closeErr != nil {
+			http.Error(w, "could not queue archive verification", http.StatusServiceUnavailable)
+			return
+		}
+		writeCPMoveInspectionAccepted(w, latest.ID, job.ID)
 		return
 	}
 	plan, err := a.makeCPMoveDestinationPlan(upload, request.User, request.RestoreDatabases)

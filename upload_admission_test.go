@@ -1032,7 +1032,7 @@ func TestInspectReleasesReservationAfterSuccessfulUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Config: cfg, Auth: Auth{}, Metrics: NewMetrics()}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Metrics: NewMetrics()}
 	response := httptest.NewRecorder()
 	app.inspect(response, archiveUploadRequest(t, "/api/cpmove/inspect", "backup", "cpmove-account.tar.gz", archive))
 	if response.Code != http.StatusOK {
@@ -1040,6 +1040,101 @@ func TestInspectReleasesReservationAfterSuccessfulUpload(t *testing.T) {
 	}
 	if held := app.capacityLedger().heldBytes(cfg.ImportRoot); held != 0 {
 		t.Fatalf("completed upload kept %d reserved bytes", held)
+	}
+}
+
+func TestLegacyCPMoveUploadPersistsInspectionForDestinationPlanning(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	archive, err := os.ReadFile(makeTarGz(t, map[string]string{
+		"cpmove-alice/userdata/main":                   sampleUserdataMain,
+		"cpmove-alice/userdata/alice.example.com":      "documentroot: /home/alice/public_html\n",
+		"cpmove-alice/userdata/shop.alice.example.com": "documentroot: /home/alice/public_html/shop\n",
+		"cpmove-alice/homedir/public_html/index.php":   "<?php",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Metrics: NewMetrics()}
+	response := httptest.NewRecorder()
+	app.inspect(response, archiveUploadRequest(t, "/api/cpmove/inspect", "backup", "cpmove-alice.tar.gz", archive))
+	if response.Code != http.StatusOK {
+		t.Fatalf("legacy upload status=%d body=%s", response.Code, response.Body.String())
+	}
+	var result CPMoveInspectionResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	upload, err := readCPMoveUpload(cfg.ImportRoot, result.UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upload.InspectionState != "ready" || upload.Inspection == nil || upload.DomainInventoryStatus != "complete" || len(upload.DomainMappings) < 2 || len(upload.DNSZones) != len(upload.Inspection.DNSZones) {
+		t.Fatalf("legacy inspection metadata was not fully persisted: %+v", upload)
+	}
+	plan, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Mappings) < 2 {
+		t.Fatalf("destination plan lost inspected source domains: %+v", plan)
+	}
+}
+
+func TestDestinationPlanMigratesPreInspectionUploadThroughDurableJob(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	archivePath := makeTarGz(t, map[string]string{
+		"cpmove-alice/userdata/main":                   sampleUserdataMain,
+		"cpmove-alice/userdata/alice.example.com":      "documentroot: /home/alice/public_html\n",
+		"cpmove-alice/userdata/shop.alice.example.com": "documentroot: /home/alice/public_html/shop\n",
+		"cpmove-alice/homedir/public_html/index.php":   "<?php",
+	})
+	archive, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "preinspection-legacy"
+	path := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(path, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum, err := fileSHA256(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := cpmoveUpload{ID: id, Path: path, Filename: "legacy.tar.gz", Size: int64(len(archive)), SHA256: checksum, Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
+	if err := persistCPMoveUpload(cfg.ImportRoot, legacy); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	request := httptest.NewRequest(http.MethodPost, "/api/cpmove/plan", strings.NewReader(`{"upload_id":"`+id+`","username":"alice"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	app.cpmovePlan(response, request)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("legacy plan migration status=%d body=%s", response.Code, response.Body.String())
+	}
+	var accepted map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &accepted); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := jobs.Get(accepted["inspection_job_id"].(string))
+	if !ok {
+		t.Fatal("legacy upload was not queued for durable inspection")
+	}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	inspected, err := readCPMoveUpload(cfg.ImportRoot, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := app.makeCPMoveDestinationPlan(inspected, "alice", false)
+	if err != nil || inspected.DomainInventoryStatus != "complete" || len(plan.Mappings) < 2 {
+		t.Fatalf("migrated inspection did not produce the destination plan: status=%q mappings=%+v err=%v", inspected.DomainInventoryStatus, plan.Mappings, err)
 	}
 }
 

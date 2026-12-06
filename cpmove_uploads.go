@@ -320,6 +320,15 @@ func (a *App) discardCPMoveUpload(w http.ResponseWriter, r *http.Request, owner 
 		return
 	}
 	defer lock.Close()
+	referenced, refErr := a.cpmoveUploadHasActiveRestore(id)
+	if refErr != nil {
+		http.Error(w, "restore job state is unavailable; staged archive was retained", http.StatusServiceUnavailable)
+		return
+	}
+	if referenced {
+		http.Error(w, "this archive is queued or in use by a restore; discard it after the restore finishes", http.StatusConflict)
+		return
+	}
 	if partial, err := readResumableCPMoveUpload(a.Config.ImportRoot, id); err == nil && partial.Owner == owner {
 		for _, path := range []string{cpmovePartialPath(a.Config.ImportRoot, id), cpmovePartialMetadataPath(a.Config.ImportRoot, id)} {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -343,9 +352,47 @@ func (a *App) discardCPMoveUpload(w http.ResponseWriter, r *http.Request, owner 
 	http.NotFound(w, r)
 }
 
+func (a *App) cpmoveUploadHasActiveRestore(uploadID string) (bool, error) {
+	if a.Jobs == nil {
+		return false, errors.New("job store is unavailable")
+	}
+	payloads, err := a.Jobs.ActivePayloads("cpmove.restore")
+	if err != nil {
+		return false, err
+	}
+	for _, payload := range payloads {
+		var request durableCPMoveRequest
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return false, err
+		}
+		if request.UploadID == uploadID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type durableCPMoveInspectionRequest struct {
 	UploadID string `json:"upload_id"`
 	Owner    string `json:"owner"`
+}
+
+func writeCPMoveInspectionAccepted(w http.ResponseWriter, uploadID, jobID string) {
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"upload_id": uploadID, "inspection_state": "pending", "inspection_job_id": jobID,
+		"status_url": "/api/jobs/" + jobID,
+	})
+}
+
+func activeCPMoveInspectionJob(jobs *Jobs, jobID string) (Job, bool, error) {
+	if jobs == nil || jobID == "" {
+		return Job{}, false, nil
+	}
+	job, ok, err := jobs.GetWithError(jobID)
+	if err != nil || !ok {
+		return Job{}, false, err
+	}
+	return job, job.State == "queued" || job.State == "running", nil
 }
 
 // ensureCPMoveInspectionJobLocked must be called while holding the stable
@@ -373,7 +420,7 @@ func (a *App) ensureCPMoveInspectionJobLocked(upload *cpmoveUpload) (Job, error)
 	}
 	if upload.InspectionState == "pending" && upload.InspectionJobID != "" {
 		job, ok, getErr := a.Jobs.GetWithError(upload.InspectionJobID)
-		if getErr == nil && ok && job.State != "failed" && job.State != "dead-letter" && job.State != "cancelled" {
+		if getErr == nil && ok && (job.State == "queued" || job.State == "running") {
 			return job, nil
 		}
 	}
@@ -467,21 +514,34 @@ func (a *App) handleCPMoveInspectionJob(ctx context.Context, job Job) ([]byte, e
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() != upload.Size || !stat.ModTime().Equal(originalModTime) {
 		return nil, errors.New("staged cPanel archive changed during inspection")
 	}
-	upload.SHA256 = checksum
-	upload.ExpandedBytes = inspection.ExpandedBytes
-	upload.DatabaseBytes = inspection.DatabaseBytes
-	upload.PathObjects = inspection.pathObjects
-	upload.Inspection = &inspection
-	upload.FileModTimeUnixNano = stat.ModTime().UnixNano()
-	upload.InspectionState = "ready"
-	upload.InspectionJobID = job.ID
-	upload.InspectionError = ""
+	applyCPMoveInspection(&upload, inspection, checksum, stat.ModTime(), job.ID)
 	if err := persistCPMoveUpload(a.Config.ImportRoot, upload); err != nil {
 		return nil, fmt.Errorf("persist cPanel inspection result: %w", err)
 	}
 	response := inspection.response(upload.ID, a.Config)
 	response.Compatibility = cpmoveCompatibilityChecks(a.Config, inspection)
 	return json.Marshal(response)
+}
+
+// applyCPMoveInspection is the single metadata mapping for both multipart
+// uploads and resumable uploads inspected by a durable worker. Keep planning
+// inputs and the user-facing inspection snapshot in sync.
+func applyCPMoveInspection(upload *cpmoveUpload, info CPMoveInfo, checksum string, modified time.Time, jobID string) {
+	info.UploadID = upload.ID
+	upload.SHA256 = checksum
+	upload.ExpandedBytes = info.ExpandedBytes
+	upload.DatabaseBytes = info.DatabaseBytes
+	upload.PathObjects = info.pathObjects
+	upload.Inspection = &info
+	upload.FileModTimeUnixNano = modified.UnixNano()
+	upload.InspectionState = "ready"
+	upload.InspectionJobID = jobID
+	upload.InspectionError = ""
+	upload.DomainMappings = append([]MigrationDomainMapping(nil), info.DomainMappings...)
+	upload.DomainInventoryStatus = info.DomainInventoryStatus
+	upload.DomainInventoryDetails = info.DomainInventoryDetails
+	upload.DNSZones = append([]string(nil), info.DNSZones...)
+	upload.DNSZoneOmitted = info.DNSZoneOmitted
 }
 
 func persistCPMoveUpload(root string, upload cpmoveUpload) error {

@@ -3,6 +3,7 @@ package stepanel
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -182,7 +183,23 @@ func isTemporaryImportStage(name string) bool {
 // older than maxAge, and temporary scratch trees abandoned for longer than
 // orphanedStagingMinAge. A live stage lease always prevents removal. A missing
 // root has nothing to clean.
-func CleanupImportStages(root string, maxAge time.Duration) error {
+func CleanupImportStages(root string, maxAge time.Duration, jobStores ...*Jobs) error {
+	activeCPMoveUploads := map[string]struct{}{}
+	if len(jobStores) > 0 && jobStores[0] != nil {
+		payloads, err := jobStores[0].ActivePayloads("cpmove.restore")
+		if err != nil {
+			return fmt.Errorf("read active cPanel restore references before import cleanup: %w", err)
+		}
+		for _, payload := range payloads {
+			var request durableCPMoveRequest
+			if err := json.Unmarshal(payload, &request); err != nil {
+				return fmt.Errorf("decode active cPanel restore reference before import cleanup: %w", err)
+			}
+			if cpmoveUploadIDPattern.MatchString(request.UploadID) {
+				activeCPMoveUploads[request.UploadID] = struct{}{}
+			}
+		}
+	}
 	coordination, err := acquireImportStageCoordination(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -273,7 +290,7 @@ func CleanupImportStages(root string, maxAge time.Duration) error {
 			}
 			continue
 		}
-		if handled, err := cleanupCPMoveUploadArtifact(root, entry.Name(), info.ModTime(), cutoff); handled || err != nil {
+		if handled, err := cleanupCPMoveUploadArtifact(root, entry.Name(), info.ModTime(), cutoff, activeCPMoveUploads); handled || err != nil {
 			if err != nil {
 				return err
 			}
@@ -318,7 +335,7 @@ func CleanupImportStages(root string, maxAge time.Duration) error {
 // lifecycle object and shares the stable per-upload lock with writes,
 // finalization and discard. Lock files are intentionally retained so lock
 // coordination cannot split across inode replacements.
-func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff time.Time) (bool, error) {
+func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff time.Time, activeReferences ...map[string]struct{}) (bool, error) {
 	var id string
 	switch {
 	case strings.HasPrefix(name, "upload-") && strings.HasSuffix(name, ".partial"):
@@ -337,6 +354,11 @@ func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff t
 		// coordinated upload lifecycle. Let the generic orphan cleanup below
 		// remove them once their own retention cutoff has passed.
 		return false, nil
+	}
+	if len(activeReferences) > 0 {
+		if _, referenced := activeReferences[0][id]; referenced {
+			return true, nil
+		}
 	}
 	lock, err := acquireCPMoveUploadLock(root, id, true)
 	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {

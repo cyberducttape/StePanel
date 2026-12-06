@@ -3009,12 +3009,27 @@ func (j *Jobs) decodeDurableJob(state string, data []byte, leaseOwner, leaseToke
 	return item, nil
 }
 
-// ActivePayloads returns decrypted payloads of queued or running jobs of kind
-// in one SQL pass. It fails rather than exceeding the reconciliation limit.
+// ActivePayloads returns payloads of queued or running jobs of kind. The
+// durable path decrypts them in one SQL pass; the in-memory path is retained
+// for tests and development stores. It fails rather than exceeding the limit.
 func (j *Jobs) ActivePayloads(kind string) ([]json.RawMessage, error) {
+	if j == nil {
+		return nil, errors.New("job store is unavailable")
+	}
 	if j.db == nil {
-		// Durable jobs only exist with a control-plane database.
-		return nil, nil
+		j.mu.RLock()
+		defer j.mu.RUnlock()
+		payloads := make([]json.RawMessage, 0)
+		for _, item := range j.items {
+			if item == nil || item.Kind != kind || item.State != "queued" && item.State != "running" {
+				continue
+			}
+			payloads = append(payloads, append(json.RawMessage(nil), item.Payload...))
+			if len(payloads) > maxActivePayloads {
+				return nil, fmt.Errorf("active job payload query exceeds its %d-job safety limit", maxActivePayloads)
+			}
+		}
+		return payloads, nil
 	}
 	return j.activePayloads(`kind = ?`, []any{kind}, maxActivePayloads)
 }

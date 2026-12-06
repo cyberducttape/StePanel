@@ -823,7 +823,7 @@ func Main() {
 		} else if orphaned > 0 {
 			log.Printf("marked %d pending DNS change(s) without a durable job as failed", orphaned)
 		}
-		if err := CleanupImportStages(cfg.ImportRoot, time.Duration(cfg.StageRetentionHours)*time.Hour); err != nil {
+		if err := CleanupImportStages(cfg.ImportRoot, time.Duration(cfg.StageRetentionHours)*time.Hour, app.Jobs); err != nil {
 			app.observeStateError(state.NewCleanupError("import_stage_cleanup", err, "import stage cleanup during startup"))
 		}
 		if err := CleanupBackupStages(cfg.BackupRoot, orphanedStagingMinAge); err != nil {
@@ -947,7 +947,7 @@ func Main() {
 						TelemetryAudit(app.Config.AuditLog, "system", "job.dead_letter.expired", item.ID, fmt.Sprintf("kind=%s owner=%s dead-lettered=%s retention_days=%d", item.Kind, item.Owner, item.FinishedAt.Format(time.RFC3339), app.Config.DeadLetterRetentionDays))
 					}
 				}
-				if err := CleanupImportStages(app.Config.ImportRoot, time.Duration(app.Config.StageRetentionHours)*time.Hour); err != nil {
+				if err := CleanupImportStages(app.Config.ImportRoot, time.Duration(app.Config.StageRetentionHours)*time.Hour, app.Jobs); err != nil {
 					app.observeStateError(state.NewCleanupError("import_stage_cleanup", err, "import stage cleanup"))
 				}
 				if err := CleanupBackupStages(app.Config.BackupRoot, orphanedStagingMinAge); err != nil {
@@ -1253,6 +1253,15 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, upload.InspectionError, http.StatusUnprocessableEntity)
 			return
 		}
+		if upload.InspectionState == "pending" && upload.InspectionJobID != "" {
+			if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, upload.InspectionJobID); jobErr != nil {
+				http.Error(w, "archive inspection status is unavailable", http.StatusServiceUnavailable)
+				return
+			} else if active {
+				writeCPMoveInspectionAccepted(w, upload.ID, upload.InspectionJobID)
+				return
+			}
+		}
 		if upload.InspectionState == "ready" && upload.Inspection != nil && upload.FileModTimeUnixNano != 0 {
 			if stat, statErr := os.Stat(upload.Path); statErr == nil && stat.Mode().IsRegular() && stat.Size() == upload.Size && stat.ModTime().UnixNano() == upload.FileModTimeUnixNano {
 				info := *upload.Inspection
@@ -1267,8 +1276,19 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, false)
+		lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, true)
 		if lockErr != nil {
+			if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
+				if latest, readErr := readCPMoveUpload(a.Config.ImportRoot, upload.ID); readErr == nil && latest.Owner == a.Auth.UsernameForRequest(r) && latest.InspectionState == "pending" && latest.InspectionJobID != "" {
+					if _, active, jobErr := activeCPMoveInspectionJob(a.Jobs, latest.InspectionJobID); jobErr == nil && active {
+						writeCPMoveInspectionAccepted(w, latest.ID, latest.InspectionJobID)
+						return
+					}
+				}
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "archive inspection is being scheduled; retry shortly", http.StatusConflict)
+				return
+			}
 			http.Error(w, "staged archive inspection is unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -1289,7 +1309,7 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "could not queue archive verification", http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"upload_id": upload.ID, "inspection_state": "pending", "inspection_job_id": job.ID})
+		writeCPMoveInspectionAccepted(w, upload.ID, job.ID)
 		return
 	}
 	uploadID, err := randomSecret()
@@ -1342,7 +1362,14 @@ func (a *App) inspect(w http.ResponseWriter, r *http.Request) {
 	}
 	info.UploadID = uploadID
 	owner := a.Auth.UsernameForRequest(r)
-	metadata := cpmoveUpload{ID: uploadID, Path: archivePath, Filename: staged.Filename, Size: written, ExpandedBytes: info.ExpandedBytes, DatabaseBytes: info.DatabaseBytes, PathObjects: info.pathObjects, SHA256: staged.SHA256, Owner: owner, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(24 * time.Hour), DomainMappings: info.DomainMappings, DomainInventoryStatus: info.DomainInventoryStatus, DomainInventoryDetails: info.DomainInventoryDetails, DNSZones: info.DNSZones, DNSZoneOmitted: info.DNSZoneOmitted}
+	fileInfo, statErr := os.Stat(archivePath)
+	if statErr != nil || !fileInfo.Mode().IsRegular() || fileInfo.Size() != written {
+		_ = os.Remove(archivePath)
+		http.Error(w, "could not verify staged upload", http.StatusInternalServerError)
+		return
+	}
+	metadata := cpmoveUpload{ID: uploadID, Path: archivePath, Filename: staged.Filename, Size: written, Owner: owner, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(24 * time.Hour)}
+	applyCPMoveInspection(&metadata, info, staged.SHA256, fileInfo.ModTime(), "")
 	metadataBytes, marshalErr := json.Marshal(metadata)
 	metadataErr := marshalErr
 	if metadataErr == nil && owner != "" {
@@ -1861,6 +1888,16 @@ func (a *App) importBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	uploadID := strings.TrimSpace(r.FormValue("upload_id"))
 	actor := a.Auth.UsernameForRequest(r)
+	uploadLock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, uploadID, true)
+	if lockErr != nil {
+		if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
+			http.Error(w, "staged archive is being inspected or changed; retry shortly", http.StatusConflict)
+			return
+		}
+		http.Error(w, "staged archive is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer uploadLock.Close()
 	upload, err := readCPMoveUpload(a.Config.ImportRoot, uploadID)
 	if err != nil || upload.Owner != actor {
 		http.Error(w, "upload is missing, expired, or belongs to another operator", http.StatusNotFound)
