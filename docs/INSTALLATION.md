@@ -211,6 +211,39 @@ installation on Ubuntu 24.04; see [tagged release status](#tagged-release-status
 For current-source Beta installation, use the guided path below only on a
 disposable or staging host.
 
+### Build resources
+
+Installing from source compiles StePanel and a custom Caddy on the server.
+Measured on 2026-12-06 with two compile jobs and cold build caches, as a
+2-CPU VPS runs it:
+
+| Build step | Peak memory | Time | Build cache |
+| --- | --- | --- | --- |
+| StePanel, broker and CLI | 1.1 GiB | 2 min | 209 MiB |
+| Caddy with StePanel's modules | 2.0 GiB | 3 min | 725 MiB |
+
+The peaks are cgroup totals, including reclaimable page cache, so they are an
+upper bound. The one-command bootstrap and `scripts/install-build-preflight.sh`
+therefore require at least **2 GiB of RAM plus swap**, with no tighter cgroup
+memory limit on the session; 2 GiB free in the temporary directory; and 2 GiB
+free for the Go caches in your home directory. A 1 GB VPS can build after
+adding swap:
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+```
+
+Add `/swapfile none swap sw 0 0` to `/etc/fstab` to keep it after a reboot.
+The running panel needs far less memory than the build. Verified prebuilt
+binaries will replace source builds as the default once a stable release
+passes its gates.
+
+The build uses only the Go version `go.mod` pins. An installed Go of exactly
+that version is used. Otherwise the pinned release is downloaded and checked
+against its SHA-256 sum, and every build, Caddy included, runs with
+`GOTOOLCHAIN=local` so the environment cannot switch compilers.
+
 On Ubuntu 24.04, install Git and the small host utilities used by the
 bootstrap (curl, tar, and coreutils):
 

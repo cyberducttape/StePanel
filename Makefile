@@ -88,6 +88,7 @@ shell-contract-check:
 	bash scripts/test-install-db-admin-caddy.sh
 	bash scripts/test-install-confirm-plan.sh
 	bash scripts/test-enable-quotas.sh
+	bash scripts/test-install-build-preflight.sh
 	bash scripts/test-install-systemd-preflight.sh
 	bash scripts/test-install-quota-preflight.sh
 	bash scripts/test-install-package-preflight.sh
