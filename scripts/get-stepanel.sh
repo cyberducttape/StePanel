@@ -291,7 +291,8 @@ show_bootstrap_plan() {
   else
     note "Package manager: $([[ $family == apt ]] && printf apt-get || printf dnf); packages checked/installed: $package_list"
     if (( root_bootstrap )); then
-      note "Sudo account: reuse $admin_user if it exists with sudo/wheel access; otherwise create it and ask you to set its password."
+      note "Sudo account: reuse $admin_user if it exists with sudo/wheel access and can pass sudo; if it exists without sudo access, add it to the sudo/wheel group; otherwise create it and ask you to set its password."
+      note "An existing account's password is replaced only if it is locked or empty, and only after you confirm."
     else
       note 'Sudo account: already exists; no account changes are planned.'
     fi
@@ -404,6 +405,16 @@ offer_quotas() {
 # A fresh VPS often has only root. Install the packages, create a normal sudo
 # account with the existing bootstrap helper, and continue there: the build
 # and installer must not run as root.
+# sudo_account_usable succeeds when USER can actually pass sudo: a usable
+# password (passwd -S reports P, or PS on RHEL-family systems) or a
+# passwordless sudo rule. Group membership alone does not prove either.
+sudo_account_usable() {
+  local user=$1 status
+  status=$(passwd -S "$user" 2>/dev/null | { read -r _ value _ || true; printf '%s' "${value:-}"; })
+  [[ $status == P || $status == PS ]] && return 0
+  sudo -n -l -U "$user" 2>/dev/null | grep -Eq 'NOPASSWD: *ALL'
+}
+
 root_handoff() {
   local family=$1 repo_url=$2 branch=$3 admin_user=$4 dir=$5 dir_set=$6
   shift 6
@@ -428,6 +439,19 @@ root_handoff() {
   command -v runuser >/dev/null 2>&1 || fail 'runuser (util-linux) is required to continue as the new account.'
 
   if getent passwd "$admin_user" >/dev/null && id -nG "$admin_user" | tr ' ' '\n' | grep -Eqx 'sudo|wheel'; then
+    if ! sudo_account_usable "$admin_user"; then
+      # A locked or passwordless account in the sudo group would fail every
+      # sudo prompt later. Its password is the operator's: ask before
+      # replacing it, and never change it during a dry run.
+      note "The existing account $admin_user is in the sudo group but cannot pass sudo: its password is locked or empty and it has no passwordless sudo rule."
+      (( dry_run == 0 )) || fail "Nothing was changed. Set a password for $admin_user (passwd $admin_user) or choose another account with STEPANEL_BOOTSTRAP_USER, then rerun."
+      local reset_answer=''
+      read -r -p "Set a new password for $admin_user now? This replaces its current login password. [y/N]: " reset_answer <"$tty" || reset_answer=
+      [[ ${reset_answer,,} == y || ${reset_answer,,} == yes ]] ||
+        fail "The password of $admin_user was not changed. Set it with: passwd $admin_user, or choose another account with STEPANEL_BOOTSTRAP_USER, then rerun."
+      passwd "$admin_user" <"$tty" || fail "The password of $admin_user was not set."
+      sudo_account_usable "$admin_user" || fail "$admin_user still cannot pass sudo; check its account with: passwd -S $admin_user"
+    fi
     step "Using the existing sudo account $admin_user"
   else
     (( dry_run == 0 )) || fail "--dry-run needs an existing sudo account. No account was created; rerun as that account or use a normal installation to bootstrap one."

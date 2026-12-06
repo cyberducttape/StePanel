@@ -44,9 +44,20 @@ fi
 # retry, do not mistake that half-created account for a login-ready operator.
 # Also repair an existing locked or passwordless bootstrap account so the
 # guided installer can authenticate its sudo prompts.
+# passwd -S reports a usable password as P (Debian family) or PS (RHEL family).
 password_status=$(passwd -S "$username" 2>/dev/null | awk 'NR == 1 { print $2 }') || password_status=
-if [[ $account_created == 1 || $password_status != P ]]; then
+if [[ $account_created == 1 ]]; then
   echo "Set a password for $username. Use the VPS provider's console; this does not enable root SSH or password SSH login."
+  passwd "$username"
+elif [[ $password_status != P && $password_status != PS ]]; then
+  # The account already existed: its password belongs to its owner, so ask
+  # before replacing it rather than resetting it as part of the bootstrap.
+  echo "The existing account $username has a locked or empty password, so it cannot pass sudo."
+  read -r -p "Set a new password for $username now? This replaces its current login password. [y/N]: " reset_answer || reset_answer=
+  if [[ ${reset_answer,,} != y && ${reset_answer,,} != yes ]]; then
+    echo "The password of $username was not changed. Set it with: passwd $username, or choose another account with STEPANEL_BOOTSTRAP_USER, then rerun." >&2
+    exit 1
+  fi
   passwd "$username"
 fi
 getent group "$sudo_group" >/dev/null || groupadd "$sudo_group"

@@ -251,4 +251,24 @@ for name in "${built[@]}"; do
   git -C "$ROOT_DIR" check-ignore -q --no-index -- "$name" || { echo "guided installer output $name is not ignored by .gitignore" >&2; exit 1; }
 done
 
+# An existing sudo-group account is reused only when it can pass sudo: a
+# usable password (P on Debian, PS on RHEL) or a passwordless sudo rule.
+usable_stubs="$tmp/usable"
+mkdir -p "$usable_stubs"
+printf '#!/usr/bin/env bash\nprintf "%%s %%s 2026-01-01\\n" "$2" "$PASSWD_STATUS"\n' > "$usable_stubs/passwd"
+printf '#!/usr/bin/env bash\n[[ -n ${SUDO_RULES:-} ]] && printf "%%s\\n" "$SUDO_RULES"\nexit 0\n' > "$usable_stubs/sudo"
+chmod 0755 "$usable_stubs"/*
+usable_fn=$(sed -n '/^sudo_account_usable() {$/,/^}$/p' "$get")
+[[ -n $usable_fn ]] || { echo 'sudo_account_usable not found' >&2; exit 1; }
+account_usable() { PATH="$usable_stubs:$PATH" PASSWD_STATUS=$1 SUDO_RULES=${2:-} bash -c "$usable_fn"$'\n''sudo_account_usable operator'; }
+account_usable P || { echo 'a Debian account with a password was refused' >&2; exit 1; }
+account_usable PS || { echo 'a RHEL account with a password was refused' >&2; exit 1; }
+if account_usable L; then echo 'a locked account without passwordless sudo was reused' >&2; exit 1; fi
+if account_usable NP '    (ALL) ALL'; then echo 'a passwordless account needing a sudo password was reused' >&2; exit 1; fi
+account_usable LK '    (ALL) NOPASSWD: ALL' || { echo 'a passwordless-sudo account was refused' >&2; exit 1; }
+# Replacing an existing account's password always needs its own confirmation.
+grep -Fq 'Set a new password for $admin_user now? This replaces its current login password. [y/N]: ' "$get"
+grep -Fq 'Set a new password for $username now? This replaces its current login password. [y/N]: ' "$ROOT_DIR/scripts/bootstrap-root-user.sh"
+grep -Fq "[[ \$password_status != P && \$password_status != PS ]]" "$ROOT_DIR/scripts/bootstrap-root-user.sh"
+
 echo 'one-command bootstrap contract passed'
