@@ -10,6 +10,7 @@
 package setup
 
 import (
+	_ "embed"
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
@@ -27,6 +28,30 @@ import (
 	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/skip2/go-qrcode"
 )
+
+// dnsRoutingPolicy is also read by the install-time shell verifier, keeping
+// direct, proxy, and NAT classification behavior defined in one place.
+//
+//go:embed dns-routing-policy.tsv
+var dnsRoutingPolicy string
+
+type dnsPolicy struct {
+	classification string
+	summary        string
+}
+
+func dnsPolicyFor(mode string) dnsPolicy {
+	for _, line := range strings.Split(dnsRoutingPolicy, "\n") {
+		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) == 3 && fields[0] == mode {
+			return dnsPolicy{classification: fields[1], summary: fields[2]}
+		}
+	}
+	return dnsPolicy{classification: "compare", summary: "DNS should point directly to this server."}
+}
 
 // ErrCancelled is returned when the operator declines to continue or input
 // ends before the guide finishes.
@@ -504,14 +529,12 @@ type DNSReport struct {
 // diagnosePanelDNS explains, in plain steps, why hostname would not reach
 // this server yet. ok is true when every public record points here.
 func diagnosePanelDNS(hostname string, r DNSReport) (ok bool, problems []string) {
-	if r.Mode == "proxy" || r.Mode == "nat" {
+	policy := dnsPolicyFor(r.Mode)
+	if policy.classification == "unconfirmed" {
 		if len(r.IPv4)+len(r.IPv6) == 0 {
-			return false, []string{fmt.Sprintf("%s has no public A or AAAA record yet. Configure DNS at your CDN, load balancer, or DNS provider, then check again.", hostname)}
+			return false, []string{fmt.Sprintf("%s has no public A or AAAA record yet. %s", hostname, policy.summary)}
 		}
-		if r.Mode == "proxy" {
-			return false, []string{fmt.Sprintf("Public DNS for %s resolves, but CDN or reverse-proxy routing cannot be confirmed from this server. Verify the proxy origin and that it forwards ports 80 and 443 here.", hostname)}
-		}
-		return false, []string{fmt.Sprintf("Public DNS for %s resolves, but NAT or load-balancer forwarding cannot be confirmed from this server. Verify the public listener forwards ports 80 and 443 to this host.", hostname)}
+		return false, []string{fmt.Sprintf("Public DNS for %s resolves, but routing cannot be confirmed from this server. %s", hostname, policy.summary)}
 	}
 	contains := func(list []string, value string) bool {
 		for _, item := range list {
@@ -634,7 +657,7 @@ func (g *Guide) checkPanelDNS(hostname, mode string) (bool, error) {
 			g.say("  ✓ %s points to this server in public DNS.", hostname)
 			return true, nil
 		}
-		if mode == "direct" {
+		if dnsPolicyFor(mode).classification == "compare" {
 			g.say("  ! %s does not appear to point directly to this server yet:", hostname)
 		} else {
 			g.say("  ! Routing for %s is not confirmed from this server:", hostname)

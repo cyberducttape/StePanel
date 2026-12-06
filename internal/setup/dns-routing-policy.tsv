@@ -1,0 +1,4 @@
+# mode<TAB>classification<TAB>summary
+direct	compare	DNS must point directly to this server; address mismatches are actionable but external routing is not proven.
+proxy	unconfirmed	DNS may point to a CDN or reverse proxy; verify its origin and forwarding to ports 80 and 443.
+nat	unconfirmed	DNS may point to a NAT gateway or load balancer; verify forwarding to this server on ports 80 and 443.

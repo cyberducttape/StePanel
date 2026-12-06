@@ -465,7 +465,7 @@
       const list = document.createElement('ul');
       for (const item of evidence) {
         const details = [];
-        if (item.latest_backup) details.push(`latest backup ${item.latest_backup}${item.latest_backup_verified_at ? ` verified ${age(item.latest_backup_verified_at)}` : ''}`);
+        if (item.latest_backup) details.push(`latest backup ${item.latest_backup}${item.latest_backup_created_at ? ` created ${age(item.latest_backup_created_at)}` : ''}${item.latest_backup_verified_at ? ` verified ${age(item.latest_backup_verified_at)}` : ''}`);
         if (item.application_restore_backup) details.push(`application restore ${item.application_restore_backup}${item.application_restore_at ? ` passed ${age(item.application_restore_at)}` : ''}`);
         if (item.backup_integrity_state) details.push(`backup integrity ${item.backup_integrity_state}`);
         if (item.latest_backup_offsite_restore_passed && item.latest_backup) details.push(`offsite restore of ${item.latest_backup}${item.offsite_restore_at ? ` passed ${age(item.offsite_restore_at)}` : ''}`);

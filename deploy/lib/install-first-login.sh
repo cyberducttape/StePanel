@@ -69,6 +69,19 @@ install_dns_records() {
   return 1
 }
 
+# Read the same routing classification table embedded by the Go setup guide.
+# A direct route compares DNS with host addresses; proxy and NAT modes are
+# explicitly unconfirmed because an origin cannot infer external forwarding.
+install_dns_routing_policy() {
+  local mode=${1:-direct}
+  local script_root=${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
+  local policy=$script_root/internal/setup/dns-routing-policy.tsv
+  if [[ -r $policy ]]; then
+    awk -F '\t' -v mode="$mode" '$0 !~ /^#/ && $1 == mode { print $2 "\t" $3; found=1; exit } END { if (!found) exit 1 }' "$policy" && return 0
+  fi
+  printf 'compare\tDNS should point directly to this server.\n'
+}
+
 # install_server_public_addresses TYPE prints this server's public IPv4 (A)
 # or IPv6 (AAAA) addresses from its network interfaces, plus the configured
 # STEPANEL_PUBLIC_IPV4 for hosts behind one-to-one NAT.
@@ -91,22 +104,22 @@ install_print_public_dns_check() {
   local hostname=${1:?panel hostname is required}
   local dns_mode=${2:-direct}
   local records_a records_aaaa server_a server_aaaa record
+  local classification policy_summary
   local -a problems=()
+  IFS=$'\t' read -r classification policy_summary < <(install_dns_routing_policy "$dns_mode")
   if ! records_a=$(install_dns_records "$hostname" A) || ! records_aaaa=$(install_dns_records "$hostname" AAAA); then
-    if [[ $dns_mode == direct ]]; then
+    if [[ $classification == compare ]]; then
       printf '  Public DNS: PENDING (could not query public DNS from this host; verify %s resolves to this server)\n' "$hostname"
     else
       printf '  Public DNS: PENDING (could not query public DNS from this host; verify the %s routing and forwarding configuration)\n' "$dns_mode"
     fi
     return 0
   fi
-  if [[ $dns_mode == proxy || $dns_mode == nat ]]; then
+  if [[ $classification == unconfirmed ]]; then
     if [[ -z $records_a && -z $records_aaaa ]]; then
-      printf '  Public DNS: ACTION NEEDED (%s has no public A or AAAA record; configure it at the CDN, load balancer, or DNS provider)\n' "$hostname"
-    elif [[ $dns_mode == proxy ]]; then
-      printf '  Public DNS: UNCONFIRMED (DNS resolves; verify the CDN/reverse-proxy origin and forwarding to this host)\n'
+      printf '  Public DNS: ACTION NEEDED (%s has no public A or AAAA record; %s)\n' "$hostname" "$policy_summary"
     else
-      printf '  Public DNS: UNCONFIRMED (DNS resolves; verify NAT/load-balancer forwarding to this host)\n'
+      printf '  Public DNS: UNCONFIRMED (DNS resolves; %s)\n' "$policy_summary"
     fi
     return 0
   fi
