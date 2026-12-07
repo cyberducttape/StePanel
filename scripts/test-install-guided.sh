@@ -72,8 +72,27 @@ SH
 cat > "$fake_bin/sudo" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-printf '%s\n' "$*" >> "$SUDO_LOG"
-if [[ -n ${SUDO_ARGV_LOG:-} ]]; then printf '%s\n' "$@" >> "$SUDO_ARGV_LOG"; fi
+logged_args=("$@")
+if [[ ${logged_args[0]:-} == env ]]; then
+  env_index=1
+  while (( env_index < ${#logged_args[@]} )) &&
+    [[ ${logged_args[env_index]} == STEPANEL_ORIGINAL_SSH_USER=* ||
+       ${logged_args[env_index]} == STEPANEL_ORIGINAL_SSH_CONNECTION=* ]]; do
+    printf '%s\n' "${logged_args[env_index]}" >> "${SUDO_ENV_LOG:-/dev/null}"
+    ((env_index += 1))
+  done
+  logged_args=("${logged_args[@]:env_index}")
+fi
+printf '%s\n' "${logged_args[*]}" >> "$SUDO_LOG"
+if [[ -n ${SUDO_ARGV_LOG:-} ]]; then printf '%s\n' "${logged_args[@]}" >> "$SUDO_ARGV_LOG"; fi
+if [[ ${1:-} == env ]]; then
+  shift
+  while [[ ${1:-} == STEPANEL_ORIGINAL_SSH_USER=* ||
+           ${1:-} == STEPANEL_ORIGINAL_SSH_CONNECTION=* ]]; do
+    export "$1"
+    shift
+  done
+fi
 if [[ ${1:-} == test && ${2:-} == -f && ${3:-} == /etc/ste-panel.env ]]; then
   [[ ${EXISTING_INSTALL:-0} == 1 ]]
   exit
@@ -143,7 +162,9 @@ chmod 0755 "$dest/go/bin/go"
 SH
 chmod 0755 "$fake_bin"/*
 
-GO_LOG="$tmp/go.log" SUDO_LOG="$tmp/sudo.log" GO=go SUDO=sudo \
+GO_LOG="$tmp/go.log" SUDO_LOG="$tmp/sudo.log" SUDO_ENV_LOG="$tmp/sudo-env.log" \
+  STEPANEL_ORIGINAL_SSH_USER=ssh-operator \
+  STEPANEL_ORIGINAL_SSH_CONNECTION='203.0.113.5 5555 192.0.2.1 22' GO=go SUDO=sudo \
   GOTOOLCHAIN=auto PATH="$fake_bin:$PATH" \
   bash "$fake_repo/scripts/install-guided.sh" --take-over-host
 [[ -x $fake_repo/stepanel && -x $fake_repo/stepanel-root ]]
@@ -155,6 +176,9 @@ grep -Fq './cmd/stepanelctl' "$tmp/go.log"
 grep -Fq 'test -f /etc/ste-panel.env' "$tmp/sudo.log"
 grep -Fq 'install-host-preflight.sh' "$tmp/sudo.log"
 [[ $(tail -n 1 "$tmp/sudo.log") == "./install.sh --config $fake_repo/stepanel-install.env --confirm-plan --take-over-host" ]]
+[[ $(tail -n 2 "$tmp/sudo-env.log") == "$(printf '%s\n' \
+  'STEPANEL_ORIGINAL_SSH_USER=ssh-operator' \
+  'STEPANEL_ORIGINAL_SSH_CONNECTION=203.0.113.5 5555 192.0.2.1 22')" ]]
 if grep -Fq sudo "$tmp/go.log"; then
   echo 'Go build unexpectedly ran with sudo' >&2
   exit 1
