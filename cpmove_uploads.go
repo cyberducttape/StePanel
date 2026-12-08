@@ -480,13 +480,6 @@ func (a *App) discardCPMoveUpload(w http.ResponseWriter, r *http.Request, owner 
 	http.NotFound(w, r)
 }
 
-func (a *App) cpmoveUploadHasActiveRestore(uploadID string) (bool, error) {
-	if a.Jobs == nil {
-		return false, errors.New("job store is unavailable")
-	}
-	return activeCPMoveRestoreReferencesUpload(a.Jobs, uploadID)
-}
-
 type durableCPMoveInspectionRequest struct {
 	UploadID string `json:"upload_id"`
 	Owner    string `json:"owner"`
