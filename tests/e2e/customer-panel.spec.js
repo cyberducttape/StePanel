@@ -216,7 +216,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   }));
   await page.route('**/api/sites/php/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"profiles":[]}' }));
   await page.route('**/api/sites/resources/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"fpm_status":{"pools":[]}}' }));
-  await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"installed":false,"wp_cli":false}' }));
+  let wordpressMainStatus = { installed: false, wp_cli: true };
+  await page.route('**/api/wordpress/status/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wordpressMainStatus) }));
+  await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"installed":true,"wp_cli":false}' }));
   await page.route('**/api/deployments?site=e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"deployments":[]}' }));
   await page.route('**/api/sites/suspensions', (route) => {
     suspensionRequests += 1;
@@ -563,6 +565,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateForm > .field input').nth(0)).toHaveAttribute('name', 'domain');
   await expect(page.locator('#siteCreateForm > .field input').nth(1)).toHaveAttribute('name', 'site');
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
+  wordpressMainStatus = { installed: true, wp_cli: true };
   await page.locator('#siteOverview').getByRole('button', { name: 'Manage site' }).first().click();
   await expect(page.locator('#siteDetail')).toBeVisible();
   await expect(page.locator('#siteDetail')).toContainText('e2e-main workspace');
@@ -570,10 +573,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Overview' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Runtime' })).toBeHidden();
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wp-admin/');
+  await expect(page.locator('#siteDetail .wordpress-password-reset')).toBeVisible();
   customerOperatorOnlyRequests.length = 0;
-  await page.route('**/api/wordpress/status/e2e-main', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: '{"installed":true,"wp_cli":true}',
-  }));
   let resetRequest;
   let completeReset;
   await page.route('**/api/wordpress/e2e-main', async (route) => {
@@ -599,6 +601,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   expect(customerOperatorOnlyRequests).toEqual([]);
   connectedDomain = false;
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=journey'; });
+  await expect(page.locator('#siteDetail .wordpress-password-reset')).toHaveCount(0);
+  await expect(page.locator('#siteDetail .wordpress-password-reset-unavailable')).toContainText('WP-CLI is not installed');
   const unconnectedDomainStep = page.locator('#siteDetail .lifecycle-step').filter({ has: page.getByRole('heading', { name: 'Domain and secure connection' }) });
   await expect(unconnectedDomainStep).toHaveClass(/lifecycle-step-next/);
   await expect(unconnectedDomainStep).toContainText('Connect a domain when ready');

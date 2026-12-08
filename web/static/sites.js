@@ -445,6 +445,37 @@
   // diagnostics, TLS, recovery, staging, and termination workflows together.
   // Every status is based on a named API observation; unavailable evidence is
   // rendered as unknown instead of being treated as a successful check.
+  function wordpressPasswordResetForm(site, ctx) {
+    const adminUsername = field({ label: 'WordPress administrator username', name: 'wordpress-reset-username', required: true, pattern: '[A-Za-z0-9_.-]{1,60}', title: 'Enter the WordPress username (letters, numbers, dots, underscores, or dashes).', autocomplete: 'username', hint: 'Enter the administrator username used to sign in to WordPress.' });
+    const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password, then save it in your password manager. StePanel does not retain a readable copy.' }));
+    const resetOutput = statusOutput();
+    let resetSubmitting = false;
+    const form = el('form', { className: 'import-form wordpress-password-reset', onSubmit: async (event) => {
+      event.preventDefault();
+      if (resetSubmitting) return;
+      const username = adminUsername.querySelector('input').value.trim();
+      const password = newPassword.querySelector('input').value;
+      if (!form.reportValidity()) return;
+      resetSubmitting = true;
+      form.querySelectorAll('input, button').forEach((control) => { control.disabled = true; });
+      resetOutput.textContent = 'Updating the WordPress administrator password…';
+      try {
+        await ctx.postJSON(`/api/wordpress/${encodeURIComponent(site)}`, { action: 'reset_admin_password', username, password });
+        resetOutput.textContent = 'WordPress password updated. Save the password shown above before leaving this page. The form is locked so the displayed password stays accurate.';
+      } catch (error) {
+        resetSubmitting = false;
+        form.querySelectorAll('input, button').forEach((control) => { control.disabled = false; });
+        resetOutput.textContent = `Could not reset the WordPress password: ${error.message}`;
+      }
+    } }, [
+      el('h3', {}, 'Forgot your WordPress password?'),
+      el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it.'),
+      adminUsername, newPassword,
+      el('button', { type: 'submit', className: 'primary-action' }, 'Reset WordPress password'), resetOutput,
+    ]);
+    return form;
+  }
+
   async function renderLifecycleTab(site, panel, ctx) {
     const observe = (promise) => promise.then((value) => ({ value }), (error) => ({ error }));
     const checks = await Promise.all([
@@ -481,39 +512,12 @@
     };
     const statePill = (state, label) => el('span', { className: `lifecycle-state lifecycle-state-${state}`, role: 'status' }, label);
     const wordpressOutput = el('output', { id: 'lifecycleWordPressOutput', className: 'lifecycle-command-output', role: 'status', 'aria-live': 'polite' });
-    let wordpressResetForm = null;
-    let wordpressResetUnavailable = null;
-    if (wordpress.installed && ctx.can('site:deploy') && wordpress.wp_cli) {
-      const adminUsername = field({ label: 'WordPress administrator username', name: 'wordpress-reset-username', required: true, pattern: '[A-Za-z0-9_.-]{1,60}', title: 'Enter the WordPress username (letters, numbers, dots, underscores, or dashes).', autocomplete: 'username', hint: 'Enter the administrator username used to sign in to WordPress.' });
-      const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password, then save it in your password manager. StePanel does not retain a readable copy.' }));
-      const resetOutput = statusOutput();
-      let resetSubmitting = false;
-      wordpressResetForm = el('form', { className: 'import-form wordpress-password-reset', onSubmit: async (event) => {
-        event.preventDefault();
-        if (resetSubmitting) return;
-        const username = adminUsername.querySelector('input').value.trim();
-        const password = newPassword.querySelector('input').value;
-        if (!wordpressResetForm.reportValidity()) return;
-        resetSubmitting = true;
-        wordpressResetForm.querySelectorAll('input, button').forEach((control) => { control.disabled = true; });
-        resetOutput.textContent = 'Updating the WordPress administrator password…';
-        try {
-          await ctx.postJSON(`/api/wordpress/${encodeURIComponent(site)}`, { action: 'reset_admin_password', username, password });
-          resetOutput.textContent = 'WordPress password updated. Save the password shown above before leaving this page. The form is locked so the displayed password stays accurate.';
-        } catch (error) {
-          resetSubmitting = false;
-          wordpressResetForm.querySelectorAll('input, button').forEach((control) => { control.disabled = false; });
-          resetOutput.textContent = `Could not reset the WordPress password: ${error.message}`;
-        }
-      } }, [
-        el('h3', {}, 'Forgot your WordPress password?'),
-        el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it.'),
-        adminUsername, newPassword,
-        el('button', { type: 'submit', className: 'primary-action' }, 'Reset WordPress password'), resetOutput,
-      ]);
-    } else if (wordpress.installed && ctx.can('site:deploy')) {
-      wordpressResetUnavailable = el('p', { className: 'import-note wordpress-password-reset-unavailable', role: 'status' }, 'WordPress password reset is unavailable because WP-CLI is not installed. Ask your hosting provider to install or repair the managed WordPress tools.');
-    }
+    const wordpressResetForm = wordpress.installed && ctx.can('site:deploy') && wordpress.wp_cli
+      ? wordpressPasswordResetForm(site, ctx)
+      : null;
+    const wordpressResetUnavailable = wordpress.installed && ctx.can('site:deploy') && !wordpress.wp_cli
+      ? el('p', { className: 'import-note wordpress-password-reset-unavailable', role: 'status' }, 'WordPress password reset is unavailable because WP-CLI is not installed. Ask your hosting provider to install or repair the managed WordPress tools.')
+      : null;
     const step = (number, title, state, stateLabel, description, actions = []) => el('article', { className: `lifecycle-step lifecycle-step-${state}` }, [
       el('div', { className: 'lifecycle-step-marker', 'aria-hidden': 'true' }, String(number)),
       el('div', { className: 'lifecycle-step-content' }, [
@@ -753,7 +757,7 @@
 
   async function renderOverviewTab(site, panel, ctx) {
     const observe = (promise) => promise.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
-    const [overview, deploymentList, usage, php, recoveryResult, resourceResult, activityResult, databaseResult, siteDiagnosticResult] = await Promise.all([
+    const [overview, deploymentList, usage, php, recoveryResult, resourceResult, activityResult, databaseResult, siteDiagnosticResult, wordpressResult] = await Promise.all([
       ctx.getJSON(`/api/sites/overview/${encodeURIComponent(site)}`),
       observe(ctx.getJSON(`/api/deployments?site=${encodeURIComponent(site)}`)),
       observe(ctx.getJSON(`/api/sites/usage/${encodeURIComponent(site)}`)),
@@ -763,6 +767,7 @@
       ctx.isAdministrator ? observe(ctx.getJSON(`/api/audit/events?target=${encodeURIComponent(site)}&limit=8`)) : Promise.resolve(null),
       ctx.isAdministrator ? observe(ctx.getJSON('/api/database/diagnostics')) : Promise.resolve(null),
       observe(ctx.getJSON(`/api/sites/diagnostics/${encodeURIComponent(site)}`)),
+      observe(ctx.getJSON(`/api/wordpress/status/${encodeURIComponent(site)}`)),
     ]);
 
     const routes = overview.routes || [];
@@ -771,6 +776,7 @@
     const usageData = usage.ok ? usage.value : null;
     const phpData = php.ok ? php.value : null;
     const resourceData = resourceResult.ok ? resourceResult.value : null;
+    const wordpress = wordpressResult.ok ? wordpressResult.value : null;
     // Recovery status already carries the newest integrity-verified backup;
     // avoid enumerating up to 500 backup directories for this summary card.
     const backup = recoveryResult && recoveryResult.ok ? recoveryResult.value.last_backup : null;
@@ -870,9 +876,40 @@
     }) : null;
     const incidentSection = el('div', {}, [incidentMount, incidentLogButton, incidentLogStatus]);
 
+    let wordpressAdminLink = null;
+    let wordpressRouteGuidance = null;
+    if (wordpress?.installed) {
+      const route = routes.find((item) => typeof item.domain === 'string' && item.domain.trim());
+      if (route) {
+        try {
+          const adminURL = new URL(`https://${route.domain}/wp-admin/`);
+          if (adminURL.protocol === 'https:' && !adminURL.username && !adminURL.password && adminURL.pathname === '/wp-admin/') {
+            wordpressAdminLink = el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin');
+          }
+        } catch (_) { /* Invalid or incomplete route data must not create a link. */ }
+      }
+      if (!wordpressAdminLink) {
+        wordpressRouteGuidance = el('p', { className: 'import-note', role: 'status' }, 'WordPress is installed, but no connected domain is available for its sign-in page. Connect a domain before opening WordPress Admin.');
+      }
+    }
+    const wordpressQuickActions = wordpressResult.ok && wordpress?.installed
+      ? el('section', { className: 'wordpress-quick-actions', 'aria-label': 'WordPress access and password recovery' }, [
+        el('div', { className: 'workspace-panel-actions' }, [wordpressAdminLink]),
+        wordpressRouteGuidance,
+        ctx.can('site:deploy') && wordpress.wp_cli
+          ? wordpressPasswordResetForm(site, ctx)
+          : ctx.can('site:deploy') && !wordpress.wp_cli
+            ? el('p', { className: 'import-note wordpress-password-reset-unavailable', role: 'status' }, 'Password reset is unavailable because WP-CLI is not installed. Ask your hosting provider to install or repair the managed WordPress tools.')
+            : null,
+      ])
+      : wordpressResult.ok && wordpress && !wordpress.installed
+        ? null
+        : el('p', { className: 'import-note wordpress-status-unavailable', role: 'status' }, 'WordPress access options could not be checked. Refresh the page or ask your hosting provider to check this website.');
+
     panel.replaceChildren(
       el('p', { className: 'panel-intro' }, 'A quick read on whether this site is healthy: what is deployed, when it last backed up, and what changed most recently.'),
       el('div', { className: 'workspace-panel-actions' }, [el('a', { className: 'primary-action', href: workspaceHash(site, 'journey') }, 'Open guided site workflow')]),
+      wordpressQuickActions,
       grid,
       ctx.isAdministrator ? null : websiteCacheControls(site, routes, ctx),
       incidentSection,
