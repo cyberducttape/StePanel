@@ -903,6 +903,10 @@ async function scanSiteWorkspaceTabs(page, siteName) {
   expect(count).toBeGreaterThanOrEqual(12);
   for (let index = 0; index < count; index += 1) {
     const tab = tabs.nth(index);
+    // Unavailable features are rendered as disabled tabs. They cannot be
+    // activated, so keep their disabled state in axe coverage without
+    // treating the workspace's pending panel as an activated tab.
+    if (await tab.isDisabled()) continue;
     const label = (await tab.textContent()).trim();
     await tab.click();
     await expect(tab).toHaveAttribute('aria-selected', 'true');
@@ -1229,7 +1233,7 @@ test('only the latest staged archive and destination plan can update migration s
     { id: 'archive-b', filename: 'archive-b.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
   ] } }));
   const inspectionResult = (uploadId) => ({
-    upload_id: uploadId, archive_bytes: 2048, expanded_bytes: 4096, database_count: 0,
+    upload_id: uploadId, detected_user: uploadId === 'archive-a' ? 'accounta' : 'accountb', archive_bytes: 2048, expanded_bytes: 4096, database_count: 0,
     mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
     components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
     dns_cutover_checklist: [], source_scan_recommended: false,
@@ -1366,7 +1370,7 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
   });
   const inspections = await mockDurableInspectionLifecycle(page, {
     'fixture-upload': { states: ['queued', 'running', 'completed'], result: {
-    upload_id: 'fixture-upload', archive_bytes: 1024, expanded_bytes: 2048, database_count: 1,
+    upload_id: 'fixture-upload', detected_user: 'acct', archive_bytes: 1024, expanded_bytes: 2048, database_count: 1,
     mailbox_count: 1, dns_zone_count: 1, cron_job_count: 0, has_home: true, has_mysql: true,
     components: [{ category: 'website_files', source: 'home', planned_disposition: 'imported' }],
     compatibility: [{ name: 'PHP extensions', status: 'unknown', details: 'Run source scan.' }],

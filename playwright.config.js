@@ -5,6 +5,10 @@ module.exports = defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000 },
   fullyParallel: false,
+  // The disposable panel uses SQLite plus two durable workers. Keeping the
+  // UI gate serial in CI avoids tests contending with that shared state and
+  // keeps long customer journeys within their per-test timeout.
+  ...(process.env.CI ? { workers: 1 } : {}),
   reporter: process.env.CI ? 'line' : 'list',
   use: {
     baseURL: process.env.STEPANEL_E2E_BASE_URL || 'http://127.0.0.1:18090',
