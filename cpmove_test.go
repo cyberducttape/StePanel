@@ -292,7 +292,7 @@ func TestCPMovePreflightReportsDomainsDatabaseAndMailboxEvidence(t *testing.T) {
 		t.Fatalf("mailbox evidence = %+v", info.MailboxValidation)
 	}
 	preview := info.response("upload-1", Config{DBEngine: "mariadb", DBVersion: "10.11.6"})
-	if !preview.SourceScanRecommended || len(preview.DNSCutoverChecklist) == 0 || preview.DatabaseVersions[0].Status != "passed" {
+	if preview.DetectedUser != "alice" || !preview.SourceScanRecommended || len(preview.DNSCutoverChecklist) == 0 || preview.DatabaseVersions[0].Status != "passed" {
 		t.Fatalf("preflight response = %+v", preview)
 	}
 }

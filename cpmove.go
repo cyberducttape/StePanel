@@ -62,6 +62,7 @@ type CPMoveInfo struct {
 // exposed as validated document-root evidence in the domain mapping report.
 type CPMoveInspectionResponse struct {
 	UploadID               string                       `json:"upload_id,omitempty"`
+	DetectedUser           string                       `json:"detected_user,omitempty"`
 	ArchiveBytes           int64                        `json:"archive_bytes"`
 	ExpandedBytes          int64                        `json:"expanded_bytes"`
 	DatabaseBytes          int64                        `json:"database_bytes"`
@@ -89,6 +90,7 @@ type CPMoveInspectionResponse struct {
 func (info CPMoveInfo) response(uploadID string, cfg Config) CPMoveInspectionResponse {
 	response := CPMoveInspectionResponse{
 		UploadID:          uploadID,
+		DetectedUser:      safeUser(info.User),
 		ArchiveBytes:      info.ArchiveBytes,
 		ExpandedBytes:     info.ExpandedBytes,
 		DatabaseBytes:     info.DatabaseBytes,

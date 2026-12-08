@@ -972,13 +972,13 @@ test('cPanel staged upload remains available after revisiting migrations', async
   });
   const inspections = await mockDurableInspectionLifecycle(page, {
     'saved-upload-a': { states: ['queued', 'running', 'completed'], result: {
-      upload_id: 'saved-upload-a', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
+      upload_id: 'saved-upload-a', detected_user: 'customer-a', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
       mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
       components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
       dns_cutover_checklist: [], source_scan_recommended: false,
     } },
     'saved-upload-b': { states: ['queued', 'running', 'completed'], result: {
-      upload_id: 'saved-upload-b', archive_bytes: 1024, expanded_bytes: 2048, database_count: 0,
+      upload_id: 'saved-upload-b', detected_user: 'customer-b', archive_bytes: 1024, expanded_bytes: 2048, database_count: 0,
       mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
       components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
       dns_cutover_checklist: [], source_scan_recommended: false,
@@ -1009,6 +1009,7 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await resume.click();
   await inspections.advance(page, 'saved-upload-a');
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-a.tar.gz');
+  await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-a');
   await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toContainText('Transfer plan');
   await expect(page.locator('#cpmoveStatus')).toContainText('Saved archive ready');
   const importButton = page.locator('#cpmoveForm button[type="submit"]');
@@ -1019,6 +1020,7 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await page.getByRole('button', { name: /Continue customer-backup-b\.tar\.gz/ }).click();
   await inspections.advance(page, 'saved-upload-b');
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-b.tar.gz');
+  await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-b');
   await expect(importButton).toBeDisabled();
   expect(inventoryCalls).toBeGreaterThan(0);
 });
@@ -1058,7 +1060,7 @@ test('discarding the selected cPanel archive clears its migration plan', async (
   await expect(importButton).toBeEnabled();
   await page.getByRole('button', { name: 'Discard selected.tar.gz' }).click();
   await expect(importButton).toBeDisabled();
-  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Choose .tar.gz backup');
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Choose cPanel backup (.tar.gz)');
   await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toBeEmpty();
   await expect(page.locator('#cpmoveStatus')).toContainText('selected staged archive was discarded');
   await expect(page.locator('.staged-migrations [role="status"]')).toContainText('No staged migration uploads');

@@ -8,6 +8,7 @@
   const button = form.querySelector('button[type="submit"]');
   const file = form.querySelector('input[name="backup"]');
   const user = form.querySelector('input[name="username"]');
+  const userHint = document.querySelector('#cpmoveUsernameHint');
   const database = form.querySelector('input[name="restore_databases"]');
   let inspection;
   let archiveSelectionRevision = 0;
@@ -17,6 +18,7 @@
   let destinationPlan;
   let destinationToken = '';
   let destinationPlanRevision = 0;
+  let detectedAccountPrefill = '';
   const preview = document.createElement('section');
   preview.className = 'migration-preview';
   preview.setAttribute('aria-label', 'Migration preview');
@@ -103,6 +105,18 @@
     window.StepanelUI.plural(info.dns_zone_count || 0, 'DNS zone file'),
     window.StepanelUI.plural(info.cron_job_count || 0, 'cron schedule'),
   ].join(', ');
+
+  const applyDetectedAccount = (info) => {
+    const detected = String(info?.detected_user || '');
+    if (!/^[a-z0-9_-]{1,32}$/.test(detected)) return;
+    if (user.value && user.value !== detectedAccountPrefill) {
+      if (userHint) userHint.textContent = `Backup account “${detected}” detected. Keep “${user.value}” to use another account on this server.`;
+      return;
+    }
+    user.value = detected;
+    detectedAccountPrefill = detected;
+    if (userHint) userHint.textContent = `Suggested from the backup: ${detected}. Change it only if this migration should use a different account on this server.`;
+  };
 
   const renderMigrationEvidence = (items) => {
     const section = document.createElement('section');
@@ -275,7 +289,7 @@
               resumeUpload = null;
               file.value = '';
               file.required = true;
-              label.textContent = 'Choose .tar.gz backup';
+              label.textContent = 'Choose cPanel backup (.tar.gz)';
               StepanelUI.setStatus(status, 'The selected staged archive was discarded. Choose another archive to continue.');
             } else if (resumeUpload?.id === upload.id) {
               resumeUpload = null;
@@ -308,6 +322,7 @@
             uploadID = info.upload_id;
             currentPreview = info;
             info.archive = upload.filename;
+            applyDetectedAccount(info);
             file.required = false;
             renderPreview(info);
             if (info.database_count > 0) database.checked = true;
@@ -504,6 +519,9 @@
     destinationToken = '';
     destinationPlan = null;
     currentPreview = null;
+    if (detectedAccountPrefill && user.value === detectedAccountPrefill) user.value = '';
+    detectedAccountPrefill = '';
+    if (userHint) userHint.textContent = 'StePanel will suggest the account name from the backup. You can change it if this migration should use a different account on this server.';
     preview.replaceChildren();
     button.disabled = true;
     StepanelUI.setStatus(result, '');
@@ -517,7 +535,7 @@
     resumeUpload = null;
     if (!chosen) {
       file.required = true;
-      label.textContent = 'Choose .tar.gz backup';
+      label.textContent = 'Choose cPanel backup (.tar.gz)';
       StepanelUI.setStatus(status, 'Choose a backup to inspect it before restoring.');
       return;
     }
@@ -575,6 +593,7 @@
       uploadID = info.upload_id;
       info.archive = chosen.name;
       currentPreview = info;
+      applyDetectedAccount(info);
       if (info.database_count > 0) database.checked = true;
       renderPreview(info);
       loadStagedUploads();
@@ -614,7 +633,13 @@
     const note = preview.querySelector('.migration-destination-plan [role="status"]');
     if (note && uploadID) note.textContent = 'Destination inputs changed. Rebuild the plan before import.';
   };
-  user.addEventListener('input', invalidateDestinationPlan);
+  user.addEventListener('input', () => {
+    if (user.value !== detectedAccountPrefill) {
+      detectedAccountPrefill = '';
+      if (userHint) userHint.textContent = 'You chose a different hosting account name for this migration.';
+    }
+    invalidateDestinationPlan();
+  });
   database.addEventListener('change', invalidateDestinationPlan);
 
   form.addEventListener('submit', async (event) => {
