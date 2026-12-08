@@ -10,6 +10,8 @@
   const user = form.querySelector('input[name="username"]');
   const userHint = document.querySelector('#cpmoveUsernameHint');
   const database = form.querySelector('input[name="restore_databases"]');
+  const importConfirmation = form.querySelector('#cpmoveConfirm');
+  const importConfirmationLabel = form.querySelector('#cpmoveConfirmLabel');
   let inspection;
   let archiveSelectionRevision = 0;
   let resumeUpload;
@@ -188,6 +190,11 @@
       renderTable(planDetails, 'Resolved destination mappings', plan.domain_mappings, [['Source domain', 'source_domain'], ['Type', 'kind'], ['Source document root', 'source_document_root'], ['Destination', 'destination'], ['Status', 'status'], ['Notes', 'details']]);
       [['Blockers', plan.blockers], ['Review before cutover', plan.warnings], ['Rollback and recovery', plan.rollback_plan]].forEach(([title, items]) => { if (!items?.length) return; const section = document.createElement('section'); const h = document.createElement('h5'); h.textContent = title; section.append(h); const ul = document.createElement('ul'); items.forEach((item) => { const li = document.createElement('li'); li.textContent = item; ul.append(li); }); section.append(ul); planDetails.append(section); });
       destinationToken = plan.preview_token || '';
+      importConfirmation.checked = false;
+      importConfirmation.disabled = plan.status !== 'ready' || !destinationToken;
+      importConfirmationLabel.textContent = plan.status === 'ready'
+        ? `I reviewed the plan and authorize importing this backup to hosting account ${plan.target_account}. I understand its files may be replaced.`
+        : 'Review the destination plan before authorizing this import.';
       button.disabled = !destinationToken || plan.status !== 'ready';
       destinationStatus.textContent = plan.status === 'ready' ? 'Plan is signed for these current inputs and expires shortly. Rebuild it after changing the target or database option.' : 'Resolve the blockers before importing.';
       const report = { generated_at: new Date().toISOString(), phase: 'destination_plan', source: currentPreview, destination_plan: plan };
@@ -198,6 +205,7 @@
       const revision = ++destinationPlanRevision;
       const selectedUpload = uploadID;
       planButton.disabled = true; button.disabled = true; destinationToken = '';
+      importConfirmation.checked = false; importConfirmation.disabled = true;
       destinationStatus.textContent = 'Checking account ownership, site-name collisions, database support, and disk capacity…';
       try {
         let plan;
@@ -519,6 +527,9 @@
     destinationToken = '';
     destinationPlan = null;
     currentPreview = null;
+    importConfirmation.checked = false;
+    importConfirmation.disabled = true;
+    importConfirmationLabel.textContent = 'Review the destination plan before authorizing this import.';
     if (detectedAccountPrefill && user.value === detectedAccountPrefill) user.value = '';
     detectedAccountPrefill = '';
     if (userHint) userHint.textContent = 'StePanel will suggest the account name from the backup. You can change it if this migration should use a different account on this server.';
@@ -628,6 +639,8 @@
   const invalidateDestinationPlan = () => {
     destinationPlanRevision++;
     destinationToken = ''; destinationPlan = null; button.disabled = Boolean(uploadID);
+    importConfirmation.checked = false; importConfirmation.disabled = true;
+    importConfirmationLabel.textContent = 'Review the destination plan before authorizing this import.';
     const rebuildButton = preview.querySelector('.migration-destination-plan button');
     if (rebuildButton) rebuildButton.disabled = false;
     const note = preview.querySelector('.migration-destination-plan [role="status"]');

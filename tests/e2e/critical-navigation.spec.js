@@ -1285,6 +1285,8 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
   await expect(preview).toContainText('Mail routing');
   await expect(preview).toContainText('DNS source and destination comparison');
   await expect(preview).toContainText('TLS certificate differences');
+  const importAuthorization = page.locator('#cpmoveConfirm');
+  await expect(importAuthorization).toBeDisabled();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Download evidence (JSON)' }).click();
   const download = await downloadPromise;
@@ -1302,6 +1304,14 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
   await expect(destinationPlan).toContainText('Ready for review');
   await expect(destinationPlan).toContainText('shop.example.test');
   await expect(destinationPlan).toContainText('public_html/shop-example-test');
+  await expect(importAuthorization).toBeEnabled();
+  await expect(importAuthorization).not.toBeChecked();
+  await expect(page.locator('#cpmoveConfirmLabel')).toContainText('hosting account acct');
+  await importAuthorization.check();
+  await expect(importAuthorization).toBeChecked();
+  await page.locator('#cpmoveUsername').fill('new-account');
+  await expect(importAuthorization).not.toBeChecked();
+  await expect(importAuthorization).toBeDisabled();
 });
 
 test('navigation: Job Center opens', async ({ page }) => {
