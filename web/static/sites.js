@@ -2927,6 +2927,7 @@
   if (createForm) {
     const createStatus = createForm.querySelector('#siteCreateStatus');
     const createButton = createForm.querySelector('button[type="submit"]');
+    let createdCredentialPanel;
     const templateSelect = createForm.elements.template;
     const siteKindSelect = createForm.elements.kind;
     const wordpressFields = createForm.querySelector('#wordpressCreateFields');
@@ -3252,6 +3253,8 @@
         if (!confirmed) return;
       }
       createStatus.textContent = `Queuing ${site}…`;
+      createdCredentialPanel?.remove();
+      createdCredentialPanel = null;
       let queued = null;
       const createRequest = { site, template, ...placement, ...wordpress };
       try {
@@ -3288,6 +3291,23 @@
           const scheduleStatus = result.backup_schedule
             ? 'Automatic daily backups are scheduled; the latest 7 are kept.'
             : 'Check Backups to confirm your automatic backup schedule.';
+          const credentialStatus = el('output', { role: 'status', 'aria-live': 'polite' });
+          const credentialDetails = el('details', { id: 'createdWordPressCredentials', className: 'import-note created-wordpress-credentials' }, [
+            el('summary', {}, 'Show WordPress sign-in details'),
+            el('p', {}, `Username: ${wordpress.admin_user}`),
+            el('p', {}, 'Password:'),
+            el('code', {}, wordpress.admin_password),
+            el('p', {}, 'This password is only available in this page. Save it in your password manager before you leave or reload.'),
+            button('Copy password', async () => {
+              try {
+                await navigator.clipboard.writeText(wordpress.admin_password);
+                credentialStatus.textContent = 'WordPress password copied. Save it in your password manager.';
+              } catch (_) {
+                credentialStatus.textContent = 'Clipboard access is unavailable. Open this section and select the password to copy it manually.';
+              }
+            }, { className: 'quiet-action' }),
+            credentialStatus,
+          ]);
           const websiteURL = new URL(`https://${domain}/`);
           const wordpressLoginURL = new URL('/wp-admin/', websiteURL);
           createStatus.replaceChildren(
@@ -3295,12 +3315,14 @@
             el('a', { href: websiteURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'visit your website'),
             document.createTextNode(' or '),
             el('a', { href: wordpressLoginURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'open WordPress login'),
-            document.createTextNode(`. Sign in as ${wordpress.admin_user} with the password you saved. ${httpsStatus} ${backupStatus} ${scheduleStatus} `),
+            document.createTextNode(`. Sign in as ${wordpress.admin_user} with the password you created. You can reveal or copy it below; StePanel does not keep a readable copy. ${httpsStatus} ${backupStatus} ${scheduleStatus} `),
             el('a', { href: workspaceHash(site, 'domains') }, 'Manage domain setup'),
             document.createTextNode(' · '),
             el('a', { href: workspaceHash(site, 'backups') }, 'Review backups'),
             document.createTextNode('.'),
           );
+          createForm.after(credentialDetails);
+          createdCredentialPanel = credentialDetails;
         } else {
           createStatus.replaceChildren(
             document.createTextNode(`${site} is ready. `),

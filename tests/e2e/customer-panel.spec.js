@@ -751,7 +751,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateStatus')).toContainText('WordPress setup is complete for newsite.example.org');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'visit your website' })).toHaveAttribute('href', 'https://newsite.example.org/');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'open WordPress login' })).toHaveAttribute('href', 'https://newsite.example.org/wp-admin/');
-  await expect(page.locator('#siteCreateStatus')).toContainText('Sign in as siteadmin with the password you saved.');
+  await expect(page.locator('#siteCreateStatus')).toContainText('Sign in as siteadmin with the password you created.');
+  const createdCredentials = page.locator('#createdWordPressCredentials');
+  await expect(createdCredentials).toBeVisible();
+  await expect(createdCredentials).not.toHaveAttribute('open', '');
+  await createdCredentials.locator('summary').click();
+  await expect(createdCredentials.locator('code')).toHaveText(generatedPassword);
+  await createdCredentials.getByRole('button', { name: 'Copy password' }).click();
+  await expect(createdCredentials).toContainText('WordPress password copied');
+  expect(await page.evaluate(() => window.__copiedText)).toBe(generatedPassword);
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Manage domain setup' })).toHaveAttribute('href', '#site=newsite&tab=domains');
   await expect(page.locator('#siteCreateStatus').getByRole('link', { name: 'Review backups' })).toHaveAttribute('href', '#site=newsite&tab=backups');
   await expect(page.locator('#siteCreateStatus')).toContainText('Secure access is still being set up');
