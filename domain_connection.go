@@ -21,19 +21,38 @@ type domainConnectionCheck struct {
 }
 
 type domainConnectionDiagnostics struct {
-	Site      string                  `json:"site"`
-	Domain    string                  `json:"domain"`
-	Collected time.Time               `json:"collected_at"`
-	Checks    []domainConnectionCheck `json:"checks"`
-	HTTPURL   string                  `json:"http_url"`
-	HTTPSURL  string                  `json:"https_url"`
+	Site        string                  `json:"site"`
+	Domain      string                  `json:"domain"`
+	NetworkMode string                  `json:"network_mode"`
+	Collected   time.Time               `json:"collected_at"`
+	Checks      []domainConnectionCheck `json:"checks"`
+	HTTPURL     string                  `json:"http_url"`
+	HTTPSURL    string                  `json:"https_url"`
 }
 
 var lookupDomainIPAddresses = func(ctx context.Context, domain string) ([]net.IPAddr, error) {
 	return net.DefaultResolver.LookupIPAddr(ctx, domain)
 }
 
-func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4 string) []domainConnectionCheck {
+const (
+	domainNetworkDirect = "direct"
+	domainNetworkProxy  = "proxy"
+	domainNetworkNAT    = "nat"
+)
+
+func validDomainNetworkMode(mode string) bool {
+	switch mode {
+	case "", domainNetworkDirect, domainNetworkProxy, domainNetworkNAT:
+		return true
+	default:
+		return false
+	}
+}
+
+func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, networkMode string) []domainConnectionCheck {
+	if networkMode == "" {
+		networkMode = domainNetworkDirect
+	}
 	var ipv4, ipv6 []string
 	for _, address := range ips {
 		if v4 := address.IP.To4(); v4 != nil {
@@ -46,7 +65,16 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4 string)
 	sort.Strings(ipv6)
 
 	aCheck := domainConnectionCheck{Key: "ipv4", Label: "IPv4 address", Status: "unknown", Records: ipv4}
-	if expectedIPv4 == "" {
+	if lookupErr != nil {
+		aCheck.Status = "pending"
+		aCheck.Detail = "The server could not get an A/AAAA answer from its DNS resolver. Check the record at your DNS provider and try again."
+	} else if networkMode == domainNetworkProxy {
+		aCheck.Status = "unconfirmed"
+		aCheck.Detail = "This domain uses a CDN or reverse proxy. The DNS addresses belong to that provider and cannot be compared with this server. Confirm the origin address in your provider's dashboard and test the website from your browser."
+	} else if networkMode == domainNetworkNAT {
+		aCheck.Status = "unconfirmed"
+		aCheck.Detail = "This website uses a NAT gateway or load balancer. DNS may correctly point to the public edge instead of this server. Confirm that the edge forwards web traffic to this host, then test the website from your browser."
+	} else if expectedIPv4 == "" {
 		aCheck.Detail = "StePanel has no expected public IPv4 configured. Ask your hosting provider for this server's website IP, then compare it with the A record at your DNS provider."
 	} else {
 		aCheck.Expected = expectedIPv4
@@ -70,9 +98,19 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4 string)
 	if lookupErr != nil {
 		AAAA.Status = "pending"
 		AAAA.Detail = "The server could not read the domain's DNS answers. Check the AAAA record at your DNS provider and try again."
+	} else if networkMode == domainNetworkProxy {
+		AAAA.Status = "unconfirmed"
+		AAAA.Detail = "IPv6 routing is managed by your CDN or reverse proxy. Confirm its IPv6 setting with that provider; an address here does not reveal the origin server's IPv6 configuration."
+	} else if networkMode == domainNetworkNAT {
+		AAAA.Status = "unconfirmed"
+		AAAA.Detail = "This website uses a NAT gateway or load balancer. Confirm IPv6 forwarding with your hosting provider; an address here does not reveal the server's IPv6 configuration."
 	} else if len(ipv6) > 0 {
-		AAAA.Status = "attention"
-		AAAA.Detail = "An AAAA record is published, but this server has no configured expected public IPv6 address. Confirm it with your hosting provider or remove the AAAA record if IPv6 is not configured."
+		AAAA.Status = "unconfirmed"
+		if networkMode == domainNetworkNAT {
+			AAAA.Detail = "An IPv6 address is published, but StePanel cannot compare it with the public address of your NAT gateway or load balancer. Confirm it with your hosting provider before changing this record."
+		} else {
+			AAAA.Detail = "An IPv6 address is published, but StePanel has no expected public IPv6 address to compare it with. Confirm it with your hosting provider before changing this record."
+		}
 	} else {
 		AAAA.Detail = "No IPv6 record is published. This is fine when your hosting provider gave you only an IPv4 address."
 	}
@@ -88,7 +126,8 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4 string)
 func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	site := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sites/domain-connection/"), "/")
 	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
-	if safeUser(site) == "" || strings.Contains(site, "/") || !domainname.Valid(domain) {
+	networkMode := strings.TrimSpace(r.URL.Query().Get("network_mode"))
+	if !validDomainNetworkMode(networkMode) || safeUser(site) == "" || strings.Contains(site, "/") || !domainname.Valid(domain) {
 		http.Error(w, "invalid site or domain", http.StatusUnprocessableEntity)
 		return
 	}
@@ -115,7 +154,7 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	dnsCtx, cancelDNS := context.WithTimeout(r.Context(), 3*time.Second)
 	ips, lookupErr := lookupDomainIPAddresses(dnsCtx, domain)
 	cancelDNS()
-	checks := domainRoutingChecks(ips, lookupErr, a.Config.PublicIPv4)
+	checks := domainRoutingChecks(ips, lookupErr, a.Config.PublicIPv4, networkMode)
 
 	ownership := domainConnectionCheck{Key: "ownership", Label: "Domain ownership", Status: "not_applicable", Detail: "This domain was connected by the hosting administrator; customer TXT proof is not recorded for it."}
 	if !a.Auth.IsAdministrator(r) {
@@ -139,7 +178,7 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	checks = append([]domainConnectionCheck{ownership}, checks...)
 
-	if a.Config.WebServer == "apache" {
+	if a.Config.WebServer == "apache" && (networkMode == "" || networkMode == domainNetworkDirect) {
 		tlsCtx, cancelTLS := context.WithTimeout(r.Context(), 2*time.Second)
 		tls := a.inspectSiteCertificate(tlsCtx, site, domain, "connected")
 		cancelTLS()
@@ -149,9 +188,18 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if networkMode == domainNetworkProxy || networkMode == domainNetworkNAT {
+		checks[len(checks)-1] = domainConnectionCheck{
+			Key: "https", Label: "HTTPS certificate", Status: "unconfirmed",
+			Detail: "Visitor-facing HTTPS may terminate at your CDN, reverse proxy, NAT gateway, or load balancer. Open the HTTPS test from your browser and confirm the certificate and page load there.",
+		}
+	}
+	if networkMode == "" {
+		networkMode = domainNetworkDirect
+	}
 	base := "https://" + domain
 	writeJSON(w, http.StatusOK, domainConnectionDiagnostics{
-		Site: site, Domain: domain, Collected: time.Now().UTC(), Checks: checks,
+		Site: site, Domain: domain, NetworkMode: networkMode, Collected: time.Now().UTC(), Checks: checks,
 		HTTPURL: "http://" + domain, HTTPSURL: base,
 	})
 }

@@ -1,8 +1,11 @@
 package stepanel
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
 )
@@ -112,7 +115,29 @@ func (a *App) wordpressStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	installed, err := managedSiteFileExists(a.Config, site, "", "wp-config.php")
 	if err != nil {
-		installed = false
+		writeJSON(w, http.StatusOK, map[string]any{"site": site, "state": "unavailable", "installed": nil, "wp_cli": commandAvailable(a.Config.WPCLI), "detail": "WordPress files could not be safely inspected. Ask your hosting provider to check this website's file access."})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"site": site, "installed": installed, "wp_cli": commandAvailable(a.Config.WPCLI)})
+	if !installed {
+		writeJSON(w, http.StatusOK, map[string]any{"site": site, "state": "not_installed", "installed": false, "wp_cli": commandAvailable(a.Config.WPCLI)})
+		return
+	}
+	response := map[string]any{"site": site, "state": "installed", "installed": true, "wp_cli": commandAvailable(a.Config.WPCLI)}
+	if response["wp_cli"] == true {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		canonical, urlErr := runWordPress(ctx, a.Config, rootbroker.WordPressRequest{Action: "option-get", Site: site, Name: "home"})
+		if urlErr == nil {
+			if parsed, parseErr := url.Parse(strings.TrimSpace(canonical.Output)); parseErr == nil && parsed.IsAbs() && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == "" {
+				response["canonical_url"] = parsed.String()
+			} else {
+				response["canonical_url_state"] = "unavailable"
+			}
+		} else {
+			response["canonical_url_state"] = "unavailable"
+		}
+	} else {
+		response["canonical_url_state"] = "wp_cli_unavailable"
+	}
+	writeJSON(w, http.StatusOK, response)
 }

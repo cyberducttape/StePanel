@@ -19,6 +19,21 @@ module.exports = defineConfig({
   projects: [
     // PLAYWRIGHT_CHANNEL=chrome uses an installed Google Chrome on hosts
     // where Playwright's bundled Chromium is unsupported.
-    { name: 'chromium', use: { ...devices['Desktop Chrome'], ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) } },
+    {
+      name: 'chromium',
+      testIgnore: '**/*.parallel.spec.js',
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) },
+    },
+    {
+      // Keep the shared SQLite-backed UI suite deterministic. These tests use
+      // independent authenticated sessions and read-only operations, and run
+      // only after the serial project has finished.
+      name: 'parallel-sessions',
+      testMatch: '**/*.parallel.spec.js',
+      dependencies: ['chromium'],
+      workers: process.env.CI ? 2 : undefined,
+      use: { ...devices['Desktop Chrome'], ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) },
+    },
   ],
 });

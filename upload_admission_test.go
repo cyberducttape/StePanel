@@ -1329,6 +1329,76 @@ func TestInspectResponseDoesNotReflectArchiveMetadata(t *testing.T) {
 	}
 }
 
+func TestCPMoveInspectionReconciliationRepairsStalePendingStates(t *testing.T) {
+	cases := []struct {
+		name                string
+		state               string
+		jobID               string
+		jobState            string
+		wantState           string
+		jobStoreUnavailable bool
+	}{
+		{name: "missing job id", state: "pending", wantState: "retryable"},
+		{name: "missing durable job", state: "pending", jobID: "missing-job", wantState: "retryable"},
+		{name: "failed job", state: "pending", jobID: "failed-job", jobState: "failed", wantState: "retryable"},
+		{name: "cancelled job", state: "pending", jobID: "cancelled-job", jobState: "cancelled", wantState: "retryable"},
+		{name: "completed without persisted inspection", state: "pending", jobID: "completed-job", jobState: "completed", wantState: "retryable"},
+		{name: "active job", state: "pending", jobID: "active-job", jobState: "running", wantState: "pending"},
+		{name: "job store unavailable", state: "pending", jobID: "unknown-job", wantState: "unavailable", jobStoreUnavailable: true},
+		{name: "job store not configured", state: "pending", jobID: "unknown-job", wantState: "unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			id := "reconcileupload1234567890"
+			archive := cpmoveUploadPath(root, id)
+			if err := os.WriteFile(archive, []byte("archive"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			jobs := &Jobs{items: make(map[string]*Job)}
+			if tc.jobStoreUnavailable {
+				openedJobs, openErr := OpenDurableJobs(filepath.Join(root, "jobs.db"), "")
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				jobs = openedJobs
+				if err := jobs.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.jobID != "" && tc.jobState != "" {
+				jobs.items[tc.jobID] = &Job{ID: tc.jobID, State: tc.jobState, Error: "verification worker stopped"}
+			}
+			upload := cpmoveUpload{
+				ID: id, Path: archive, Filename: "customer.tar.gz", Size: int64(len("archive")),
+				Owner: "alice", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(),
+				InspectionState: tc.state, InspectionJobID: tc.jobID,
+			}
+			if err := persistCPMoveUpload(root, upload); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "job store not configured" {
+				jobs = nil
+			}
+			app := &App{Config: Config{ImportRoot: root}, Jobs: jobs}
+			state, detail := app.reconcileCPMoveInspection(upload)
+			if state != tc.wantState {
+				t.Fatalf("reconciled state = %q, want %q (detail %q)", state, tc.wantState, detail)
+			}
+			stored, err := readCPMoveUploadWithExpiration(root, id, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.InspectionState != tc.wantState {
+				t.Fatalf("persisted state = %q, want %q", stored.InspectionState, tc.wantState)
+			}
+			if tc.wantState == "retryable" && stored.InspectionError == "" {
+				t.Fatal("retryable reconciliation did not persist actionable detail")
+			}
+		})
+	}
+}
+
 func TestCapacityReservationIDsAreUniqueAcrossRapidAllocations(t *testing.T) {
 	seen := make(map[string]struct{}, 10000)
 	for i := 0; i < 10000; i++ {

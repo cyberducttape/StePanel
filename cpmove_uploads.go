@@ -381,13 +381,7 @@ func (a *App) listCPMoveUploads(w http.ResponseWriter, r *http.Request, owner st
 		if statErr != nil || !info.Mode().IsRegular() || info.Size() != upload.Size {
 			continue
 		}
-		inspectionState, inspectionError := upload.InspectionState, upload.InspectionError
-		if inspectionState == "pending" && upload.InspectionJobID != "" && a.Jobs != nil {
-			if job, found, jobErr := a.Jobs.GetWithError(upload.InspectionJobID); jobErr == nil && found && (job.State == "failed" || job.State == "cancelled" || job.State == "dead-letter") {
-				inspectionState = "retryable"
-				inspectionError = job.Error
-			}
-		}
+		inspectionState, inspectionError := a.reconcileCPMoveInspection(upload)
 		uploads = append(uploads, stagedCPMoveUpload{ID: upload.ID, Filename: filepath.Base(upload.Filename), Size: upload.Size, UploadedBytes: upload.Size, Complete: true, InspectionState: inspectionState, InspectionError: inspectionError, InspectionJobID: upload.InspectionJobID, CreatedAt: upload.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: upload.ExpiresAt.UTC().Format(time.RFC3339)})
 	}
 	sort.Slice(uploads, func(i, j int) bool { return uploads[i].CreatedAt > uploads[j].CreatedAt })
@@ -421,6 +415,86 @@ func (a *App) listCPMoveUploads(w http.ResponseWriter, r *http.Request, owner st
 		end = total
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"uploads": uploads[offset:end], "total": total, "offset": offset, "limit": limit, "next_offset": end})
+}
+
+// reconcileCPMoveInspection reconciles the staged archive's cached state with
+// its durable job record. The stable upload lock makes any persisted repair
+// atomic with inspection, planning, discard, and retention operations.
+func (a *App) reconcileCPMoveInspection(upload cpmoveUpload) (string, string) {
+	state, detail := upload.InspectionState, upload.InspectionError
+	lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, true)
+	if lockErr != nil {
+		if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
+			return "pending", "Archive verification is currently running. Refresh shortly for its result."
+		}
+		return "unavailable", "Archive verification state could not be safely inspected. Refresh or contact your hosting provider."
+	}
+	defer lock.Close()
+	current, err := readCPMoveUploadWithExpiration(a.Config.ImportRoot, upload.ID, false)
+	if err != nil || current.Owner != upload.Owner {
+		return "unavailable", "Staged archive metadata could not be re-read safely."
+	}
+	state, detail = current.InspectionState, current.InspectionError
+	if state == "ready" && cpmoveUploadHasCurrentInspection(current) {
+		return "ready", ""
+	}
+	if state == "failed" {
+		if detail == "" {
+			detail = "Archive verification failed. Discard this archive and upload a valid backup."
+		}
+		return "failed", detail
+	}
+	if state == "ready" {
+		state, detail = "retryable", "The archive changed after verification. Verify it again before planning the migration."
+	} else if state == "pending" || state == "retryable" || state == "unavailable" {
+		switch {
+		case current.InspectionJobID == "":
+			active, activeErr := activeCPMoveInspectionReferencesUpload(a.Jobs, current.ID)
+			if activeErr != nil {
+				state, detail = "unavailable", "The verification queue could not be checked. Keep this archive and refresh later."
+			} else if active {
+				return "pending", ""
+			} else {
+				state, detail = "retryable", "Verification was marked pending without a durable operation ID. Retry verification."
+			}
+		case a.Jobs == nil:
+			state, detail = "unavailable", "The durable verification job store is unavailable. Contact your hosting provider before retrying."
+		default:
+			job, found, getErr := a.Jobs.GetWithError(current.InspectionJobID)
+			switch {
+			case getErr != nil:
+				state, detail = "unavailable", "The verification operation status could not be read. Refresh later; do not discard this archive while its state is unavailable."
+			case !found:
+				state, detail = "retryable", "The saved verification operation no longer exists. Retry verification."
+			case job.State == "queued" || job.State == "running":
+				return "pending", ""
+			case job.State == "completed":
+				if cpmoveUploadHasCurrentInspection(current) {
+					state, detail = "ready", ""
+					break
+				}
+				state, detail = "retryable", "Verification completed without a current inspection result. Retry verification before planning the migration."
+			case job.State == "failed" || job.State == "cancelled" || job.State == "dead-letter":
+				state, detail = "retryable", job.Error
+				if detail == "" {
+					detail = "Verification stopped before producing a result. Retry verification."
+				}
+			default:
+				state, detail = "unavailable", "The durable verification operation has an unrecognized state. Contact your hosting provider."
+			}
+		}
+	} else if state == "" {
+		state, detail = "retryable", "This staged archive has not completed verification. Retry verification before planning the migration."
+	} else if state != "retryable" && state != "unavailable" {
+		state, detail = "unavailable", "The staged archive has an unrecognized verification state. Contact your hosting provider."
+	}
+	if state != current.InspectionState || detail != current.InspectionError {
+		current.InspectionState, current.InspectionError = state, detail
+		if err := persistCPMoveUpload(a.Config.ImportRoot, current); err != nil {
+			return "unavailable", "Verification state needs reconciliation, but the repaired state could not be saved. Contact your hosting provider."
+		}
+	}
+	return state, detail
 }
 
 func (a *App) discardCPMoveUpload(w http.ResponseWriter, r *http.Request, owner string) {

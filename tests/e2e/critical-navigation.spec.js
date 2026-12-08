@@ -1019,6 +1019,8 @@ test('cPanel staged upload remains available after revisiting migrations', async
   const importButton = page.locator('#cpmoveForm button[type="submit"]');
   await expect(importButton).toBeDisabled();
   await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect(importButton).toBeDisabled();
+  await page.locator('#cpmoveConfirm').check();
   await expect(importButton).toBeEnabled();
   expect(destinationPlanRequests.get('saved-upload-a')).toBe(2);
   await page.locator('#cpmoveUsername').fill('customer-a-new');
@@ -1036,6 +1038,44 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await page.getByRole('link', { name: 'Migrations' }).click();
   await page.getByRole('button', { name: /Continue customer-backup-a\.tar\.gz/ }).click();
   await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-a-new');
+});
+
+test('cPanel inspection and destination planning retry bounded Retry-After conflicts', async ({ page }) => {
+  await speedJobPolling(page);
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
+    { id: 'retry-archive', filename: 'retry.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  const inspections = await mockDurableInspectionLifecycle(page, {
+    'retry-archive': { states: ['queued', 'running', 'completed'], result: {
+      upload_id: 'retry-archive', detected_user: 'retryuser', archive_bytes: 2048, expanded_bytes: 4096,
+      database_count: 0, mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+      components: [], compatibility: [], domain_mappings: [], dns_comparisons: [], dns_cutover_checklist: [],
+    } },
+  });
+  let inspectionRequests = 0;
+  await page.route('**/api/cpmove/inspect', async (route) => {
+    inspectionRequests += 1;
+    if (inspectionRequests === 1) return route.fulfill({ status: 409, headers: { 'Retry-After': '0' }, json: { error: 'inspection queue is busy' } });
+    return route.fallback();
+  });
+  let planRequests = 0;
+  await page.route('**/api/cpmove/plan', (route) => {
+    planRequests += 1;
+    if (planRequests === 1) return route.fulfill({ status: 409, headers: { 'Retry-After': '0' }, json: { error: 'planning is busy' } });
+    return route.fulfill({ json: {
+      status: 'ready', preview_token: 'retry-plan-token', target_account: 'retryuser', archive_bytes: 2048,
+      expanded_bytes: 4096, required_free_bytes: 8192, restore_databases: false,
+      domain_mappings: [], blockers: [], warnings: [], rollback_plan: [],
+    } });
+  });
+
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue retry\.tar\.gz/ }).click();
+  await inspections.advance(page, 'retry-archive');
+  expect(inspectionRequests).toBe(2);
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect(page.locator('.migration-destination-plan')).toContainText('Ready for review');
+  expect(planRequests).toBe(2);
 });
 
 test('cPanel SQL dumps do not request database restore when disabled', async ({ page }) => {
@@ -1123,13 +1163,78 @@ test('migration result report stays bound to the archive submitted', async ({ pa
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: account-b.tar.gz');
   releaseMigration();
 
-  await expect(page.locator('#cpmoveResult')).toContainText('Import completed');
-  const reportLink = page.locator('#cpmoveResult a[download$=".json"]');
+  const reportPanel = page.locator('.migration-operation-result').filter({ hasText: 'account-a.tar.gz → accounta' });
+  await expect(reportPanel).toContainText('Import completed');
+  const reportLink = reportPanel.locator('a[download$=".json"]');
   const [reportDownload] = await Promise.all([page.waitForEvent('download'), reportLink.click()]);
   const report = JSON.parse(await fs.readFile(await reportDownload.path(), 'utf8'));
   expect(report.archive).toBe('account-a.tar.gz');
   expect(report.source_upload_id).toBe('report-archive-a');
   expect(report.destination_plan.target_account).toBe('accounta');
+});
+
+test('concurrent cPanel imports keep results and button state bound to each job', async ({ page }) => {
+  await speedJobPolling(page);
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
+    { id: 'parallel-archive-a', filename: 'parallel-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+    { id: 'parallel-archive-b', filename: 'parallel-b.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  const inspections = await mockDurableInspectionLifecycle(page, {
+    'parallel-archive-a': { states: ['queued', 'completed'], result: { upload_id: 'parallel-archive-a', detected_user: 'accounta', archive_bytes: 2048, expanded_bytes: 4096, database_count: 0, mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true, components: [], compatibility: [], domain_mappings: [], dns_comparisons: [], dns_cutover_checklist: [] } },
+    'parallel-archive-b': { states: ['queued', 'completed'], result: { upload_id: 'parallel-archive-b', detected_user: 'accountb', archive_bytes: 2048, expanded_bytes: 4096, database_count: 0, mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true, components: [], compatibility: [], domain_mappings: [], dns_comparisons: [], dns_cutover_checklist: [] } },
+  });
+  await page.route('**/api/cpmove/plan', (route) => {
+    const id = route.request().postDataJSON().upload_id;
+    const account = id.endsWith('-a') ? 'accounta' : 'accountb';
+    return route.fulfill({ json: { status: 'ready', preview_token: `token-${id}`, target_account: account, archive_bytes: 2048, expanded_bytes: 4096, required_free_bytes: 8192, restore_databases: false, domain_mappings: [], blockers: [], warnings: [], rollback_plan: [] } });
+  });
+  const started = new Map();
+  const finish = new Map();
+  for (const [suffix, id] of [['a', 'parallel-job-a'], ['b', 'parallel-job-b']]) {
+    let start;
+    let complete;
+    started.set(id, new Promise((resolve) => { start = resolve; }));
+    finish.set(id, () => complete());
+    await page.route(`**/api/jobs/${id}`, async (route) => {
+      start();
+      await new Promise((resolve) => { complete = resolve; });
+      await route.fulfill({ json: { id, kind: 'cpmove.restore', state: 'completed', revision: 2, result: { user: `account${suffix}`, source_archive: `parallel-${suffix}.tar.gz`, archive_bytes: 2048, expanded_bytes: 4096, files_restored: true, components: [], migration_evidence: [] } } });
+    });
+  }
+  await page.route('**/api/sites/recovery/**', (route) => route.fulfill({ json: { evidence_unavailable: 'No recovery record yet.' } }));
+  await page.route('**/api/cpmove/import', (route) => {
+    const body = route.request().postDataBuffer()?.toString('utf8') || '';
+    const upload = body.includes('parallel-archive-a') || body.includes('accounta') ? 'a' : 'b';
+    return route.fulfill({ status: 202, json: { job_id: `parallel-job-${upload}` } });
+  });
+
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue parallel-a\.tar\.gz/ }).click();
+  await inspections.advance(page, 'parallel-archive-a');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await page.locator('#cpmoveConfirm').check();
+  await page.locator('#cpmoveForm button[type="submit"]').click();
+  await started.get('parallel-job-a');
+
+  await page.getByRole('button', { name: /Continue parallel-b\.tar\.gz/ }).click();
+  await inspections.advance(page, 'parallel-archive-b');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await page.locator('#cpmoveConfirm').check();
+  await page.locator('#cpmoveForm button[type="submit"]').click();
+  await started.get('parallel-job-b');
+  const importButton = page.locator('#cpmoveForm button[type="submit"]');
+  await expect(importButton).toBeDisabled();
+
+  finish.get('parallel-job-a')();
+  const operationA = page.locator('.migration-operation-result').filter({ hasText: 'parallel-a.tar.gz → accounta' });
+  await expect(operationA).toContainText('Import completed');
+  await expect(importButton).toBeDisabled();
+  await expect(page.locator('.migration-operation-result').filter({ hasText: 'parallel-b.tar.gz → accountb' })).toContainText('Import queued');
+
+  finish.get('parallel-job-b')();
+  await expect(page.locator('.migration-operation-result').filter({ hasText: 'parallel-b.tar.gz → accountb' })).toContainText('Import completed');
+  await expect(importButton).toBeDisabled();
+  await expect(operationA).toContainText('parallel-a.tar.gz');
 });
 
 test('discarding the selected cPanel archive clears its migration plan', async ({ page }) => {
@@ -1164,6 +1269,8 @@ test('discarding the selected cPanel archive clears its migration plan', async (
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: selected.tar.gz');
   const importButton = page.locator('#cpmoveForm button[type="submit"]');
   await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect(importButton).toBeDisabled();
+  await page.locator('#cpmoveConfirm').check();
   await expect(importButton).toBeEnabled();
   await page.getByRole('button', { name: 'Discard selected.tar.gz' }).click();
   await expect(importButton).toBeDisabled();
@@ -1271,11 +1378,11 @@ test('only the latest staged archive and destination plan can update migration s
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: archive-a.tar.gz');
   await page.getByRole('button', { name: 'Check destination and build plan' }).click();
   await planStarted;
+  const stalePlanRequest = page.waitForEvent('requestfailed', (request) => request.url().includes('/api/cpmove/plan'));
   await page.getByRole('button', { name: /Continue archive-b\.tar\.gz/ }).click();
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: archive-b.tar.gz');
-  const stalePlanResponse = page.waitForResponse((response) => response.url().includes('/api/cpmove/plan') && response.request().postDataJSON()?.upload_id === 'archive-a');
+  await stalePlanRequest;
   releasePlan();
-  await stalePlanResponse;
   await page.waitForTimeout(50);
   await expect(page.locator('#cpmoveForm button[type="submit"]')).toBeDisabled();
 });

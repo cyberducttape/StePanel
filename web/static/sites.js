@@ -8,9 +8,28 @@
 
   const isAdministrator = document.body.dataset.isAdministrator === 'true';
   const accountRole = document.body.dataset.accountRole || 'owner';
+  const wordpressResetOperations = new Map();
+  window.addEventListener('beforeunload', (event) => {
+    if (![...wordpressResetOperations.values()].some((operation) => operation.credential)) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  document.addEventListener('click', (event) => {
+    if (![...wordpressResetOperations.values()].some((operation) => operation.credential)) return;
+    const anchor = event.target.closest?.('a[href]');
+    if (!anchor || !anchor.href || anchor.href === window.location.href) return;
+    if (!window.confirm('Your new WordPress password is only shown in this page. Save it in your password manager before leaving?')) event.preventDefault();
+  }, true);
   const webserver = document.body.dataset.webserver || 'caddy';
   const publicIPv4 = document.body.dataset.publicIpv4 || '';
   const caddyCacheStatus = document.body.dataset.caddyCacheStatus || 'unknown';
+  const domainNetworkModeKey = (site, domain) => `stepanel:domain-network-mode:${encodeURIComponent(site)}:${encodeURIComponent(domain.toLowerCase())}`;
+  const domainNetworkModeFor = (site, domain) => {
+    try {
+      const saved = localStorage.getItem(domainNetworkModeKey(site, domain));
+      return ['direct', 'proxy', 'nat'].includes(saved) ? saved : 'direct';
+    } catch (_) { return 'direct'; }
+  };
   let currentActiveSiteCount = null;
   const roleScopes = {
     developer: new Set(['site:read', 'site:deploy', 'deploy:write', 'environment:read', 'environment:write', 'logs:read', 'backup:read', 'backup:create', 'database:read', 'redis:read', 'files:read', 'files:write']),
@@ -450,29 +469,84 @@
     const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password, then save it in your password manager. StePanel does not retain a readable copy.' }));
     const resetOutput = statusOutput();
     let resetSubmitting = false;
+    let resetState = wordpressResetOperations.get(site);
+    if (!resetState) {
+      resetState = { inFlight: null, credential: '', forms: new Set() };
+      wordpressResetOperations.set(site, resetState);
+    }
     const form = el('form', { className: 'import-form wordpress-password-reset', onSubmit: async (event) => {
       event.preventDefault();
-      if (resetSubmitting) return;
+      if (resetSubmitting || resetState.inFlight) return;
       const username = adminUsername.querySelector('input').value.trim();
       const password = newPassword.querySelector('input').value;
       if (!form.reportValidity()) return;
       resetSubmitting = true;
-      form.querySelectorAll('input, button').forEach((control) => { control.disabled = true; });
-      resetOutput.textContent = 'Updating the WordPress administrator password…';
+      resetState.inFlight = { username };
+      wordpressResetOperations.set(site, resetState);
+      renderResetState();
       try {
         await ctx.postJSON(`/api/wordpress/${encodeURIComponent(site)}`, { action: 'reset_admin_password', username, password });
-        resetOutput.textContent = 'WordPress password updated. Save the password shown above before leaving this page. The form is locked so the displayed password stays accurate.';
+        resetState.credential = password;
+        newPassword.querySelector('input').value = '';
+        resetState.inFlight = null;
+        resetState.forms.forEach((update) => update());
       } catch (error) {
         resetSubmitting = false;
-        form.querySelectorAll('input, button').forEach((control) => { control.disabled = false; });
         resetOutput.textContent = `Could not reset the WordPress password: ${error.message}`;
+        resetState.inFlight = null;
+        resetState.forms.forEach((update) => update());
       }
     } }, [
+    ]);
+
+    const editControls = [
       el('h3', {}, 'Forgot your WordPress password?'),
-      el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it.'),
+      el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it. Save the generated password in your password manager after it is changed.'),
       adminUsername, newPassword,
       el('button', { type: 'submit', className: 'primary-action' }, 'Reset WordPress password'), resetOutput,
-    ]);
+    ];
+    const renderResetState = () => {
+      form.replaceChildren();
+      if (resetState.credential) {
+        const heading = el('h3', {}, 'Save your new WordPress password');
+        const guidance = el('p', { className: 'import-note' }, 'Save this password in your password manager. It is held only in this page’s memory and will be cleared when dismissed or when the page closes.');
+        const credential = el('input', { type: 'password', readonly: true, autocomplete: 'new-password', 'aria-label': 'New WordPress administrator password' });
+        credential.value = resetState.credential;
+        const actions = el('div', { className: 'workspace-panel-actions' });
+        const reveal = el('button', { type: 'button', className: 'quiet-action' }, 'Reveal password');
+        reveal.addEventListener('click', () => {
+          credential.type = credential.type === 'password' ? 'text' : 'password';
+          reveal.textContent = credential.type === 'password' ? 'Reveal password' : 'Hide password';
+        });
+        const copy = el('button', { type: 'button', className: 'quiet-action' }, 'Copy password');
+        const handoffStatus = statusOutput();
+        copy.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(resetState.credential);
+            handoffStatus.textContent = 'Password copied. Paste it into your password manager now.';
+          } catch (_) {
+            credential.type = 'text'; credential.focus(); credential.select();
+            handoffStatus.textContent = 'Clipboard access is unavailable. Copy the selected password into your password manager.';
+          }
+        });
+        const dismiss = el('button', { type: 'button', className: 'button-secondary' }, 'I saved this password — dismiss');
+        dismiss.addEventListener('click', () => {
+          resetState.credential = '';
+          resetState.forms.forEach((update) => update());
+        });
+        actions.append(reveal, copy, dismiss);
+        form.append(heading, guidance, credential, actions, handoffStatus);
+        return;
+      }
+      if (resetState.inFlight) {
+        form.append(el('h3', {}, 'Updating WordPress password'), el('p', { role: 'status', 'aria-live': 'polite' }, 'A password update is already in progress for this website. Keep this page open until it finishes.'));
+        return;
+      }
+      form.append(...editControls);
+      resetSubmitting = false;
+    };
+    resetState.forms.add(renderResetState);
+    renderResetState();
     return form;
   }
 
@@ -494,6 +568,7 @@
     const resources = resourceResult.value || {};
     const recovery = recoveryResult?.value || null;
     const wordpress = wordpressResult.value || {};
+    const wordpressInspectionUnavailable = Boolean(wordpressResult.error) || wordpress.state === 'unavailable';
     const tls = diagnostics.tls || [];
     const routes = overview.routes || [];
     const apps = overview.applications || [];
@@ -665,7 +740,7 @@
       panel.replaceChildren(
         el('p', { className: 'panel-intro' }, 'Use these checks to manage your website and see when your hosting provider may need to help.'),
         el('div', { className: 'lifecycle-summary' }, [
-          el('div', {}, [el('p', { className: 'eyebrow' }, 'Your website'), el('h2', {}, site), el('p', {}, `${routes.length} ${routes.length === 1 ? 'domain' : 'domains'} connected · ${wordpress.installed ? 'WordPress installed' : 'Website files can be added'}`)]),
+        el('div', {}, [el('p', { className: 'eyebrow' }, 'Your website'), el('h2', {}, site), el('p', {}, `${routes.length} ${routes.length === 1 ? 'domain' : 'domains'} connected · ${wordpressInspectionUnavailable ? 'WordPress status unavailable' : wordpress.installed ? 'WordPress installed' : 'Website files can be added'}`)]),
           link('Website status', nav('overview'), 'primary-action'),
         ]),
         el('ol', { className: 'lifecycle-steps', 'aria-label': 'Website setup and health checks' }, customerSteps.map((item) => el('li', {}, item))),
@@ -680,21 +755,23 @@
     }
 
     const steps = [
-      step(1, 'Import or create the site', 'done', 'Site registered', wordpress.installed
+      step(1, 'Import or create the site', 'done', 'Site registered', wordpressInspectionUnavailable
+        ? 'This site is registered, but WordPress files could not be checked. Ask your hosting provider to inspect the website before changing its application.'
+        : wordpress.installed
         ? 'WordPress files are detected. The origin and exact set of imported cPanel components are not inferred from the current site record.'
         : 'This site is registered in StePanel. Import history is not available as a lifecycle status, so confirm the intended files and data before cutover.', [
         ctx.isAdministrator ? link('Open migration center', '/#migrations', 'primary-action') : link('Site setup guidance', '/panel#websites', 'quiet-action'),
-        wordpress.installed ? ctx.badge('WordPress detected', 'ok') : ctx.badge('WordPress not detected', 'off'),
+        wordpressInspectionUnavailable ? ctx.badge('WordPress check unavailable', 'warn') : wordpress.installed ? ctx.badge('WordPress detected', 'ok') : ctx.badge('WordPress not detected', 'off'),
       ]),
       step(2, 'Validate files, database, and application', siteDataState, siteDataLabel, diagnosticResult.error
         ? 'Site diagnostics did not return. Retry before relying on filesystem or database status.'
         : siteDataDetails || 'Filesystem and database evidence is incomplete. Retry diagnostics before relying on site readiness.', [
         link('Review health and diagnostics', nav('overview')),
-        wordpressResult.error ? ctx.badge('WordPress check unavailable', 'warn') : ctx.badge(wordpress.installed ? (wordpress.wp_cli ? 'WordPress + WP-CLI' : 'WordPress; WP-CLI missing') : 'No wp-config.php detected', wordpress.installed && wordpress.wp_cli ? 'ok' : 'warn'),
+        wordpressInspectionUnavailable ? ctx.badge('WordPress check unavailable', 'warn') : ctx.badge(wordpress.installed ? (wordpress.wp_cli ? 'WordPress + WP-CLI' : 'WordPress; WP-CLI missing') : 'No wp-config.php detected', wordpress.installed && wordpress.wp_cli ? 'ok' : 'warn'),
       ]),
       step(3, 'Deploy and verify the application', applicationState, applicationState === 'attention' ? 'Live application check needed' : 'No application detected', apps.length
         ? `${apps.length} managed application(s); latest deployment ${deployments[0] ? `${deployments[0].state} (${ctx.formatAge(deployments[0].created_at)})` : 'not recorded'}. Service state is not an HTTP health check.`
-        : wordpress.installed ? 'WordPress configuration is present. Run WP-CLI status and verify a database-backed page over HTTPS after import or deployment.' : 'No managed application or WordPress configuration was detected. Choose the deployment workflow that matches the site.', [
+        : wordpressInspectionUnavailable ? 'WordPress status is unavailable. Ask your hosting provider to check file permissions and WP-CLI before making application changes.' : wordpress.installed ? 'WordPress configuration is present. Run WP-CLI status and verify a database-backed page over HTTPS after import or deployment.' : 'No managed application or WordPress configuration was detected. Choose the deployment workflow that matches the site.', [
         link('Deployments and release history', nav('deployments')),
         wordpress.installed && ctx.can('site:deploy') ? ctx.button('Run WordPress status', async (event) => {
           wordpressOutput.textContent = 'Running WP-CLI status as the site identity…';
@@ -726,7 +803,7 @@
     ];
 
     const diagnosticCards = [
-      el('article', { className: 'lifecycle-diagnostic' }, [el('strong', {}, 'WordPress'), el('span', {}, wordpressResult.error ? 'Status unavailable' : wordpress.installed ? `Detected${wordpress.wp_cli ? ' · WP-CLI available' : ' · WP-CLI unavailable'}` : 'Not detected'), el('small', {}, 'Presence check uses wp-config.php; application login and HTTP behavior are not tested.')]),
+      el('article', { className: 'lifecycle-diagnostic' }, [el('strong', {}, 'WordPress'), el('span', {}, wordpressInspectionUnavailable ? 'Status unavailable' : wordpress.installed ? `Detected${wordpress.wp_cli ? ' · WP-CLI available' : ' · WP-CLI unavailable'}` : 'Not detected'), el('small', {}, wordpressInspectionUnavailable ? (wordpress.detail || 'WordPress files could not be inspected. Ask your hosting provider to check this website.') : 'Presence check uses wp-config.php; application login and HTTP behavior are not tested.')]),
       el('article', { className: 'lifecycle-diagnostic' }, [el('strong', {}, 'PHP-FPM'), el('span', {}, phpResult.error ? 'Diagnostics unavailable' : profiles.length ? `${profiles.map((profile) => `PHP ${profile.version} ${profile.state || 'configured'}`).join(' · ')}${phpIssue ? ' · attention' : ''}` : 'No PHP profile reported'), el('small', {}, phpPools.length ? phpPools.map((pool) => `${pool.php_version || 'default'}: ${pool.active_processes || 0}/${pool.max_children || '?'} active, queue ${pool.listen_queue || 0}, ${pool.slow_requests || 0} slow request(s)`).join(' · ') : (profiles.find((profile) => profile.last_error)?.last_error || 'Live worker counters unavailable; open Runtime for host-level details.'))]),
       el('article', { className: 'lifecycle-diagnostic' }, [el('strong', {}, 'Recent error logs'), recentLogsValue, recentLogsDetail, recentLogsButton]),
       el('article', { className: 'lifecycle-diagnostic' }, [el('strong', {}, 'Recent deployment'), el('span', {}, deploymentResult.error ? 'History unavailable' : deployments[0] ? `${deployments[0].stage || 'Deployment'} · ${deployments[0].state}` : 'No deployment recorded'), el('small', {}, deployments[0] ? `Updated ${ctx.formatAge(deployments[0].created_at)}. Compare with application and web-server logs.` : 'Use deployment history to publish a release or inspect migration activation.')]),
@@ -777,6 +854,7 @@
     const phpData = php.ok ? php.value : null;
     const resourceData = resourceResult.ok ? resourceResult.value : null;
     const wordpress = wordpressResult.ok ? wordpressResult.value : null;
+    const wordpressInspectionUnavailable = !wordpressResult.ok || wordpress?.state === 'unavailable';
     // Recovery status already carries the newest integrity-verified backup;
     // avoid enumerating up to 500 backup directories for this summary card.
     const backup = recoveryResult && recoveryResult.ok ? recoveryResult.value.last_backup : null;
@@ -879,17 +957,51 @@
     let wordpressAdminLink = null;
     let wordpressRouteGuidance = null;
     if (wordpress?.installed) {
-      const route = routes.find((item) => typeof item.domain === 'string' && item.domain.trim());
-      if (route) {
+      let canonical;
+      let route;
+      try {
+        canonical = new URL(wordpress.canonical_url);
+        if (canonical.protocol === 'https:' && !canonical.username && !canonical.password) {
+          route = routes.find((item) => typeof item.domain === 'string' && item.domain.toLowerCase() === canonical.hostname.toLowerCase());
+        }
+      } catch (_) { /* Only a valid canonical HTTPS URL can be considered. */ }
+      let dnsReady = false;
+      let tlsReady = false;
+      let dnsGuidance = '';
+      if (route && canonical) {
         try {
-          const adminURL = new URL(`https://${route.domain}/wp-admin/`);
-          if (adminURL.protocol === 'https:' && !adminURL.username && !adminURL.password && adminURL.pathname === '/wp-admin/') {
+          const networkMode = domainNetworkModeFor(site, route.domain);
+          const connection = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(route.domain)}&network_mode=${encodeURIComponent(networkMode)}`);
+          const ipv4 = connection.checks?.find((check) => check.key === 'ipv4');
+          const ipv6 = connection.checks?.find((check) => check.key === 'ipv6');
+          dnsReady = networkMode === 'direct' && ipv4?.status === 'ready' && ['ready', 'not_applicable'].includes(ipv6?.status);
+          dnsGuidance = networkMode !== 'direct'
+            ? `The WordPress domain ${route.domain} uses a proxy or load balancer. Confirm the origin and visitor-facing HTTPS from your browser in Domains and TLS.`
+            : ipv4?.status !== 'ready'
+              ? `The WordPress domain ${route.domain} is connected, but its A record does not yet confirm this server. Check the address with your hosting provider before changing DNS.`
+              : ipv6?.status === 'unconfirmed'
+                ? `The A record for ${route.domain} matches this server, but its IPv6 address could not be checked. Ask your hosting provider whether the AAAA record should reach this server before changing it.`
+                : '';
+          const certificate = siteDiagnosticResult?.value?.tls?.find((check) => check.domain?.toLowerCase() === route.domain.toLowerCase());
+          tlsReady = certificate?.status === 'valid';
+          if (dnsReady && tlsReady) {
+            const adminURL = new URL('wp-admin/', `${canonical.href.replace(/\/$/, '')}/`);
             wordpressAdminLink = el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin');
           }
-        } catch (_) { /* Invalid or incomplete route data must not create a link. */ }
+        } catch (_) { /* Failed or unavailable observations must not become a ready link. */ }
       }
       if (!wordpressAdminLink) {
-        wordpressRouteGuidance = el('p', { className: 'import-note', role: 'status' }, 'WordPress is installed, but no connected domain is available for its sign-in page. Connect a domain before opening WordPress Admin.');
+        const detail = !wordpress.canonical_url
+          ? 'StePanel could not read WordPress’s canonical home address. Ask your hosting provider to check WP-CLI and the WordPress site URL.'
+          : !route
+            ? 'WordPress is installed, but its canonical domain is not connected to this website. Connect that domain before opening WordPress Admin.'
+              : !dnsReady && dnsGuidance
+                ? dnsGuidance
+              : 'The canonical WordPress domain resolves to this server, but a valid HTTPS certificate has not been confirmed. Finish the TLS check in Domains and TLS before signing in.';
+        wordpressRouteGuidance = el('div', { className: 'import-note wordpress-admin-guidance', role: 'status' }, [
+          el('p', {}, detail),
+          el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Review DNS and TLS'),
+        ]);
       }
     }
     const wordpressQuickActions = wordpressResult.ok && wordpress?.installed
@@ -902,9 +1014,9 @@
             ? el('p', { className: 'import-note wordpress-password-reset-unavailable', role: 'status' }, 'Password reset is unavailable because WP-CLI is not installed. Ask your hosting provider to install or repair the managed WordPress tools.')
             : null,
       ])
-      : wordpressResult.ok && wordpress && !wordpress.installed
+      : wordpressResult.ok && wordpress && !wordpressInspectionUnavailable && !wordpress.installed
         ? null
-        : el('p', { className: 'import-note wordpress-status-unavailable', role: 'status' }, 'WordPress access options could not be checked. Refresh the page or ask your hosting provider to check this website.');
+        : el('p', { className: 'import-note wordpress-status-unavailable', role: 'status' }, wordpress?.detail || 'WordPress files could not be inspected. Refresh the page or ask your hosting provider to check this website.');
 
     panel.replaceChildren(
       el('p', { className: 'panel-intro' }, 'A quick read on whether this site is healthy: what is deployed, when it last backed up, and what changed most recently.'),
@@ -1423,8 +1535,21 @@
     const summary = el('summary', {}, 'Check domain connection');
     const content = el('div', { className: 'domain-connection-content' });
     const results = el('div', { className: 'domain-connection-results' });
+    const networkMode = el('select', { 'aria-label': 'Domain network setup' }, [
+      el('option', { value: 'direct' }, 'Domain points directly to this server'),
+      el('option', { value: 'proxy' }, 'CDN or reverse proxy in front of this server'),
+      el('option', { value: 'nat' }, 'NAT gateway or load balancer in front of this server'),
+    ]);
+    networkMode.value = domainNetworkModeFor(site, domain);
+    const modeHint = el('p', { className: 'import-note' }, 'Choose the option that matches your hosting provider. For a proxy or load balancer, StePanel will not tell you to change DNS addresses it cannot verify.');
+    networkMode.addEventListener('change', () => {
+      try { localStorage.setItem(domainNetworkModeKey(site, domain), networkMode.value); } catch (_) { /* Use the selection for this check. */ }
+      results.replaceChildren();
+      checkButton.textContent = 'Check DNS and TLS setup';
+    });
     const statusLabel = (status) => ({
       ready: 'Ready', attention: 'Needs a change', pending: 'Waiting for DNS',
+      unconfirmed: 'Needs an external check',
       unknown: 'Can’t confirm', not_tested: 'Not checked externally',
       not_applicable: 'Not applicable', valid: 'Certificate present',
       missing: 'Certificate missing', expired: 'Certificate expired',
@@ -1435,7 +1560,7 @@
       checkButton.textContent = 'Checking…';
       results.replaceChildren(el('p', { role: 'status' }, 'Checking the DNS records seen by this server and its local certificate inventory…'));
       try {
-        const result = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(domain)}`);
+        const result = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(domain)}&network_mode=${encodeURIComponent(networkMode.value)}`);
         const checks = (result.checks || []).map((check) => el('article', {
           className: `domain-connection-check ${['ready', 'valid'].includes(check.status) ? 'ready' : ['attention', 'expired', 'hostname_mismatch', 'missing'].includes(check.status) ? 'attention' : 'unknown'}`,
         }, [
@@ -1447,7 +1572,7 @@
           (check.records || []).length ? el('small', {}, `DNS records seen by this server: ${check.records.join(', ')}`) : null,
         ]));
         results.replaceChildren(
-          el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate.`),
+          el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${result.network_mode}.`),
           ...checks,
           el('div', { className: 'domain-connection-tests' }, [
             el('strong', {}, 'Test from your browser'),
@@ -1467,7 +1592,7 @@
         }
       }
     });
-    content.append(checkButton, results);
+    content.append(networkMode, modeHint, checkButton, results);
     details.append(summary, content);
     return details;
   }

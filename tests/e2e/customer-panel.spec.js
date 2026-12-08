@@ -216,9 +216,12 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   }));
   await page.route('**/api/sites/php/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"profiles":[]}' }));
   await page.route('**/api/sites/resources/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"fpm_status":{"pools":[]}}' }));
-  let wordpressMainStatus = { installed: false, wp_cli: true };
+  let wordpressMainStatus = { state: 'not_installed', installed: false, wp_cli: true };
+  let wordpressTLSStatus = 'valid';
   await page.route('**/api/wordpress/status/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wordpressMainStatus) }));
-  await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"installed":true,"wp_cli":false}' }));
+  await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"installed","installed":true,"wp_cli":false}' }));
+  await page.route('**/api/sites/diagnostics/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tls: [{ domain: 'main.example.org', status: wordpressTLSStatus }] }) }));
+  await page.route('**/api/sites/domain-connection/e2e-main**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ checks: [{ key: 'ipv4', status: 'ready' }, { key: 'ipv6', status: 'ready' }] }) }));
   await page.route('**/api/deployments?site=e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"deployments":[]}' }));
   await page.route('**/api/sites/suspensions', (route) => {
     suspensionRequests += 1;
@@ -475,21 +478,32 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     body: JSON.stringify({ site: 'e2e-shop', domain: 'connect.example.org', state: 'pending', txt_name: '_stepanel.connect.example.org', txt_value: 'customer-proof-token' }),
   }));
   await page.route('**/api/sites/domains/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"verified"}' }));
-  await page.route('**/api/sites/domain-connection/**', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
+  const observedDomainModes = [];
+  await page.route('**/api/sites/domain-connection/**', (route) => {
+    const mode = new URL(route.request().url()).searchParams.get('network_mode') || 'direct';
+    if (new URL(route.request().url()).pathname.includes('/e2e-main')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ checks: [
+        { key: 'ipv4', status: 'ready' }, { key: 'ipv6', status: 'ready' },
+      ] }) });
+    }
+    observedDomainModes.push(mode);
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
       site: 'e2e-shop', domain: 'connect.example.org', collected_at: '2026-12-05T12:00:00Z',
+      network_mode: mode,
       http_url: 'http://connect.example.org', https_url: 'https://connect.example.org',
       checks: [
         { key: 'ownership', label: 'Domain ownership', status: 'ready', detail: 'TXT proof recorded.' },
-        { key: 'ipv4', label: 'IPv4 address', status: 'attention', expected: '198.51.100.20', records: ['203.0.113.8'], detail: 'Update the A record.' },
-        { key: 'ipv6', label: 'IPv6 address', status: 'attention', records: ['2001:db8::8'], detail: 'Confirm or remove the AAAA record.' },
+        { key: 'ipv4', label: 'IPv4 address', status: mode === 'direct' ? 'attention' : 'unconfirmed', expected: mode === 'direct' ? '198.51.100.20' : undefined, records: ['203.0.113.8'], detail: mode === 'direct' ? 'Update the A record.' : 'CDN addresses cannot be compared with this server.' },
+        { key: 'ipv6', label: 'IPv6 address', status: mode === 'direct' ? 'unconfirmed' : 'unconfirmed', records: ['2001:db8::8'], detail: mode === 'direct' ? 'Confirm with your host before changing the AAAA record.' : 'CDN IPv6 is managed by the provider.' },
         { key: 'http', label: 'Public HTTP connection', status: 'not_tested', detail: 'No independent external probe is configured.' },
         { key: 'https', label: 'HTTPS certificate', status: 'not_tested', detail: 'Test from outside this server.' },
       ],
-    }),
-  }));
+      }),
+    });
+  });
   await page.route('**/api/sites/cache/clear', (route) => {
     siteCacheClearRequests.push(route.request().postDataJSON());
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"cleared"}' });
@@ -517,12 +531,19 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
   await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
   await page.getByText('Check domain connection').click();
+  await page.getByLabel('Domain network setup').selectOption('proxy');
+  await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('CDN addresses cannot be compared with this server.');
+  await expect(page.locator('#workspace-panel')).not.toContainText('Update the A record.');
+  expect(observedDomainModes.at(-1)).toBe('proxy');
+  await page.getByLabel('Domain network setup').selectOption('direct');
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('IPv4 address');
   await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
-  await expect(page.locator('#workspace-panel')).toContainText('Confirm or remove the AAAA record.');
+  await expect(page.locator('#workspace-panel')).toContainText('Confirm with your host before changing the AAAA record.');
   await expect(page.locator('#workspace-panel')).toContainText('Not checked externally');
   await expect(page.getByRole('link', { name: 'Open HTTP test' })).toHaveAttribute('href', 'http://connect.example.org');
+  expect(observedDomainModes.at(-1)).toBe('direct');
   expect(connectedDomain).toBe(true);
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=overview'; });
   const clearSiteCache = page.getByRole('button', { name: 'Clear this website’s cache' });
@@ -565,7 +586,12 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteCreateForm > .field input').nth(0)).toHaveAttribute('name', 'domain');
   await expect(page.locator('#siteCreateForm > .field input').nth(1)).toHaveAttribute('name', 'site');
   await expect(page.locator('#siteOverview')).toContainText('e2e-main');
-  wordpressMainStatus = { installed: true, wp_cli: true };
+  wordpressMainStatus = { state: 'unavailable', installed: null, wp_cli: true, detail: 'WordPress files could not be safely inspected. Ask your hosting provider to check this website’s file access.' };
+  await page.locator('#siteOverview').getByRole('button', { name: 'Manage site' }).first().click();
+  await expect(page.locator('#siteDetail .wordpress-status-unavailable')).toContainText('WordPress files could not be safely inspected');
+  await expect(page.locator('#siteDetail')).not.toContainText('WordPress not detected');
+  await page.locator('#siteDetail').getByRole('button', { name: 'Close' }).click();
+  wordpressMainStatus = { state: 'installed', installed: true, wp_cli: true, canonical_url: 'https://main.example.org/wordpress' };
   await page.locator('#siteOverview').getByRole('button', { name: 'Manage site' }).first().click();
   await expect(page.locator('#siteDetail')).toBeVisible();
   await expect(page.locator('#siteDetail')).toContainText('e2e-main workspace');
@@ -573,7 +599,16 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Overview' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Runtime' })).toBeHidden();
-  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wp-admin/');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
+  wordpressTLSStatus = 'unknown';
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
+  await expect(page.locator('#siteDetail .wordpress-admin-guidance')).toContainText('valid HTTPS certificate has not been confirmed');
+  wordpressTLSStatus = 'valid';
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toBeVisible();
   await expect(page.locator('#siteDetail .wordpress-password-reset')).toBeVisible();
   customerOperatorOnlyRequests.length = 0;
   let resetRequest;
@@ -590,12 +625,25 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await resetForm.getByLabel('New WordPress password').fill('very-strong-wordpress-password-123');
   await resetForm.getByRole('button', { name: 'Reset WordPress password' }).click();
   await expect.poll(() => typeof completeReset).toBe('function');
-  await expect(resetForm.getByLabel('New WordPress password')).toBeDisabled();
-  await expect(resetForm.getByRole('button', { name: 'Reset WordPress password' })).toBeDisabled();
+  await expect(resetForm).toContainText('A password update is already in progress');
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
+  await expect(page.locator('#siteDetail .wordpress-password-reset')).toContainText('A password update is already in progress');
+  // Overview deliberately loads site-scoped status data. Start the assertion
+  // after that view is rendered so it continues to cover requests made by the
+  // customer guided workflow itself.
+  customerOperatorOnlyRequests.length = 0;
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   completeReset();
-  await expect(resetForm).toContainText('WordPress password updated. Save the password shown above');
+  await expect(resetForm).toContainText('Save your new WordPress password');
+  await expect(resetForm.getByRole('button', { name: 'Reveal password' })).toBeVisible();
+  await expect(resetForm.getByRole('button', { name: 'Copy password' })).toBeVisible();
   expect(resetRequest).toEqual({ action: 'reset_admin_password', username: 'siteadmin', password: 'very-strong-wordpress-password-123' });
-  await expect(resetForm.locator('[role="status"]')).not.toContainText('very-strong-wordpress-password-123');
+  await expect(resetForm.getByLabel('New WordPress administrator password')).toHaveAttribute('type', 'password');
+  await resetForm.getByRole('button', { name: 'Reveal password' }).click();
+  await expect(resetForm.getByLabel('New WordPress administrator password')).toHaveAttribute('type', 'text');
+  await expect(resetForm.getByLabel('New WordPress administrator password')).toHaveValue('very-strong-wordpress-password-123');
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('very-strong-wordpress-password-123');
+  await resetForm.getByRole('button', { name: 'I saved this password — dismiss' }).click();
   await expect(page.locator('#siteDetail')).toContainText('An earlier backup passed an archive-level restore test, but the latest backup has not been tested.');
   await expect(page.locator('#siteDetail')).not.toContainText('A restore test has passed.');
   expect(customerOperatorOnlyRequests).toEqual([]);
