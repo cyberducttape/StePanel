@@ -154,6 +154,11 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	if upload.InspectionState != "ready" || upload.Inspection == nil || upload.SHA256 == "" {
 		t.Fatalf("inspection result was not durably persisted: %+v", upload)
 	}
+	listed := httptest.NewRecorder()
+	app.cpmoveUploads(listed, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
+	if listed.Code != http.StatusOK || !bytes.Contains(listed.Body.Bytes(), []byte(`"inspection_state":"ready"`)) || !bytes.Contains(listed.Body.Bytes(), []byte(`"inspection_job_id":"`+job.ID+`"`)) {
+		t.Fatalf("inventory omitted ready inspection metadata: status=%d body=%s", listed.Code, listed.Body.String())
+	}
 	retryFinalize := httptest.NewRecorder()
 	app.cpmoveUploadItem(retryFinalize, httptest.NewRequest(http.MethodPost, "/api/cpmove/uploads/"+id, nil))
 	if retryFinalize.Code != http.StatusOK || !bytes.Contains(retryFinalize.Body.Bytes(), []byte(`"inspection"`)) {
@@ -191,6 +196,45 @@ func TestCPMoveUploadResumesPartialTransferAcrossAppRestart(t *testing.T) {
 	}
 	if info, err := os.Stat(cpmovePartialPath(cfg.ImportRoot, legacyID)); err != nil || info.Size() != 0 {
 		t.Fatalf("legacy unverified data was not cleared: info=%v err=%v", info, err)
+	}
+}
+
+func TestCPMoveUploadInventoryExposesFailedInspection(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "failed-inspection-upload"
+	archive := []byte("invalid archive")
+	path := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(path, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(archive)
+	upload := cpmoveUpload{
+		ID: id, Path: path, Filename: "broken.tar.gz", Size: int64(len(archive)),
+		SHA256: hex.EncodeToString(sum[:]), Owner: "admin", CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().Add(time.Hour).UTC(), InspectionState: "failed",
+		InspectionError: "archive verification failed", InspectionJobID: "job-failed-inspection",
+	}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "admin", DevelopmentAdmin: true}, Metrics: NewMetrics()}
+	response := httptest.NewRecorder()
+	app.cpmoveUploads(response, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("inventory status=%d body=%s", response.Code, response.Body.String())
+	}
+	var inventory struct {
+		Uploads []stagedCPMoveUpload `json:"uploads"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &inventory); err != nil {
+		t.Fatal(err)
+	}
+	if len(inventory.Uploads) != 1 {
+		t.Fatalf("inventory uploads=%+v", inventory.Uploads)
+	}
+	got := inventory.Uploads[0]
+	if got.InspectionState != "failed" || got.InspectionError != upload.InspectionError || got.InspectionJobID != upload.InspectionJobID {
+		t.Fatalf("failed inspection state was omitted from inventory: %+v", got)
 	}
 }
 
@@ -339,6 +383,63 @@ func TestQueuedRestorePinsCPMoveArchiveAgainstDiscardAndRetention(t *testing.T) 
 	}
 	if _, err := os.Stat(archivePath); err != nil {
 		t.Fatalf("retention removed an archive referenced by an active restore: %v", err)
+	}
+}
+
+func TestQueuedInspectionPinsExpiredCPMoveArchiveAndStartsRetentionAfterVerification(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "pinned-inspection-archive"
+	archive, err := os.ReadFile(makeTarGz(t, map[string]string{"cpmove-account/homedir/public_html/index.php": "site"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePath := cpmoveUploadPath(cfg.ImportRoot, id)
+	if err := os.WriteFile(archivePath, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(archive)
+	stat, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := cpmoveUpload{
+		ID: id, Path: archivePath, Filename: "customer.tar.gz", Size: int64(len(archive)),
+		SHA256: hex.EncodeToString(checksum[:]), Owner: "alice", CreatedAt: time.Now().Add(-48 * time.Hour),
+		ExpiresAt: time.Now().Add(-time.Hour), FileModTimeUnixNano: stat.ModTime().UnixNano(), InspectionState: "pending",
+	}
+	if err := persistCPMoveUpload(cfg.ImportRoot, upload); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveInspectionRequest{UploadID: id, Owner: "alice"})
+	job, err := jobs.Enqueue("cpmove.inspect", "alice", "inspect-expired-archive", payload, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupImportStages(cfg.ImportRoot, time.Hour, jobs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(archivePath); err != nil {
+		t.Fatalf("retention removed archive referenced by active inspection: %v", err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	listed := httptest.NewRecorder()
+	app.cpmoveUploads(listed, httptest.NewRequest(http.MethodGet, "/api/cpmove/uploads", nil))
+	if listed.Code != http.StatusOK || !bytes.Contains(listed.Body.Bytes(), []byte(id)) || !bytes.Contains(listed.Body.Bytes(), []byte(`"inspection_state":"pending"`)) {
+		t.Fatalf("expired archive with active inspection disappeared from inventory: status=%d body=%s", listed.Code, listed.Body.String())
+	}
+	if _, err := app.handleCPMoveInspectionJob(context.Background(), job); err != nil {
+		t.Fatalf("accepted inspection failed after interactive expiration: %v", err)
+	}
+	verified, err := readCPMoveUpload(cfg.ImportRoot, id)
+	if err != nil {
+		t.Fatalf("verified archive was not readable: %v", err)
+	}
+	if verified.InspectionState != "ready" || !verified.ExpiresAt.After(time.Now()) {
+		t.Fatalf("inspection did not start the interactive retention period: state=%q expiry=%s", verified.InspectionState, verified.ExpiresAt)
 	}
 }
 

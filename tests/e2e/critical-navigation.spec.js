@@ -1017,12 +1017,50 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await page.getByRole('button', { name: 'Check destination and build plan' }).click();
   await expect(importButton).toBeEnabled();
   expect(destinationPlanRequests.get('saved-upload-a')).toBe(2);
+  await page.locator('#cpmoveUsername').fill('customer-a-new');
+  await expect(importButton).toBeDisabled();
   await page.getByRole('button', { name: /Continue customer-backup-b\.tar\.gz/ }).click();
   await inspections.advance(page, 'saved-upload-b');
   await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: customer-backup-b.tar.gz');
   await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-b');
+  await page.getByRole('button', { name: /Continue customer-backup-a\.tar\.gz/ }).click();
+  await inspections.advance(page, 'saved-upload-a');
+  await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-a-new');
   await expect(importButton).toBeDisabled();
   expect(inventoryCalls).toBeGreaterThan(0);
+});
+
+test('cPanel SQL dumps do not request database restore when disabled', async ({ page }) => {
+  await speedJobPolling(page);
+  await page.locator('#cpmoveForm input[name="restore_databases"]').evaluate((input) => { input.disabled = true; });
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
+    { id: 'postgres-archive', filename: 'postgres-backup.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  const inspections = await mockDurableInspectionLifecycle(page, {
+    'postgres-archive': { states: ['queued', 'running', 'completed'], result: {
+      upload_id: 'postgres-archive', detected_user: 'customer', archive_bytes: 2048, expanded_bytes: 4096, database_count: 2,
+      mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+      components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+      dns_cutover_checklist: [], source_scan_recommended: false,
+    } },
+  });
+  let request;
+  await page.route('**/api/cpmove/plan', (route) => {
+    request = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      status: 'ready', preview_token: 'postgres-plan-token', target_account: 'customer', archive_bytes: 2048,
+      expanded_bytes: 4096, required_free_bytes: 8192, restore_databases: false,
+      domain_mappings: [], blockers: [], warnings: [], rollback_plan: [],
+    } });
+  });
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue postgres-backup\.tar\.gz/ }).click();
+  await inspections.advance(page, 'postgres-archive');
+  const database = page.locator('#cpmoveForm input[name="restore_databases"]');
+  await expect(database).toBeDisabled();
+  await expect(database).not.toBeChecked();
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect.poll(() => request?.restore_databases).toBe(false);
 });
 
 test('discarding the selected cPanel archive clears its migration plan', async ({ page }) => {
@@ -1098,6 +1136,21 @@ test('failed durable cPanel inspection remains a failed operation', async ({ pag
   await inspections.advance(page, 'invalid-archive');
   await expect(page.locator('#cpmoveStatus')).toContainText('Could not continue this staged upload: Archive verification rejected the archive format.');
   await expect(page.locator('.migration-preview[aria-label="Migration preview"]')).toBeEmpty();
+});
+
+test('staged archive inventory distinguishes ready, pending, and failed verification', async ({ page }) => {
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
+    { id: 'ready-archive', filename: 'ready.tar.gz', size: 128, uploaded_bytes: 128, complete: true, inspection_state: 'ready', expires_at: new Date(Date.now() + 3600000).toISOString() },
+    { id: 'pending-archive', filename: 'pending.tar.gz', size: 128, uploaded_bytes: 128, complete: true, inspection_state: 'pending', inspection_job_id: 'inspect-pending-archive', expires_at: new Date(Date.now() + 3600000).toISOString() },
+    { id: 'failed-archive', filename: 'failed.tar.gz', size: 128, uploaded_bytes: 128, complete: true, inspection_state: 'failed', inspection_error: 'Archive format is invalid.', expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await expect(page.getByRole('button', { name: /Continue ready\.tar\.gz/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /View verification pending\.tar\.gz/ })).toBeVisible();
+  await expect(page.locator('.staged-migrations')).toContainText('Operation inspect-pending-archive');
+  await expect(page.getByRole('button', { name: /Verification failed: failed\.tar\.gz/ })).toBeDisabled();
+  await expect(page.locator('.staged-migrations')).toContainText('Archive format is invalid.');
+  await expect(page.getByRole('button', { name: 'Discard failed.tar.gz' })).toBeVisible();
 });
 
 test('only the latest staged archive and destination plan can update migration state', async ({ page }) => {

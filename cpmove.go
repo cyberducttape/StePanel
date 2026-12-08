@@ -508,6 +508,13 @@ func readCPMoveUploadForAcceptedRestore(root, id string) (cpmoveUpload, error) {
 	return readCPMoveUploadWithExpiration(root, id, false)
 }
 
+// readCPMoveUploadForAcceptedInspection permits a queued inspection to finish
+// after the interactive staging expiry. Retention pins the archive for this
+// durable operation, and the worker still verifies its byte identity.
+func readCPMoveUploadForAcceptedInspection(root, id string) (cpmoveUpload, error) {
+	return readCPMoveUploadWithExpiration(root, id, false)
+}
+
 func readCPMoveUploadWithExpiration(root, id string, enforceExpiration bool) (cpmoveUpload, error) {
 	if !cpmoveUploadIDPattern.MatchString(id) {
 		return cpmoveUpload{}, errors.New("invalid upload ID")

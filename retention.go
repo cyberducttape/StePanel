@@ -190,17 +190,21 @@ func CleanupImportStages(root string, maxAge time.Duration, jobStores ...*Jobs) 
 	}
 	activeCPMoveUploads := map[string]struct{}{}
 	if jobStore != nil {
-		payloads, err := jobStore.ActivePayloads("cpmove.restore")
-		if err != nil {
-			return fmt.Errorf("read active cPanel restore references before import cleanup: %w", err)
-		}
-		for _, payload := range payloads {
-			var request durableCPMoveRequest
-			if err := json.Unmarshal(payload, &request); err != nil {
-				return fmt.Errorf("decode active cPanel restore reference before import cleanup: %w", err)
+		for _, kind := range []string{"cpmove.restore", "cpmove.inspect"} {
+			payloads, err := jobStore.ActivePayloads(kind)
+			if err != nil {
+				return fmt.Errorf("read active %s references before import cleanup: %w", kind, err)
 			}
-			if cpmoveUploadIDPattern.MatchString(request.UploadID) {
-				activeCPMoveUploads[request.UploadID] = struct{}{}
+			for _, payload := range payloads {
+				var reference struct {
+					UploadID string `json:"upload_id"`
+				}
+				if err := json.Unmarshal(payload, &reference); err != nil {
+					return fmt.Errorf("decode active %s reference before import cleanup: %w", kind, err)
+				}
+				if cpmoveUploadIDPattern.MatchString(reference.UploadID) {
+					activeCPMoveUploads[reference.UploadID] = struct{}{}
+				}
 			}
 		}
 	}
@@ -365,6 +369,26 @@ func activeCPMoveRestoreReferencesUpload(jobs *Jobs, uploadID string) (bool, err
 	return false, nil
 }
 
+func activeCPMoveInspectionReferencesUpload(jobs *Jobs, uploadID string) (bool, error) {
+	if jobs == nil {
+		return false, nil
+	}
+	payloads, err := jobs.ActivePayloads("cpmove.inspect")
+	if err != nil {
+		return false, err
+	}
+	for _, payload := range payloads {
+		var request durableCPMoveInspectionRequest
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return false, fmt.Errorf("decode active cPanel inspection reference: %w", err)
+		}
+		if request.UploadID == uploadID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff time.Time, activeReferences map[string]struct{}, jobs *Jobs) (bool, error) {
 	var id string
 	switch {
@@ -405,6 +429,13 @@ func cleanupCPMoveUploadArtifact(root, name string, modified time.Time, cutoff t
 		return true, fmt.Errorf("recheck active cPanel restore references for %s: %w", id, err)
 	}
 	if referenced {
+		return true, nil
+	}
+	inspectionReferenced, err := activeCPMoveInspectionReferencesUpload(jobs, id)
+	if err != nil {
+		return true, fmt.Errorf("recheck active cPanel inspection references for %s: %w", id, err)
+	}
+	if inspectionReferenced {
 		return true, nil
 	}
 	partialMeta, completedMeta := cpmovePartialMetadataPath(root, id), cpmoveUploadMetadataPath(root, id)

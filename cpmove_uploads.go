@@ -64,6 +64,9 @@ type stagedCPMoveUpload struct {
 	Size            int64  `json:"size"`
 	UploadedBytes   int64  `json:"uploaded_bytes"`
 	Complete        bool   `json:"complete"`
+	InspectionState string `json:"inspection_state,omitempty"`
+	InspectionError string `json:"inspection_error,omitempty"`
+	InspectionJobID string `json:"inspection_job_id,omitempty"`
 	RestartRequired bool   `json:"restart_required,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	ExpiresAt       string `json:"expires_at"`
@@ -363,15 +366,22 @@ func (a *App) listCPMoveUploads(w http.ResponseWriter, r *http.Request, owner st
 			continue
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(name, "upload-"), ".json")
-		upload, readErr := readCPMoveUpload(a.Config.ImportRoot, id)
+		upload, readErr := readCPMoveUploadWithExpiration(a.Config.ImportRoot, id, false)
 		if readErr != nil || upload.Owner != owner {
 			continue
+		}
+		if time.Now().After(upload.ExpiresAt) {
+			restoreActive, restoreErr := activeCPMoveRestoreReferencesUpload(a.Jobs, id)
+			inspectionActive, inspectionErr := activeCPMoveInspectionReferencesUpload(a.Jobs, id)
+			if restoreErr != nil || inspectionErr != nil || (!restoreActive && !inspectionActive) {
+				continue
+			}
 		}
 		info, statErr := os.Lstat(cpmoveUploadPath(a.Config.ImportRoot, id))
 		if statErr != nil || !info.Mode().IsRegular() || info.Size() != upload.Size {
 			continue
 		}
-		uploads = append(uploads, stagedCPMoveUpload{ID: upload.ID, Filename: filepath.Base(upload.Filename), Size: upload.Size, UploadedBytes: upload.Size, Complete: true, CreatedAt: upload.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: upload.ExpiresAt.UTC().Format(time.RFC3339)})
+		uploads = append(uploads, stagedCPMoveUpload{ID: upload.ID, Filename: filepath.Base(upload.Filename), Size: upload.Size, UploadedBytes: upload.Size, Complete: true, InspectionState: upload.InspectionState, InspectionError: upload.InspectionError, InspectionJobID: upload.InspectionJobID, CreatedAt: upload.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: upload.ExpiresAt.UTC().Format(time.RFC3339)})
 	}
 	sort.Slice(uploads, func(i, j int) bool { return uploads[i].CreatedAt > uploads[j].CreatedAt })
 	limit := 20
@@ -546,7 +556,7 @@ func (a *App) handleCPMoveInspectionJob(ctx context.Context, job Job) ([]byte, e
 		return nil, fmt.Errorf("lock staged cPanel archive for inspection: %w", err)
 	}
 	defer lock.Close()
-	upload, err := readCPMoveUpload(a.Config.ImportRoot, request.UploadID)
+	upload, err := readCPMoveUploadForAcceptedInspection(a.Config.ImportRoot, request.UploadID)
 	if err != nil || upload.Owner != request.Owner {
 		return nil, errors.New("staged cPanel archive is unavailable to the inspection job")
 	}
@@ -640,6 +650,7 @@ func applyCPMoveInspection(upload *cpmoveUpload, info CPMoveInfo, checksum strin
 	upload.InspectionState = "ready"
 	upload.InspectionJobID = jobID
 	upload.InspectionError = ""
+	upload.ExpiresAt = time.Now().UTC().Add(24 * time.Hour)
 	upload.DomainMappings = append([]MigrationDomainMapping(nil), info.DomainMappings...)
 	upload.DomainInventoryStatus = info.DomainInventoryStatus
 	upload.DomainInventoryDetails = info.DomainInventoryDetails

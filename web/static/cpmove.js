@@ -21,6 +21,7 @@
   let destinationToken = '';
   let destinationPlanRevision = 0;
   let detectedAccountPrefill = '';
+  const accountOverrides = new Map();
   const preview = document.createElement('section');
   preview.className = 'migration-preview';
   preview.setAttribute('aria-label', 'Migration preview');
@@ -110,6 +111,13 @@
 
   const applyDetectedAccount = (info) => {
     const detected = String(info?.detected_user || '');
+    const upload = String(info?.upload_id || '');
+    if (upload && accountOverrides.has(upload)) {
+      user.value = accountOverrides.get(upload);
+      detectedAccountPrefill = '';
+      if (userHint) userHint.textContent = `Your saved destination for this archive is ${user.value}. Change it if needed.`;
+      return;
+    }
     if (!/^[a-z0-9_-]{1,32}$/.test(detected)) return;
     if (user.value && user.value !== detectedAccountPrefill) {
       if (userHint) userHint.textContent = `Backup account “${detected}” detected. Keep “${user.value}” to use another account on this server.`;
@@ -210,7 +218,7 @@
       try {
         let plan;
         for (let attempt = 0; attempt < 5; attempt += 1) {
-          plan = await StepanelAPI.request('/api/cpmove/plan', { method: 'POST', json: { upload_id: selectedUpload, username: user.value.trim(), restore_databases: database.checked } });
+          plan = await StepanelAPI.request('/api/cpmove/plan', { method: 'POST', json: { upload_id: selectedUpload, username: user.value.trim(), restore_databases: database.checked && !database.disabled } });
           if (plan?.inspection_state !== 'pending') break;
           destinationStatus.textContent = 'Verifying the uploaded archive before building its destination plan…';
           await awaitCPMoveInspection(plan);
@@ -279,12 +287,22 @@
         resume.type = 'button';
         resume.className = 'button-secondary';
         resume.textContent = upload.complete
-          ? `Continue ${upload.filename} · ${formatBytes(upload.size)}`
+          ? upload.inspection_state === 'pending'
+            ? `View verification ${upload.filename}`
+            : upload.inspection_state === 'failed'
+              ? `Verification failed: ${upload.filename}`
+              : `Continue ${upload.filename} · ${formatBytes(upload.size)}`
           : upload.restart_required
             ? `Restart ${upload.filename} · previous transfer needs verification`
             : `Resume ${upload.filename} · ${formatBytes(upload.uploaded_bytes)} of ${formatBytes(upload.size)}`;
         const expires = document.createElement('small');
-        expires.textContent = ` Available until ${new Date(upload.expires_at).toLocaleString()}.`;
+        expires.textContent = upload.inspection_state === 'pending'
+          ? ` Verifying archive contents; it will remain available until verification finishes. ${upload.inspection_job_id ? `Operation ${upload.inspection_job_id}.` : ''}`
+          : upload.inspection_state === 'failed'
+            ? ` Archive verification failed${upload.inspection_error ? `: ${upload.inspection_error}` : ''}. Discard this archive and upload a valid backup.`
+            : upload.inspection_state === 'ready'
+              ? ` Verified and ready to import. Available until ${new Date(upload.expires_at).toLocaleString()}.`
+              : ` Available until ${new Date(upload.expires_at).toLocaleString()}.`;
         const discard = document.createElement('button');
         discard.type = 'button'; discard.className = 'quiet-action'; discard.textContent = 'Discard';
         discard.setAttribute('aria-label', `Discard ${upload.filename}`);
@@ -306,7 +324,9 @@
           }
           catch (error) { stagedStatus.textContent = `Could not discard ${upload.filename}: ${error.message}`; discard.disabled = false; }
         });
+        resume.disabled = upload.inspection_state === 'failed';
         resume.addEventListener('click', async () => {
+          if (upload.inspection_state === 'failed') return;
           resume.disabled = true;
           if (!upload.complete) {
             clearSelectedArchive();
@@ -333,7 +353,7 @@
             applyDetectedAccount(info);
             file.required = false;
             renderPreview(info);
-            if (info.database_count > 0) database.checked = true;
+            if (!database.disabled && info.database_count > 0) database.checked = true;
             StepanelUI.setStatus(status, `Saved archive ready: ${summary(info)}. Build the destination plan to continue.`, 'success');
           } catch (error) {
             if (revision === archiveSelectionRevision) StepanelUI.setStatus(status, `Could not continue this staged upload: ${error.message}`, 'error');
@@ -518,6 +538,9 @@
   };
 
   const clearSelectedArchive = () => {
+    if (uploadID && user.value.trim() && user.value.trim() !== detectedAccountPrefill) {
+      accountOverrides.set(uploadID, user.value.trim());
+    }
     if (inspection) inspection.abort();
     inspection = null;
     cancelUpload.hidden = true;
@@ -530,8 +553,9 @@
     importConfirmation.checked = false;
     importConfirmation.disabled = true;
     importConfirmationLabel.textContent = 'Review the destination plan before authorizing this import.';
-    if (detectedAccountPrefill && user.value === detectedAccountPrefill) user.value = '';
+    user.value = '';
     detectedAccountPrefill = '';
+    database.checked = false;
     if (userHint) userHint.textContent = 'StePanel will suggest the account name from the backup. You can change it if this migration should use a different account on this server.';
     preview.replaceChildren();
     button.disabled = true;
@@ -605,7 +629,7 @@
       info.archive = chosen.name;
       currentPreview = info;
       applyDetectedAccount(info);
-      if (info.database_count > 0) database.checked = true;
+      if (!database.disabled && info.database_count > 0) database.checked = true;
       renderPreview(info);
       loadStagedUploads();
       button.disabled = true;
@@ -647,6 +671,9 @@
     if (note && uploadID) note.textContent = 'Destination inputs changed. Rebuild the plan before import.';
   };
   user.addEventListener('input', () => {
+    if (uploadID && user.value.trim() && user.value.trim() !== detectedAccountPrefill) {
+      accountOverrides.set(uploadID, user.value.trim());
+    }
     if (user.value !== detectedAccountPrefill) {
       detectedAccountPrefill = '';
       if (userHint) userHint.textContent = 'You chose a different hosting account name for this migration.';
