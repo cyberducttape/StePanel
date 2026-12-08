@@ -421,7 +421,6 @@ func (a *App) listCPMoveUploads(w http.ResponseWriter, r *http.Request, owner st
 // its durable job record. The stable upload lock makes any persisted repair
 // atomic with inspection, planning, discard, and retention operations.
 func (a *App) reconcileCPMoveInspection(upload cpmoveUpload) (string, string) {
-	state, detail := upload.InspectionState, upload.InspectionError
 	lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, true)
 	if lockErr != nil {
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
@@ -434,7 +433,7 @@ func (a *App) reconcileCPMoveInspection(upload cpmoveUpload) (string, string) {
 	if err != nil || current.Owner != upload.Owner {
 		return "unavailable", "Staged archive metadata could not be re-read safely."
 	}
-	state, detail = current.InspectionState, current.InspectionError
+	state, detail := current.InspectionState, current.InspectionError
 	if state == "ready" && cpmoveUploadHasCurrentInspection(current) {
 		return "ready", ""
 	}
