@@ -151,13 +151,14 @@
   // ApiError carries enough context for callers to react to the failure class
   // (kind) and for operators to quote the server's request ID in reports.
   class ApiError extends Error {
-    constructor(message, { kind, status = 0, requestId = '', data = null } = {}) {
+    constructor(message, { kind, status = 0, requestId = '', data = null, retryAfter = null } = {}) {
       super(message);
       this.name = 'ApiError';
       this.kind = kind;
       this.status = status;
       this.requestId = requestId;
       this.data = data;
+      this.retryAfter = retryAfter;
     }
   }
 
@@ -339,7 +340,10 @@
     let message = (data && typeof data === 'object' && typeof data.error === 'string' ? data.error : '') || (!parsedJSON ? text.trim() : '') || errorMessage || `Request failed (${response.status})`;
     // Server errors are the ones operators escalate; give them the ID to quote.
     if (kind === 'server' && requestId) message += ` (request ID ${requestId})`;
-    const error = new ApiError(message, { kind, status: response.status, requestId, data });
+    const retryAfterHeader = response.headers.get('Retry-After');
+    const retryAfter = retryAfterHeader && /^\d+$/.test(retryAfterHeader.trim())
+      ? Math.min(Number(retryAfterHeader), 60) : null;
+    const error = new ApiError(message, { kind, status: response.status, requestId, data, retryAfter });
     if (kind === 'unauthorized') {
       // The session expired or was revoked; the shell decides how to re-auth.
       window.dispatchEvent(new CustomEvent('stepanel:unauthorized', { detail: { url } }));

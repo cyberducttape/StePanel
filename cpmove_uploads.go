@@ -381,7 +381,14 @@ func (a *App) listCPMoveUploads(w http.ResponseWriter, r *http.Request, owner st
 		if statErr != nil || !info.Mode().IsRegular() || info.Size() != upload.Size {
 			continue
 		}
-		uploads = append(uploads, stagedCPMoveUpload{ID: upload.ID, Filename: filepath.Base(upload.Filename), Size: upload.Size, UploadedBytes: upload.Size, Complete: true, InspectionState: upload.InspectionState, InspectionError: upload.InspectionError, InspectionJobID: upload.InspectionJobID, CreatedAt: upload.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: upload.ExpiresAt.UTC().Format(time.RFC3339)})
+		inspectionState, inspectionError := upload.InspectionState, upload.InspectionError
+		if inspectionState == "pending" && upload.InspectionJobID != "" && a.Jobs != nil {
+			if job, found, jobErr := a.Jobs.GetWithError(upload.InspectionJobID); jobErr == nil && found && (job.State == "failed" || job.State == "cancelled" || job.State == "dead-letter") {
+				inspectionState = "retryable"
+				inspectionError = job.Error
+			}
+		}
+		uploads = append(uploads, stagedCPMoveUpload{ID: upload.ID, Filename: filepath.Base(upload.Filename), Size: upload.Size, UploadedBytes: upload.Size, Complete: true, InspectionState: inspectionState, InspectionError: inspectionError, InspectionJobID: upload.InspectionJobID, CreatedAt: upload.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: upload.ExpiresAt.UTC().Format(time.RFC3339)})
 	}
 	sort.Slice(uploads, func(i, j int) bool { return uploads[i].CreatedAt > uploads[j].CreatedAt })
 	limit := 20
@@ -428,13 +435,26 @@ func (a *App) discardCPMoveUpload(w http.ResponseWriter, r *http.Request, owner 
 		return
 	}
 	defer lock.Close()
-	referenced, refErr := a.cpmoveUploadHasActiveRestore(id)
+	if a.Jobs == nil {
+		http.Error(w, "operation job state is unavailable; staged archive was retained", http.StatusServiceUnavailable)
+		return
+	}
+	restoreReferenced, refErr := activeCPMoveRestoreReferencesUpload(a.Jobs, id)
 	if refErr != nil {
 		http.Error(w, "restore job state is unavailable; staged archive was retained", http.StatusServiceUnavailable)
 		return
 	}
-	if referenced {
+	inspectionReferenced, inspectErr := activeCPMoveInspectionReferencesUpload(a.Jobs, id)
+	if inspectErr != nil {
+		http.Error(w, "inspection job state is unavailable; staged archive was retained", http.StatusServiceUnavailable)
+		return
+	}
+	if restoreReferenced {
 		http.Error(w, "this archive is queued or in use by a restore; discard it after the restore finishes", http.StatusConflict)
+		return
+	}
+	if inspectionReferenced {
+		http.Error(w, "this archive is queued for verification; discard it after verification finishes", http.StatusConflict)
 		return
 	}
 	if partial, err := readResumableCPMoveUpload(a.Config.ImportRoot, id); err == nil && partial.Owner == owner {

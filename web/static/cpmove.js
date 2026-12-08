@@ -22,6 +22,11 @@
   let destinationPlanRevision = 0;
   let detectedAccountPrefill = '';
   const accountOverrides = new Map();
+  const accountOverrideStorageKey = (id) => `stepanel:cpmove:destination:${encodeURIComponent(document.body.dataset.operator || 'unknown')}:${encodeURIComponent(id)}`;
+  const clearAccountOverride = (id) => {
+    accountOverrides.delete(id);
+    try { localStorage.removeItem(accountOverrideStorageKey(id)); } catch (_) { /* browser storage may be disabled */ }
+  };
   const preview = document.createElement('section');
   preview.className = 'migration-preview';
   preview.setAttribute('aria-label', 'Migration preview');
@@ -101,6 +106,32 @@
     return inspection;
   };
 
+  const cancellableDelay = (milliseconds, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(Object.assign(new Error('The request was cancelled.'), { kind: 'aborted' }));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, milliseconds);
+    const abort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      reject(Object.assign(new Error('The request was cancelled.'), { kind: 'aborted' }));
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+
+  const finalizeCPMoveUpload = async (id, signal) => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(id)}`, { method: 'POST', json: {}, signal, timeout: 31 * 60 * 1000 });
+      } catch (error) {
+        if (error.status !== 409 || error.retryAfter === null || error.retryAfter === undefined || attempt >= 5) throw error;
+        StepanelUI.setStatus(status, `Upload complete. Waiting for the archive verification slot (${attempt + 1}/5)…`, 'pending');
+        await cancellableDelay(Math.max(1000, error.retryAfter * 1000), signal);
+      }
+    }
+  };
+
   const summary = (info) => [
     info.has_home ? 'website files found' : 'no website files detected',
     window.StepanelUI.plural(info.database_count || 0, 'database dump'),
@@ -112,10 +143,16 @@
   const applyDetectedAccount = (info) => {
     const detected = String(info?.detected_user || '');
     const upload = String(info?.upload_id || '');
-    if (upload && accountOverrides.has(upload)) {
-      user.value = accountOverrides.get(upload);
+    let savedOverride = upload ? accountOverrides.get(upload) : '';
+    if (upload && !savedOverride) {
+      try { savedOverride = localStorage.getItem(accountOverrideStorageKey(upload)) || ''; } catch (_) { savedOverride = ''; }
+      if (!/^[a-z0-9_-]{1,32}$/.test(savedOverride)) savedOverride = '';
+      if (savedOverride) accountOverrides.set(upload, savedOverride);
+    }
+    if (upload && savedOverride) {
+      user.value = savedOverride;
       detectedAccountPrefill = '';
-      if (userHint) userHint.textContent = `Your saved destination for this archive is ${user.value}. Change it if needed.`;
+      if (userHint) userHint.textContent = `Saved in this browser for this archive: ${user.value}. Change it if needed.`;
       return;
     }
     if (!/^[a-z0-9_-]{1,32}$/.test(detected)) return;
@@ -210,6 +247,7 @@
     };
     planButton.addEventListener('click', async () => {
       if (!uploadID) return;
+      if (!user.reportValidity()) return;
       const revision = ++destinationPlanRevision;
       const selectedUpload = uploadID;
       planButton.disabled = true; button.disabled = true; destinationToken = '';
@@ -291,6 +329,8 @@
             ? `View verification ${upload.filename}`
             : upload.inspection_state === 'failed'
               ? `Verification failed: ${upload.filename}`
+              : upload.inspection_state === 'retryable'
+                ? `Retry verification ${upload.filename}`
               : `Continue ${upload.filename} · ${formatBytes(upload.size)}`
           : upload.restart_required
             ? `Restart ${upload.filename} · previous transfer needs verification`
@@ -300,6 +340,8 @@
           ? ` Verifying archive contents; it will remain available until verification finishes. ${upload.inspection_job_id ? `Operation ${upload.inspection_job_id}.` : ''}`
           : upload.inspection_state === 'failed'
             ? ` Archive verification failed${upload.inspection_error ? `: ${upload.inspection_error}` : ''}. Discard this archive and upload a valid backup.`
+            : upload.inspection_state === 'retryable'
+              ? ` Verification stopped before producing a result${upload.inspection_error ? `: ${upload.inspection_error}` : ''}. Retry verification; the archive remains unchanged.`
             : upload.inspection_state === 'ready'
               ? ` Verified and ready to import. Available until ${new Date(upload.expires_at).toLocaleString()}.`
               : ` Available until ${new Date(upload.expires_at).toLocaleString()}.`;
@@ -310,6 +352,7 @@
           discard.disabled = true;
           try {
             await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(upload.id)}`, { method: 'DELETE' });
+            clearAccountOverride(upload.id);
             if (uploadID === upload.id) {
               clearSelectedArchive();
               resumeUpload = null;
@@ -622,7 +665,7 @@
         currentOffset = result.uploaded_bytes;
       }
       StepanelUI.setStatus(status, 'Upload received; validating archive contents…', 'pending');
-      const finalized = await StepanelAPI.request(`/api/cpmove/uploads/${encodeURIComponent(uploadIDForResume)}`, { method: 'POST', json: {}, signal: controller.signal, timeout: 31 * 60 * 1000 });
+      const finalized = await finalizeCPMoveUpload(uploadIDForResume, controller.signal);
       const info = await awaitCPMoveInspection(finalized);
       if (revision !== archiveSelectionRevision) return;
       uploadID = info.upload_id;
@@ -671,12 +714,22 @@
     if (note && uploadID) note.textContent = 'Destination inputs changed. Rebuild the plan before import.';
   };
   user.addEventListener('input', () => {
-    if (uploadID && user.value.trim() && user.value.trim() !== detectedAccountPrefill) {
-      accountOverrides.set(uploadID, user.value.trim());
+    if (uploadID) {
+      const entered = user.value.trim();
+      const detected = String(currentPreview?.detected_user || '');
+      if (entered && entered !== detected && /^[a-z0-9_-]{1,32}$/.test(entered)) {
+        accountOverrides.set(uploadID, entered);
+        try { localStorage.setItem(accountOverrideStorageKey(uploadID), entered); } catch (_) { /* use the in-memory draft */ }
+      } else if (!entered || entered === detected) {
+        clearAccountOverride(uploadID);
+      }
     }
-    if (user.value !== detectedAccountPrefill) {
+    if (user.value !== String(currentPreview?.detected_user || '')) {
       detectedAccountPrefill = '';
       if (userHint) userHint.textContent = 'You chose a different hosting account name for this migration.';
+    } else {
+      detectedAccountPrefill = user.value;
+      if (userHint) userHint.textContent = `Suggested from the backup: ${user.value}. Change it only if this migration should use a different account on this server.`;
     }
     invalidateDestinationPlan();
   });
@@ -686,11 +739,26 @@
     event.preventDefault();
     if (!uploadID) { StepanelUI.setStatus(result, 'Inspect the selected backup before importing.', 'warning'); return; }
     if (!destinationToken) { StepanelUI.setStatus(result, 'Build and review the destination plan before importing.', 'warning'); return; }
+    if (!user.reportValidity()) return;
+    // Keep the displayed report bound to the archive and plan the operator
+    // actually approved, even if they select another archive while this job
+    // is running.
+    const operationSnapshot = Object.freeze({
+      uploadID,
+      destination: user.value.trim(),
+      restoreDatabases: !database.disabled && database.checked,
+      preview: currentPreview ? JSON.parse(JSON.stringify(currentPreview)) : null,
+      plan: destinationPlan ? JSON.parse(JSON.stringify(destinationPlan)) : null,
+      previewToken: destinationToken,
+      planRevision: destinationPlanRevision,
+    });
     button.disabled = true;
     StepanelUI.setStatus(result, 'Queueing import…', 'pending');
     const body = new FormData(form);
-    body.delete('backup'); body.append('upload_id', uploadID);
-    body.append('destination_preview_token', destinationToken);
+    body.delete('backup'); body.set('username', operationSnapshot.destination);
+    body.set('upload_id', operationSnapshot.uploadID);
+    body.set('restore_databases', operationSnapshot.restoreDatabases ? 'on' : '');
+    body.append('destination_preview_token', operationSnapshot.previewToken);
     try {
       const operation = await StepanelAPI.postOperation('/api/cpmove/import', body);
       const data = operation.data;
@@ -751,7 +819,7 @@
         rehearsal.textContent = `Application rehearsal: ${value.application_rehearsal.status}. ${value.application_rehearsal.details || ''}${value.application_rehearsal.duration_ms ? ` (${Math.ceil(value.application_rehearsal.duration_ms / 1000)} seconds)` : ''}`;
         result.append(rehearsal);
       }
-      addReportDownloads({ ...currentPreview, ...value, phase: 'post_migration', generated_at: new Date().toISOString() }, result);
+      addReportDownloads({ ...(operationSnapshot.preview || {}), ...value, source_upload_id: operationSnapshot.uploadID, destination_plan_revision: operationSnapshot.planRevision, destination_plan: operationSnapshot.plan, phase: 'post_migration', generated_at: new Date().toISOString() }, result);
     } catch (error) {
       StepanelUI.setStatus(result, error.message, 'error');
     } finally {

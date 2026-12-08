@@ -575,9 +575,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     status: 200, contentType: 'application/json', body: '{"installed":true,"wp_cli":true}',
   }));
   let resetRequest;
+  let completeReset;
   await page.route('**/api/wordpress/e2e-main', async (route) => {
     resetRequest = route.request().postDataJSON();
-    await route.fulfill({ status: 202, json: { site: 'e2e-main', action: 'reset_admin_password' } });
+    await new Promise((resolve) => { completeReset = resolve; });
+    await route.fulfill({ status: 200, json: { site: 'e2e-main', action: 'reset_admin_password' } });
   });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   const resetForm = page.locator('.wordpress-password-reset');
@@ -585,6 +587,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await resetForm.getByLabel('WordPress administrator username').fill('siteadmin');
   await resetForm.getByLabel('New WordPress password').fill('very-strong-wordpress-password-123');
   await resetForm.getByRole('button', { name: 'Reset WordPress password' }).click();
+  await expect.poll(() => typeof completeReset).toBe('function');
+  await expect(resetForm.getByLabel('New WordPress password')).toBeDisabled();
+  await expect(resetForm.getByRole('button', { name: 'Reset WordPress password' })).toBeDisabled();
+  completeReset();
   await expect(resetForm).toContainText('WordPress password updated. Save the password shown above');
   expect(resetRequest).toEqual({ action: 'reset_admin_password', username: 'siteadmin', password: 'very-strong-wordpress-password-123' });
   await expect(resetForm.locator('[role="status"]')).not.toContainText('very-strong-wordpress-password-123');
@@ -612,6 +618,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toHaveAttribute('aria-selected', 'true');
   await checkA11y(page);
   await expect.poll(() => pageErrors).toEqual([]);
+  await page.locator('#siteDetail').getByRole('button', { name: 'Close' }).click();
+  await page.route('**/api/wordpress/status/e2e-main', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"installed":true,"wp_cli":false}',
+  }));
+  await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=journey'; });
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  await expect(page.locator('#siteDetail .wordpress-password-reset')).toHaveCount(0);
+  await expect(page.locator('#siteDetail .wordpress-password-reset-unavailable')).toContainText('WP-CLI is not installed');
   await page.locator('#siteDetail').getByRole('button', { name: 'Close' }).click();
   await expect(page.locator('#siteCreateTemplate option[value="wordpress"]')).toHaveCount(1);
   await expect(page.locator('#siteCreateAdvanced')).toHaveJSProperty('open', false);

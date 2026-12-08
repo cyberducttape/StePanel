@@ -91,7 +91,7 @@ func (a *App) wordpressAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "wordpress."+input.Action, site, "WP-CLI action completed")
-	writeJSON(w, http.StatusAccepted, map[string]any{"site": site, "action": input.Action, "output": strings.TrimSpace(result.Output)})
+	writeJSON(w, http.StatusOK, map[string]any{"site": site, "action": input.Action, "output": strings.TrimSpace(result.Output)})
 }
 
 func (a *App) wordpressStatus(w http.ResponseWriter, r *http.Request) {

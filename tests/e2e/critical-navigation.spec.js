@@ -1028,6 +1028,10 @@ test('cPanel staged upload remains available after revisiting migrations', async
   await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-a-new');
   await expect(importButton).toBeDisabled();
   expect(inventoryCalls).toBeGreaterThan(0);
+  await page.reload();
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue customer-backup-a\.tar\.gz/ }).click();
+  await expect(page.locator('#cpmoveUsername')).toHaveValue('customer-a-new');
 });
 
 test('cPanel SQL dumps do not request database restore when disabled', async ({ page }) => {
@@ -1063,6 +1067,67 @@ test('cPanel SQL dumps do not request database restore when disabled', async ({ 
   await expect.poll(() => request?.restore_databases).toBe(false);
 });
 
+test('migration result report stays bound to the archive submitted', async ({ page }) => {
+  await speedJobPolling(page);
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
+    { id: 'report-archive-a', filename: 'account-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+    { id: 'report-archive-b', filename: 'account-b.tar.gz', size: 1024, uploaded_bytes: 1024, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  const inspections = await mockDurableInspectionLifecycle(page, {
+    'report-archive-a': { states: ['queued', 'completed'], result: {
+      upload_id: 'report-archive-a', detected_user: 'accounta', archive_bytes: 2048, expanded_bytes: 4096,
+      database_count: 0, mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+      components: [], compatibility: [], domain_mappings: [], dns_comparisons: [], dns_cutover_checklist: [],
+    } },
+    'report-archive-b': { states: ['queued', 'completed'], result: {
+      upload_id: 'report-archive-b', detected_user: 'accountb', archive_bytes: 1024, expanded_bytes: 2048,
+      database_count: 0, mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+      components: [], compatibility: [], domain_mappings: [], dns_comparisons: [], dns_cutover_checklist: [],
+    } },
+  });
+  await page.route('**/api/cpmove/plan', (route) => route.fulfill({ json: {
+    status: 'ready', preview_token: 'account-a-plan', target_account: 'accounta', archive_bytes: 2048,
+    expanded_bytes: 4096, required_free_bytes: 8192, restore_databases: false,
+    domain_mappings: [], blockers: [], warnings: [], rollback_plan: [],
+  } }));
+
+  let releaseMigration;
+  let migrationStatusStarted;
+  const started = new Promise((resolve) => { migrationStatusStarted = resolve; });
+  const finished = new Promise((resolve) => { releaseMigration = resolve; });
+  await page.route('**/api/cpmove/import', (route) => route.fulfill({ status: 202, json: { job_id: 'migration-report-a' } }));
+  await page.route('**/api/jobs/migration-report-a', async (route) => {
+    migrationStatusStarted();
+    await finished;
+    await route.fulfill({ json: {
+      id: 'migration-report-a', kind: 'cpmove.restore', user: 'admin', state: 'completed', revision: 2,
+      result: { user: 'accounta', source_archive: 'account-a.tar.gz', archive_bytes: 2048, expanded_bytes: 4096, files_restored: true, components: [], migration_evidence: [] },
+    } });
+  });
+  await page.route('**/api/sites/recovery/accounta', (route) => route.fulfill({ json: { evidence_unavailable: 'No recovery record yet.' } }));
+
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue account-a\.tar\.gz/ }).click();
+  await inspections.advance(page, 'report-archive-a');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await page.locator('#cpmoveConfirm').check();
+  await page.locator('#cpmoveForm button[type="submit"]').click();
+  await started;
+
+  await page.getByRole('button', { name: /Continue account-b\.tar\.gz/ }).click();
+  await inspections.advance(page, 'report-archive-b');
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: account-b.tar.gz');
+  releaseMigration();
+
+  await expect(page.locator('#cpmoveResult')).toContainText('Import completed');
+  const reportLink = page.locator('#cpmoveResult a[download$=".json"]');
+  const [reportDownload] = await Promise.all([page.waitForEvent('download'), reportLink.click()]);
+  const report = JSON.parse(await fs.readFile(await reportDownload.path(), 'utf8'));
+  expect(report.archive).toBe('account-a.tar.gz');
+  expect(report.source_upload_id).toBe('report-archive-a');
+  expect(report.destination_plan.target_account).toBe('accounta');
+});
+
 test('discarding the selected cPanel archive clears its migration plan', async ({ page }) => {
   await speedJobPolling(page);
   let archived = true;
@@ -1077,7 +1142,7 @@ test('discarding the selected cPanel archive clears its migration plan', async (
   });
   const inspections = await mockDurableInspectionLifecycle(page, {
     'selected-archive': { states: ['queued', 'running', 'completed'], result: {
-      upload_id: 'selected-archive', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
+      upload_id: 'selected-archive', detected_user: 'customer', archive_bytes: 2048, expanded_bytes: 4096, database_count: 1,
       mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
       components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
       dns_cutover_checklist: [], source_scan_recommended: false,

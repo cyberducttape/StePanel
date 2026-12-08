@@ -1,6 +1,8 @@
 package stepanel
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +57,36 @@ func TestCPMoveDestinationPlanBlocksUnsupportedDatabaseRestore(t *testing.T) {
 	}
 	if plan.Status != "blocked" || len(plan.Blockers) == 0 {
 		t.Fatalf("unsupported DB restore not blocked: %+v", plan)
+	}
+}
+
+func TestCPMoveDestinationPlanRejectsEmptyDestinationAccount(t *testing.T) {
+	app := &App{}
+	if _, err := app.makeCPMoveDestinationPlan(cpmoveUpload{Size: 1}, "", false); err == nil {
+		t.Fatal("empty destination account was accepted")
+	}
+}
+
+func TestCPMovePlanDoesNotIssueTokenForStaleInspection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.tar.gz")
+	if err := os.WriteFile(path, []byte("changed archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{}
+	response := httptest.NewRecorder()
+	app.writeCPMoveDestinationPlan(response, cpmoveUpload{
+		ID: "stale-plan", Path: path, Size: info.Size(), InspectionState: "ready",
+		Inspection: &CPMoveInfo{}, FileModTimeUnixNano: info.ModTime().UnixNano() - 1,
+	}, cpmovePlanRequest{UploadID: "stale-plan", User: "alice"})
+	if response.Code != http.StatusConflict {
+		t.Fatalf("stale inspection plan status=%d body=%s; want conflict", response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "preview_token") {
+		t.Fatalf("stale inspection unexpectedly received a signed plan: %s", response.Body.String())
 	}
 }
 

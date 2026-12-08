@@ -136,6 +136,18 @@ test('errors are classified and carry the server message and data', async () => 
   }
 });
 
+test('recoverable API errors preserve a bounded Retry-After delay', async () => {
+  let answer = response(409, 'archive is busy', { 'Retry-After': '3' });
+  const { api } = loadAPI(() => answer);
+  await assert.rejects(api.request('/api/cpmove/uploads/x', { method: 'POST', json: {} }), (error) => {
+    assert.equal(error.status, 409);
+    assert.equal(error.retryAfter, 3);
+    return true;
+  });
+  answer = response(409, 'archive is busy', { 'Retry-After': '999' });
+  await assert.rejects(api.request('/api/cpmove/uploads/x', { method: 'POST', json: {} }), (error) => error.retryAfter === 60);
+});
+
 test('server errors include the request ID for escalation', async () => {
   const { api } = loadAPI(() => response(500, { error: 'boom' }, { 'X-Request-ID': 'req-123' }));
   await assert.rejects(api.get('/api/x'), (error) => error.requestId === 'req-123' && error.message === 'boom (request ID req-123)');

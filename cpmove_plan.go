@@ -38,7 +38,7 @@ type cpmoveDestinationPlan struct {
 }
 
 func (a *App) makeCPMoveDestinationPlan(upload cpmoveUpload, user string, restoreDB bool) (cpmoveDestinationPlan, error) {
-	if safeUser(user) != user {
+	if user == "" || safeUser(user) != user {
 		return cpmoveDestinationPlan{}, errors.New("invalid destination account")
 	}
 	p := cpmoveDestinationPlan{Status: "ready", TargetAccount: user, RestoreDatabases: restoreDB, ArchiveBytes: upload.Size, ExpandedBytes: upload.ExpandedBytes, DatabaseBytes: upload.DatabaseBytes,
@@ -247,6 +247,10 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload is missing, expired, or belongs to another operator", 404)
 		return
 	}
+	if request.User == "" || safeUser(request.User) != request.User {
+		http.Error(w, "enter a valid destination account name", http.StatusUnprocessableEntity)
+		return
+	}
 	if upload.InspectionState == "failed" {
 		http.Error(w, "archive failed inspection and cannot be imported", http.StatusUnprocessableEntity)
 		return
@@ -260,7 +264,7 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if upload.Inspection == nil || upload.InspectionState == "pending" {
+	if !cpmoveUploadHasCurrentInspection(upload) {
 		lock, lockErr := acquireCPMoveUploadLock(a.Config.ImportRoot, upload.ID, true)
 		if lockErr != nil {
 			if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
@@ -328,6 +332,11 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) writeCPMoveDestinationPlan(w http.ResponseWriter, upload cpmoveUpload, request cpmovePlanRequest) {
+	if !cpmoveUploadHasCurrentInspection(upload) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "archive inspection is no longer current; verify the archive again", http.StatusConflict)
+		return
+	}
 	plan, err := a.makeCPMoveDestinationPlan(upload, request.User, request.RestoreDatabases)
 	if err != nil {
 		http.Error(w, "could not validate destination plan", http.StatusServiceUnavailable)

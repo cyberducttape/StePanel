@@ -482,25 +482,37 @@
     const statePill = (state, label) => el('span', { className: `lifecycle-state lifecycle-state-${state}`, role: 'status' }, label);
     const wordpressOutput = el('output', { id: 'lifecycleWordPressOutput', className: 'lifecycle-command-output', role: 'status', 'aria-live': 'polite' });
     let wordpressResetForm = null;
-    if (wordpress.installed && ctx.can('site:deploy')) {
+    let wordpressResetUnavailable = null;
+    if (wordpress.installed && ctx.can('site:deploy') && wordpress.wp_cli) {
       const adminUsername = field({ label: 'WordPress administrator username', name: 'wordpress-reset-username', required: true, pattern: '[A-Za-z0-9_.-]{1,60}', title: 'Enter the WordPress username (letters, numbers, dots, underscores, or dashes).', autocomplete: 'username', hint: 'Enter the administrator username used to sign in to WordPress.' });
       const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password, then save it in your password manager. StePanel does not retain a readable copy.' }));
       const resetOutput = statusOutput();
+      let resetSubmitting = false;
       wordpressResetForm = el('form', { className: 'import-form wordpress-password-reset', onSubmit: async (event) => {
         event.preventDefault();
+        if (resetSubmitting) return;
         const username = adminUsername.querySelector('input').value.trim();
         const password = newPassword.querySelector('input').value;
+        if (!wordpressResetForm.reportValidity()) return;
+        resetSubmitting = true;
+        wordpressResetForm.querySelectorAll('input, button').forEach((control) => { control.disabled = true; });
         resetOutput.textContent = 'Updating the WordPress administrator password…';
         try {
           await ctx.postJSON(`/api/wordpress/${encodeURIComponent(site)}`, { action: 'reset_admin_password', username, password });
-          resetOutput.textContent = 'WordPress password updated. Save the password shown above before leaving this page.';
-        } catch (error) { resetOutput.textContent = `Could not reset the WordPress password: ${error.message}`; }
+          resetOutput.textContent = 'WordPress password updated. Save the password shown above before leaving this page. The form is locked so the displayed password stays accurate.';
+        } catch (error) {
+          resetSubmitting = false;
+          wordpressResetForm.querySelectorAll('input, button').forEach((control) => { control.disabled = false; });
+          resetOutput.textContent = `Could not reset the WordPress password: ${error.message}`;
+        }
       } }, [
         el('h3', {}, 'Forgot your WordPress password?'),
         el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it.'),
         adminUsername, newPassword,
         el('button', { type: 'submit', className: 'primary-action' }, 'Reset WordPress password'), resetOutput,
       ]);
+    } else if (wordpress.installed && ctx.can('site:deploy')) {
+      wordpressResetUnavailable = el('p', { className: 'import-note wordpress-password-reset-unavailable', role: 'status' }, 'WordPress password reset is unavailable because WP-CLI is not installed. Ask your hosting provider to install or repair the managed WordPress tools.');
     }
     const step = (number, title, state, stateLabel, description, actions = []) => el('article', { className: `lifecycle-step lifecycle-step-${state}` }, [
       el('div', { className: 'lifecycle-step-marker', 'aria-hidden': 'true' }, String(number)),
@@ -654,6 +666,7 @@
         ]),
         el('ol', { className: 'lifecycle-steps', 'aria-label': 'Website setup and health checks' }, customerSteps.map((item) => el('li', {}, item))),
         wordpressResetForm,
+        wordpressResetUnavailable,
         el('section', { className: 'import-note lifecycle-customer-help' }, [
           el('strong', {}, 'Need help?'),
           el('p', {}, 'If a check needs attention or your website does not look right, contact your hosting provider and include this website name and the message shown here. Never send your password.'),
@@ -727,6 +740,7 @@
         el('div', { className: 'lifecycle-diagnostic-grid' }, diagnosticCards),
         ctx.can('logs:read') ? link('Inspect site logs', nav('logs')) : el('p', { className: 'import-note' }, 'Your role does not have permission to read site logs.'),
         wordpressResetForm,
+        wordpressResetUnavailable,
         wordpressOutput,
       ]),
       el('p', { className: 'import-note' }, 'A green service state is not equivalent to an application-level restore proof. For a production cutover, require a verified recovery point and validate a database-backed page over the target HTTPS route.'),

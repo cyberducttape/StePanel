@@ -443,6 +443,37 @@ func TestQueuedInspectionPinsExpiredCPMoveArchiveAndStartsRetentionAfterVerifica
 	}
 }
 
+func TestQueuedInspectionPreventsManualCPMoveArchiveDiscard(t *testing.T) {
+	cfg := uploadTestConfig(t)
+	const id = "pinned-inspection-discard"
+	archivePath := cpmoveUploadPath(cfg.ImportRoot, id)
+	archive := []byte("archive queued for durable inspection")
+	if err := os.WriteFile(archivePath, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(archive)
+	if err := persistCPMoveUpload(cfg.ImportRoot, cpmoveUpload{ID: id, Path: archivePath, Filename: "customer.tar.gz", Size: int64(len(archive)), SHA256: hex.EncodeToString(checksum[:]), Owner: "alice", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), InspectionState: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := OpenDurableJobs(filepath.Join(cfg.ImportRoot, "jobs.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(durableCPMoveInspectionRequest{UploadID: id, Owner: "alice"})
+	if _, err := jobs.Enqueue("cpmove.inspect", "alice", "inspect-pinned-archive", payload, 3); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Auth: Auth{Username: "alice", DevelopmentAdmin: true}, Jobs: jobs, Metrics: NewMetrics()}
+	response := httptest.NewRecorder()
+	app.discardCPMoveUpload(response, httptest.NewRequest(http.MethodDelete, "/api/cpmove/uploads/"+id, nil), "alice")
+	if response.Code != http.StatusConflict {
+		t.Fatalf("discard status=%d body=%s, want active-inspection conflict", response.Code, response.Body.String())
+	}
+	if _, err := os.Stat(archivePath); err != nil {
+		t.Fatalf("manual discard removed archive referenced by an active inspection: %v", err)
+	}
+}
+
 func TestQueuedRestoreExecutesAfterUploadExpiration(t *testing.T) {
 	root := t.TempDir()
 	cfg := LoadConfig()
