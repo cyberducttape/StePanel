@@ -22,6 +22,7 @@ func TestWordPressArgsAcceptsNamedOperations(t *testing.T) {
 		{WordPressRequest{Action: "db-check"}, "--skip-plugins --skip-themes db check"},
 		{WordPressRequest{Action: "core-download"}, "core download"},
 		{WordPressRequest{Action: "core-install", URL: "https://example.test", Title: "Example", AdminUser: "siteadmin", AdminEmail: "admin@example.test", Secret: "a-strong-wordpress-password"}, "core install --url=https://example.test --title=Example --admin_user=siteadmin --admin_email=admin@example.test --prompt=admin_password --skip-email"},
+		{WordPressRequest{Action: "admin-password-reset", AdminUser: "siteadmin", Secret: "a-strong-wordpress-password"}, "stepanel-password-reset siteadmin"},
 		{WordPressRequest{Action: "config-set", Name: "DISALLOW_FILE_EDIT", Value: "true"}, "config set DISALLOW_FILE_EDIT true --type=constant --raw"},
 		{WordPressRequest{Action: "config-get", Name: "DB_NAME"}, "config get DB_NAME"},
 		{WordPressRequest{Action: "maintenance-status"}, "--skip-plugins --skip-themes maintenance-mode is-active"},
@@ -101,6 +102,8 @@ func TestWordPressArgsRejectsInjectedValues(t *testing.T) {
 		"config create no pass":    {Action: "config-create", DBName: "a", DBUser: "b", DBHost: "localhost", DBPrefix: "wp_"},
 		"config create bad host":   {Action: "config-create", DBName: "a", DBUser: "b", DBHost: "-x", DBPrefix: "wp_", Secret: "password1234567890"},
 		"password newline":         {Action: "config-set-password", Secret: "pass\nword"},
+		"reset bad username":       {Action: "admin-password-reset", AdminUser: "--exec=evil", Secret: "a-strong-wordpress-password"},
+		"reset short password":     {Action: "admin-password-reset", AdminUser: "siteadmin", Secret: "too-short"},
 	} {
 		if _, err := WordPressArgs(&req); err == nil {
 			t.Errorf("%s: WordPressArgs accepted %#v", name, req)
@@ -109,10 +112,14 @@ func TestWordPressArgsRejectsInjectedValues(t *testing.T) {
 }
 
 func TestWordPressFencingAndLocking(t *testing.T) {
-	for action, fenced := range map[string]bool{"status": false, "db-check": false, "maintenance-status": false, "option-get": false, "recovery-probe-read": false, "recovery-probe-write": true, "core-update": true, "maintenance-activate": true, "config-set-password": true} {
+	for action, fenced := range map[string]bool{"status": false, "db-check": false, "maintenance-status": false, "option-get": false, "recovery-probe-read": false, "recovery-probe-write": true, "core-update": true, "maintenance-activate": true, "config-set-password": true, "admin-password-reset": true} {
 		request := &WordPressRequest{Action: action, Site: "demo"}
 		if action == "recovery-probe-write" {
 			request.Value = "0123456789abcdef0123456789abcdef"
+		}
+		if action == "admin-password-reset" {
+			request.AdminUser = "siteadmin"
+			request.Secret = "a-strong-wordpress-password"
 		}
 		req := &Request{RequestType: "wordpress", WordPress: request}
 		if got := requestRequiresFencing(req); got != fenced {
@@ -173,6 +180,10 @@ func TestBrokerWordPressRunsThroughAppctl(t *testing.T) {
 	if response, _ := execute(WordPressRequest{Action: "config-set-password", Site: "demo", Secret: "s3cret-password!"}); !response.OK {
 		t.Fatalf("config-set-password = %#v", response)
 	}
+	const resetPassword = "a-strong-wordpress-password"
+	if response, _ := execute(WordPressRequest{Action: "admin-password-reset", Site: "demo", AdminUser: "siteadmin", Secret: resetPassword}); !response.OK {
+		t.Fatalf("admin-password-reset = %#v", response)
+	}
 	if response, _ := execute(WordPressRequest{Action: "option-update", Site: "demo", Name: "template", Value: "--exec=x"}); response.OK {
 		t.Fatal("broker accepted an injected theme value")
 	}
@@ -187,12 +198,16 @@ func TestBrokerWordPressRunsThroughAppctl(t *testing.T) {
 	for _, want := range []string{
 		"wp demo " + user + " --skip-plugins --skip-themes option get siteurl\n",
 		"wp demo " + user + " config set DB_PASSWORD --type=constant --prompt=value\nstdin=s3cret-password!\n",
+		"wp demo " + user + " stepanel-password-reset siteadmin\nstdin=" + resetPassword + "\n",
 	} {
 		if !strings.Contains(log, want) {
 			t.Fatalf("appctl log missing %q:\n%s", want, log)
 		}
 	}
-	if strings.Contains(log, "--exec") {
-		t.Fatalf("injected value reached appctl:\n%s", log)
+	if strings.Contains(log, "--exec") || strings.Contains(log, resetPassword) && !strings.Contains(log, "stdin="+resetPassword) {
+		t.Fatalf("injected value or reset password leaked into appctl arguments:\n%s", log)
+	}
+	if strings.Contains(log, "wp demo "+user+" stepanel-password-reset siteadmin "+resetPassword) {
+		t.Fatalf("reset password leaked into appctl arguments:\n%s", log)
 	}
 }

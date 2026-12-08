@@ -10,19 +10,22 @@ import (
 // wordpressAction is intentionally a closed set. Repository-provided or
 // user-supplied shell commands must run in a separately sandboxed runner.
 type wordpressAction struct {
-	Action string `json:"action"`
+	Action   string `json:"action"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 // wordpressActions maps the public action names to broker WordPress
 // operations, which run wp-cli as the site's isolated user.
 var wordpressActions = map[string]string{
-	"status":          "status",
-	"update_core":     "core-update",
-	"update_plugins":  "plugin-update-all",
-	"update_themes":   "theme-update-all",
-	"maintenance_on":  "maintenance-activate",
-	"maintenance_off": "maintenance-deactivate",
-	"cron":            "cron-run-due",
+	"status":               "status",
+	"reset_admin_password": "admin-password-reset",
+	"update_core":          "core-update",
+	"update_plugins":       "plugin-update-all",
+	"update_themes":        "theme-update-all",
+	"maintenance_on":       "maintenance-activate",
+	"maintenance_off":      "maintenance-deactivate",
+	"cron":                 "cron-run-due",
 }
 
 func (a *App) wordpressAction(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +77,11 @@ func (a *App) wordpressAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "WordPress operation cancelled because the mutation lock was lost", http.StatusConflict)
 		return
 	}
-	result, err := runWordPress(operationCtx, a.Config, rootbroker.WordPressRequest{Action: operation, Site: site})
+	if input.Action == "reset_admin_password" && (input.Username == "" || input.Password == "") {
+		http.Error(w, "WordPress administrator username and new password are required", http.StatusUnprocessableEntity)
+		return
+	}
+	result, err := runWordPress(operationCtx, a.Config, rootbroker.WordPressRequest{Action: operation, Site: site, AdminUser: input.Username, Secret: input.Password})
 	if err != nil {
 		http.Error(w, "WordPress action failed: "+err.Error(), 502)
 		return

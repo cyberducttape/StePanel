@@ -571,7 +571,23 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Runtime' })).toBeHidden();
   customerOperatorOnlyRequests.length = 0;
+  await page.route('**/api/wordpress/status/e2e-main', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"installed":true,"wp_cli":true}',
+  }));
+  let resetRequest;
+  await page.route('**/api/wordpress/e2e-main', async (route) => {
+    resetRequest = route.request().postDataJSON();
+    await route.fulfill({ status: 202, json: { site: 'e2e-main', action: 'reset_admin_password' } });
+  });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  const resetForm = page.locator('.wordpress-password-reset');
+  await expect(resetForm).toBeVisible();
+  await resetForm.getByLabel('WordPress administrator username').fill('siteadmin');
+  await resetForm.getByLabel('New WordPress password').fill('very-strong-wordpress-password-123');
+  await resetForm.getByRole('button', { name: 'Reset WordPress password' }).click();
+  await expect(resetForm).toContainText('WordPress password updated. Save the password shown above');
+  expect(resetRequest).toEqual({ action: 'reset_admin_password', username: 'siteadmin', password: 'very-strong-wordpress-password-123' });
+  await expect(resetForm.locator('[role="status"]')).not.toContainText('very-strong-wordpress-password-123');
   await expect(page.locator('#siteDetail')).toContainText('An earlier backup passed an archive-level restore test, but the latest backup has not been tested.');
   await expect(page.locator('#siteDetail')).not.toContainText('A restore test has passed.');
   expect(customerOperatorOnlyRequests).toEqual([]);

@@ -1030,6 +1030,20 @@ EOF
     root=$public_root
     wp_cli=/usr/local/bin/wp
     [[ -x $wp_cli && ! -L $root && -d $root ]] || { echo 'wp-cli or the site public directory is unavailable' >&2; exit 1; }
+    if [[ ${1:-} == stepanel-password-reset ]]; then
+      (( $# == 2 )) || { echo 'usage: stepanel-appctl wp SITE ACCOUNT stepanel-password-reset USERNAME' >&2; exit 64; }
+      reset_user=$2
+      [[ $reset_user =~ ^[A-Za-z0-9_.-]{1,60}$ ]] || { echo 'invalid WordPress administrator username' >&2; exit 1; }
+      reset_php='$login = getenv("STEPANEL_WP_RESET_USER");
+$user = get_user_by("login", $login);
+if (!$user || !user_can($user, "manage_options")) { WP_CLI::error("WordPress administrator was not found"); }
+$password = stream_get_contents(STDIN);
+if (str_ends_with($password, "\n")) { $password = substr($password, 0, -1); }
+if (strlen($password) < 20 || strlen($password) > 256 || preg_match("/[\x00\r\n]/", $password)) { WP_CLI::error("invalid WordPress administrator password"); }
+wp_set_password($password, $user->ID);
+WP_CLI::success("WordPress administrator password updated.");'
+      exec runuser -u "$site_user" -- env -i HOME="$site_home" PATH="/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 WP_CLI_CACHE_DIR="$site_private/.wp-cli/cache" WP_CLI_DISABLE_AUTO_CHECK_UPDATE=1 STEPANEL_WP_RESET_USER="$reset_user" "$wp_cli" --path="$root" --no-color --skip-plugins --skip-themes eval "$reset_php"
+    fi
     for arg in "$@"; do
       case "$arg" in
         --url=https://*)

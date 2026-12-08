@@ -64,6 +64,16 @@ func WordPressArgs(req *WordPressRequest) ([]string, error) {
 			return nil, errors.New("invalid WordPress administrator password")
 		}
 		return []string{"core", "install", "--url=" + req.URL, "--title=" + req.Title, "--admin_user=" + req.AdminUser, "--admin_email=" + req.AdminEmail, "--prompt=admin_password", "--skip-email"}, nil
+	case "admin-password-reset":
+		if !wordPressAdminUserPattern.MatchString(req.AdminUser) {
+			return nil, errors.New("invalid WordPress administrator username")
+		}
+		if err := passwordvalidation.Validate(req.Secret, 20); err != nil {
+			return nil, errors.New("invalid WordPress administrator password")
+		}
+		// The appctl helper consumes this closed operation and passes the new
+		// password to PHP through stdin, keeping it out of process arguments.
+		return []string{"stepanel-password-reset", req.AdminUser}, nil
 	case "core-update":
 		return []string{"core", "update"}, nil
 	case "plugin-update-all":
@@ -234,7 +244,7 @@ func (b *Broker) handleWordPressRequest(ctx context.Context, req *WordPressReque
 		return &Response{OK: false, Error: err.Error()}, nil
 	}
 	switch req.Action {
-	case "status", "db-check", "core-download", "core-install", "core-update", "plugin-update-all", "theme-update-all", "cron-run-due", "maintenance-activate", "maintenance-deactivate", "maintenance-status", "option-get", "recovery-probe-write", "recovery-probe-read", "config-get", "option-update", "search-replace", "rewrite-flush", "cache-flush", "config-create", "config-set", "config-set-password":
+	case "status", "db-check", "core-download", "core-install", "admin-password-reset", "core-update", "plugin-update-all", "theme-update-all", "cron-run-due", "maintenance-activate", "maintenance-deactivate", "maintenance-status", "option-get", "recovery-probe-write", "recovery-probe-read", "config-get", "option-update", "search-replace", "rewrite-flush", "cache-flush", "config-create", "config-set", "config-set-password":
 	default:
 		return &Response{OK: false, Error: "unsupported WordPress action"}, nil
 	}
