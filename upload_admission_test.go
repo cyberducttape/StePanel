@@ -1317,8 +1317,15 @@ func TestInspectResponseDoesNotReflectArchiveMetadata(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
-	if strings.Contains(response.Body.String(), "<script>") || strings.Contains(response.Body.String(), "detected_user") {
-		t.Fatalf("inspection response reflected archive metadata: %s", response.Body.String())
+	var inspection CPMoveInspectionResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &inspection); err != nil {
+		t.Fatalf("decode inspection response: %v", err)
+	}
+	if strings.Contains(response.Body.String(), "<script>") {
+		t.Fatalf("inspection response reflected an unsafe archive filename: %s", response.Body.String())
+	}
+	if inspection.DetectedUser != "account" {
+		t.Fatalf("inspection detected user = %q, want safe archive account", inspection.DetectedUser)
 	}
 }
 
