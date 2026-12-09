@@ -2,6 +2,7 @@ package stepanel
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"sort"
@@ -21,13 +22,14 @@ type domainConnectionCheck struct {
 }
 
 type domainConnectionDiagnostics struct {
-	Site        string                  `json:"site"`
-	Domain      string                  `json:"domain"`
-	NetworkMode string                  `json:"network_mode"`
-	Collected   time.Time               `json:"collected_at"`
-	Checks      []domainConnectionCheck `json:"checks"`
-	HTTPURL     string                  `json:"http_url"`
-	HTTPSURL    string                  `json:"https_url"`
+	Site                    string                  `json:"site"`
+	Domain                  string                  `json:"domain"`
+	NetworkMode             string                  `json:"network_mode"`
+	VisitorAccessVerifiedAt time.Time               `json:"visitor_access_verified_at,omitempty"`
+	Collected               time.Time               `json:"collected_at"`
+	Checks                  []domainConnectionCheck `json:"checks"`
+	HTTPURL                 string                  `json:"http_url"`
+	HTTPSURL                string                  `json:"https_url"`
 }
 
 var lookupDomainIPAddresses = func(ctx context.Context, domain string) ([]net.IPAddr, error) {
@@ -125,9 +127,17 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, networ
 
 func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	site := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sites/domain-connection/"), "/")
+	if r.Method == http.MethodPost {
+		a.updateDomainNetworkMode(w, r, site)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
-	networkMode := strings.TrimSpace(r.URL.Query().Get("network_mode"))
-	if !validDomainNetworkMode(networkMode) || safeUser(site) == "" || strings.Contains(site, "/") || !domainname.Valid(domain) {
+
+	if !safeDomainConnectionSite(site) || !domainname.Valid(domain) {
 		http.Error(w, "invalid site or domain", http.StatusUnprocessableEntity)
 		return
 	}
@@ -139,15 +149,26 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "domain route inventory is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	routeFound := false
+	var matched *RouteDesired
 	for _, route := range a.Routes.list() {
 		if route.Site == site && strings.EqualFold(route.Domain, domain) {
-			routeFound = true
+			copy := route
+			matched = &copy
 			break
 		}
 	}
-	if !routeFound {
+	if matched == nil {
 		http.Error(w, "domain is not connected to this website", http.StatusNotFound)
+		return
+	}
+	networkMode := matched.NetworkMode
+	if networkMode == "" {
+		// Old persisted routes predate server-side network mode. Accept the
+		// query during migration, but every new UI selection is persisted.
+		networkMode = strings.TrimSpace(r.URL.Query().Get("network_mode"))
+	}
+	if !validDomainNetworkMode(networkMode) || safeUser(site) == "" || strings.Contains(site, "/") || !domainname.Valid(domain) {
+		http.Error(w, "invalid site or domain", http.StatusUnprocessableEntity)
 		return
 	}
 
@@ -198,8 +219,93 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		networkMode = domainNetworkDirect
 	}
 	base := "https://" + domain
+	visitorAccess := domainConnectionCheck{Key: "visitor_access", Label: "Visitor access", Status: "pending", Detail: "Open the HTTPS test below from your browser. Confirm this website loads without a certificate warning before using WordPress Admin."}
+	if !matched.VisitorAccessVerifiedAt.IsZero() && time.Since(matched.VisitorAccessVerifiedAt) < 7*24*time.Hour {
+		visitorAccess.Status = "ready"
+		visitorAccess.Detail = "An administrator or account owner confirmed the website loaded over HTTPS from their browser within the last seven days. This is an operator check, not independent monitoring."
+	}
+	checks = append(checks, visitorAccess)
 	writeJSON(w, http.StatusOK, domainConnectionDiagnostics{
-		Site: site, Domain: domain, NetworkMode: networkMode, Collected: time.Now().UTC(), Checks: checks,
+		Site: site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: matched.VisitorAccessVerifiedAt,
+		Collected: time.Now().UTC(), Checks: checks,
 		HTTPURL: "http://" + domain, HTTPSURL: base,
 	})
+}
+
+type domainNetworkModeRequest struct {
+	Domain                string `json:"domain"`
+	NetworkMode           string `json:"network_mode"`
+	VisitorAccessVerified bool   `json:"visitor_access_verified"`
+}
+
+func safeDomainConnectionSite(site string) bool {
+	return site != "" && !strings.Contains(site, "/") && safeUser(site) != ""
+}
+
+func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, site string) {
+	if !a.Auth.CSRF(r) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	var input domainNetworkModeRequest
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid domain connection settings", http.StatusBadRequest)
+		return
+	}
+	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
+	input.NetworkMode = strings.TrimSpace(input.NetworkMode)
+	if !safeDomainConnectionSite(site) || !domainname.Valid(input.Domain) || !validDomainNetworkMode(input.NetworkMode) || input.NetworkMode == "" {
+		http.Error(w, "invalid site, domain, or network mode", http.StatusUnprocessableEntity)
+		return
+	}
+	if _, ok := a.requireSiteAccess(w, r, site, "invalid or inaccessible site", http.StatusForbidden); !ok || !a.requireCustomerScope(w, r, "site:deploy") {
+		return
+	}
+	if a.Routes == nil {
+		http.Error(w, "domain route inventory is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var routeName string
+	for _, route := range a.Routes.list() {
+		if route.Site == site && strings.EqualFold(route.Domain, input.Domain) {
+			routeName = route.Name
+			break
+		}
+	}
+	if routeName == "" {
+		http.Error(w, "domain is not connected to this website", http.StatusNotFound)
+		return
+	}
+	_, release, err := a.acquireSiteMutationLocksContext(r.Context(), site, "domain-connection:"+routeName)
+	if err != nil {
+		http.Error(w, "domain settings are busy; try again", http.StatusConflict)
+		return
+	}
+	defer release()
+	var current *RouteDesired
+	for _, route := range a.Routes.list() {
+		if route.Name == routeName && route.Site == site && strings.EqualFold(route.Domain, input.Domain) {
+			copy := route
+			current = &copy
+			break
+		}
+	}
+	if current == nil {
+		http.Error(w, "domain is no longer connected to this website", http.StatusNotFound)
+		return
+	}
+	if current.NetworkMode != input.NetworkMode {
+		current.NetworkMode = input.NetworkMode
+		current.VisitorAccessVerifiedAt = time.Time{}
+	}
+	if input.VisitorAccessVerified {
+		current.VisitorAccessVerifiedAt = time.Now().UTC()
+	}
+	current.UpdatedAt = time.Now().UTC()
+	if err := a.SaveRouteState(*current); err != nil {
+		http.Error(w, "domain connection settings could not be saved", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"site": site, "domain": input.Domain, "network_mode": current.NetworkMode, "visitor_access_verified_at": current.VisitorAccessVerifiedAt})
 }

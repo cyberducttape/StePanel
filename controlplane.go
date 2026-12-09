@@ -733,6 +733,30 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 			ON account_invitations(username) WHERE redeemed_at IS NULL;`)
 		return err
 	}),
+	migration.NewMigrationWithCheck(49, "persist per-domain network and visitor access settings", func(tx *sql.Tx) (bool, error) {
+		networkMode, err := controlPlaneColumnExists(tx, "desired_routes", "network_mode")
+		if err != nil || !networkMode {
+			return false, err
+		}
+		return controlPlaneColumnExists(tx, "desired_routes", "visitor_access_verified_at")
+	}, func(tx *sql.Tx) error {
+		for _, column := range []struct{ name, definition string }{
+			{"network_mode", `TEXT NOT NULL DEFAULT ''`},
+			{"visitor_access_verified_at", `TEXT NOT NULL DEFAULT ''`},
+		} {
+			exists, err := controlPlaneColumnExists(tx, "desired_routes", column.name)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+			if _, err := tx.Exec(`ALTER TABLE desired_routes ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
+				return err
+			}
+		}
+		return nil
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

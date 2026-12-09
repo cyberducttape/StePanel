@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,53 @@ func TestDomainRoutingChecksCompareConfiguredIPv4AndFlagUnverifiedIPv6(t *testin
 	}
 	if checks[2].Status != "not_tested" || checks[3].Status != "not_tested" {
 		t.Fatalf("external checks overclaim reachability: %+v", checks[2:])
+	}
+}
+
+func TestDomainNetworkModeAndVisitorConfirmationArePersistedPerRoute(t *testing.T) {
+	journey := newCustomerJourney(t)
+	app := journey.f.app
+	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Routes.save(routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")); err != nil {
+		t.Fatal(err)
+	}
+	post := func(username, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/sites/domain-connection/demo", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), apiTokenUsernameKey{}, username))
+		response := httptest.NewRecorder()
+		app.domainConnectionStatus(response, req)
+		return response
+	}
+	response := post("customer", `{"domain":"example.com","network_mode":"proxy"}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("save proxy mode status = %d: %s", response.Code, response.Body.String())
+	}
+	route := app.Routes.list()[0]
+	if route.NetworkMode != domainNetworkProxy || !route.VisitorAccessVerifiedAt.IsZero() {
+		t.Fatalf("saved proxy settings = %+v", route)
+	}
+	response = post("customer", `{"domain":"example.com","network_mode":"proxy","visitor_access_verified":true}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("save visitor confirmation status = %d: %s", response.Code, response.Body.String())
+	}
+	route = app.Routes.list()[0]
+	if route.VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("visitor access confirmation was not persisted")
+	}
+	response = post("customer", `{"domain":"example.com","network_mode":"direct"}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("change network mode status = %d: %s", response.Code, response.Body.String())
+	}
+	route = app.Routes.list()[0]
+	if route.NetworkMode != domainNetworkDirect || !route.VisitorAccessVerifiedAt.IsZero() {
+		t.Fatalf("changing network mode did not invalidate the prior visitor confirmation: %+v", route)
+	}
+	response = post("rival", `{"domain":"example.com","network_mode":"proxy"}`)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("other tenant updated domain settings: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 
@@ -69,7 +117,9 @@ func TestDomainConnectionStatusRequiresOwnedConnectedRoute(t *testing.T) {
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Routes.save(routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")); err != nil {
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	route.NetworkMode = "" // Exercise the compatibility path for pre-migration route rows.
+	if err := app.Routes.save(route); err != nil {
 		t.Fatal(err)
 	}
 	app.Config.PublicIPv4 = "203.0.113.20"
@@ -90,10 +140,10 @@ func TestDomainConnectionStatusRequiresOwnedConnectedRoute(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Domain != "example.com" || len(result.Checks) != 5 || result.Checks[1].Status != "ready" {
+	if result.Domain != "example.com" || len(result.Checks) != 6 || result.Checks[1].Status != "ready" {
 		t.Fatalf("domain diagnostics = %+v", result)
 	}
-	if result.Checks[2].Status != "ready" || result.Checks[3].Status != "not_tested" || result.Checks[4].Status != "not_tested" {
+	if result.Checks[2].Status != "ready" || result.Checks[3].Status != "not_tested" || result.Checks[4].Status != "not_tested" || result.Checks[5].Status != "pending" {
 		t.Fatalf("diagnostic evidence overclaims reachability: %+v", result.Checks)
 	}
 

@@ -49,6 +49,11 @@ on:
       - 'auth.go'
       - 'config.go'
       - 'main.go'
+      - 'wordpress.go'
+      - 'domain_connection.go'
+      - 'cpmove.go'
+      - 'cpmove_uploads.go'
+      - 'cpmove_plan.go'
       - 'site_files.go'
       - 'backup_restore.go'
       - 'recovery.go'
@@ -66,6 +71,10 @@ on:
       - 'scripts/install-host-preflight.sh'
       - 'scripts/prebuilt-binaries.sh'
       - 'cmd/stepanel-root/**'
+      - 'web/static/sites.js'
+      - 'web/static/cpmove.js'
+      - 'web/static/jobs.js'
+      - 'tests/e2e/**'
       - '.github/workflows/install-smoke.yml'
   workflow_dispatch:
     inputs:

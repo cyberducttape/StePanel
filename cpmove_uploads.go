@@ -468,7 +468,7 @@ func (a *App) reconcileCPMoveInspection(upload cpmoveUpload) (string, string) {
 			case job.State == "queued" || job.State == "running":
 				return "pending", ""
 			case job.State == "completed":
-				if cpmoveUploadHasCurrentInspection(current) {
+				if cpmoveUploadHasCurrentInspectionEvidence(current) {
 					state, detail = "ready", ""
 					break
 				}

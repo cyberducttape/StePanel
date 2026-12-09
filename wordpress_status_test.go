@@ -51,7 +51,7 @@ func TestWordPressStatusReturnsCanonicalHomeURLFromWPCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	wpcli := filepath.Join(root, "wp")
-	if err := os.WriteFile(wpcli, []byte("#!/bin/sh\nprintf '%s\\n' 'https://canonical.example.test/wordpress'\n"), 0700); err != nil {
+	if err := os.WriteFile(wpcli, []byte("#!/bin/sh\ncase \"$*\" in *home) printf '%s\\n' 'https://canonical.example.test' ;; *siteurl) printf '%s\\n' 'https://canonical.example.test/wordpress' ;; esac\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	app := &App{Config: Config{WebRoot: webRoot, WPCLI: wpcli}, Auth: Auth{Username: "admin", DevelopmentAdmin: true}}
@@ -64,7 +64,24 @@ func TestWordPressStatusReturnsCanonicalHomeURLFromWPCLI(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result["state"] != "installed" || result["canonical_url"] != "https://canonical.example.test/wordpress" {
+	if result["state"] != "installed" || result["canonical_url"] != "https://canonical.example.test" || result["site_url"] != "https://canonical.example.test/wordpress" {
 		t.Fatalf("canonical WordPress URL was not returned: %#v", result)
+	}
+}
+
+func TestParseWordPressOptionURLRejectsTraversalAndNormalizesInstallationPath(t *testing.T) {
+	parsed, ok := parseWordPressOptionURL("https://canonical.example.test/wordpress/")
+	if !ok || parsed.Hostname() != "canonical.example.test" || parsed.Path != "/wordpress/" {
+		t.Fatalf("parsed siteurl = %#v, valid=%v", parsed, ok)
+	}
+	for _, raw := range []string{
+		"https://canonical.example.test/../other",
+		"https://canonical.example.test/%2e%2e/other",
+		"https://canonical.example.test/wordpress/?redirect=evil",
+		"https://user@canonical.example.test/wordpress",
+	} {
+		if parsed, ok := parseWordPressOptionURL(raw); ok {
+			t.Errorf("unsafe WordPress URL accepted: %q -> %s", raw, parsed)
+		}
 	}
 }

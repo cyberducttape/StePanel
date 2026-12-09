@@ -19,20 +19,22 @@ const desiredRoutesTable = `CREATE TABLE IF NOT EXISTS desired_routes (
 	site TEXT NOT NULL,
 	domain TEXT NOT NULL,
 	state TEXT NOT NULL,
+	network_mode TEXT NOT NULL DEFAULT '',
+	visitor_access_verified_at TEXT NOT NULL DEFAULT '',
 	last_error TEXT NOT NULL DEFAULT '',
 	updated_at TEXT NOT NULL DEFAULT '',
 	revision INTEGER NOT NULL DEFAULT 1
 )`
 
 func routeArgs(route RouteDesired) []any {
-	return []any{route.Site, route.Domain, route.State, route.LastError, formatClaimTime(route.UpdatedAt)}
+	return []any{route.Site, route.Domain, route.State, route.NetworkMode, formatClaimTime(route.VisitorAccessVerifiedAt), route.LastError, formatClaimTime(route.UpdatedAt)}
 }
 
 func routeEqual(a, b RouteDesired) bool {
-	return a.Name == b.Name && a.Site == b.Site && a.Domain == b.Domain && a.State == b.State && a.LastError == b.LastError && formatClaimTime(a.UpdatedAt) == formatClaimTime(b.UpdatedAt)
+	return a.Name == b.Name && a.Site == b.Site && a.Domain == b.Domain && a.State == b.State && a.NetworkMode == b.NetworkMode && formatClaimTime(a.VisitorAccessVerifiedAt) == formatClaimTime(b.VisitorAccessVerifiedAt) && a.LastError == b.LastError && formatClaimTime(a.UpdatedAt) == formatClaimTime(b.UpdatedAt)
 }
 
-const desiredRouteInsert = `INSERT INTO desired_routes (name, site, domain, state, last_error, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
+const desiredRouteInsert = `INSERT INTO desired_routes (name, site, domain, state, network_mode, visitor_access_verified_at, last_error, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 
 var routeRows = keyedRowTable[RouteDesired]{
 	name:  "desired routes",
@@ -42,7 +44,7 @@ var routeRows = keyedRowTable[RouteDesired]{
 		return oneRowAffected(tx.ExecContext(ctx, desiredRouteInsert+` ON CONFLICT(name) DO NOTHING`, append([]any{name}, routeArgs(route)...)...))
 	},
 	update: func(ctx context.Context, tx *sql.Tx, name string, route RouteDesired, revision int64) (bool, error) {
-		return oneRowAffected(tx.ExecContext(ctx, `UPDATE desired_routes SET site = ?, domain = ?, state = ?, last_error = ?, updated_at = ?, revision = revision + 1 WHERE name = ? AND revision = ?`, append(routeArgs(route), name, revision)...))
+		return oneRowAffected(tx.ExecContext(ctx, `UPDATE desired_routes SET site = ?, domain = ?, state = ?, network_mode = ?, visitor_access_verified_at = ?, last_error = ?, updated_at = ?, revision = revision + 1 WHERE name = ? AND revision = ?`, append(routeArgs(route), name, revision)...))
 	},
 	remove: func(ctx context.Context, tx *sql.Tx, name string, revision int64) (bool, error) {
 		return oneRowAffected(tx.ExecContext(ctx, `DELETE FROM desired_routes WHERE name = ? AND revision = ?`, name, revision))
@@ -50,7 +52,7 @@ var routeRows = keyedRowTable[RouteDesired]{
 }
 
 func loadDesiredRoutes(ctx context.Context, db *sql.DB) (map[string]RouteDesired, map[string]int64, error) {
-	rows, err := db.QueryContext(ctx, `SELECT name, site, domain, state, last_error, updated_at, revision FROM desired_routes`)
+	rows, err := db.QueryContext(ctx, `SELECT name, site, domain, state, network_mode, visitor_access_verified_at, last_error, updated_at, revision FROM desired_routes`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -59,10 +61,15 @@ func loadDesiredRoutes(ctx context.Context, db *sql.DB) (map[string]RouteDesired
 	revisions := map[string]int64{}
 	for rows.Next() {
 		var route RouteDesired
-		var updated string
+		var visitorVerified, updated string
 		var revision int64
-		if err := rows.Scan(&route.Name, &route.Site, &route.Domain, &route.State, &route.LastError, &updated, &revision); err != nil {
+		if err := rows.Scan(&route.Name, &route.Site, &route.Domain, &route.State, &route.NetworkMode, &visitorVerified, &route.LastError, &updated, &revision); err != nil {
 			return nil, nil, err
+		}
+		if visitorVerified != "" {
+			if route.VisitorAccessVerifiedAt, err = time.Parse(time.RFC3339Nano, visitorVerified); err != nil {
+				return nil, nil, fmt.Errorf("route %s has an invalid visitor_access_verified_at: %w", route.Name, err)
+			}
 		}
 		if updated != "" {
 			if route.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated); err != nil {

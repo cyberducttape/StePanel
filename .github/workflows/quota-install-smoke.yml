@@ -3,6 +3,29 @@ name: Quota-enabled production install smoke
 run-name: Quota-enabled production install smoke (${{ inputs.filesystem || 'ext4' }})
 
 on:
+  # The customer-site drill depends on real kernel-enforced user/project
+  # quotas, so changes to first-customer provisioning, migration, WordPress,
+  # or its browser workflow must be exercised on a quota-enabled host rather
+  # than only in the rootless browser fixture.
+  push:
+    branches: [main]
+    paths:
+      - 'wordpress.go'
+      - 'domain_connection.go'
+      - 'cpmove.go'
+      - 'cpmove_uploads.go'
+      - 'cpmove_plan.go'
+      - 'site_creation.go'
+      - 'account_management.go'
+      - 'routes.go'
+      - 'routes_table.go'
+      - 'controlplane.go'
+      - 'web/static/sites.js'
+      - 'web/static/cpmove.js'
+      - 'web/static/jobs.js'
+      - 'deploy/lab/customer-site-smoke.sh'
+      - 'deploy/lab/install-smoke.sh'
+      - 'tests/e2e/**'
   schedule:
     - cron: '41 4 * * 1'
   workflow_dispatch:

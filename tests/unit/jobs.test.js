@@ -163,6 +163,25 @@ test('a durable operation waiter identifies an accepted job when status stays un
   await rejection;
 });
 
+test('aborting one durable job waiter stops its polling without cancelling the server job', async () => {
+  const pending = deferred();
+  const harness = loadJobs((url) => url === '/api/jobs' ? Promise.resolve({ jobs: [] }) : pending.promise);
+  await flush();
+  const controller = new AbortController();
+  const waiting = harness.jobs.wait('job-accepted-43', { signal: controller.signal });
+  await flush();
+  controller.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
+  assert.equal(harness.timeouts.filter((timer) => !timer.cleared).length, 0);
+
+  // The durable operation remains observable to the shared job feed; only
+  // this browser-side waiter has gone away.
+  pending.resolve(job('running', 2));
+  await flush();
+  assert.equal(harness.jobs.get('job-1').state, 'running');
+  assert.equal(harness.timeouts.filter((timer) => !timer.cleared).length, 0);
+});
+
 test('an older individual status response cannot replace a newer SSE completion', async () => {
   const staleStatus = deferred();
   const harness = loadJobs((url) => url === '/api/jobs'

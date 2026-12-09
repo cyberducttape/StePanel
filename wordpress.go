@@ -31,6 +31,25 @@ var wordpressActions = map[string]string{
 	"cron":                 "cron-run-due",
 }
 
+func parseWordPressOptionURL(raw string) (*url.URL, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !parsed.IsAbs() || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Opaque != "" {
+		return nil, false
+	}
+	// WordPress admin links are resolved relative to siteurl. Reject path
+	// traversal (including percent-encoded segments) so a malformed setting
+	// cannot silently point the customer outside the installation directory.
+	for _, segment := range strings.Split(parsed.Path, "/") {
+		if segment == "." || segment == ".." {
+			return nil, false
+		}
+	}
+	if strings.Contains(parsed.Path, `\`) {
+		return nil, false
+	}
+	return parsed, true
+}
+
 func (a *App) wordpressAction(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || !a.Auth.CSRF(r) {
 		http.Error(w, "invalid request", http.StatusForbidden)
@@ -126,18 +145,22 @@ func (a *App) wordpressStatus(w http.ResponseWriter, r *http.Request) {
 	if response["wp_cli"] == true {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		canonical, urlErr := runWordPress(ctx, a.Config, rootbroker.WordPressRequest{Action: "option-get", Site: site, Name: "home"})
-		if urlErr == nil {
-			if parsed, parseErr := url.Parse(strings.TrimSpace(canonical.Output)); parseErr == nil && parsed.IsAbs() && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == "" {
-				response["canonical_url"] = parsed.String()
-			} else {
-				response["canonical_url_state"] = "unavailable"
+		for _, option := range []struct{ name, field string }{{"home", "canonical_url"}, {"siteurl", "site_url"}} {
+			value, urlErr := runWordPress(ctx, a.Config, rootbroker.WordPressRequest{Action: "option-get", Site: site, Name: option.name})
+			if urlErr != nil {
+				response[option.field+"_state"] = "unavailable"
+				continue
 			}
-		} else {
-			response["canonical_url_state"] = "unavailable"
+			parsed, valid := parseWordPressOptionURL(value.Output)
+			if !valid {
+				response[option.field+"_state"] = "unavailable"
+				continue
+			}
+			response[option.field] = parsed.String()
 		}
 	} else {
 		response["canonical_url_state"] = "wp_cli_unavailable"
+		response["site_url_state"] = "wp_cli_unavailable"
 	}
 	writeJSON(w, http.StatusOK, response)
 }

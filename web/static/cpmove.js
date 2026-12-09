@@ -110,10 +110,10 @@
     return `${Math.floor(seconds / 86400)} days`;
   };
 
-  const awaitCPMoveInspection = async (result) => {
+  const awaitCPMoveInspection = async (result, signal) => {
     if (result?.inspection) return result.inspection;
     if (!result?.inspection_job_id) throw new Error('StePanel did not return a durable archive verification job. Refresh Staged uploads and try again.');
-    const job = await StepanelJobs.wait(result.inspection_job_id);
+    const job = await StepanelJobs.wait(result.inspection_job_id, { signal });
     if (job.state !== 'completed') throw new Error(job.error || `Archive verification ${job.state}. Check Operations before retrying.`);
     if (job.output?.success === false) throw Object.assign(new Error(job.output.error || 'Backup archive could not be inspected.'), { status: 422 });
     const inspection = job.output;
@@ -292,7 +292,7 @@
           });
           if (plan?.inspection_state !== 'pending') break;
           destinationStatus.textContent = 'Verifying the uploaded archive before building its destination plan…';
-          await awaitCPMoveInspection(plan);
+          await awaitCPMoveInspection(plan, controller.signal);
           if (revision !== destinationPlanRevision || selectedUpload !== uploadID) return;
         }
         if (plan?.inspection_state === 'pending') throw new Error('Archive verification is still running. Retry building the destination plan in a moment.');
@@ -427,7 +427,7 @@
             const inspectionResult = await requestWithRetryAfter('/api/cpmove/inspect', {
               method: 'POST', json: { upload_id: upload.id },
             }, controller.signal, (attempt) => StepanelUI.setStatus(status, `Archive verification is busy. Retrying safely (${attempt}/5)…`, 'pending'));
-            const info = await awaitCPMoveInspection(inspectionResult);
+            const info = await awaitCPMoveInspection(inspectionResult, controller.signal);
             if (revision !== archiveSelectionRevision) return;
             uploadID = info.upload_id;
             currentPreview = info;
@@ -707,7 +707,7 @@
       }
       StepanelUI.setStatus(status, 'Upload received; validating archive contents…', 'pending');
       const finalized = await finalizeCPMoveUpload(uploadIDForResume, controller.signal);
-      const info = await awaitCPMoveInspection(finalized);
+      const info = await awaitCPMoveInspection(finalized, controller.signal);
       if (revision !== archiveSelectionRevision) return;
       uploadID = info.upload_id;
       info.archive = chosen.name;

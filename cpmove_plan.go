@@ -218,12 +218,20 @@ func cpmovePlanPreviewState(upload cpmoveUpload, plan cpmoveDestinationPlan) map
 	return map[string]any{"upload_id": upload.ID, "sha256": upload.SHA256, "size": upload.Size, "destination_plan": plan}
 }
 
-func cpmoveUploadHasCurrentInspection(upload cpmoveUpload) bool {
-	if upload.InspectionState != "ready" || upload.Inspection == nil {
+// cpmoveUploadHasCurrentInspectionEvidence validates the persisted inspection
+// against the archive bytes and identity without relying on lifecycle state.
+// Reconciliation uses it to recover a completed job whose metadata promotion
+// was interrupted.
+func cpmoveUploadHasCurrentInspectionEvidence(upload cpmoveUpload) bool {
+	if upload.Inspection == nil {
 		return false
 	}
 	info, err := os.Stat(upload.Path)
 	return err == nil && info.Mode().IsRegular() && info.Size() == upload.Size && upload.FileModTimeUnixNano == info.ModTime().UnixNano()
+}
+
+func cpmoveUploadHasCurrentInspection(upload cpmoveUpload) bool {
+	return upload.InspectionState == "ready" && cpmoveUploadHasCurrentInspectionEvidence(upload)
 }
 
 func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {

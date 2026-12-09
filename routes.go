@@ -14,12 +14,14 @@ import (
 )
 
 type RouteDesired struct {
-	Name      string    `json:"name"`
-	Site      string    `json:"site"`
-	Domain    string    `json:"domain"`
-	State     string    `json:"state"`
-	LastError string    `json:"last_error,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Name                    string    `json:"name"`
+	Site                    string    `json:"site"`
+	Domain                  string    `json:"domain"`
+	State                   string    `json:"state"`
+	NetworkMode             string    `json:"network_mode,omitempty"`
+	VisitorAccessVerifiedAt time.Time `json:"visitor_access_verified_at,omitempty"`
+	LastError               string    `json:"last_error,omitempty"`
+	UpdatedAt               time.Time `json:"updated_at"`
 }
 
 type RouteStore struct {
@@ -52,6 +54,9 @@ func OpenRouteStore(path string) (*RouteStore, error) {
 		}
 		if route.State != "pending" && route.State != "applied" && route.State != "delete-pending" {
 			return nil, errors.New("invalid durable route state status")
+		}
+		if route.NetworkMode != "" && !validDomainNetworkMode(route.NetworkMode) {
+			return nil, errors.New("invalid durable route network mode")
 		}
 	}
 	return s, nil
@@ -103,7 +108,7 @@ func (s *RouteStore) list() []RouteDesired {
 }
 
 func routeState(name, site, domain, state string) RouteDesired {
-	return RouteDesired{Name: name, Site: site, Domain: strings.ToLower(domain), State: state, UpdatedAt: time.Now().UTC()}
+	return RouteDesired{Name: name, Site: site, Domain: strings.ToLower(domain), State: state, NetworkMode: domainNetworkDirect, UpdatedAt: time.Now().UTC()}
 }
 
 func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed map[string]string) {

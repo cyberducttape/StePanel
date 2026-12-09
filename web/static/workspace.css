@@ -283,6 +283,23 @@ body {
   background: #effaf8;
   color: #155c59;
 }
+.field-checkbox {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--ws-navy);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.field-checkbox input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--ws-teal);
+}
 .primary-action,
 .form-button { border-radius: 9px; }
 .primary-action { background: var(--ws-navy); font-weight: 720; }

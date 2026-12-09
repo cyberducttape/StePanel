@@ -74,7 +74,10 @@
       window.dispatchEvent(new CustomEvent('stepanel:job-completed', { detail: { kind: job.kind, resource: job.user } }));
     }
     const listeners = waiters.get(job.id) || [];
-    listeners.forEach(({ resolve }) => { if (terminal(job)) resolve(job); });
+    if (terminal(job)) listeners.forEach(({ resolve, signal, onAbort }) => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(job);
+    });
     if (terminal(job)) {
       waiters.delete(job.id);
       waitStarted.delete(job.id);
@@ -184,7 +187,10 @@
   };
   const failWait = (id, error) => {
     const listeners = waiters.get(id) || [];
-    listeners.forEach(({ reject }) => reject(error));
+    listeners.forEach(({ reject, signal, onAbort }) => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(error);
+    });
     waiters.delete(id);
     waitStarted.delete(id);
     clearWaitPoll(id);
@@ -232,10 +238,26 @@
     poll.inFlight = request;
     return request;
   };
-  const wait = (id) => new Promise((resolve, reject) => {
+  const wait = (id, { signal } = {}) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Stopped waiting for this operation.'), { name: 'AbortError' }));
+      return;
+    }
     const current = jobs.get(id);
     if (current && terminal(current)) { resolve(current); return; }
-    waiters.set(id, [...(waiters.get(id) || []), { resolve, reject }]);
+    const waiter = { resolve, reject, signal, onAbort: null };
+    waiter.onAbort = () => {
+      const remaining = (waiters.get(id) || []).filter((entry) => entry !== waiter);
+      if (remaining.length) waiters.set(id, remaining);
+      else {
+        waiters.delete(id);
+        waitStarted.delete(id);
+        clearWaitPoll(id);
+      }
+      reject(Object.assign(new Error('Stopped waiting for this operation. It can continue in Operations.'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', waiter.onAbort, { once: true });
+    waiters.set(id, [...(waiters.get(id) || []), waiter]);
     if (!waitStarted.has(id)) waitStarted.set(id, Date.now());
     readWaitStatus(id);
   });
