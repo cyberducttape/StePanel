@@ -14,6 +14,17 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
+**Current-source first-customer smoke (2026-12-09):** The six-host install
+matrix and quota-enabled Ubuntu/ext4 run passed on exact source
+`30b3517c6424273b47f432d0dbd1e92f7680abba`. This adds current-source evidence
+for the installer, customer sign-in/site setup, WordPress and cPanel recovery,
+SFTP, quota enforcement, abrupt guest restart, and backup/file-restore ENOSPC
+recovery. It is one run per host combination, not repeated certification.
+Public DNS, trusted HTTPS, and external login remained explicitly pending on
+the test hostname. The reviewed [scoped report](./lab-results/2026-12-09-current-source-first-customer-host-smoke-30b3517c.md)
+records the exact runs and limitations; this evidence does not close P0 gates
+or change the production **NO-GO** decision.
+
 ### Release evidence
 
 The latest nonpublishing versioned `v0.9.0` candidate
