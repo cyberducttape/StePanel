@@ -59,8 +59,8 @@ from collections import Counter
 
 PANEL = os.environ.get("PANEL", "http://127.0.0.1:8090")
 USER = os.environ.get("STEPANEL_ADMIN_USERNAME", "admin")
-PASSWORD = os.environ.get("STEPANEL_ADMIN_PASSWORD", "ci-install-only-password")
-TOTP_SECRET = os.environ.get("STEPANEL_ADMIN_TOTP_SECRET", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+PASSWORD = os.environ.get("STEPANEL_ADMIN_PASSWORD", "")
+TOTP_SECRET = os.environ.get("STEPANEL_ADMIN_TOTP_SECRET", "")
 PROFILES = {"small": 25, "node": 150, "large": 500}
 PROFILE = os.environ.get("CAPACITY_PROFILE", "small")
 SITES = int(os.environ.get("CAPACITY_SITES", PROFILES.get(PROFILE, 25)))
@@ -676,6 +676,8 @@ class Sampler(threading.Thread):
 
 
 def main():
+    if not PASSWORD or not TOTP_SECRET:
+        raise SystemExit("STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET must come from the disposable install run")
     started_at = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     panel = Panel()

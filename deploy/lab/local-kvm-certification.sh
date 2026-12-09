@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Keep one random test identity across install and later capacity phases. A
+# resumed guest must receive the same credentials explicitly; do not fall
+# back to a repository-known password or TOTP seed.
+# shellcheck source=test-credentials.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+if [[ ${RESUME:-0} == 1 && ( -z ${STEPANEL_ADMIN_PASSWORD:-} || -z ${STEPANEL_ADMIN_TOTP_SECRET:-} ) ]]; then
+  echo 'RESUME=1 requires STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET from the original disposable run' >&2
+  exit 64
+fi
+lab_ensure_admin_test_credentials
+
 # Runs StePanel's install, recovery, and failure drills inside a disposable
 # Rocky Linux 9 KVM guest on a developer workstation, and records a
 # per-phase result table. It mirrors .github/workflows/quota-install-smoke.yml
@@ -22,7 +33,8 @@ set -Eeuo pipefail
 # CAPACITY_PROFILE (small, node, or large), CAPACITY_DURATION (600 seconds), and
 # CAPACITY_SITES for the capacity phase (deploy/lab/capacity-profile.py),
 # RESUME=1 to run PHASES against the guest a previous KEEP_VM=1 run left in
-# RUN_DIR (no rebuild or reboot; results are appended),
+# RUN_DIR (no rebuild or reboot; results are appended; pass the same
+# STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET),
 # ABRUPT_LOSS_SCENARIOS (file-restore database-restore git-deploy app-deploy app-stop app-start
 # app-restart app-rollback retention control-plane backup-interrupted) for abrupt-loss-operations,
 # DRILL_APP_POINT (runtime-applied, manifest-written, proxy-applied or committed) for app-rollback, and VM_DISK_CACHE (writeback) for
@@ -303,7 +315,7 @@ if has_phase install; then
   # The timeout above includes installation/setup and the lease-recovery matrix.
   matrix=${CERT_INSTALL_RECOVERY_MATRIX:-1}
   [[ $matrix == 0 || $matrix == 1 ]] || { echo 'CERT_INSTALL_RECOVERY_MATRIX must be 0 or 1' >&2; exit 64; }
-  if guest_job install "$install_timeout_minutes" "env RECOVERY_MATRIX_REPEATS=$matrix_repeats STEPANEL_UNSAFE_LAB=1 STEPANEL_QUOTA_SMOKE=1 STEPANEL_DB_ENGINE=mariadb STEPANEL_WEBSERVER=caddy STEPANEL_RUN_RECOVERY_MATRIX=$matrix STEPANEL_RUN_RECOVERY_MATRIX_FULL=$matrix bash /work/deploy/lab/install-smoke.sh"; then
+  if guest_job install "$install_timeout_minutes" "env RECOVERY_MATRIX_REPEATS=$matrix_repeats STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET STEPANEL_UNSAFE_LAB=1 STEPANEL_QUOTA_SMOKE=1 STEPANEL_DB_ENGINE=mariadb STEPANEL_WEBSERVER=caddy STEPANEL_RUN_RECOVERY_MATRIX=$matrix STEPANEL_RUN_RECOVERY_MATRIX_FULL=$matrix bash /work/deploy/lab/install-smoke.sh"; then
     record install PASS $((SECONDS - start)) "$(grep -c 'smoke passed\|matrix passed' "$run_dir/install.log") smoke/matrix passes"
   else
     guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl cat caddy || true; sudo ls -ldZ /var/lib/caddy /etc/caddy /usr/bin/caddy 2>&1 || true; sudo getenforce 2>&1 || true; sudo ausearch -m AVC -ts recent -c caddy 2>&1 || true; sudo journalctl -u caddy -b --no-pager -n 160 || true' > "$run_dir/install-caddy-diagnostics.log" 2>&1 || true
@@ -331,7 +343,7 @@ if has_phase capacity; then
   [[ $capacity_profile =~ ^(small|node|large)$ ]] || { echo 'CAPACITY_PROFILE must be small, node, or large' >&2; exit 64; }
   [[ $capacity_duration =~ ^[0-9]{2,5}$ ]] || { echo 'CAPACITY_DURATION must be seconds' >&2; exit 64; }
   [[ -z ${CAPACITY_SITES:-} || $CAPACITY_SITES =~ ^[0-9]{1,4}$ ]] || { echo 'CAPACITY_SITES must be a number' >&2; exit 64; }
-  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_DURATION=$capacity_duration${CAPACITY_SITES:+ CAPACITY_SITES=$CAPACITY_SITES}"
+  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${CAPACITY_SITES:+ CAPACITY_SITES=$CAPACITY_SITES}"
   if guest_job capacity 300 "env $capacity_env python3 -I /work/deploy/lab/capacity-profile.py > /var/log/stepanel-cert/capacity-report.md"; then
     record capacity PASS $((SECONDS - start)) "profile $capacity_profile; see capacity-report.md"
   else

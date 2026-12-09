@@ -16,6 +16,13 @@
 # fresh Caddy install there; existing hosts of those releases run Apache.
 set -Eeuo pipefail
 
+# The two invocations around a whole-guest loss must use the same disposable
+# administrator identity. Keep generated values URL/shell-safe when embedding
+# them in the SSH command sent to the guest.
+# shellcheck source=test-credentials.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 vm_root=${1:?VM working directory is required}
 previous_tree=${2:?previous release tree is required}
 candidate_tree=${3:?candidate release tree is required}
@@ -115,7 +122,7 @@ guest 120s 'sudo install -d -m 0755 /work && sudo tar -xzf /tmp/trees.tar.gz -C 
 
 web_server=${STEPANEL_WEBSERVER:-apache}
 [[ $web_server =~ ^(apache|caddy|openlitespeed)$ ]] || { echo "invalid web server: $web_server" >&2; exit 1; }
-smoke_env="STEPANEL_PREVIOUS_VERSION=$previous_version STEPANEL_WEBSERVER=$web_server STEPANEL_UPGRADE_ROLLBACK=1"
+smoke_env="STEPANEL_PREVIOUS_VERSION=$previous_version STEPANEL_WEBSERVER=$web_server STEPANEL_UPGRADE_ROLLBACK=1 STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET"
 smoke="bash /work/candidate/deploy/lab/upgrade-smoke.sh /work/previous /work/candidate /work/broken"
 guest_loss_at=${STEPANEL_UPGRADE_GUEST_LOSS_AT:-}
 if [[ -z $guest_loss_at ]]; then

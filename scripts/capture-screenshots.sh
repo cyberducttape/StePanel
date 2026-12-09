@@ -25,7 +25,7 @@ DEMO_ROOT="${STEPANEL_SHOT_ROOT:-/tmp/stepanel-demo}"
 PORT="${STEPANEL_SHOT_PORT:-19391}"
 BASE_URL="http://127.0.0.1:$PORT"
 ADMIN_USER="operator"
-ADMIN_PASS="Demo-Operator-Password-2026!"
+ADMIN_PASS=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
 PID=""
 
 # Prefer the system Chrome channel when it is available. Some minimal

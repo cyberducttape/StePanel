@@ -35,8 +35,9 @@ for tool in openssl python3 curl ip stepanelctl; do command -v "$tool" >/dev/nul
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 : "${ALERT_GIT_REPOSITORY:=https://github.com/octocat/Hello-World.git}"
 
 smtp_host=alerts.stepanel-lab.test

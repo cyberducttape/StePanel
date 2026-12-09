@@ -11,8 +11,9 @@ command -v systemctl >/dev/null || { echo 'app lifecycle smoke requires systemd'
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 : "${APP_LIFECYCLE_SMOKE_SITE:=ci-smoke}"
 : "${APP_LIFECYCLE_SMOKE_PORT:=38123}"
 : "${STEPANEL_DATA_DIR:=/var/lib/ste-panel}"

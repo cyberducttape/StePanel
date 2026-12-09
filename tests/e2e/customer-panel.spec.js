@@ -11,7 +11,18 @@ const AxeBuilder = require('@axe-core/playwright').default;
 const enabled = Boolean(process.env.STEPANEL_E2E_BASE_URL);
 const adminUser = process.env.STEPANEL_E2E_USERNAME || 'admin';
 const adminPassword = process.env.STEPANEL_E2E_PASSWORD;
-const customer = { username: 'e2ecustomer', password: 'E2E-Customer-Password-1234', secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' };
+
+function randomTotpSecret() {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const bytes = crypto.randomBytes(20);
+  let bits = '';
+  for (const byte of bytes) bits += byte.toString(2).padStart(8, '0');
+  let encoded = '';
+  for (let i = 0; i < bits.length; i += 5) encoded += alphabet[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  return encoded;
+}
+
+const customer = { username: 'e2ecustomer', password: `E2E-${crypto.randomBytes(24).toString('base64url')}`, secret: randomTotpSecret() };
 
 function totp(secret) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -231,7 +242,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const writeRevisions = [];
   const shopWriteRevisions = [];
   let accountMfaEnabled = false;
-  const testSetupSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  const testSetupSecret = randomTotpSecret();
   let confirmedMfaCode = '';
   let confirmedMfaCurrentPassword = '';
   let confirmedMfaCurrentTOTP = '';

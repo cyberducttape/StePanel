@@ -19,8 +19,9 @@ grep -q '^STEPANEL_UNSAFE_LAB="\?1"\?$' /etc/ste-panel.env || {
 }
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 
 suffix=$(date -u +%H%M%S)
 site=ci-suspend-$suffix

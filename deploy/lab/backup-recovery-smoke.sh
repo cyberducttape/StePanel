@@ -16,8 +16,9 @@ command -v systemctl >/dev/null || { echo 'backup recovery smoke requires system
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 : "${BACKUP_RECOVERY_SMOKE_SITE:=ci-import-recovery}"
 : "${BACKUP_KILL_AT:=backup:archive}"
 : "${RESTORE_KILL_AT:=restore:activate}"

@@ -68,8 +68,9 @@ api-check:
 
 shell-contract-check:
 	python3 scripts/test_install_state.py
+	bash scripts/test-lab-credentials.sh
 	bash -n deploy/integrations/stepanel-appctl
-	bash -n deploy/lab/install-smoke.sh deploy/lab/site-package-cgroup-smoke.sh
+	bash -n deploy/lab/test-credentials.sh deploy/lab/install-smoke.sh deploy/lab/site-package-cgroup-smoke.sh deploy/lab/upgrade-vm.sh deploy/lab/local-kvm-certification.sh
 	python3 scripts/test-filectl-revisions.py
 	bash scripts/test-site-package-cgroups.sh
 	bash scripts/test-node-runtime-resolution.sh

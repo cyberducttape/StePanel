@@ -107,6 +107,8 @@ jobs:
       - name: Isolated startup smoke test
         run: |
           set -eu
+          . deploy/lab/test-credentials.sh
+          lab_ensure_admin_test_credentials
           smoke_root=$(mktemp -d)
           printf '[local]\ntype = local\n' > "$smoke_root/rclone.conf"
           cleanup() { kill "$smoke_pid" 2>/dev/null || true; rm -rf "$smoke_root"; }
@@ -118,8 +120,8 @@ jobs:
           STEPANEL_ENV=development \
           STEPANEL_LISTEN=127.0.0.1:18090 \
           STEPANEL_TLS_TERMINATED=0 \
-          STEPANEL_ADMIN_PASSWORD=ci-only-password \
-          STEPANEL_ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP \
+          STEPANEL_ADMIN_PASSWORD="$STEPANEL_ADMIN_PASSWORD" \
+          STEPANEL_ADMIN_TOTP_SECRET="$STEPANEL_ADMIN_TOTP_SECRET" \
           STEPANEL_ACCOUNT_KEY=ci-account-key-012345678901234567890123456789 \
           STEPANEL_SESSION_SECRET=ci-session-secret-012345678901234567890123 \
           STEPANEL_AUDIT_KEY=ci-audit-key-012345678901234567890123456789 \
@@ -299,6 +301,8 @@ jobs:
       - name: Production container smoke test
         run: |
           set -eu
+          . deploy/lab/test-credentials.sh
+          lab_ensure_admin_test_credentials
           smoke_root=$(mktemp -d)
           printf '[local]\ntype = local\n' > "$smoke_root/rclone.conf"
           cleanup() {
@@ -312,8 +316,8 @@ jobs:
             -e STEPANEL_UNSAFE_LAB=1 \
             -e STEPANEL_SKIP_QUOTA_CHECK=1 \
             -e STEPANEL_SKIP_STARTUP_HOST_RECONCILE=1 \
-            -e STEPANEL_ADMIN_PASSWORD=ci-only-password \
-            -e STEPANEL_ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP \
+            -e STEPANEL_ADMIN_PASSWORD="$STEPANEL_ADMIN_PASSWORD" \
+            -e STEPANEL_ADMIN_TOTP_SECRET="$STEPANEL_ADMIN_TOTP_SECRET" \
             -e STEPANEL_ACCOUNT_KEY=ci-account-key-012345678901234567890123456789 \
             -e STEPANEL_SESSION_SECRET=ci-session-secret-012345678901234567890123 \
             -e STEPANEL_AUDIT_KEY=ci-audit-key-012345678901234567890123456789 \

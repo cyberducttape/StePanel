@@ -9,10 +9,13 @@ command -v systemctl >/dev/null || { echo 'account suspension recovery smoke req
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 : "${SUSPENSION_SMOKE_ACCOUNT:=ci-suspension-recovery}"
 : "${SUSPENSION_KILL_AT:=suspend:persisted}"
+suspension_customer_password=$(lab_new_test_password)
+suspension_customer_totp=$(lab_new_test_totp_secret)
 
 dropin_dir=/run/systemd/system/stepanel.service.d
 dropin="$dropin_dir/recovery-smoke.conf"
@@ -74,12 +77,12 @@ account_response=$(curl --fail-with-body --silent --show-error --max-time 30 \
   -H "Cookie: $COOKIE_HEADER" \
   -H "X-CSRF-Token: $CSRF_TOKEN" \
   -H 'Content-Type: application/json' \
-  --data "$(python3 - "$SUSPENSION_SMOKE_ACCOUNT" <<'PY'
-import json, sys
+  --data "$(SUSPENSION_CUSTOMER_PASSWORD="$suspension_customer_password" SUSPENSION_CUSTOMER_TOTP="$suspension_customer_totp" python3 - "$SUSPENSION_SMOKE_ACCOUNT" <<'PY'
+import json, os, sys
 print(json.dumps({
     "username": sys.argv[1],
-    "password": "ci-suspension-password-0123456789",
-    "totp_secret": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+    "password": os.environ["SUSPENSION_CUSTOMER_PASSWORD"],
+    "totp_secret": os.environ["SUSPENSION_CUSTOMER_TOTP"],
     "plan": "starter",
     "sites": [],
 }))

@@ -14,11 +14,12 @@ command -v quota >/dev/null || { echo 'customer site smoke requires quota tools'
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 customer=cismokecust
-customer_password='ci-customer-only-password-1234'
-customer_secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU
+customer_password=$(lab_new_test_password)
+customer_secret=$(lab_new_test_totp_secret)
 site=ci-cust-main
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

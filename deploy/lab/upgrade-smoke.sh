@@ -51,8 +51,10 @@ fi
 export STEPANEL_ENV=production
 export STEPANEL_LISTEN=127.0.0.1:8090
 export STEPANEL_TLS_TERMINATED=1
-export STEPANEL_ADMIN_PASSWORD=ci-upgrade-only-password
-export STEPANEL_ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
+
 export STEPANEL_SESSION_SECRET=ci-upgrade-session-secret-012345678901234567890123
 export STEPANEL_AUDIT_KEY=ci-upgrade-audit-key-012345678901234567890123456789
 export STEPANEL_ACCOUNT_KEY=ci-upgrade-account-key-012345678901234567890123456

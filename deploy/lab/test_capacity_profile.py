@@ -50,6 +50,12 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_main_requires_the_disposable_install_credentials(self):
+        with patch.object(capacity_profile, "PASSWORD", ""), \
+                patch.object(capacity_profile, "TOTP_SECRET", ""):
+            with self.assertRaisesRegex(SystemExit, "STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET"):
+                capacity_profile.main()
+
     def probe(self, response):
         context = FakeContext(response)
         with patch.object(capacity_profile.ssl, "create_default_context", return_value=context), \

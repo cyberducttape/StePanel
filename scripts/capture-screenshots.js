@@ -25,7 +25,7 @@ if (!base || !outDir || !admin.username || !admin.password) {
 // Synthetic demonstration data using the requested CyberDuctTape branding.
 const sites = ['cyberducttape', 'shop-cyberducttape', 'notes-cyberducttape'];
 const routes = [['cyberducttape', 'cyberducttape.com'], ['cyberducttape', 'www.cyberducttape.com'], ['shop-cyberducttape', 'shop.cyberducttape.com'], ['notes-cyberducttape', 'notes.cyberducttape.com']];
-const customer = { username: 'cyber-team', password: 'CyberDuctTape-Demo-Password-2026!', totp: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', plan: 'professional', sites: ['cyberducttape'] };
+const customer = { username: 'cyber-team', password: `Screenshot-${crypto.randomBytes(24).toString('base64url')}`, totp: base32Encode(crypto.randomBytes(20)), plan: 'professional', sites: ['cyberducttape'] };
 const desktop = { width: 1440, height: 900 };
 const mobile = { width: 390, height: 844 };
 const previewPreferences = { theme: 'default', dark: true, scale: 100 };
@@ -37,6 +37,17 @@ function base32Decode(text) {
   const bytes = [];
   for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
   return Buffer.from(bytes);
+}
+
+function base32Encode(bytes) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const byte of bytes) bits += byte.toString(2).padStart(8, '0');
+  let encoded = '';
+  for (let i = 0; i < bits.length; i += 5) {
+    encoded += alphabet[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  }
+  return encoded;
 }
 
 // RFC 6238 code for the synthetic customer's TOTP seed.

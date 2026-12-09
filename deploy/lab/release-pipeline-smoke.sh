@@ -14,8 +14,9 @@ command -v python3 >/dev/null || { echo 'release pipeline smoke requires python3
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 : "${PIPELINE_SITE:=ci-smoke}"
 : "${PIPELINE_REPOSITORY:=https://github.com/octocat/Hello-World.git}"
 : "${PIPELINE_REF:=master}"

@@ -85,8 +85,9 @@ action=${2:?usage: abrupt-loss-operation-drill.sh SCENARIO prepare|start|verify}
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
-: "${STEPANEL_ADMIN_PASSWORD:=ci-install-only-password}"
-: "${STEPANEL_ADMIN_TOTP_SECRET:=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP}"
+. "$(dirname -- "${BASH_SOURCE[0]}")/test-credentials.sh"
+lab_ensure_admin_test_credentials
+
 : "${DRILL_CONTENT_MB:=50}"
 : "${DRILL_DB_DOUBLINGS:=18}"
 : "${DRILL_LOAD_DELAY:=3}"

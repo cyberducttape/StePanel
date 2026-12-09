@@ -92,7 +92,7 @@ This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
 {
   "username": "acme",
   "password": "a unique password with at least 20 characters",
-  "totp_secret": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+  "totp_secret": "<unique-unpadded-base32-secret>",
   "plan": "starter",
   "sites": ["acme-site"]
 }
