@@ -12,7 +12,7 @@ API_BASE="http://127.0.0.1:$TEST_PORT"
 
 # Configuration
 ADMIN_USER="testadmin"
-ADMIN_PASS="E2E-Test-Password-123!"
+ADMIN_PASS=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
 COOKIE_JAR="$TEST_ROOT/cookies.txt"
 
 echo "🧪 Starting E2E Smoke Test"

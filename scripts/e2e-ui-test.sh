@@ -13,7 +13,7 @@ TEST_PORT="${STEPANEL_E2E_PORT:-19190}"
 BASE_URL="http://127.0.0.1:$TEST_PORT"
 SCREENSHOT_DIR="${STEPANEL_E2E_SCREENSHOT_DIR:-$TEST_ROOT/screenshots}"
 ADMIN_USER="e2eadmin"
-ADMIN_PASS="E2E-UI-Password-123!"
+ADMIN_PASS=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
 STEPANEL_PID=""
 
 # Web assets are embedded in the binary, so an old build silently tests old

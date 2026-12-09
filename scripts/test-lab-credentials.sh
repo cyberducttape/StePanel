@@ -32,6 +32,9 @@ markers = (
     "JBSWY3DPEHPK3PXP" + "JBSWY3DPEHPK3PXP",
     "ci-install-only" + "-password",
     "ci-upgrade-only" + "-password",
+    "E2E-UI-Password" + "-123!",
+    "E2E-Test-Password" + "-123!",
+    "E2E-Load-Password" + "-123!",
 )
 scan_roots = (root / ".github/workflows", root / "deploy/lab", root / "scripts")
 offenders = []

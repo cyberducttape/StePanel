@@ -19,7 +19,7 @@ MAX_P95_MS="${STEPANEL_LOAD_MAX_P95_MS:-500}"
 JOB_TIMEOUT="${STEPANEL_LOAD_JOB_TIMEOUT:-120}"
 MIN_FREE_BYTES="${STEPANEL_LOAD_MIN_FREE_BYTES:-67108864}"
 ADMIN_USER="loadadmin"
-ADMIN_PASS="E2E-Load-Password-123!"
+ADMIN_PASS=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
 COOKIE_JAR="$TEST_ROOT/cookies.txt"
 STEPANEL_PID=""
 
