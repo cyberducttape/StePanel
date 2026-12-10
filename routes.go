@@ -107,9 +107,57 @@ func (s *RouteStore) list() []RouteDesired {
 	return result
 }
 
+// routeState builds the record for a route that does not exist yet. A
+// lifecycle transition of an existing route goes through
+// RouteStore.transition, which keeps the customer's network settings.
 func routeState(name, site, domain, state string) RouteDesired {
 	return RouteDesired{Name: name, Site: site, Domain: strings.ToLower(domain), State: state, NetworkMode: domainNetworkDirect, UpdatedAt: time.Now().UTC()}
 }
+
+// transition records a lifecycle state for a route (publication, failure,
+// re-application). When the route already exists for the same site and
+// domain, the customer's network mode and visitor-access confirmation are
+// kept: re-applying the same virtual host is not a routing change that
+// invalidates them. A route that changes site or domain starts fresh.
+func (s *RouteStore) transition(name, site, domain, state, lastError string) (RouteDesired, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	route := routeState(name, site, domain, state)
+	route.LastError = lastError
+	if existing, ok := s.values[name]; ok && existing.Site == route.Site && strings.EqualFold(existing.Domain, route.Domain) {
+		if existing.NetworkMode != "" {
+			route.NetworkMode = existing.NetworkMode
+		}
+		route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
+	}
+	if err := persistMapKeyChange(s.values, route.Name, &route, s.persistLocked); err != nil {
+		return RouteDesired{}, err
+	}
+	return route, nil
+}
+
+// updateSettings changes the customer-owned settings of an existing route in
+// place under the store lock, so a concurrent lifecycle transition's state is
+// never overwritten with a stale copy.
+func (s *RouteStore) updateSettings(name, site, domain string, mutate func(*RouteDesired) error) (RouteDesired, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.values[name]
+	if !ok || existing.Site != site || !strings.EqualFold(existing.Domain, domain) {
+		return RouteDesired{}, errRouteNotConnected
+	}
+	route := existing
+	if err := mutate(&route); err != nil {
+		return RouteDesired{}, err
+	}
+	route.UpdatedAt = time.Now().UTC()
+	if err := persistMapKeyChange(s.values, route.Name, &route, s.persistLocked); err != nil {
+		return RouteDesired{}, err
+	}
+	return route, nil
+}
+
+var errRouteNotConnected = errors.New("domain is no longer connected to this website")
 
 func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed map[string]string) {
 	failed = map[string]string{}
@@ -117,7 +165,7 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 		return nil, failed
 	}
 	recordFailure := func(route RouteDesired, cause error) string {
-		if saveErr := a.SaveRouteState(route); saveErr != nil {
+		if saveErr := a.TransitionRouteState(route); saveErr != nil {
 			return fmt.Sprintf("%v; pending state persistence failed: %v", cause, saveErr)
 		}
 		return cause.Error()
@@ -162,13 +210,13 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 		if route.State == "delete-pending" {
 			err = a.Routes.remove(route.Name)
 		} else {
-			route.State, route.LastError, route.UpdatedAt = "applied", "", time.Now().UTC()
-			err = a.Routes.save(route)
+			route.State, route.LastError = "applied", ""
+			_, err = a.Routes.transition(route.Name, route.Site, route.Domain, route.State, route.LastError)
 			if err == nil {
 				if ctxErr := operationCtx.Err(); ctxErr != nil {
 					route.State, route.LastError = "pending", ctxErr.Error()
 					failed[route.Name] = ctxErr.Error()
-					if saveErr := a.SaveRouteState(route); saveErr != nil {
+					if saveErr := a.TransitionRouteState(route); saveErr != nil {
 						failed[route.Name] = saveErr.Error()
 					}
 					release()

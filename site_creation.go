@@ -226,7 +226,7 @@ func (a *App) publishWordPressRoute(ctx context.Context, req durableSiteCreation
 		return "", fmt.Errorf("record WordPress route activation: %w", err)
 	}
 	if a.Routes != nil {
-		if err := a.Routes.save(routeState(name, req.Site, req.WordPress.Domain, "applied")); err != nil {
+		if _, err := a.Routes.transition(name, req.Site, req.WordPress.Domain, "applied", ""); err != nil {
 			return "", fmt.Errorf("persist WordPress route state: %w", err)
 		}
 	}

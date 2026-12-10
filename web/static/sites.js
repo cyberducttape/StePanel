@@ -8,28 +8,46 @@
 
   const isAdministrator = document.body.dataset.isAdministrator === 'true';
   const accountRole = document.body.dataset.accountRole || 'owner';
+  // WordPress password resets follow the same rule as WordPress setup: the
+  // customer saves the new password before it is sent, so a refresh or lost
+  // response can never leave the only copy in this page. Each site's state is
+  // shared by every rendered reset form so a re-rendered tab shows the
+  // in-flight request or its outcome.
   const wordpressResetOperations = new Map();
+  // Credential inputs are found by this attribute, not by their current
+  // type: a revealed password is an input[type="text"].
+  const CREDENTIAL_FIELD = 'data-credential-field';
+  const clearCredentialFields = (root) => {
+    root.querySelectorAll(`[${CREDENTIAL_FIELD}]`).forEach((input) => { input.value = ''; });
+  };
+  // A form is built before its tab is attached, so only a form that was in
+  // the document and has left it counts as detached.
+  const attachedResetForms = new WeakSet();
   const cleanupDetachedWordPressResetForms = () => {
     for (const [site, state] of wordpressResetOperations) {
       for (const [render, form] of state.forms) {
-        if (form.isConnected) continue;
-        form.querySelectorAll('input[type="password"]').forEach((input) => { input.value = ''; });
+        if (form.isConnected) { attachedResetForms.add(form); continue; }
+        if (!attachedResetForms.has(form)) continue;
+        clearCredentialFields(form);
         state.forms.delete(render);
       }
-      if (!state.forms.size && !state.inFlight && !state.credential) wordpressResetOperations.delete(site);
+      if (!state.forms.size && !state.inFlight) wordpressResetOperations.delete(site);
     }
   };
   new MutationObserver(cleanupDetachedWordPressResetForms).observe(detail, { childList: true, subtree: true });
+  // Secondary protection only: the password was saved before submission, but
+  // leaving mid-request hides whether WordPress accepted it.
+  const wordpressResetInFlight = () => [...wordpressResetOperations.values()].some((operation) => operation.inFlight);
   window.addEventListener('beforeunload', (event) => {
-    if (![...wordpressResetOperations.values()].some((operation) => operation.credential)) return;
+    if (!wordpressResetInFlight()) return;
     event.preventDefault();
     event.returnValue = '';
   });
   document.addEventListener('click', (event) => {
-    if (![...wordpressResetOperations.values()].some((operation) => operation.credential)) return;
+    if (!wordpressResetInFlight()) return;
     const anchor = event.target.closest?.('a[href]');
     if (!anchor || !anchor.href || anchor.href === window.location.href) return;
-    if (!window.confirm('Your new WordPress password is only shown in this page. Save it in your password manager before leaving?')) event.preventDefault();
+    if (!window.confirm('A WordPress password change is still being applied. If you leave now, StePanel cannot show whether it finished. Leave anyway?')) event.preventDefault();
   }, true);
   const webserver = document.body.dataset.webserver || 'caddy';
   const publicIPv4 = document.body.dataset.publicIpv4 || '';
@@ -470,84 +488,81 @@
   // rendered as unknown instead of being treated as a successful check.
   function wordpressPasswordResetForm(site, ctx) {
     const adminUsername = field({ label: 'WordPress administrator username', name: 'wordpress-reset-username', required: true, pattern: '[A-Za-z0-9_.-]{1,60}', title: 'Enter the WordPress username (letters, numbers, dots, underscores, or dashes).', autocomplete: 'username', hint: 'Enter the administrator username used to sign in to WordPress.' });
-    const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password, then save it in your password manager. StePanel does not retain a readable copy.' }));
+    const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password and save it in your password manager before resetting. StePanel does not retain a readable copy.' }));
+    const passwordInput = newPassword.querySelector('input');
+    passwordInput.setAttribute(CREDENTIAL_FIELD, '');
+    const passwordSaved = field({ tag: 'checkbox-field', label: 'I saved this password in my password manager. If I refresh or lose connection, I can still sign in.', name: 'wordpress-reset-saved-confirmation' });
+    const savedInput = passwordSaved.querySelector('input');
+    savedInput.required = true;
+    // A changed password is a different credential; confirm saving it again.
+    passwordInput.addEventListener('input', () => { savedInput.checked = false; });
     const resetOutput = statusOutput();
-    let resetSubmitting = false;
     let resetState = wordpressResetOperations.get(site);
     if (!resetState) {
-      resetState = { inFlight: null, credential: '', forms: new Map() };
+      resetState = { inFlight: null, outcome: null, forms: new Map() };
       wordpressResetOperations.set(site, resetState);
     }
+    const updateAll = () => {
+      resetState.forms.forEach((_form, update) => update());
+      if (!resetState.forms.has(renderResetState)) renderResetState();
+    };
     const form = el('form', { className: 'import-form wordpress-password-reset', onSubmit: async (event) => {
       event.preventDefault();
-      if (resetSubmitting || resetState.inFlight) return;
+      if (resetState.inFlight) return;
       const username = adminUsername.querySelector('input').value.trim();
-      const password = newPassword.querySelector('input').value;
+      const password = passwordInput.value;
       if (!form.reportValidity()) return;
-      resetSubmitting = true;
+      if (!savedInput.checked) {
+        resetOutput.textContent = 'Save this password in your password manager, then confirm below before resetting.';
+        savedInput.focus();
+        return;
+      }
       resetState.inFlight = { username };
-      wordpressResetOperations.set(site, resetState);
-      renderResetState();
+      resetState.outcome = null;
+      // The customer already holds the password; drop the page's copy now.
+      passwordInput.value = '';
+      savedInput.checked = false;
+      updateAll();
       try {
         await ctx.postJSON(`/api/wordpress/${encodeURIComponent(site)}`, { action: 'reset_admin_password', username, password });
-        resetState.credential = password;
-        newPassword.querySelector('input').value = '';
-        resetState.inFlight = null;
-        resetState.forms.forEach((_form, update) => update());
+        resetState.outcome = { kind: 'success', username };
       } catch (error) {
-        resetSubmitting = false;
-        resetOutput.textContent = `Could not reset the WordPress password: ${error.message}`;
+        // A 4xx answer is WordPress or StePanel refusing the change. Anything
+        // else (lost connection, timeout, gateway or server error) may have
+        // arrived after the password was already changed.
+        const confirmedFailure = error?.status >= 400 && error.status < 500;
+        resetState.outcome = { kind: confirmedFailure ? 'failed' : 'uncertain', username, message: error?.message || 'request failed' };
+      } finally {
         resetState.inFlight = null;
-        resetState.forms.forEach((_form, update) => update());
+        updateAll();
       }
-    } }, [
-    ]);
+    } }, []);
 
     const editControls = [
       el('h3', {}, 'Forgot your WordPress password?'),
-      el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it. Save the generated password in your password manager after it is changed.'),
-      adminUsername, newPassword,
+      el('p', { className: 'import-note' }, 'Create a new password for a WordPress administrator. StePanel applies it to this website only and never emails or stores it. Save the password in your password manager before you reset it.'),
+      adminUsername, newPassword, passwordSaved,
       el('button', { type: 'submit', className: 'primary-action' }, 'Reset WordPress password'), resetOutput,
     ];
+    const outcomeMessage = (outcome) => {
+      if (!outcome) return '';
+      if (outcome.kind === 'success') return `The WordPress password for ${outcome.username} was changed. Sign in with the password you saved.`;
+      if (outcome.kind === 'failed') return `The WordPress password was not changed: ${outcome.message} Your previous password still works.`;
+      return `StePanel could not confirm whether the password for ${outcome.username} changed (${outcome.message}). It may already be active: try signing in with the password you saved. If that does not work, your previous password still applies; reset it again.`;
+    };
     const renderResetState = () => {
       form.replaceChildren();
-      if (resetState.credential) {
-        const heading = el('h3', {}, 'Save your new WordPress password');
-        const guidance = el('p', { className: 'import-note' }, 'Save this password in your password manager. It is held only in this page’s memory and will be cleared when dismissed or when the page closes.');
-        const credential = el('input', { type: 'password', readonly: true, autocomplete: 'new-password', 'aria-label': 'New WordPress administrator password' });
-        credential.value = resetState.credential;
-        const actions = el('div', { className: 'workspace-panel-actions' });
-        const reveal = el('button', { type: 'button', className: 'quiet-action' }, 'Reveal password');
-        reveal.addEventListener('click', () => {
-          credential.type = credential.type === 'password' ? 'text' : 'password';
-          reveal.textContent = credential.type === 'password' ? 'Reveal password' : 'Hide password';
-        });
-        const copy = el('button', { type: 'button', className: 'quiet-action' }, 'Copy password');
-        const handoffStatus = statusOutput();
-        copy.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(resetState.credential);
-            handoffStatus.textContent = 'Password copied. Paste it into your password manager now.';
-          } catch (_) {
-            credential.type = 'text'; credential.focus(); credential.select();
-            handoffStatus.textContent = 'Clipboard access is unavailable. Copy the selected password into your password manager.';
-          }
-        });
-        const dismiss = el('button', { type: 'button', className: 'button-secondary' }, 'I saved this password — dismiss');
-        dismiss.addEventListener('click', () => {
-          resetState.credential = '';
-          resetState.forms.forEach((_form, update) => update());
-        });
-        actions.append(reveal, copy, dismiss);
-        form.append(heading, guidance, credential, actions, handoffStatus);
-        return;
-      }
       if (resetState.inFlight) {
-        form.append(el('h3', {}, 'Updating WordPress password'), el('p', { role: 'status', 'aria-live': 'polite' }, 'A password update is already in progress for this website. Keep this page open until it finishes.'));
+        form.append(el('h3', {}, 'Updating WordPress password'), el('p', { role: 'status', 'aria-live': 'polite' }, 'A password update is already in progress for this website. Keep this page open until it finishes. You saved the new password before it was sent.'));
         return;
       }
       form.append(...editControls);
-      resetSubmitting = false;
+      // Keep the username of the last attempt so "reset it again" after an
+      // uncertain outcome does not require retyping it.
+      const usernameInput = adminUsername.querySelector('input');
+      if (!usernameInput.value && resetState.outcome?.username) usernameInput.value = resetState.outcome.username;
+      resetOutput.className = resetState.outcome?.kind === 'success' ? '' : resetState.outcome ? 'error-state' : '';
+      resetOutput.textContent = outcomeMessage(resetState.outcome);
     };
     resetState.forms.set(renderResetState, form);
     renderResetState();
@@ -985,18 +1000,30 @@
           const ipv4 = connection.checks?.find((check) => check.key === 'ipv4');
           const ipv6 = connection.checks?.find((check) => check.key === 'ipv6');
           const visitorCheck = connection.checks?.find((check) => check.key === 'visitor_access');
+          // The server already withdraws a browser confirmation that current
+          // checks contradict; still never let it outrank a current failure.
           const visitorVerified = visitorCheck?.status === 'ready';
-          const modeReady = networkMode !== 'direct' ? visitorVerified : (ipv4?.status === 'ready' && ['ready', 'not_applicable'].includes(ipv6?.status));
-          dnsReady = visitorVerified || modeReady;
+          const failing = (status) => ['attention', 'pending', 'missing', 'failed', 'expired', 'hostname_mismatch'].includes(status);
+          const certificate = siteDiagnosticResult?.value?.tls?.find((check) => check.domain?.toLowerCase() === route.domain.toLowerCase());
+          if (networkMode === 'direct') {
+            const dnsFailed = failing(ipv4?.status) || failing(ipv6?.status);
+            const dnsObserved = ipv4?.status === 'ready' && ['ready', 'not_applicable'].includes(ipv6?.status);
+            dnsReady = !dnsFailed && (dnsObserved || visitorVerified);
+            const tlsFailed = failing(certificate?.status);
+            tlsReady = !tlsFailed && (certificate?.status === 'valid' || visitorVerified);
+          } else {
+            // Behind a proxy the visitor-facing certificate is the edge's; the
+            // origin certificate on this server is not what visitors see.
+            dnsReady = visitorVerified && ipv4?.status !== 'pending';
+            tlsReady = visitorVerified;
+          }
           dnsGuidance = networkMode !== 'direct'
             ? `The WordPress domain ${route.domain} uses a proxy or load balancer. Confirm the origin and visitor-facing HTTPS from your browser in Domains and TLS.`
-            : ipv4?.status !== 'ready'
-              ? `The WordPress domain ${route.domain} is connected, but its A record does not yet confirm this server. Check the address with your hosting provider before changing DNS.`
-              : ipv6?.status === 'unconfirmed'
+            : failing(ipv4?.status) || (ipv4?.status !== 'ready' && !visitorVerified)
+              ? `The WordPress domain ${route.domain} is connected, but its A record does not currently confirm this server. Check the address with your hosting provider before changing DNS.`
+              : failing(ipv6?.status) || (ipv6?.status === 'unconfirmed' && !visitorVerified)
                 ? `The A record for ${route.domain} matches this server, but its IPv6 address could not be checked. Ask your hosting provider whether the AAAA record should reach this server before changing it.`
                 : '';
-          const certificate = siteDiagnosticResult?.value?.tls?.find((check) => check.domain?.toLowerCase() === route.domain.toLowerCase());
-          tlsReady = visitorVerified || (networkMode === 'direct' && certificate?.status === 'valid');
           if (dnsReady && tlsReady) {
             const adminURL = new URL('wp-admin/', `${installationURL.href.replace(/\/$/, '')}/`);
             wordpressAdminLink = el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin');
@@ -1552,25 +1579,52 @@
     const summary = el('summary', {}, 'Check domain connection');
     const content = el('div', { className: 'domain-connection-content' });
     const results = el('div', { className: 'domain-connection-results' });
-    const networkMode = el('select', { 'aria-label': 'Domain network setup' }, [
+    const canSave = ctx.can('site:deploy');
+    const networkMode = el('select', { 'aria-label': 'Domain network setup', disabled: true }, [
       el('option', { value: 'direct' }, 'Domain points directly to this server'),
       el('option', { value: 'proxy' }, 'CDN or reverse proxy in front of this server'),
       el('option', { value: 'nat' }, 'NAT gateway or load balancer in front of this server'),
     ]);
-    networkMode.value = 'direct';
-    let networkModeTouched = false;
-    const modeHint = el('p', { className: 'import-note' }, 'Choose the option that matches your hosting provider. For a proxy or load balancer, StePanel will not tell you to change DNS addresses it cannot verify.');
+    const modeHint = el('p', { className: 'import-note' }, 'Loading the saved network setup…');
+    const defaultHint = canSave
+      ? 'Choose the option that matches your hosting provider, then save it. For a proxy or load balancer, StePanel will not tell you to change DNS addresses it cannot verify.'
+      : 'This is the saved network setup. Ask the account owner to change it if it does not match your hosting provider.';
+    // Checking is read-only (site:read) and always uses the saved setup.
+    // Saving the setup and confirming visitor access are separate,
+    // authorized changes. Nothing is saved until the customer asks.
+    let savedMode = null;
+    let loading = true;
+    let busy = false;
+    let checkRevision = 0;
+    const dirty = () => savedMode !== null && networkMode.value !== savedMode;
+    const sync = () => {
+      networkMode.disabled = !canSave || loading || busy;
+      checkButton.disabled = loading || busy || dirty();
+      if (saveButton) {
+        saveButton.hidden = !dirty() && savedMode !== null;
+        saveButton.disabled = loading || busy || (savedMode !== null && !dirty());
+      }
+      if (!loading) {
+        modeHint.textContent = dirty()
+          ? 'Save this network setup before checking. Saving a different setup clears an earlier visitor-access confirmation.'
+          : savedMode === null
+            ? `Saved network setup could not be loaded. ${canSave ? 'Choose the correct option and save it, or check again.' : 'Check again in a moment.'}`
+            : defaultHint;
+      }
+    };
+    const adoptSaved = (mode) => {
+      if (!['direct', 'proxy', 'nat'].includes(mode)) return;
+      const keepSelection = dirty();
+      savedMode = mode;
+      if (!keepSelection) networkMode.value = mode;
+    };
     networkMode.addEventListener('change', () => {
-      networkModeTouched = true;
+      checkRevision += 1; // results for another setup no longer apply
       results.replaceChildren();
       checkButton.textContent = 'Check DNS and TLS setup';
+      sync();
     });
     const fetchConnection = () => ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(domain)}`);
-    fetchConnection().then((saved) => {
-      if (!networkModeTouched && ['direct', 'proxy', 'nat'].includes(saved.network_mode)) networkMode.value = saved.network_mode;
-    }).catch(() => {
-      results.replaceChildren(el('p', { className: 'import-note', role: 'status' }, 'Saved network setup could not be loaded. Choose the correct option and check again; your selection is saved with this website.'));
-    });
     const statusLabel = (status) => ({
       ready: 'Ready', attention: 'Needs a change', pending: 'Waiting for DNS',
       unconfirmed: 'Needs an external check',
@@ -1579,57 +1633,99 @@
       missing: 'Certificate missing', expired: 'Certificate expired',
       hostname_mismatch: 'Certificate name mismatch',
     }[status] || String(status || 'Unknown').replaceAll('_', ' '));
-    const checkButton = ctx.button('Check DNS and TLS setup', async () => {
-      checkButton.disabled = true;
+    const renderResult = (result) => {
+      const checks = (result.checks || []).map((check) => el('article', {
+        className: `domain-connection-check ${['ready', 'valid'].includes(check.status) ? 'ready' : ['attention', 'expired', 'hostname_mismatch', 'missing'].includes(check.status) ? 'attention' : 'unknown'}`,
+      }, [
+        el('div', { className: 'domain-connection-check-heading' }, [
+          el('strong', {}, check.label), el('span', {}, statusLabel(check.status)),
+        ]),
+        el('p', {}, check.detail || 'No additional details were returned.'),
+        check.expected ? el('small', {}, `Expected: ${check.expected}`) : null,
+        (check.records || []).length ? el('small', {}, `DNS records seen by this server: ${check.records.join(', ')}`) : null,
+      ]));
+      const visitorCheck = (result.checks || []).find((check) => check.key === 'visitor_access');
+      // The confirmation vouches for exactly the setup this result checked.
+      const checkedMode = result.network_mode;
+      const confirm = ctx.button('I confirmed HTTPS opens without a browser warning', async () => {
+        confirm.disabled = true;
+        try {
+          await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: checkedMode, visitor_access_verified: true });
+          const refreshed = await fetchConnection();
+          const check = refreshed.checks?.find((item) => item.key === 'visitor_access');
+          results.append(el('p', { className: 'domain-connection-observation', role: 'status' }, check?.detail || 'Your browser check was recorded.'));
+        } catch (error) {
+          confirm.disabled = false;
+          results.append(el('p', { className: 'error-state', role: 'alert' }, `Could not save the browser check: ${error.message}`));
+        }
+      });
+      results.replaceChildren(
+        el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${checkedMode}.`),
+        ...checks,
+        el('div', { className: 'domain-connection-tests' }, [
+          el('strong', {}, 'Test from your browser'),
+          el('p', {}, 'These links test from your current network, not from an independent monitoring service. If either link does not load, contact your hosting provider and ask them to check the domain’s A/AAAA records and inbound ports 80 and 443.'),
+          el('a', { href: result.http_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTP test'),
+          el('a', { href: result.https_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTPS test'),
+          visitorCheck?.status === 'ready'
+            ? el('p', { className: 'domain-connection-observation', role: 'status' }, `Visitor access was confirmed on ${new Date(result.visitor_access_verified_at).toLocaleString()}. This operator check is valid for seven days unless a current check fails.`)
+            : canSave ? confirm : el('p', { className: 'domain-connection-observation' }, 'Ask the account owner to confirm visitor access after testing HTTPS in a browser.'),
+        ]),
+      );
+    };
+    // These two buttons take their enabled state from sync(), so they are not
+    // wrapped by the busy-click helper (it re-enables a button when done).
+    const checkButton = el('button', { type: 'button' }, 'Check DNS and TLS setup');
+    checkButton.addEventListener('click', async () => {
+      if (checkButton.disabled || dirty()) return;
+      const revision = ++checkRevision;
+      busy = true;
+      sync();
       checkButton.textContent = 'Checking…';
       results.replaceChildren(el('p', { role: 'status' }, 'Checking the DNS records seen by this server and its local certificate inventory…'));
       try {
-        await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: networkMode.value });
         const result = await fetchConnection();
-        const checks = (result.checks || []).map((check) => el('article', {
-          className: `domain-connection-check ${['ready', 'valid'].includes(check.status) ? 'ready' : ['attention', 'expired', 'hostname_mismatch', 'missing'].includes(check.status) ? 'attention' : 'unknown'}`,
-        }, [
-          el('div', { className: 'domain-connection-check-heading' }, [
-            el('strong', {}, check.label), el('span', {}, statusLabel(check.status)),
-          ]),
-          el('p', {}, check.detail || 'No additional details were returned.'),
-          check.expected ? el('small', {}, `Expected: ${check.expected}`) : null,
-          (check.records || []).length ? el('small', {}, `DNS records seen by this server: ${check.records.join(', ')}`) : null,
-        ]));
-        results.replaceChildren(
-          el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${result.network_mode}.`),
-          ...checks,
-          el('div', { className: 'domain-connection-tests' }, [
-            el('strong', {}, 'Test from your browser'),
-            el('p', {}, 'These links test from your current network, not from an independent monitoring service. If either link does not load, contact your hosting provider and ask them to check the domain’s A/AAAA records and inbound ports 80 and 443.'),
-            el('a', { href: result.http_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTP test'),
-            el('a', { href: result.https_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTPS test'),
-            result.visitor_access_verified_at && Date.now() - Date.parse(result.visitor_access_verified_at) < 7 * 24 * 60 * 60 * 1000
-              ? el('p', { className: 'domain-connection-observation', role: 'status' }, `Visitor access was confirmed on ${new Date(result.visitor_access_verified_at).toLocaleString()}. This operator check is valid for seven days.`)
-              : ctx.can('site:deploy') ? ctx.button('I confirmed HTTPS opens without a browser warning', async () => {
-                try {
-                  await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: networkMode.value, visitor_access_verified: true });
-                  const refreshed = await fetchConnection();
-                  const check = refreshed.checks?.find((item) => item.key === 'visitor_access');
-                  results.append(el('p', { className: 'domain-connection-observation', role: 'status' }, check?.detail || 'Your browser check was recorded.'));
-                } catch (error) {
-                  results.append(el('p', { className: 'error-state', role: 'alert' }, `Could not save the browser check: ${error.message}`));
-                }
-              }) : el('p', { className: 'domain-connection-observation' }, 'Ask the account owner to confirm visitor access after testing HTTPS in a browser.'),
-          ]),
-        );
+        if (revision !== checkRevision) return;
+        adoptSaved(result.network_mode);
+        renderResult(result);
         details.open = true;
       } catch (error) {
+        if (revision !== checkRevision) return;
         results.replaceChildren(el('p', { className: 'error-state', role: 'alert' }, `Domain checks could not be loaded: ${error.message || 'request failed'}`));
         details.open = true;
       } finally {
-        if (checkButton.isConnected) {
-          checkButton.disabled = false;
-          checkButton.textContent = 'Refresh domain checks';
-        }
+        busy = false;
+        if (checkButton.isConnected) checkButton.textContent = 'Refresh domain checks';
+        sync();
       }
     });
-    content.append(networkMode, modeHint, checkButton, results);
+    const saveButton = canSave ? el('button', { type: 'button', className: 'button-secondary' }, 'Save network setup') : null;
+    saveButton?.addEventListener('click', async () => {
+      if (saveButton.disabled) return;
+      const mode = networkMode.value;
+      checkRevision += 1;
+      busy = true;
+      sync();
+      results.replaceChildren(el('p', { role: 'status' }, 'Saving the network setup…'));
+      try {
+        const saved = await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: mode });
+        savedMode = ['direct', 'proxy', 'nat'].includes(saved?.network_mode) ? saved.network_mode : mode;
+        results.replaceChildren(el('p', { className: 'domain-connection-observation', role: 'status' }, 'Network setup saved. Check DNS and TLS to see the results for this setup.'));
+      } catch (error) {
+        results.replaceChildren(el('p', { className: 'error-state', role: 'alert' }, `Could not save the network setup: ${error.message || 'request failed'}`));
+      } finally {
+        busy = false;
+        sync();
+      }
+    });
+    sync();
+    fetchConnection().then((saved) => {
+      adoptSaved(saved.network_mode);
+    }).catch(() => { /* sync() explains that the saved setup is unknown */ }).finally(() => {
+      loading = false;
+      sync();
+    });
+    content.append(networkMode, modeHint, ...(saveButton ? [saveButton] : []), checkButton, results);
     details.append(summary, content);
     return details;
   }

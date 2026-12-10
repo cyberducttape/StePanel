@@ -494,8 +494,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let shopVisitorAccessAt = null;
   let mainNetworkMode = 'direct';
   let mainVisitorAccessAt = null;
+  const domainConnectionPosts = [];
   await page.route('**/api/sites/domain-connection/**', (route) => {
     const body = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+    if (body) domainConnectionPosts.push(body);
     const isMain = new URL(route.request().url()).pathname.includes('/e2e-main');
     if (body && isMain) {
       if (body.network_mode !== mainNetworkMode) mainVisitorAccessAt = null;
@@ -563,7 +565,17 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
   await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
   await page.getByText('Check domain connection').click();
+  // Checking is read-only; the network setup is saved only on request.
+  await expect(page.getByLabel('Domain network setup')).toBeEnabled();
+  const domainPostsBeforeCheck = domainConnectionPosts.length;
+  await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
+  expect(domainConnectionPosts.length).toBe(domainPostsBeforeCheck);
   await page.getByLabel('Domain network setup').selectOption('proxy');
+  await expect(page.getByRole('button', { name: 'Check DNS and TLS setup' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Save network setup' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
+  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy' });
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('CDN addresses cannot be compared with this server.');
   await expect(page.locator('#workspace-panel')).not.toContainText('Update the A record.');
@@ -571,7 +583,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Browser access was confirmed.');
   expect(shopVisitorAccessAt).toBeTruthy();
+  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy', visitor_access_verified: true });
   await page.getByLabel('Domain network setup').selectOption('direct');
+  await page.getByRole('button', { name: 'Save network setup' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('IPv4 address');
   await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
@@ -649,6 +664,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=domains'; });
   await page.getByText('Check domain connection', { exact: true }).click();
   await page.getByLabel('Domain network setup').selectOption('proxy');
+  await page.getByRole('button', { name: 'Save network setup' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('CDN addresses cannot be compared with this server.');
   await page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' }).click();
@@ -661,6 +678,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=domains'; });
   await page.getByText('Check domain connection', { exact: true }).click();
   await expect(page.getByLabel('Domain network setup')).toHaveValue('proxy');
+  // A direct connection whose certificate is now expired must not reuse an
+  // earlier browser confirmation as proof that WordPress Admin is reachable.
+  mainNetworkMode = 'direct';
+  mainVisitorAccessAt = new Date().toISOString();
+  wordpressTLSStatus = 'expired';
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
+  await expect(page.locator('#siteDetail .wordpress-admin-guidance')).toContainText('valid HTTPS certificate has not been confirmed');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
   wordpressTLSStatus = 'valid';
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
@@ -669,8 +695,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   customerOperatorOnlyRequests.length = 0;
   let resetRequest;
   let completeReset;
+  let resetResponse = 'ok';
   await page.route('**/api/wordpress/e2e-main', async (route) => {
     resetRequest = route.request().postDataJSON();
+    if (resetResponse === 'lost') return route.abort('connectionreset');
     await new Promise((resolve) => { completeReset = resolve; });
     await route.fulfill({ status: 200, json: { site: 'e2e-main', action: 'reset_admin_password' } });
   });
@@ -679,6 +707,16 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(resetForm).toBeVisible();
   await resetForm.getByLabel('WordPress administrator username').fill('siteadmin');
   await resetForm.getByLabel('New WordPress password').fill('very-strong-wordpress-password-123');
+  // The new password must be saved before it is sent, as for WordPress setup.
+  const resetSaved = resetForm.getByLabel(/I saved this password in my password manager/);
+  await expect(resetSaved).not.toBeChecked();
+  await resetForm.getByRole('button', { name: 'Reset WordPress password' }).click();
+  expect(resetRequest).toBeUndefined();
+  await resetSaved.check();
+  await resetForm.getByLabel('New WordPress password').fill('very-strong-wordpress-password-1234');
+  await expect(resetSaved).not.toBeChecked();
+  await resetForm.getByLabel('New WordPress password').fill('very-strong-wordpress-password-123');
+  await resetSaved.check();
   await resetForm.getByRole('button', { name: 'Reset WordPress password' }).click();
   await expect.poll(() => typeof completeReset).toBe('function');
   await expect(resetForm).toContainText('A password update is already in progress');
@@ -690,16 +728,19 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   customerOperatorOnlyRequests.length = 0;
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   completeReset();
-  await expect(resetForm).toContainText('Save your new WordPress password');
-  await expect(resetForm.getByRole('button', { name: 'Reveal password' })).toBeVisible();
-  await expect(resetForm.getByRole('button', { name: 'Copy password' })).toBeVisible();
+  await expect(resetForm).toContainText('The WordPress password for siteadmin was changed. Sign in with the password you saved.');
   expect(resetRequest).toEqual({ action: 'reset_admin_password', username: 'siteadmin', password: 'very-strong-wordpress-password-123' });
-  await expect(resetForm.getByLabel('New WordPress administrator password')).toHaveAttribute('type', 'password');
-  await resetForm.getByRole('button', { name: 'Reveal password' }).click();
-  await expect(resetForm.getByLabel('New WordPress administrator password')).toHaveAttribute('type', 'text');
-  await expect(resetForm.getByLabel('New WordPress administrator password')).toHaveValue('very-strong-wordpress-password-123');
+  await expect(resetForm.getByLabel('New WordPress password')).toHaveValue('');
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('very-strong-wordpress-password-123');
-  await resetForm.getByRole('button', { name: 'I saved this password — dismiss' }).click();
+  // A lost response is not a confirmed failure: the password may be active.
+  resetResponse = 'lost';
+  await expect(resetForm.getByLabel('WordPress administrator username')).toHaveValue('siteadmin');
+  await resetForm.getByLabel('New WordPress password').fill('another-strong-wordpress-password-456');
+  await resetSaved.check();
+  await resetForm.getByRole('button', { name: 'Reset WordPress password' }).click();
+  await expect.poll(() => resetRequest?.password).toBe('another-strong-wordpress-password-456');
+  await expect(resetForm).toContainText('StePanel could not confirm whether the password for siteadmin changed');
+  await expect(resetForm).toContainText('try signing in with the password you saved');
   await expect(page.locator('#siteDetail')).toContainText('An earlier backup passed an archive-level restore test, but the latest backup has not been tested.');
   await expect(page.locator('#siteDetail')).not.toContainText('A restore test has passed.');
   expect(customerOperatorOnlyRequests).toEqual([]);

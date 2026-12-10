@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDomainRoutingChecksCompareConfiguredIPv4AndFlagUnverifiedIPv6(t *testing.T) {
@@ -169,5 +170,74 @@ func TestDomainConnectionStatusRequiresOwnedConnectedRoute(t *testing.T) {
 	app.domainConnectionStatus(response, request)
 	if response.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid network mode status = %d, want 422", response.Code)
+	}
+}
+
+func TestVisitorConfirmationNeverOverridesCurrentDirectFailures(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	recent := now.Add(-time.Hour)
+	healthy := func() []domainConnectionCheck {
+		return []domainConnectionCheck{
+			{Key: "ownership", Label: "Domain ownership", Status: "attention"},
+			{Key: "ipv4", Label: "IPv4 address", Status: "ready"},
+			{Key: "ipv6", Label: "IPv6 address", Status: "ready"},
+			{Key: "http", Label: "Public HTTP connection", Status: "not_tested"},
+			{Key: "https", Label: "HTTPS certificate", Status: "valid"},
+		}
+	}
+	if got := visitorAccessCheck(recent, healthy(), domainNetworkDirect, now); got.Status != "ready" {
+		t.Fatalf("recent confirmation with healthy checks = %+v", got)
+	}
+	if got := visitorAccessCheck(now.Add(-8*24*time.Hour), healthy(), domainNetworkDirect, now); got.Status != "pending" {
+		t.Fatalf("expired confirmation = %+v", got)
+	}
+	for _, failure := range []struct{ key, status string }{
+		{"ipv4", "attention"}, {"ipv4", "pending"}, {"https", "expired"}, {"https", "hostname_mismatch"}, {"https", "missing"},
+	} {
+		checks := healthy()
+		for i := range checks {
+			if checks[i].Key == failure.key {
+				checks[i].Status = failure.status
+			}
+		}
+		if got := visitorAccessCheck(recent, checks, domainNetworkDirect, now); got.Status != "attention" {
+			t.Fatalf("direct %s=%s kept a prior confirmation ready: %+v", failure.key, failure.status, got)
+		}
+	}
+	// Behind a proxy the edge addresses and visitor certificate are outside
+	// this server's view; only a failed lookup contradicts the confirmation.
+	proxied := healthy()
+	proxied[1].Status, proxied[2].Status, proxied[4].Status = "unconfirmed", "unconfirmed", "unconfirmed"
+	proxied = append(proxied, domainConnectionCheck{Key: "origin_https", Status: "expired"})
+	if got := visitorAccessCheck(recent, proxied, domainNetworkProxy, now); got.Status != "ready" {
+		t.Fatalf("proxied confirmation was overridden by origin-only evidence: %+v", got)
+	}
+	proxied[1].Status = "pending"
+	if got := visitorAccessCheck(recent, proxied, domainNetworkProxy, now); got.Status != "attention" {
+		t.Fatalf("proxied confirmation survived a failed DNS lookup: %+v", got)
+	}
+}
+
+func TestVisitorConfirmationMustNameTheSavedNetworkMode(t *testing.T) {
+	journey := newCustomerJourney(t)
+	app := journey.f.app
+	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
+		t.Fatal(err)
+	}
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	route.NetworkMode = domainNetworkProxy
+	if err := app.Routes.save(route); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/sites/domain-connection/demo", strings.NewReader(`{"domain":"example.com","network_mode":"direct","visitor_access_verified":true}`))
+	request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, "customer"))
+	response := httptest.NewRecorder()
+	app.domainConnectionStatus(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("stale confirmation status = %d, want 409: %s", response.Code, response.Body.String())
+	}
+	saved := app.Routes.list()[0]
+	if saved.NetworkMode != domainNetworkProxy || !saved.VisitorAccessVerifiedAt.IsZero() {
+		t.Fatalf("stale confirmation changed the route: %+v", saved)
 	}
 }

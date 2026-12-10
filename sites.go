@@ -899,8 +899,7 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Routes != nil {
-		route := routeState(name, input.Site, input.Domain, "pending")
-		if err := a.Routes.save(route); err != nil {
+		if _, err := a.Routes.transition(name, input.Site, input.Domain, "pending", ""); err != nil {
 			http.Error(w, "could not persist route desired state", http.StatusServiceUnavailable)
 			return
 		}
@@ -909,9 +908,7 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
 		log.Printf(`{"level":"error","request_id":%q,"path":"/api/sites/deploy","site":%q,"domain":%q,"operation_error":%q}`, requestID, input.Site, input.Domain, err.Error())
 		if a.Routes != nil {
-			route := routeState(name, input.Site, input.Domain, "pending")
-			route.LastError = err.Error()
-			if persistErr := a.Routes.save(route); persistErr != nil {
+			if _, persistErr := a.Routes.transition(name, input.Site, input.Domain, "pending", err.Error()); persistErr != nil {
 				log.Printf("route helper failed and desired-state update failed: %v", persistErr)
 			}
 		}
@@ -927,8 +924,7 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Routes != nil {
-		route := routeState(name, input.Site, input.Domain, "applied")
-		if err := a.Routes.save(route); err != nil {
+		if _, err := a.Routes.transition(name, input.Site, input.Domain, "applied", ""); err != nil {
 			http.Error(w, "route applied but desired-state persistence failed", http.StatusServiceUnavailable)
 			return
 		}
@@ -1065,8 +1061,8 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "insufficient token scope for site deployment", http.StatusForbidden)
 				return
 			}
-			desired.State, desired.LastError, desired.UpdatedAt = "delete-pending", "", time.Now().UTC()
-			if err := a.Routes.save(desired); err != nil {
+			desired.State, desired.LastError = "delete-pending", ""
+			if _, err := a.Routes.transition(desired.Name, desired.Site, desired.Domain, desired.State, desired.LastError); err != nil {
 				http.Error(w, "could not persist route deletion state", http.StatusServiceUnavailable)
 				return
 			}
@@ -1084,7 +1080,7 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 		log.Printf(`{"level":"error","request_id":%q,"path":"/api/sites/routes/delete","route":%q,"operation_error":%q}`, requestID, name, err.Error())
 		if hasDesired {
 			desired.LastError = err.Error()
-			if saveErr := a.SaveRouteState(desired); saveErr != nil {
+			if saveErr := a.TransitionRouteState(desired); saveErr != nil {
 				http.Error(w, "site route removal failed and pending state could not be persisted", http.StatusServiceUnavailable)
 				return
 			}
@@ -1096,7 +1092,7 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 	if err := operationCtx.Err(); err != nil {
 		if hasDesired {
 			desired.LastError = err.Error()
-			if saveErr := a.SaveRouteState(desired); saveErr != nil {
+			if saveErr := a.TransitionRouteState(desired); saveErr != nil {
 				http.Error(w, "route deletion was cancelled and pending state could not be persisted", http.StatusServiceUnavailable)
 				return
 			}

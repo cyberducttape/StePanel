@@ -3,6 +3,7 @@ package stepanel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
+	"github.com/cyberducttape/StePanel/internal/state"
 )
 
 type domainConnectionCheck struct {
@@ -199,13 +201,26 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	checks = append([]domainConnectionCheck{ownership}, checks...)
 
-	if a.Config.WebServer == "apache" && (networkMode == "" || networkMode == domainNetworkDirect) {
+	if networkMode == "" {
+		networkMode = domainNetworkDirect
+	}
+	var originCertificate *domainConnectionCheck
+	if a.Config.WebServer == "apache" {
 		tlsCtx, cancelTLS := context.WithTimeout(r.Context(), 2*time.Second)
 		tls := a.inspectSiteCertificate(tlsCtx, site, domain, "connected")
 		cancelTLS()
-		checks[len(checks)-1] = domainConnectionCheck{
-			Key: "https", Label: "HTTPS certificate", Status: tls.Status,
-			Detail: tls.Detail,
+		if networkMode == domainNetworkDirect {
+			checks[len(checks)-1] = domainConnectionCheck{
+				Key: "https", Label: "HTTPS certificate", Status: tls.Status,
+				Detail: tls.Detail,
+			}
+		} else {
+			// Behind a proxy or load balancer the certificate on this server
+			// is the origin certificate; visitors may see a different one.
+			originCertificate = &domainConnectionCheck{
+				Key: "origin_https", Label: "Origin certificate on this server", Status: tls.Status,
+				Detail: "This is the certificate your proxy or load balancer sees when it connects to this server, not necessarily the one visitors see. " + tls.Detail,
+			}
 		}
 	}
 
@@ -215,15 +230,11 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 			Detail: "Visitor-facing HTTPS may terminate at your CDN, reverse proxy, NAT gateway, or load balancer. Open the HTTPS test from your browser and confirm the certificate and page load there.",
 		}
 	}
-	if networkMode == "" {
-		networkMode = domainNetworkDirect
+	if originCertificate != nil {
+		checks = append(checks, *originCertificate)
 	}
 	base := "https://" + domain
-	visitorAccess := domainConnectionCheck{Key: "visitor_access", Label: "Visitor access", Status: "pending", Detail: "Open the HTTPS test below from your browser. Confirm this website loads without a certificate warning before using WordPress Admin."}
-	if !matched.VisitorAccessVerifiedAt.IsZero() && time.Since(matched.VisitorAccessVerifiedAt) < 7*24*time.Hour {
-		visitorAccess.Status = "ready"
-		visitorAccess.Detail = "An administrator or account owner confirmed the website loaded over HTTPS from their browser within the last seven days. This is an operator check, not independent monitoring."
-	}
+	visitorAccess := visitorAccessCheck(matched.VisitorAccessVerifiedAt, checks, networkMode, time.Now())
 	checks = append(checks, visitorAccess)
 	writeJSON(w, http.StatusOK, domainConnectionDiagnostics{
 		Site: site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: matched.VisitorAccessVerifiedAt,
@@ -231,6 +242,44 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		HTTPURL: "http://" + domain, HTTPSURL: base,
 	})
 }
+
+// domainConnectionFailureStatuses are current observations that contradict a
+// working visitor connection.
+var domainConnectionFailureStatuses = map[string]bool{
+	"attention": true, "pending": true, "missing": true, "failed": true, "expired": true, "hostname_mismatch": true,
+}
+
+// visitorAccessCheck reports the operator's browser confirmation. The
+// confirmation is historical evidence: it fills in what this server cannot
+// observe, but it never outranks a current failure. For a direct connection
+// a DNS or certificate failure overrides it; behind a proxy or load balancer
+// only a failed DNS lookup does, because the visitor-facing certificate and
+// edge addresses are outside this server's view.
+func visitorAccessCheck(verifiedAt time.Time, checks []domainConnectionCheck, networkMode string, now time.Time) domainConnectionCheck {
+	check := domainConnectionCheck{Key: "visitor_access", Label: "Visitor access", Status: "pending", Detail: "Open the HTTPS test below from your browser. Confirm this website loads without a certificate warning before using WordPress Admin."}
+	if verifiedAt.IsZero() || now.Sub(verifiedAt) >= 7*24*time.Hour {
+		return check
+	}
+	for _, current := range checks {
+		relevant := false
+		switch current.Key {
+		case "ipv4", "ipv6":
+			relevant = networkMode == domainNetworkDirect || current.Status == "pending"
+		case "https":
+			relevant = networkMode == domainNetworkDirect
+		}
+		if relevant && domainConnectionFailureStatuses[current.Status] {
+			check.Status = "attention"
+			check.Detail = "Visitor access was confirmed from a browser on " + verifiedAt.UTC().Format(time.RFC1123) + ", but the current " + current.Label + " check shows a problem. Fix it, test HTTPS from your browser again, and confirm again."
+			return check
+		}
+	}
+	check.Status = "ready"
+	check.Detail = "An administrator or account owner confirmed the website loaded over HTTPS from their browser within the last seven days. This is an operator check, not independent monitoring."
+	return check
+}
+
+var errDomainNetworkModeChanged = errors.New("domain network mode changed")
 
 type domainNetworkModeRequest struct {
 	Domain                string `json:"domain"`
@@ -283,29 +332,39 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 		return
 	}
 	defer release()
-	var current *RouteDesired
-	for _, route := range a.Routes.list() {
-		if route.Name == routeName && route.Site == site && strings.EqualFold(route.Domain, input.Domain) {
-			copy := route
-			current = &copy
-			break
+	saved, err := a.Routes.updateSettings(routeName, site, input.Domain, func(current *RouteDesired) error {
+		currentMode := current.NetworkMode
+		if currentMode == "" {
+			currentMode = domainNetworkDirect
 		}
-	}
-	if current == nil {
+		if input.VisitorAccessVerified {
+			// A browser confirmation vouches for the setup that was checked.
+			// It must name the saved network mode; it never changes it.
+			if currentMode != input.NetworkMode {
+				return errDomainNetworkModeChanged
+			}
+			current.VisitorAccessVerifiedAt = time.Now().UTC()
+			return nil
+		}
+		if currentMode != input.NetworkMode {
+			current.VisitorAccessVerifiedAt = time.Time{}
+		}
+		current.NetworkMode = input.NetworkMode
+		return nil
+	})
+	switch {
+	case errors.Is(err, errDomainNetworkModeChanged):
+		http.Error(w, "the network setup changed after this check; check the domain again before confirming visitor access", http.StatusConflict)
+		return
+	case errors.Is(err, errRouteNotConnected):
 		http.Error(w, "domain is no longer connected to this website", http.StatusNotFound)
 		return
-	}
-	if current.NetworkMode != input.NetworkMode {
-		current.NetworkMode = input.NetworkMode
-		current.VisitorAccessVerifiedAt = time.Time{}
-	}
-	if input.VisitorAccessVerified {
-		current.VisitorAccessVerifiedAt = time.Now().UTC()
-	}
-	current.UpdatedAt = time.Now().UTC()
-	if err := a.SaveRouteState(*current); err != nil {
+	case err != nil:
+		stateErr := state.NewPersistenceError("save_route", err, "failed to persist domain connection settings for "+routeName)
+		a.observeStateError(stateErr)
+		a.recovery.set(stateErr)
 		http.Error(w, "domain connection settings could not be saved", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"site": site, "domain": input.Domain, "network_mode": current.NetworkMode, "visitor_access_verified_at": current.VisitorAccessVerifiedAt})
+	writeJSON(w, http.StatusOK, map[string]any{"site": site, "domain": input.Domain, "network_mode": saved.NetworkMode, "visitor_access_verified_at": saved.VisitorAccessVerifiedAt})
 }

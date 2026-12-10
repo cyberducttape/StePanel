@@ -466,7 +466,7 @@ func (a *App) createStaging(ctx context.Context, req siteRequester, input Stagin
 		return nil, operationFailure(http.StatusServiceUnavailable, "could not record staging route activation")
 	}
 	if a.Routes != nil {
-		if err := a.Routes.save(routeState(routeName, input.Site, input.Domain, "applied")); err != nil {
+		if _, err := a.Routes.transition(routeName, input.Site, input.Domain, "applied", ""); err != nil {
 			return nil, operationFailure(http.StatusServiceUnavailable, "staging route applied but route state could not be persisted")
 		}
 	}

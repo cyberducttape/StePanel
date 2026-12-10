@@ -118,6 +118,22 @@ func (a *App) SaveRouteState(route RouteDesired) error {
 	return nil
 }
 
+// TransitionRouteState records a route lifecycle state while keeping the
+// route's customer settings, and marks readiness unhealthy on failure.
+func (a *App) TransitionRouteState(route RouteDesired) error {
+	if _, err := a.Routes.transition(route.Name, route.Site, route.Domain, route.State, route.LastError); err != nil {
+		stateErr := state.NewPersistenceError(
+			"save_route",
+			err,
+			fmt.Sprintf("failed to persist route state for %s", route.Name),
+		)
+		a.observeStateError(stateErr)
+		a.recovery.set(stateErr)
+		return err
+	}
+	return nil
+}
+
 // SaveTaskState saves task state and marks readiness unhealthy on failure.
 // This is a required operation whose failure affects reconciliation correctness.
 func (a *App) SaveTaskState(key string, task ScheduledTask) error {

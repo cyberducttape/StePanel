@@ -57,3 +57,60 @@ func TestRouteStorePersistsDomainNetworkModeAndVisitorAttestation(t *testing.T) 
 		t.Fatalf("reopened domain access settings = %#v", got)
 	}
 }
+
+func TestRouteLifecycleTransitionsKeepCustomerNetworkSettings(t *testing.T) {
+	store, err := OpenRouteStore(filepath.Join(t.TempDir(), "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	route.NetworkMode, route.VisitorAccessVerifiedAt = domainNetworkNAT, verified
+	if err := store.save(route); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ state, lastError string }{{"pending", ""}, {"pending", "reload failed"}, {"applied", ""}} {
+		got, err := store.transition(route.Name, "demo", "EXAMPLE.com", step.state, step.lastError)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != step.state || got.LastError != step.lastError || got.NetworkMode != domainNetworkNAT || !got.VisitorAccessVerifiedAt.Equal(verified) {
+			t.Fatalf("transition to %s lost customer settings: %+v", step.state, got)
+		}
+	}
+	// A route record reused for another site is a routing change and starts fresh.
+	got, err := store.transition(route.Name, "other", "example.com", "pending", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NetworkMode != domainNetworkDirect || !got.VisitorAccessVerifiedAt.IsZero() {
+		t.Fatalf("route for a different site inherited settings: %+v", got)
+	}
+}
+
+func TestRouteSettingsUpdateDoesNotOverwriteLifecycleState(t *testing.T) {
+	store, err := OpenRouteStore(filepath.Join(t.TempDir(), "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	if err := store.save(route); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.transition(route.Name, "demo", "example.com", "pending", "reload failed"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.updateSettings(route.Name, "demo", "example.com", func(r *RouteDesired) error {
+		r.NetworkMode = domainNetworkProxy
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "pending" || got.LastError != "reload failed" || got.NetworkMode != domainNetworkProxy {
+		t.Fatalf("settings update clobbered lifecycle state: %+v", got)
+	}
+	if _, err := store.updateSettings(route.Name, "other", "example.com", func(*RouteDesired) error { return nil }); err != errRouteNotConnected {
+		t.Fatalf("settings update for another site err = %v", err)
+	}
+}
