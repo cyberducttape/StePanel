@@ -1078,6 +1078,76 @@ test('cPanel inspection and destination planning retry bounded Retry-After confl
   expect(planRequests).toBe(2);
 });
 
+test('cPanel source scan results never attach to a later archive selection', async ({ page }) => {
+  await speedJobPolling(page);
+  await page.route('**/api/cpmove/uploads**', (route) => route.fulfill({ json: { uploads: [
+    { id: 'scan-archive-a', filename: 'server-a.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+    { id: 'scan-archive-b', filename: 'server-b.tar.gz', size: 2048, uploaded_bytes: 2048, complete: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+  ] } }));
+  const inspectionResult = (uploadId, user) => ({
+    upload_id: uploadId, detected_user: user, archive_bytes: 2048, expanded_bytes: 4096, database_count: 0,
+    mailbox_count: 0, dns_zone_count: 0, cron_job_count: 0, has_home: true,
+    components: [], compatibility: [], domain_mappings: [], dns_comparisons: [],
+    dns_cutover_checklist: [], source_scan_recommended: true,
+  });
+  const inspections = await mockDurableInspectionLifecycle(page, {
+    'scan-archive-a': { states: ['completed'], result: inspectionResult('scan-archive-a', 'customera') },
+    'scan-archive-b': { states: ['completed'], result: inspectionResult('scan-archive-b', 'customerb') },
+  });
+  await page.route('**/api/admin/migration-doctor', (route) => route.fulfill({ status: 202, json: { job_id: 'source-scan-a' } }));
+  let releaseScan;
+  const scanGate = new Promise((resolve) => { releaseScan = resolve; });
+  let scanPolls = 0;
+  await page.route('**/api/jobs/source-scan-a', async (route) => {
+    scanPolls += 1;
+    const done = scanPolls > 1;
+    if (done) await scanGate;
+    await route.fulfill({ json: {
+      id: 'source-scan-a', kind: 'migration.doctor', user: 'admin', state: done ? 'completed' : 'running', revision: scanPolls,
+      started_at: '2026-12-10T12:00:00Z', attempts: 1, max_attempts: 1,
+      ...(done ? { finished_at: '2026-12-10T12:00:05Z', output: { analysis: {
+        source_inventory: { hostname: 'evidence-host-a.invalid', php: { version: '7.4.33' } },
+        readiness_checks: [{ status: 'blocker', category: 'php', title: 'Archive A PHP finding', detail: 'evidence from server A' }],
+        blockers: [], warnings: [], ready_for_migration: false,
+      } } } : {}),
+    } });
+  });
+  await page.route('**/api/cpmove/plan', (route) => route.fulfill({ json: {
+    status: 'ready', preview_token: `token-${route.request().postDataJSON().upload_id}`,
+    target_account: 'customerb', archive_bytes: 2048, expanded_bytes: 4096, required_free_bytes: 8192,
+    restore_databases: false, domain_mappings: [], blockers: [], warnings: [], rollback_plan: [],
+  } }));
+
+  await page.getByRole('link', { name: 'Migrations' }).click();
+  await page.getByRole('button', { name: /Continue server-a\.tar\.gz/ }).click();
+  await inspections.advance(page, 'scan-archive-a');
+  const preview = page.locator('.migration-preview[aria-label="Migration preview"]');
+  await preview.getByLabel('Source SSH host').fill('source-a.invalid');
+  await preview.getByRole('button', { name: 'Run read-only source scan' }).click();
+  await expect.poll(() => scanPolls).toBeGreaterThanOrEqual(1);
+
+  await page.getByRole('button', { name: /Continue server-b\.tar\.gz/ }).click();
+  await inspections.advance(page, 'scan-archive-b');
+  await expect(page.locator('#cpmoveFileLabel')).toHaveText('Staged: server-b.tar.gz');
+  releaseScan();
+  // Give a stale waiter every chance to land before inspecting B's report.
+  await page.waitForTimeout(500);
+  await expect(preview).not.toContainText('Archive A PHP finding');
+  await page.getByRole('button', { name: 'Check destination and build plan' }).click();
+  await expect(page.locator('.migration-destination-plan')).toContainText('Ready for review');
+  const links = page.locator('.migration-report-downloads a');
+  expect(await links.count()).toBeGreaterThan(0);
+  const downloads = [];
+  for (let index = 0; index < await links.count(); index += 1) {
+    const [download] = await Promise.all([page.waitForEvent('download'), links.nth(index).click()]);
+    downloads.push(await fs.readFile(await download.path(), 'utf8'));
+  }
+  for (const content of downloads) {
+    expect(content).not.toContain('evidence-host-a.invalid');
+    expect(content).not.toContain('Archive A PHP finding');
+  }
+});
+
 test('cPanel SQL dumps do not request database restore when disabled', async ({ page }) => {
   await speedJobPolling(page);
   await page.locator('#cpmoveForm input[name="restore_databases"]').evaluate((input) => { input.disabled = true; });

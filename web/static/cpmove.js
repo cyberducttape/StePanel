@@ -21,6 +21,7 @@
   let destinationToken = '';
   let destinationPlanRevision = 0;
   let destinationPlanning;
+  let sourceScanning;
   const activeImports = new Map();
   const submittedPlans = new Set();
   let detectedAccountPrefill = '';
@@ -564,28 +565,49 @@
     const scanOutput = document.createElement('div');
     run.addEventListener('click', async () => {
       if (!host.value.trim()) { scanStatus.textContent = 'Enter the source SSH host.'; return; }
+      // Bind this scan to the archive selection that started it. Selecting
+      // another archive aborts the waiter, and a result that arrives anyway
+      // is attached only if the same archive is still selected.
+      const binding = { uploadID, revision: archiveSelectionRevision, preview: currentPreview };
+      const stillSelected = () => binding.uploadID && binding.uploadID === uploadID &&
+        binding.revision === archiveSelectionRevision && binding.preview === currentPreview &&
+        String(report.upload_id || '') === binding.uploadID;
+      if (!stillSelected()) { scanStatus.textContent = 'Select the archive again before scanning its source server.'; return; }
+      sourceScanning?.abort();
+      const controller = new AbortController();
+      sourceScanning = controller;
       run.disabled = true; scanStatus.textContent = 'Queueing secure source scan…';
       try {
         const payload = { source_ssh_host: host.value.trim(), source_ssh_port: Number(port.value || 22), source_ssh_user: username.value.trim() || 'root', source_ssh_known_hosts: knownInput.value.trim() };
         if (key.value) payload.source_ssh_key = btoa(unescape(encodeURIComponent(key.value)));
         key.value = '';
-        const operation = await StepanelAPI.postOperation('/api/admin/migration-doctor', payload);
+        const operation = await StepanelAPI.postOperation('/api/admin/migration-doctor', payload, { signal: controller.signal });
         payload.source_ssh_key = undefined;
         const queued = operation.data;
-        const job = await StepanelJobs.wait(queued.job_id);
-        await operation.clear();
+        let job;
+        try {
+          job = await StepanelJobs.wait(queued.job_id, { signal: controller.signal });
+        } finally {
+          await operation.clear();
+        }
+        if (controller.signal.aborted || !stillSelected()) return;
         const analysis = job.output?.analysis;
         if (job.state !== 'completed' || !analysis) throw new Error(job.error || `Source scan ${job.state}. Check Operations before retrying.`);
-        report.source_scan = analysis;
-        if (currentPreview) currentPreview.source_scan = analysis;
+        const evidence = { ...analysis, archive_upload_id: binding.uploadID };
+        report.source_scan = evidence;
+        binding.preview.source_scan = evidence;
         preview.querySelectorAll('.migration-report-downloads').forEach((downloads) => downloads.remove());
         scanOutput.replaceChildren();
         renderTable(scanOutput, 'Live source comparison', analysis.readiness_checks || [], [['status', 'Status'], ['category', 'Area'], ['title', 'Finding'], ['detail', 'Evidence']]);
         const summary = document.createElement('p'); summary.textContent = `Scan completed ${analysis.source?.scan_time ? new Date(analysis.source.scan_time).toLocaleString() : ''}. ${analysis.blockers?.length || 0} blocker(s), ${analysis.warnings?.length || 0} warning(s).`; scanOutput.prepend(summary);
         addReportDownloads(report, scanOutput);
         scanStatus.textContent = 'Source compatibility scan completed. Review the findings and download the updated evidence.';
-      } catch (error) { scanStatus.textContent = error.message; }
-      finally { run.disabled = false; }
+      } catch (error) {
+        if (!controller.signal.aborted && stillSelected()) scanStatus.textContent = error.message;
+      } finally {
+        if (sourceScanning === controller) sourceScanning = null;
+        run.disabled = false;
+      }
     });
     section.append(fields, run, scanStatus, scanOutput); parent.append(section);
   };
@@ -626,6 +648,8 @@
     if (inspection) inspection.abort();
     destinationPlanning?.abort();
     destinationPlanning = null;
+    sourceScanning?.abort();
+    sourceScanning = null;
     inspection = null;
     cancelUpload.hidden = true;
     archiveSelectionRevision++;
