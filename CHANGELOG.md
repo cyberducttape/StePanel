@@ -75,6 +75,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- The Go toolchain moves to 1.26.12 for standard-library fixes reachable from
+  form and multipart parsing, the HTTP/2 response writer and outbound HTTP
+  clients (GO-2026-7037, -7039, -7049, -7051, -7052). The container image
+  upgrades the util-linux packages (CVE-2026-53613) and `libc6`/`libc-bin`
+  (CVE-2026-136270) through its targeted security-upgrade step.
+- A browser confirmation of visitor access is bound to the diagnostic evidence
+  it was given for: route state, network mode, DNS answers (direct
+  connections) and the certificate's identity. It counts only while the route
+  is published, no current DNS or certificate check fails, and the evidence is
+  unchanged; a pending or failed route publication withdraws it. Migration 50
+  adds `desired_routes.visitor_access_evidence`; confirmations recorded before
+  it must be repeated.
+- WordPress password resets require confirming the new password is saved
+  before it is sent. A lost response is reported as an uncertain outcome
+  rather than a failure, and credential fields are cleared by a dedicated
+  attribute instead of their current input type.
 - Production readiness now reports whether application owner-port routing is
   active and matches customer app units. Native production Node/Python deploys
   and start, restart, or rollback operations fail closed when that check fails;
@@ -95,6 +111,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A site whose hosting-account creation was interrupted inside `useradd`
+  (for example by a root broker crash) can be created again. The account
+  helper records a root-only marker before `useradd` and, on the next
+  attempt or account deletion, removes only the user or group that its own
+  interrupted creation left behind. Previously the half-created user was
+  refused as a foreign account forever. Found by the six-host recovery
+  cohort's broker-interruption smoke.
+- A live cPanel source scan is bound to the archive that started it. Selecting
+  another archive cancels the wait, and a late result can no longer attach the
+  first server's evidence to another archive's report.
+- Checking a domain's DNS and TLS is read-only and needs only `site:read`;
+  saving the network setup is a separate action. The selector stays disabled
+  until the saved setup loads, shows no selection if it cannot be loaded, and
+  superseded responses are discarded. After a visitor confirmation the full
+  refreshed result is shown.
+- The WordPress Admin link uses one server-side readiness verdict from a
+  single DNS and certificate observation instead of combining separately
+  collected snapshots.
+- Re-deploying or reconciling an existing route no longer resets its network
+  mode to direct.
+- The quota install smoke shares one disposable administrator identity across
+  its SSH sessions through a root-only file on the VM
+  (`STEPANEL_LAB_CREDENTIALS_FILE`), fixing a 401 in the release-pipeline
+  smoke.
 - The blank-site form now explains and announces the allowed website-name
   characters for customers creating a primary site before connecting a domain.
 - Site-template selectors now expose their WordPress availability guidance to

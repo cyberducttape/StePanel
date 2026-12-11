@@ -75,6 +75,7 @@ shell-contract-check:
 	bash scripts/test-site-package-cgroups.sh
 	bash scripts/test-node-runtime-resolution.sh
 	bash scripts/test-appctl-unit-ownership.sh
+	bash scripts/test-userctl-interrupted-creation.sh
 	bash scripts/test-env-exec.sh
 	bash scripts/test-install-support-tier.sh
 	bash scripts/test-install-cache-flags.sh

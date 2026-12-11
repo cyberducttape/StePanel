@@ -12,7 +12,10 @@
 # An account user is created by this helper and joins the root-managed
 # stepanel-users group. Every other helper refuses to act on a user outside
 # that group, so a request can never steer root at a system account or an
-# unmanaged home. Existing users are never adopted.
+# unmanaged home. Existing users are never adopted. The one user or group
+# this helper removes without it being a complete hosting account is what a
+# crash inside its own useradd left, proven by its creation marker (see
+# partial_account_removable).
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo 'must run as root' >&2; exit 1; }
@@ -48,27 +51,148 @@ ensure_registry() {
   install -d -m 0755 -o root -g root "$stepanel_site_registry"
 }
 
+# A root-only marker records that account-ensure is creating a user. It is
+# written and synced before useradd and removed once the account is
+# complete, or when useradd fails without creating anything, so only a crash
+# inside useradd leaves it behind. It is the proof that lets a later run
+# remove the half-created user or group instead of refusing it forever as an
+# account it must not adopt.
+account_creation_markers=/etc/stepanel/account-creation
+login_defs_file=/etc/login.defs
+
+account_creation_marker() {
+  local marker="$account_creation_markers/$1"
+  [[ -f $marker && ! -L $marker && ! -L $account_creation_markers ]]
+}
+
+begin_account_creation() {
+  local marker="$account_creation_markers/$1"
+  [[ ! -L $account_creation_markers ]] || { echo 'the account creation marker directory is unsafe' >&2; exit 1; }
+  install -d -m 0700 -o root -g root "$account_creation_markers"
+  [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
+  : > "$marker"
+  sync -- "$marker" "$account_creation_markers"
+}
+
+finish_account_creation() {
+  local marker="$account_creation_markers/$1"
+  [[ -e $marker || -L $marker ]] || return 0
+  rm -f -- "$marker"
+  sync -- "$account_creation_markers"
+}
+
+# login_defs_min KEY DEFAULT prints a numeric minimum from login.defs.
+login_defs_min() {
+  local value
+  value=$(awk -v key="$1" '$1 == key && $2 ~ /^[0-9]+$/ { print $2; exit }' "$login_defs_file" 2>/dev/null || true)
+  printf '%s' "${value:-$2}"
+}
+
+# partial_account_removable USER succeeds only for a user account-ensure
+# began creating and never finished: its creation marker exists, no site
+# record names it, and its passwd entry is exactly what account-ensure's
+# useradd writes (a regular UID, its own primary group, home /home/USER and
+# the nologin shell). A home, if present, is a real directory owned by the
+# user or by root (useradd creates it as root before handing it over).
+partial_account_removable() {
+  local user=$1 entry uid gid home shell group owner
+  account_creation_marker "$user" || return 1
+  [[ -z $(account_sites "$user") ]] || return 1
+  entry=$(getent passwd "$user") || return 1
+  IFS=: read -r _ _ uid gid _ home shell <<<"$entry"
+  [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || return 1
+  (( uid >= $(login_defs_min UID_MIN 1000) )) || return 1
+  [[ $home == "$stepanel_home_root/$user" && $shell == /usr/sbin/nologin ]] || return 1
+  group=$(getent group "$gid" | cut -d: -f1) || return 1
+  [[ $group == "$user" ]] || return 1
+  if [[ -e $home || -L $home ]]; then
+    [[ -d $home && ! -L $home ]] || return 1
+    owner=$(stat -c %u -- "$home") || return 1
+    [[ $owner == "$uid" || $owner == 0 ]] || return 1
+  fi
+}
+
+# partial_group_removable USER succeeds for the group useradd --user-group
+# writes before its user, left without that user: the creation marker
+# exists, no passwd entry has the name, and the group has a regular GID, no
+# members and is nobody's primary group.
+partial_group_removable() {
+  local user=$1 entry gid members
+  account_creation_marker "$user" || return 1
+  ! getent passwd "$user" >/dev/null || return 1
+  entry=$(getent group "$user") || return 1
+  IFS=: read -r _ _ gid members <<<"$entry"
+  [[ $gid =~ ^[0-9]+$ && -z $members ]] || return 1
+  (( gid >= $(login_defs_min GID_MIN 1000) )) || return 1
+  ! getent passwd | awk -F: -v gid="$gid" '$4 == gid { found = 1 } END { exit !found }'
+}
+
+remove_partial_account() {
+  local user=$1 home="$stepanel_home_root/$1"
+  echo "removing hosting account user $user left by an interrupted creation" >&2
+  pkill -KILL -u "$user" 2>/dev/null || true
+  if [[ -d $home && ! -L $home ]]; then
+    rm -rf --one-file-system -- "$home"
+  fi
+  userdel "$user"
+  if getent group "$user" >/dev/null && partial_group_removable "$user"; then
+    groupdel "$user"
+  fi
+}
+
+# repair_interrupted_creation USER removes what an interrupted account-ensure
+# left for USER, and nothing else.
+repair_interrupted_creation() {
+  local user=$1
+  if getent passwd "$user" >/dev/null; then
+    if ! stepanel_account_user_valid "$user" && partial_account_removable "$user"; then
+      remove_partial_account "$user"
+    fi
+  elif getent group "$user" >/dev/null && partial_group_removable "$user"; then
+    echo "removing group $user left by an interrupted hosting account creation" >&2
+    groupdel "$user"
+  fi
+}
+
 case "$action" in
   account-ensure)
     (( $# == 2 )) || { echo 'usage: stepanel-userctl account-ensure USER' >&2; exit 64; }
     user=$2
     valid_name "$user" || { echo 'invalid account name' >&2; exit 1; }
     home="$stepanel_home_root/$user"
+    repair_interrupted_creation "$user"
     if getent passwd "$user" >/dev/null; then
       stepanel_account_user_valid "$user" || { echo "Unix user $user already exists and is not a StePanel hosting account" >&2; exit 1; }
+      if account_creation_marker "$user"; then
+        # Creation stopped after useradd completed; finish it.
+        usermod --lock "$user" >/dev/null
+        finish_account_creation "$user"
+      fi
     else
       [[ ! -e $home && ! -L $home ]] || { echo "$home already exists; refusing to adopt it" >&2; exit 1; }
+      ! getent group "$user" >/dev/null || { echo "group $user already exists; refusing to adopt it" >&2; exit 1; }
+      begin_account_creation "$user"
       for (( attempt = 1; attempt <= 20; attempt++ )); do
         if output=$(useradd --create-home --home-dir "$home" --shell /usr/sbin/nologin --user-group --groups "$stepanel_managed_group" -K UMASK=0077 "$user" 2>&1); then
           break
         fi
         # useradd serializes through the account database; retry only the
         # known transient lock contention.
-        [[ $output == *"cannot lock /etc/passwd"* || $output == *"cannot lock /etc/group"* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+        if [[ $output != *"cannot lock /etc/passwd"* && $output != *"cannot lock /etc/group"* ]]; then
+          getent passwd "$user" >/dev/null || getent group "$user" >/dev/null || finish_account_creation "$user"
+          printf '%s\n' "$output" >&2
+          exit 1
+        fi
         sleep 0.25
       done
+      if ! getent passwd "$user" >/dev/null && ! getent group "$user" >/dev/null; then
+        finish_account_creation "$user"
+        echo "could not create hosting account $user: the account database stayed locked" >&2
+        exit 1
+      fi
       stepanel_account_user_valid "$user" || { echo "could not create hosting account $user" >&2; exit 1; }
       usermod --lock "$user" >/dev/null
+      finish_account_creation "$user"
     fi
     command -v setfacl >/dev/null 2>&1 || { echo 'setfacl is required for account isolation' >&2; exit 1; }
     # 0711: the web server and PHP-FPM reach document roots without being
@@ -86,7 +210,9 @@ case "$action" in
     (( $# == 2 )) || { echo 'usage: stepanel-userctl account-delete USER' >&2; exit 64; }
     user=$2
     valid_name "$user" || { echo 'invalid account name' >&2; exit 1; }
+    repair_interrupted_creation "$user"
     if ! getent passwd "$user" >/dev/null; then
+      getent group "$user" >/dev/null || finish_account_creation "$user"
       exit 0
     fi
     stepanel_account_user_valid "$user" || { echo "refusing to delete $user: not a StePanel hosting account" >&2; exit 1; }
@@ -98,6 +224,7 @@ case "$action" in
       rm -rf --one-file-system -- "$home"
     fi
     userdel "$user"
+    finish_account_creation "$user"
     ;;
   account-quota-usage)
     (( $# == 2 )) || { echo 'usage: stepanel-userctl account-quota-usage USER' >&2; exit 64; }
