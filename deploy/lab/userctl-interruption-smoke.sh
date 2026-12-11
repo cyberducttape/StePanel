@@ -24,7 +24,7 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo 'userctl interruption smoke must run as root' >&2; exit 1; }
 helper=${STEPANEL_USERCTL:-/usr/local/sbin/stepanel-userctl}
 [[ -x $helper ]] || { echo "userctl interruption smoke requires $helper" >&2; exit 77; }
-for tool in useradd groupadd userdel groupdel getent passwd flock stat timeout; do
+for tool in useradd groupadd userdel groupdel getent getfacl passwd flock stat timeout; do
   command -v "$tool" >/dev/null || { echo "userctl interruption smoke requires $tool" >&2; exit 77; }
 done
 getent group stepanel-users >/dev/null || { echo 'the stepanel-users group is missing; is StePanel installed?' >&2; exit 77; }
@@ -49,11 +49,16 @@ uid_min() { awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null
 # A complete hosting account: the passwd entry, its own group, the managed
 # group, a 0711 home it owns, a locked password and no creation marker.
 assert_complete() {
-  local user=$1 entry home
+  local user=$1 entry home acl
   entry=$(getent passwd "$user") || fail "$user does not exist"
   home=$(cut -d: -f6 <<<"$entry")
   [[ $home == "$home_root/$user" && -d $home && ! -L $home ]] || fail "$user has home '$home'"
-  [[ $(stat -c '%U %a' -- "$home") == "$user 711" ]] || fail "$user's home is $(stat -c '%U %a' -- "$home")"
+  # 0711 plus the panel's ACL entry; with an ACL, stat's group digit is the
+  # ACL mask, so read the entries themselves.
+  [[ $(stat -c %U -- "$home") == "$user" ]] || fail "$user's home is owned by $(stat -c %U -- "$home")"
+  acl=$(getfacl --omit-header --absolute-names -- "$home")
+  grep -qx 'user::rwx' <<<"$acl" && grep -qx 'group::--x' <<<"$acl" && grep -qx 'other::--x' <<<"$acl" &&
+    grep -qx 'user:stepanel:rwx' <<<"$acl" || fail "$user's home permissions are: $(tr '\n' ' ' <<<"$acl")"
   [[ " $(id -nG "$user") " == *" stepanel-users "* ]] || fail "$user is not in stepanel-users"
   [[ $(cut -d: -f7 <<<"$entry") == /usr/sbin/nologin ]] || fail "$user has a login shell"
   [[ $(password_state "$user") == L ]] || fail "$user's password is not locked"
