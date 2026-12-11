@@ -199,7 +199,23 @@ for action in ensure delete; do
   repair_line=$(grep -n -m1 'repair_interrupted_creation' <<<"$body" | cut -d: -f1)
   [[ -n $lock_line ]] && (( lock_line < repair_line )) || fail "account-$action repairs before taking the account lock"
 done
-grep -q 'flock -w "$account_lock_wait" 9' "$helper" || fail 'the account lock does not use flock'
+grep -q 'flock -w "${1:-$account_lock_wait}" 9' "$helper" || fail 'the account lock does not use flock'
+# place and unplace hold the same lock before they touch the site registry,
+# so a placement can never land between account-delete's site check and its
+# removal of the account (STP-1211-006).
+place=$(awk '/^  place\)/,/^    ;;/' "$helper")
+unplace=$(awk '/^  unplace\)/,/^    ;;/' "$helper")
+(( $(grep -n -m1 'account_lock "$account_placement_lock_wait"' <<<"$place" | cut -d: -f1) < $(grep -n -m1 'ensure_registry' <<<"$place" | cut -d: -f1) )) || fail 'place writes the site registry without the account lock'
+(( $(grep -n -m1 'account_lock "$account_placement_lock_wait"' <<<"$place" | cut -d: -f1) < $(grep -n -m1 '! account_creation_marker "$user"' <<<"$place" | cut -d: -f1) )) || fail 'place does not re-check the account under the lock'
+(( $(grep -n -m1 'account_lock "$account_placement_lock_wait"' <<<"$unplace" | cut -d: -f1) < $(grep -n -m1 'rm -f -- "$record"' <<<"$unplace" | cut -d: -f1) )) || fail 'unplace changes the site registry without the account lock'
+# account-delete clears its marker only after verifying that the user, its
+# group and its home are gone (STP-1211-005).
+userdel_line=$(grep -n -m1 '^    if ! userdel "$user"; then' <<<"$delete" | cut -d: -f1 || true)
+groupdel_line=$(grep -n 'groupdel "$user"' <<<"$delete" | tail -n 1 | cut -d: -f1 || true)
+verify_line=$(grep -n -m1 -F 'if getent passwd "$user" >/dev/null || [[ -e $home || -L $home ]]; then' <<<"$delete" | cut -d: -f1 || true)
+finish_line=$(grep -n 'finish_account_creation "$user"' <<<"$delete" | tail -n 1 | cut -d: -f1 || true)
+[[ -n $groupdel_line && -n $verify_line ]] && (( userdel_line < groupdel_line && groupdel_line < verify_line && verify_line < finish_line )) || fail 'account-delete clears its marker without verifying the group and home are gone'
+grep -q 'partial_group_removable "$user"' <<<"$delete" || fail 'account-delete removes a leftover group without the ownership and membership checks'
 # account-delete commits to the deletion before it removes anything.
 (( $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'rm -rf' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete removes the home before recording its deletion marker'
 

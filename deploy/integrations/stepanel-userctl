@@ -166,12 +166,18 @@ remove_partial_account() {
 # this message instead of being SIGKILLed by the broker. Work under the lock
 # is short: account sites are removed before their account, so deletion
 # removes an almost empty home.
+#
+# place and unplace take the same lock: account-delete checks that no site
+# record names the account before removing it, and a concurrent placement
+# must not write a record (and directories in the home) after that check.
+# Their broker deadline is shorter (30 s for place), so they wait less.
 account_lock_file=/run/stepanel-userctl.lock
 account_lock_wait=30
+account_placement_lock_wait=12
 account_lock() {
   [[ ! -L $account_lock_file ]] || { echo 'the account lock file is unsafe' >&2; exit 1; }
   exec 9>>"$account_lock_file"
-  flock -w "$account_lock_wait" 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
+  flock -w "${1:-$account_lock_wait}" 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
 }
 
 # repair_interrupted_creation USER removes what an interrupted account-ensure
@@ -255,6 +261,10 @@ case "$action" in
     account_lock
     repair_interrupted_creation "$user"
     if ! getent passwd "$user" >/dev/null; then
+      if getent group "$user" >/dev/null && account_deletion_marker "$user"; then
+        echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again" >&2
+        exit 1
+      fi
       getent group "$user" >/dev/null || finish_account_creation "$user"
       exit 0
     fi
@@ -269,7 +279,27 @@ case "$action" in
     if [[ -d $home && ! -L $home ]]; then
       rm -rf --one-file-system -- "$home"
     fi
-    userdel "$user"
+    # userdel can report a failure after removing the user (for example a
+    # private group it had to keep); what counts is the state checked below.
+    if ! userdel "$user"; then
+      ! getent passwd "$user" >/dev/null || { echo "could not delete Unix user $user" >&2; exit 1; }
+    fi
+    # userdel removes the private group only under USERGROUPS_ENAB and only
+    # while nobody else uses it. The deletion counts as finished, and its
+    # marker is cleared, only once the user, its group and its home are all
+    # gone; otherwise the marker stays as the recorded recovery state.
+    if getent group "$user" >/dev/null; then
+      if partial_group_removable "$user"; then
+        groupdel "$user"
+      else
+        echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again" >&2
+        exit 1
+      fi
+    fi
+    if getent passwd "$user" >/dev/null || [[ -e $home || -L $home ]]; then
+      echo "account $user was not fully removed; run account-delete again" >&2
+      exit 1
+    fi
     finish_account_creation "$user"
     ;;
   account-quota-usage)
@@ -343,6 +373,10 @@ case "$action" in
       *) echo 'invalid site kind' >&2; exit 1 ;;
     esac
     [[ ! -e /var/www/sites/$site && ! -L /var/www/sites/$site ]] || { echo "site $site already uses the legacy /var/www/sites layout" >&2; exit 1; }
+    account_lock "$account_placement_lock_wait"
+    # Re-check under the lock: a deletion that finished while this run
+    # waited has removed the account.
+    stepanel_account_user_valid "$user" && ! account_creation_marker "$user" || { echo "$user is not a StePanel hosting account" >&2; exit 1; }
     ensure_registry
     record_dir="$stepanel_site_registry/$site"
     record="$record_dir/location"
@@ -369,6 +403,7 @@ case "$action" in
     (( $# == 3 )) || { echo 'usage: stepanel-userctl unplace SITE USER' >&2; exit 64; }
     site=$2 user=$3
     [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] && valid_name "$user" || { echo 'invalid site or account' >&2; exit 1; }
+    account_lock "$account_placement_lock_wait"
     record="$stepanel_site_registry/$site/location"
     [[ -e $record || -L $record ]] || exit 0
     [[ -f $record && ! -L $record ]] && grep -Fxq -- "user=$user" "$record" || { echo "site $site is not placed in account $user" >&2; exit 1; }

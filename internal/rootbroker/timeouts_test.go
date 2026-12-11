@@ -123,4 +123,17 @@ func TestUserctlLockWaitFitsTheBrokerDeadline(t *testing.T) {
 			t.Errorf("account %s: lock wait %s exceeds half the broker deadline %s", action, wait, deadline)
 		}
 	}
+	match = regexp.MustCompile(`(?m)^account_placement_lock_wait=([0-9]+)$`).FindSubmatch(script)
+	if match == nil {
+		t.Fatal("stepanel-userctl does not declare account_placement_lock_wait")
+	}
+	placementWait, err := time.ParseDuration(string(match[1]) + "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"place", "unplace"} {
+		if deadline := typedTimeouts["account"][action]; placementWait > deadline/2 {
+			t.Errorf("account %s: lock wait %s exceeds half the broker deadline %s", action, placementWait, deadline)
+		}
+	}
 }

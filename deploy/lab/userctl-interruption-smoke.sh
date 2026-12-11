@@ -19,6 +19,8 @@
 #                                   (every exit classified; a minimum number
 #                                   of confirmed interruptions is required)
 #   simultaneous operations         no destructive race; one valid account
+#   place beside account-delete     never a site record naming a deleted user
+#   group kept by userdel           delete fails, keeps its marker, resumes
 #   existing unrelated accounts     never modified or deleted
 #
 # Destructive to the host's account database: run only on a disposable host.
@@ -40,6 +42,8 @@ home_root=/home
 : "${USERCTL_MIN_INTERRUPTIONS:=$USERCTL_KILL_ROUNDS}"
 suffix=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
 names=()
+sites=()
+registry=/etc/stepanel/sites
 work=$(mktemp -d)
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -94,7 +98,7 @@ fingerprint() {
 }
 
 cleanup() {
-  local status=$? user i
+  local status=$? user i site
   set +e
   # Newest first: a fixture user goes before the group it uses.
   for (( i = ${#names[@]} - 1; i >= 0; i-- )); do
@@ -103,6 +107,9 @@ cleanup() {
     getent passwd "$user" >/dev/null && userdel -r "$user" >/dev/null 2>&1
     getent group "$user" >/dev/null && groupdel "$user" >/dev/null 2>&1
     rm -rf --one-file-system -- "${home_root:?}/$user" "${markers:?}/$user"
+  done
+  for site in "${sites[@]}"; do
+    rm -rf -- "${registry:?}/$site"
   done
   rm -rf -- "$work"
   (( status == 0 )) || echo "userctl interruption smoke failed (status $status)" >&2
@@ -226,7 +233,50 @@ assert_absent "$v"
 pass 'simultaneous operations: one valid account, no destructive race'
 delete "$u"; assert_absent "$u"
 
-# 10. Existing unrelated accounts are never modified or deleted, even with a
+# 10. Site placement beside account deletion (STP-1211-006). Both take the
+# account lock, so either the placement lands first and the deletion
+# refuses the account, or the deletion finishes first and the placement
+# refuses the missing account. Never a site record naming a deleted user.
+placed=0 refused=0
+for (( round = 1; round <= 6; round++ )); do
+  name "$(( 20 + round ))"; u=$REPLY
+  site="uip${round}-$suffix"; sites+=("$site")
+  ensure "$u"
+  "$helper" place "$site" "$u" main public_html >/dev/null 2>&1 & place_pid=$!
+  "$helper" account-delete "$u" >/dev/null 2>&1 & delete_pid=$!
+  place_status=0 delete_status=0
+  wait "$place_pid" || place_status=$?
+  wait "$delete_pid" || delete_status=$?
+  if [[ -e $registry/$site/location ]]; then
+    getent passwd "$u" >/dev/null || fail "round $round: site $site is recorded in $u, which was deleted"
+    (( place_status == 0 && delete_status != 0 )) || fail "round $round: placement recorded with place=$place_status delete=$delete_status"
+    placed=$(( placed + 1 ))
+    "$helper" unplace "$site" "$u" >/dev/null 2>&1 || fail "round $round: could not unplace $site"
+    delete "$u"
+  else
+    (( place_status != 0 && delete_status == 0 )) || fail "round $round: no placement with place=$place_status delete=$delete_status"
+    refused=$(( refused + 1 ))
+  fi
+  assert_absent "$u"
+done
+pass "place beside account-delete: $placed placements first (deletion refused), $refused deletions first (placement refused); no record ever named a deleted user"
+
+# 11. userdel keeps the private group because another user has it as its
+# primary group (STP-1211-005): the deletion reports it, keeps its marker,
+# and the next delete finishes once that use is gone.
+name 27; u=$REPLY; ensure "$u"
+useradd --no-create-home --gid "$u" --shell /usr/sbin/nologin "${u}g"; names+=("${u}g")
+if "$helper" account-delete "$u" >"$work/out" 2>&1; then fail "account-delete $u succeeded while its group was in use"; fi
+grep -q 'still in use' "$work/out" || fail "account-delete did not report the group in use: $(tr '\n' ' ' < "$work/out")"
+! getent passwd "$u" >/dev/null || fail "account-delete left user $u"
+getent group "$u" >/dev/null || fail "account-delete removed a group still in use"
+[[ -e $markers/$u ]] || fail "account-delete cleared its marker with group $u left behind"
+if "$helper" account-ensure "$u" >/dev/null 2>&1; then fail "account-ensure adopted a group left by an unfinished deletion"; fi
+userdel "${u}g"
+delete "$u"; assert_absent "$u"
+pass 'group kept by userdel: the deletion was reported, kept its marker and finished on the next run'
+
+# 12. Existing unrelated accounts are never modified or deleted, even with a
 # stale marker naming them.
 name 11; u=$REPLY
 useradd --create-home --home-dir "$home_root/$u" --shell /bin/bash --user-group "$u"
