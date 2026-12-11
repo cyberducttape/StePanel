@@ -388,6 +388,13 @@ non-IPv4 addresses are rejected. Restart `stepanel` after changing the file.
 Leave it unset when the correct address varies by domain or is not stable;
 customers will be asked to get the right value from their hosting provider.
 
+If websites are also reachable over IPv6, set `STEPANEL_PUBLIC_IPV6` to the
+server's public IPv6 address. Domain checks then compare AAAA records with
+it. Without it, a published AAAA record is reported as not verified (not as
+a misconfiguration), and a browser confirmation still makes the website
+ready. Private, link-local, documentation and transition addresses are
+rejected.
+
 Each alert records which destinations were configured when the job entered a
 terminal state. A webhook-only installation does not wait for SMTP delivery,
 and vice versa; events created with no destinations are not unexpectedly sent
@@ -581,6 +588,11 @@ Readiness is intentionally failed while any durable job is in `dead-letter`
 state. Review the job output and audit trail, then resolve or replay it through
 the operator workflow before treating the host as healthy.
 Check `stepanel_restore_jobs_active` before package upgrades or planned reboots.
+Browser confirmations of visitor access are re-checked every 15 minutes.
+`stepanel_visitor_confirmation_sweep_duration_seconds` should stay well
+below that interval. `stepanel_visitor_contradictions_pending` above zero
+for more than a few minutes, or any `stepanel_visitor_contradictions_dropped_total`,
+means withdrawals are not keeping up: check the log for withdrawal errors.
 Archive uploads export `stepanel_upload_rejections_total{reason}`; a rising
 `capacity` count means hosts are refusing migrations for lack of disk, and
 `stalled` points at client or network problems. `/api/admin/resources/status`

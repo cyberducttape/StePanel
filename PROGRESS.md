@@ -1,5 +1,26 @@
 ## Close STP-1208/1210 findings, move to Go 1.26.12, and fix interrupted account creation — 2026-12-10
 
+- STP-1210-020 to 026:
+  - **Visitor confirmations:** withdrawn from immutable queued
+    contradictions, so restoring DNS first no longer revives them.
+  - **Evidence:** recorded per component, so an unobserved component never
+    hides another component's contradiction.
+  - **Dual-stack websites:** become configured, and `STEPANEL_PUBLIC_IPV6`
+    lets AAAA records be verified.
+  - **Database failures:** a failed WordPress database replaces the
+    success summary.
+  - **Sweep:** bounded concurrent workers, with duration and backlog
+    metrics.
+  - **Account lock:** the wait now fits the broker's deadline.
+- The first real-host run of the userctl interruption smoke
+  ([48724745409](https://github.com/cyberducttape/StePanel/actions/runs/48724745409))
+  passed every deterministic window. It then found that `account-delete`,
+  killed inside `userdel`, left a group no later run would remove. A
+  deletion marker now makes interrupted deletions resumable. The random
+  kill rounds count confirmed interruptions and fail on unexpected exits.
+  The host-wide account lock stays until real-host runs pass; per-account
+  locks are deferred, as the review recommends.
+
 - Fixed the STP-1208-001/002 and STP-1210-001 to 013 findings in `5ff02637`,
   `af5283c9`, `5aa671f8`, `edee2148` and `5bb9af1a`. They cover:
   - cPanel source scans bound to their archive;

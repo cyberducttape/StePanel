@@ -88,19 +88,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   adds `desired_routes.visitor_access_evidence`; confirmations recorded before
   it must be repeated.
 - A visitor confirmation that current evidence contradicts is now withdrawn
-  durably. The panel's route reconciler observes confirmed routes on its own
-  (every 15 minutes, and soon after a diagnostic request sees a
-  contradiction; the request itself stays read-only) and clears the
-  confirmation when DNS answers differ, the name does not resolve, a check
-  fails or the certificate changed. Restoring the original setup then needs
-  a new browser confirmation. A resolver timeout or an uninspectable
-  certificate does not withdraw it. Confirmations and withdrawals are
-  recorded as `domain.visitor_access.confirmed` and
-  `domain.visitor_access.withdrawn`.
+  durably, even if the contradiction is gone by the time the withdrawal is
+  processed. A diagnostic request (which stays read-only) or the periodic
+  sweep records an immutable contradiction naming the exact confirmation,
+  its stored evidence and the contradicting observation. A separate worker
+  withdraws that confirmation by compare-and-swap without observing again,
+  so restoring the original DNS answers first no longer revives it, and a
+  newer confirmation is never cleared. Pending contradictions are
+  deduplicated per confirmation; a full queue is counted, never silently
+  dropped. Confirmations and withdrawals are recorded as
+  `domain.visitor_access.confirmed` and `domain.visitor_access.withdrawn`.
+- The sweep re-observes only unexpired confirmations, every 15 minutes, with
+  eight concurrent workers, so 500 confirmed domains take at most about 2.6
+  minutes even when every lookup times out. Withdrawals never wait for a
+  sweep. New metrics: `stepanel_visitor_confirmation_sweep_duration_seconds`,
+  `_sweep_routes`, `_sweeps_total`, `stepanel_visitor_contradictions_pending`,
+  `_dropped_total` and `stepanel_visitor_confirmations_withdrawn_total`.
+- Domain evidence is recorded per component (route, DNS, certificate), and a
+  component this server could not observe is marked as such. A resolver
+  timeout no longer hides a definitively expired or replaced certificate,
+  and an uninspectable certificate no longer hides changed DNS answers;
+  either contradiction withdraws the confirmation. When nothing observed
+  contradicts it, the confirmation is reported as `unverified` (not ready)
+  until the next complete check, and a new confirmation cannot be recorded
+  from an incomplete observation.
 - Domain evidence identifies the certificate by the SHA-256 of its leaf
   instead of its expiry date, and records the certificate on this server as
   origin evidence behind a proxy or load balancer. Confirmations recorded
-  with the previous evidence format must be repeated.
+  with an earlier evidence format must be repeated.
+- `STEPANEL_PUBLIC_IPV6` sets the server's public IPv6 address. AAAA records
+  are then checked against it, like A records against
+  `STEPANEL_PUBLIC_IPV4`. Without it, a direct connection whose IPv4 matches
+  and which also publishes IPv6 reports `dns: "unverified"`. That counts as
+  configured, so a working dual-stack website reaches ready once a browser
+  confirms it, instead of never becoming configured.
 - WordPress password resets require confirming the new password is saved
   before it is sent. A lost response is reported as an uncertain outcome
   rather than a failure, and credential fields are cleared by a dedicated
@@ -130,6 +151,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unreadable and read-only storage, a randomized check that the verified
   and newest backups always survive, and an ENOSPC drill on the CI tmpfs
   showing retention works on a full disk.
+- An interrupted hosting-account deletion no longer leaves an account that
+  can never be created or deleted again. The first real-host run of the
+  interruption smoke (installation smoke 48724745409) killed `userdel`
+  after it removed the passwd entry but before it removed the group; every
+  later attempt refused the group. A kill between removing the home and
+  `userdel` left a user without a home, refused in the same way.
+  `account-delete` now records a durable deletion marker before it removes
+  anything, and the next ensure or delete finishes the deletion. The
+  smoke's random kills now classify every exit status, fail on any
+  unexpected failure and require a minimum number of confirmed
+  interruptions. The account lock's 120-second wait outlasted the root
+  broker's 60-second deadline. It is now 30 seconds, so a contended run
+  fails with the helper's "try again" message instead of being SIGKILLed;
+  a test keeps it within half the deadline.
 - A site whose hosting-account creation was interrupted inside `useradd`
   (for example by a root broker crash) can be created again. The account
   helper records a root-only marker before `useradd` and, on the next
@@ -140,6 +175,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   are serialized by a host-wide lock, so a concurrent run never takes
   another run's half-created user for an interrupted one. The installed-host
   smoke exercises every interruption window with the real account tools.
+- The WordPress overview keeps application health separate from the domain.
+  A failed WordPress database connection replaces the success summary with
+  repair guidance and a link to the website's databases, and WordPress Admin
+  is never offered as ready. A database connection StePanel could not check
+  is shown as "Database connection not verified" instead of being left out,
+  and the admin link stays an attempt.
 - The WordPress overview separates a configured website from one visitors are
   known to reach. A checklist shows the installation, database, published
   route, DNS, local HTTPS certificate and public HTTPS access, each as this

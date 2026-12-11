@@ -60,9 +60,9 @@ type App struct {
 	Redis              *RedisAllocationStore
 	DNSDesired         *DNSDesiredStore
 	Routes             *RouteStore
-	// visitorConfirmationReviews carries route names whose browser
-	// confirmation a diagnostic request saw contradicted; nil disables reviews.
-	visitorConfirmationReviews chan string
+	// visitorContradictions queues contradicted browser confirmations for
+	// withdrawal; nil disables reconciliation.
+	visitorContradictions      *visitorContradictionQueue
 	Domains                    *DomainClaimStore
 	Access                     *SiteAccessStore
 	Workers                    *WorkerStore
@@ -902,7 +902,7 @@ func Main() {
 	go app.runOperatorNotificationLoop(runCtx)
 	go app.runOffsiteStagingSweepLoop(runCtx)
 	go app.runSiteRuntimeMetricsLoop(runCtx)
-	app.visitorConfirmationReviews = make(chan string, 64)
+	app.visitorContradictions = newVisitorContradictionQueue(app.Metrics)
 	go app.runVisitorConfirmationReconciler(runCtx)
 	go func() {
 		scheduleTicker := time.NewTicker(time.Minute)

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"sort"
@@ -37,10 +36,10 @@ type domainConnectionDiagnostics struct {
 	HTTPURL                 string                  `json:"http_url"`
 	HTTPSURL                string                  `json:"https_url"`
 	Readiness               domainReadiness         `json:"readiness"`
-	// incomplete marks an observation that could not see DNS or the
-	// certificate (a resolver timeout, an uninspectable certificate). It is
-	// not evidence against a confirmation, so it never invalidates one.
-	incomplete bool
+	// contradiction is set when an observed component of this result
+	// contradicts the stored browser confirmation; the reconciler withdraws
+	// that confirmation from it.
+	contradiction *visitorContradiction
 }
 
 // domainReadiness is the single readiness verdict for a connected domain,
@@ -50,7 +49,9 @@ type domainReadiness struct {
 	// RouteState is the route's lifecycle state; only "applied" can be ready.
 	RouteState string `json:"route_state"`
 	// DNS and Certificate are what this server observed: "ready", "failed"
-	// or "unconfirmed". A browser confirmation never upgrades them. For a
+	// or "unconfirmed"; DNS is "unverified" for a direct connection whose
+	// IPv4 matches but whose published IPv6 address has no expected value
+	// to compare with. A browser confirmation never upgrades them. For a
 	// direct connection Certificate is the certificate this server holds for
 	// the domain, or "uninspected" where the web server manages its own
 	// certificate and this server does not read it; behind a proxy or load
@@ -62,7 +63,9 @@ type domainReadiness struct {
 	// proxy or load balancer terminates visitor HTTPS ("" when not inspected).
 	OriginCertificate string `json:"origin_certificate,omitempty"`
 	// VisitorAccess is "confirmed", "pending" (never or no longer within
-	// seven days) or "stale" (the evidence it vouched for has changed).
+	// seven days), "stale" (an observed component contradicts it) or
+	// "unverified" (some component could not be observed just now, and
+	// none that was observed contradicts it).
 	VisitorAccess string `json:"visitor_access"`
 	// Configured is true when the server-side configuration checks pass:
 	// the route is published and nothing this server observed fails (for a
@@ -97,7 +100,7 @@ func validDomainNetworkMode(mode string) bool {
 	}
 }
 
-func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, networkMode string) []domainConnectionCheck {
+func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, expectedIPv6, networkMode string) []domainConnectionCheck {
 	if networkMode == "" {
 		networkMode = domainNetworkDirect
 	}
@@ -152,6 +155,17 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, networ
 	} else if networkMode == domainNetworkNAT {
 		AAAA.Status = "unconfirmed"
 		AAAA.Detail = "This website uses a NAT gateway or load balancer. Confirm IPv6 forwarding with your hosting provider; an address here does not reveal the server's IPv6 configuration."
+	} else if expectedIPv6 != "" {
+		AAAA.Expected = expectedIPv6
+		switch {
+		case len(ipv6) == 0:
+			AAAA.Detail = "No IPv6 record is published. Visitors reach this website over IPv4."
+		case len(ipv6) == 1 && net.ParseIP(ipv6[0]).Equal(net.ParseIP(expectedIPv6)):
+			AAAA.Detail = "The AAAA record seen by this server matches its configured public IPv6 address."
+		default:
+			AAAA.Status = "attention"
+			AAAA.Detail = "The AAAA record does not resolve only to this server's IPv6 address. Visitors using IPv6 may reach another server; update or remove records that point elsewhere."
+		}
 	} else if len(ipv6) > 0 {
 		AAAA.Status = "unconfirmed"
 		if networkMode == domainNetworkNAT {
@@ -233,10 +247,11 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result := a.observeDomainConnection(r.Context(), matched, networkMode)
-	if result.Readiness.VisitorAccess == "stale" && !result.incomplete {
-		// This request stays read-only; the reconciler observes again on
-		// its own and withdraws the confirmation if the contradiction holds.
-		a.requestVisitorConfirmationReview(matched.Name)
+	if result.contradiction != nil {
+		// This request writes nothing itself. It hands the immutable
+		// contradiction to the reconciler, which withdraws exactly that
+		// confirmation even if the contradiction has gone by then.
+		a.reportVisitorContradiction(*result.contradiction)
 	}
 	result.Checks = append([]domainConnectionCheck{ownership}, result.Checks...)
 	writeJSON(w, http.StatusOK, result)
@@ -262,7 +277,7 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 	dnsCtx, cancelDNS := context.WithTimeout(ctx, 3*time.Second)
 	ips, lookupErr := lookupDomainIPAddresses(dnsCtx, domain)
 	cancelDNS()
-	checks := domainRoutingChecks(ips, lookupErr, a.Config.PublicIPv4, networkMode)
+	checks := domainRoutingChecks(ips, lookupErr, a.Config.PublicIPv4, a.Config.PublicIPv6, networkMode)
 
 	var certificate *siteTLSDiagnostic
 	var originCertificate *domainConnectionCheck
@@ -302,61 +317,110 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 	}
 	now := time.Now().UTC()
 	evidence := domainConnectionEvidence(route, networkMode, ips, lookupErr, certificate)
-	visitor, visitorState := visitorAccessCheck(route, evidence, checks, networkMode, now)
+	visitor, visitorState, reason := visitorAccessCheck(route, evidence, checks, networkMode, now)
 	checks = append(checks, visitor)
-	return domainConnectionDiagnostics{
+	result := domainConnectionDiagnostics{
 		Site: route.Site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: route.VisitorAccessVerifiedAt,
 		Collected: now, Checks: checks,
 		HTTPURL: "http://" + domain, HTTPSURL: "https://" + domain,
-		Readiness:  domainReadinessFrom(route, networkMode, checks, visitorState, evidence, now),
-		incomplete: domainObservationIncomplete(lookupErr, certificate),
+		Readiness: domainReadinessFrom(route, networkMode, checks, visitorState, evidence, now),
 	}
-}
-
-// domainObservationIncomplete reports whether this server failed to see
-// DNS or the certificate at all. A definite NXDOMAIN answer is an
-// observation (the name does not resolve); a timeout or resolver failure is
-// not, and neither is a certificate that could not be inspected.
-func domainObservationIncomplete(lookupErr error, certificate *siteTLSDiagnostic) bool {
-	if lookupErr != nil {
-		var dnsErr *net.DNSError
-		if !errors.As(lookupErr, &dnsErr) || !dnsErr.IsNotFound {
-			return true
+	if visitorState == "stale" {
+		result.contradiction = &visitorContradiction{
+			Route: route.Name, Site: route.Site, Domain: route.Domain,
+			VerifiedAt: route.VisitorAccessVerifiedAt, ConfirmedEvidence: route.VisitorAccessEvidence,
+			ObservedEvidence: evidence, ObservedAt: now, Reason: reason,
 		}
 	}
-	return certificate != nil && certificate.Status == "unknown"
+	return result
+}
+
+// Domain evidence is per component, so a component this server could not
+// observe never hides a contradiction from another one:
+//
+//	v3.<route>.<dns>.<certificate>
+//
+// Each component is a 16-hex-digit digest, or "-" when it could not be
+// observed (a resolver timeout or failure, a certificate that could not be
+// inspected). A definite NXDOMAIN answer is an observation.
+const domainEvidenceUnobserved = "-"
+
+type domainEvidence struct {
+	Route, DNS, Certificate string
+}
+
+func (e domainEvidence) String() string {
+	return "v3." + e.Route + "." + e.DNS + "." + e.Certificate
+}
+
+// complete reports whether every component was observed.
+func (e domainEvidence) complete() bool {
+	return e.DNS != domainEvidenceUnobserved && e.Certificate != domainEvidenceUnobserved
+}
+
+func parseDomainEvidence(value string) (domainEvidence, bool) {
+	parts := strings.Split(value, ".")
+	if len(parts) != 4 || parts[0] != "v3" {
+		return domainEvidence{}, false
+	}
+	evidence := domainEvidence{Route: parts[1], DNS: parts[2], Certificate: parts[3]}
+	valid := func(component string, unobservable bool) bool {
+		if component == domainEvidenceUnobserved {
+			return unobservable
+		}
+		if len(component) != 16 {
+			return false
+		}
+		_, err := hex.DecodeString(component)
+		return err == nil
+	}
+	if !valid(evidence.Route, false) || !valid(evidence.DNS, true) || !valid(evidence.Certificate, true) {
+		return domainEvidence{}, false
+	}
+	return evidence, true
+}
+
+func evidenceDigest(parts ...string) string {
+	digest := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(digest[:8])
 }
 
 // domainConnectionEvidence fingerprints what a visitor confirmation vouches
-// for: the published route, the network mode, the DNS answers and the
-// certificate's identity (the SHA-256 of its leaf). Behind a proxy or load
-// balancer, edge addresses rotate and are not this server's, so DNS counts
-// only as answered, and the certificate on this server is recorded as the
-// origin certificate, separately from the visitor-facing one, which this
-// server cannot see. A certificate that was not inspected (web servers that
-// manage their own certificates) is recorded as uninspected.
+// for. Route: the route, its state and the network mode. DNS: for a direct
+// connection the sorted answers; behind a proxy or load balancer edge
+// addresses rotate and are not this server's, so only whether the name
+// resolves. Certificate: the SHA-256 of the leaf, recorded as the origin
+// certificate behind a proxy or load balancer (the visitor-facing one is
+// outside this server's view), or "uninspected" where the web server
+// manages its own certificate.
 func domainConnectionEvidence(route RouteDesired, networkMode string, ips []net.IPAddr, lookupErr error, certificate *siteTLSDiagnostic) string {
-	parts := []string{"v2", route.Name, route.State, networkMode}
+	evidence := domainEvidence{Route: evidenceDigest("route", route.Name, route.State, networkMode)}
+	var dnsErr *net.DNSError
 	switch {
+	case lookupErr != nil && errors.As(lookupErr, &dnsErr) && dnsErr.IsNotFound:
+		evidence.DNS = evidenceDigest("dns", "nxdomain")
 	case lookupErr != nil:
-		parts = append(parts, "dns=unavailable")
+		evidence.DNS = domainEvidenceUnobserved
 	case networkMode == domainNetworkDirect:
 		records := make([]string, 0, len(ips))
 		for _, address := range ips {
 			records = append(records, address.IP.String())
 		}
 		sort.Strings(records)
-		parts = append(parts, "dns="+strings.Join(records, ","))
+		evidence.DNS = evidenceDigest("dns", strings.Join(records, ","))
 	default:
-		parts = append(parts, "dns=answered")
+		evidence.DNS = evidenceDigest("dns", "answered")
 	}
 	label := "certificate"
 	if networkMode != domainNetworkDirect {
 		label = "origin_certificate"
 	}
-	if certificate == nil {
-		parts = append(parts, label+"=uninspected")
-	} else {
+	switch {
+	case certificate == nil:
+		evidence.Certificate = evidenceDigest(label, "uninspected")
+	case certificate.Status == "unknown":
+		evidence.Certificate = domainEvidenceUnobserved
+	default:
 		state := "ok"
 		if domainConnectionFailureStatuses[certificate.Status] {
 			state = "failing"
@@ -365,10 +429,9 @@ func domainConnectionEvidence(route RouteDesired, networkMode string, ips []net.
 		if certificate.Fingerprint != "" {
 			identity = "sha256:" + certificate.Fingerprint
 		}
-		parts = append(parts, label+"="+identity+":"+state)
+		evidence.Certificate = evidenceDigest(label, identity, state)
 	}
-	digest := sha256.Sum256([]byte(strings.Join(parts, "\n")))
-	return hex.EncodeToString(digest[:16])
+	return evidence.String()
 }
 
 func domainReadinessFrom(route RouteDesired, networkMode string, checks []domainConnectionCheck, visitorState, evidence string, now time.Time) domainReadiness {
@@ -386,6 +449,10 @@ func domainReadinessFrom(route RouteDesired, networkMode string, checks []domain
 			readiness.DNS = "failed"
 		case observed:
 			readiness.DNS = "ready"
+		case status["ipv4"] == "ready" && status["ipv6"] == "unconfirmed":
+			// IPv4 matches; a published IPv6 address cannot be compared
+			// without STEPANEL_PUBLIC_IPV6. Unverified, not misconfigured.
+			readiness.DNS = "unverified"
 		}
 		switch {
 		case failing("https"):
@@ -403,7 +470,7 @@ func domainReadinessFrom(route RouteDesired, networkMode string, checks []domain
 	}
 	readiness.Configured = route.State == "applied" && readiness.DNS != "failed" && readiness.Certificate != "failed"
 	if networkMode == domainNetworkDirect {
-		readiness.Configured = readiness.Configured && readiness.DNS == "ready" &&
+		readiness.Configured = readiness.Configured && (readiness.DNS == "ready" || readiness.DNS == "unverified") &&
 			(readiness.Certificate == "ready" || readiness.Certificate == "uninspected")
 	}
 	readiness.Ready = readiness.Configured && confirmed
@@ -416,46 +483,67 @@ var domainConnectionFailureStatuses = map[string]bool{
 	"attention": true, "pending": true, "missing": true, "failed": true, "expired": true, "hostname_mismatch": true,
 }
 
-// visitorAccessCheck reports the operator's browser confirmation and its
-// state: "confirmed", "pending" or "stale". The confirmation is historical
-// evidence bound to the observation it was given for: it counts only while
-// the route is published, within seven days, while the current evidence
-// fingerprint matches, and while no current check fails. Once the evidence
-// changes (DNS answers, certificate, network mode or route state), the
-// customer must test and confirm again; the check stays read-only.
-func visitorAccessCheck(route RouteDesired, evidence string, checks []domainConnectionCheck, networkMode string, now time.Time) (domainConnectionCheck, string) {
+// visitorAccessCheck reports the operator's browser confirmation, its state
+// ("confirmed", "pending", "stale" or "unverified") and, when stale, why. The
+// confirmation is historical evidence bound to the observation it was given
+// for, component by component: it counts only while the route is published,
+// within seven days, and while every component matches. A component this
+// server observed that changed, or whose check fails, contradicts it; a
+// component it could not observe neither confirms nor contradicts it. The
+// check stays read-only.
+func visitorAccessCheck(route RouteDesired, evidence string, checks []domainConnectionCheck, networkMode string, now time.Time) (domainConnectionCheck, string, string) {
 	check := domainConnectionCheck{Key: "visitor_access", Label: "Visitor access", Status: "pending", Detail: "Open the HTTPS test below from your browser. Confirm this website loads without a certificate warning before using WordPress Admin."}
 	verifiedAt := route.VisitorAccessVerifiedAt
-	if verifiedAt.IsZero() || now.Sub(verifiedAt) >= 7*24*time.Hour {
-		return check, "pending"
+	if verifiedAt.IsZero() || now.Sub(verifiedAt) >= visitorConfirmationLifetime {
+		return check, "pending", ""
 	}
-	stale := func(detail string) (domainConnectionCheck, string) {
+	stale := func(detail string) (domainConnectionCheck, string, string) {
 		check.Status = "attention"
 		check.Detail = "Visitor access was confirmed from a browser on " + verifiedAt.UTC().Format(time.RFC1123) + ", but " + detail + " Test HTTPS from your browser again and confirm again."
-		return check, "stale"
+		return check, "stale", detail
 	}
 	if route.State != "applied" {
 		return stale("this domain's web-server route is not currently published.")
 	}
-	for _, current := range checks {
+	confirmed, okConfirmed := parseDomainEvidence(route.VisitorAccessEvidence)
+	current, okCurrent := parseDomainEvidence(evidence)
+	if !okConfirmed || !okCurrent || !confirmed.complete() {
+		return stale("it was recorded before the current evidence format.")
+	}
+	if current.Route != confirmed.Route {
+		return stale("the route or network setup has changed since then.")
+	}
+	dnsObserved := current.DNS != domainEvidenceUnobserved
+	certificateObserved := current.Certificate != domainEvidenceUnobserved
+	for _, observed := range checks {
 		relevant := false
-		switch current.Key {
+		switch observed.Key {
 		case "ipv4", "ipv6":
-			relevant = networkMode == domainNetworkDirect || current.Status == "pending"
+			relevant = dnsObserved && (networkMode == domainNetworkDirect || observed.Status == "pending")
 		case "https":
-			relevant = networkMode == domainNetworkDirect
+			relevant = certificateObserved && networkMode == domainNetworkDirect
 		}
-		if relevant && domainConnectionFailureStatuses[current.Status] {
-			return stale("the current " + current.Label + " check shows a problem. Fix it first.")
+		if relevant && domainConnectionFailureStatuses[observed.Status] {
+			return stale("the current " + observed.Label + " check shows a problem. Fix it first.")
 		}
 	}
-	if route.VisitorAccessEvidence == "" || route.VisitorAccessEvidence != evidence {
-		return stale("the DNS, certificate or network setup has changed since then.")
+	if dnsObserved && current.DNS != confirmed.DNS {
+		return stale("the domain's DNS answers have changed since then.")
+	}
+	if certificateObserved && current.Certificate != confirmed.Certificate {
+		return stale("the certificate has changed since then.")
+	}
+	if !dnsObserved || !certificateObserved {
+		check.Detail = "Visitor access was confirmed from a browser on " + verifiedAt.UTC().Format(time.RFC1123) + ", but StePanel could not re-check the DNS or certificate just now. Check again shortly."
+		return check, "unverified", ""
 	}
 	check.Status = "ready"
 	check.Detail = "An administrator or account owner confirmed the website loaded over HTTPS from their browser within the last seven days, and the DNS and certificate checks have not changed since. This is an operator check, not independent monitoring."
-	return check, "confirmed"
+	return check, "confirmed", ""
 }
+
+// visitorConfirmationLifetime is how long a browser confirmation counts.
+const visitorConfirmationLifetime = 7 * 24 * time.Hour
 
 var (
 	errDomainNetworkModeChanged = errors.New("domain network mode changed")
@@ -544,6 +632,10 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 			http.Error(w, "current DNS or certificate checks show a problem; fix it before confirming visitor access", http.StatusConflict)
 			return
 		}
+		if observed, ok := parseDomainEvidence(current.Readiness.Evidence); !ok || !observed.complete() {
+			http.Error(w, "StePanel could not check this domain's DNS or certificate just now; check the domain again before confirming visitor access", http.StatusConflict)
+			return
+		}
 		if input.Evidence == "" || input.Evidence != current.Readiness.Evidence {
 			http.Error(w, "the domain checks changed after you reviewed them; check the domain again before confirming visitor access", http.StatusConflict)
 			return
@@ -595,110 +687,4 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 		TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "domain.visitor_access.confirmed", routeName, fmt.Sprintf("site=%s domain=%s mode=%s evidence=%s", site, input.Domain, saved.NetworkMode, saved.VisitorAccessEvidence))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"site": site, "domain": input.Domain, "network_mode": saved.NetworkMode, "visitor_access_verified_at": saved.VisitorAccessVerifiedAt})
-}
-
-// errVisitorConfirmationReplaced means a newer confirmation or setting was
-// saved while the reconciler was observing; it is left alone.
-var errVisitorConfirmationReplaced = errors.New("visitor confirmation was replaced")
-
-// visitorConfirmationReviewInterval is how often every confirmed route is
-// observed again, in addition to reviews diagnostic requests ask for.
-const visitorConfirmationReviewInterval = 15 * time.Minute
-
-// requestVisitorConfirmationReview asks the reconciler to observe one route
-// again soon. It never blocks and never writes.
-func (a *App) requestVisitorConfirmationReview(routeName string) {
-	if a.visitorConfirmationReviews == nil {
-		return
-	}
-	select {
-	case a.visitorConfirmationReviews <- routeName:
-	default: // A sweep is already due; it covers this route.
-	}
-}
-
-// runVisitorConfirmationReconciler withdraws browser confirmations that
-// current evidence contradicts, so a confirmation never revives when a
-// temporary DNS or certificate change is reversed. Diagnostic GETs stay
-// read-only and only request reviews.
-func (a *App) runVisitorConfirmationReconciler(ctx context.Context) {
-	ticker := time.NewTicker(visitorConfirmationReviewInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case name := <-a.visitorConfirmationReviews:
-			a.reconcileVisitorConfirmations(ctx, map[string]bool{name: true})
-		case <-ticker.C:
-			a.reconcileVisitorConfirmations(ctx, nil)
-		}
-	}
-}
-
-// reconcileVisitorConfirmations observes each confirmed route (or only the
-// named ones) independently and durably clears the confirmation when the
-// observation contradicts it: the route is not published, a relevant check
-// fails, or the evidence changed (DNS answers, an NXDOMAIN, the
-// certificate's identity or the network mode). An observation that could
-// not see DNS or the certificate is not a contradiction. It returns the
-// routes whose confirmation was withdrawn.
-func (a *App) reconcileVisitorConfirmations(ctx context.Context, only map[string]bool) []string {
-	if a.Routes == nil {
-		return nil
-	}
-	var withdrawn []string
-	for _, route := range a.Routes.list() {
-		if ctx.Err() != nil {
-			break
-		}
-		if route.VisitorAccessVerifiedAt.IsZero() || (only != nil && !only[route.Name]) {
-			continue
-		}
-		mode := route.NetworkMode
-		if mode == "" {
-			mode = domainNetworkDirect
-		}
-		observed := a.observeDomainConnection(ctx, route, mode)
-		if observed.Readiness.VisitorAccess != "stale" || observed.incomplete {
-			continue
-		}
-		if err := a.withdrawVisitorConfirmation(ctx, route, observed.Readiness.Evidence); err != nil {
-			if !errors.Is(err, errVisitorConfirmationReplaced) && !errors.Is(err, errRouteNotConnected) {
-				log.Printf("withdraw contradicted visitor confirmation for route %s: %v", route.Name, err)
-			}
-			continue
-		}
-		withdrawn = append(withdrawn, route.Name)
-	}
-	return withdrawn
-}
-
-// withdrawVisitorConfirmation clears the confirmation the reconciler
-// observed, under the same site lock as the confirmation endpoint, and only
-// if it is still exactly that confirmation.
-func (a *App) withdrawVisitorConfirmation(ctx context.Context, observed RouteDesired, currentEvidence string) error {
-	lockCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	_, release, err := a.acquireSiteMutationLocksContext(lockCtx, observed.Site, "domain-connection:"+observed.Name)
-	if err != nil {
-		return fmt.Errorf("lock site: %w", err)
-	}
-	defer release()
-	_, err = a.Routes.updateSettings(observed.Name, observed.Site, observed.Domain, func(current *RouteDesired) error {
-		if !current.VisitorAccessVerifiedAt.Equal(observed.VisitorAccessVerifiedAt) || current.VisitorAccessEvidence != observed.VisitorAccessEvidence {
-			return errVisitorConfirmationReplaced
-		}
-		current.VisitorAccessVerifiedAt = time.Time{}
-		current.VisitorAccessEvidence = ""
-		return nil
-	})
-	if err != nil {
-		if !errors.Is(err, errVisitorConfirmationReplaced) && !errors.Is(err, errRouteNotConnected) {
-			a.observeStateError(state.NewPersistenceError("save_route", err, "failed to withdraw a contradicted visitor confirmation for "+observed.Name))
-		}
-		return err
-	}
-	TelemetryAudit(a.Config.AuditLog, "system", "domain.visitor_access.withdrawn", observed.Name, fmt.Sprintf("site=%s domain=%s confirmed_evidence=%s observed_evidence=%s route_state=%s", observed.Site, observed.Domain, observed.VisitorAccessEvidence, currentEvidence, observed.State))
-	return nil
 }

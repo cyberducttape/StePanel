@@ -513,14 +513,20 @@ async function renderWordPressReadiness(container, { site, ctx, domain, adminURL
     el('span', { className: 'wordpress-readiness-marker', 'aria-hidden': 'true' }, state === 'done' ? '✓' : state === 'problem' ? '!' : '–'),
     el('span', {}, [el('strong', {}, label), detail ? el('small', {}, detail) : null]),
   ]);
+  // Three separate verdicts: application health (the WordPress database),
+  // server configuration (route, DNS, certificate) and public access (a
+  // browser confirmation). Only all three together are reported as ready.
+  const databaseState = appDatabase && appDatabase.status === 'connected' ? 'connected'
+    : appDatabase && appDatabase.status === 'failed' ? 'failed' : 'unverified';
   const rows = [row('done', 'WordPress installation complete')];
-  if (appDatabase && appDatabase.status === 'connected') rows.push(row('done', 'Database connected'));
-  else if (appDatabase && appDatabase.status === 'failed') rows.push(row('problem', 'Database connection failed', appDatabase.detail || 'WordPress could not connect to its database.'));
-  else if (appDatabase && appDatabase.status !== 'not_applicable') rows.push(row('unknown', 'Database connection not verified'));
+  if (databaseState === 'connected') rows.push(row('done', 'Database connected'));
+  else if (databaseState === 'failed') rows.push(row('problem', 'Database connection failed', appDatabase.detail || 'WordPress could not connect to its database.'));
+  else rows.push(row('unknown', 'Database connection not verified', (appDatabase && appDatabase.detail) || 'StePanel could not check WordPress’s database connection.'));
   rows.push(routePublished
     ? row('done', 'Web server route published')
     : row('problem', 'Web server route not published', `StePanel has not finished publishing the web-server route for ${domain} (state: ${readiness.route_state || 'unknown'}).`));
   if (readiness.dns === 'ready') rows.push(row('done', 'DNS configuration verified'));
+  else if (readiness.dns === 'unverified') rows.push(row('unknown', 'IPv4 verified; IPv6 not verified', 'The IPv4 address points to this server. StePanel has no expected IPv6 address to compare the AAAA record with; your browser test covers it.'));
   else if (readiness.dns === 'failed') rows.push(row('problem', 'DNS does not point to this server', 'Check the A and AAAA records with your hosting provider before changing DNS.'));
   else rows.push(row('unknown', proxied ? 'DNS managed by your proxy or load balancer' : 'DNS not verified', proxied
     ? 'This server cannot compare your provider’s addresses with its own.'
@@ -540,15 +546,25 @@ async function renderWordPressReadiness(container, { site, ctx, domain, adminURL
   const testLink = el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Test website connection');
   let summary;
   let actions;
-  if (readiness.ready === true) {
+  const tryAdmin = (label) => el('a', { className: 'quiet-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, label);
+  if (databaseState === 'failed') {
+    // A working domain does not make a working WordPress: repair comes first.
+    summary = 'WordPress cannot connect to its database, so visitors will see a database error even if the domain and HTTPS work. Check the database credentials in wp-config.php and that the database server is running, then retry the check.';
+    actions = [
+      el('a', { className: 'primary-action', href: workspaceHash(site, 'databases') }, 'Review the database'),
+      button('Retry the check', retry, { className: 'quiet-action' }),
+    ];
+  } else if (readiness.ready === true && databaseState === 'connected') {
     summary = 'Your website is configured and a browser confirmed visitors can open it over HTTPS.';
     actions = [el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin')];
+  } else if (readiness.ready === true) {
+    summary = 'Your domain is configured and a browser confirmed visitors can open it over HTTPS, but StePanel could not verify WordPress’s database connection. Open your website to check that WordPress loads.';
+    actions = [tryAdmin('Try WordPress Admin'), button('Retry the check', retry, { className: 'quiet-action' })];
   } else if (readiness.configured === true) {
-    summary = 'Your website is configured. Open your website from your browser to confirm that visitors can access it.';
-    actions = [
-      testLink,
-      el('a', { className: 'quiet-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Try WordPress Admin'),
-    ];
+    summary = databaseState === 'connected'
+      ? 'Your website is configured. Open your website from your browser to confirm that visitors can access it.'
+      : 'Your domain is configured, but StePanel could not verify WordPress’s database connection. Open your website from your browser to confirm that visitors can access it.';
+    actions = [testLink, tryAdmin('Try WordPress Admin')];
   } else {
     summary = 'Your website is not fully configured yet. Fix the items marked above before opening WordPress Admin.';
     actions = [el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Review DNS and TLS')];

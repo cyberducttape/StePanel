@@ -77,6 +77,7 @@ type Config struct {
 	AlertWebhookURL, AlertWebhookSecret                                           string
 	SupportURL, SupportEmail                                                      string
 	PublicIPv4                                                                    string
+	PublicIPv6                                                                    string
 	AlertEmailTo, AlertEmailFrom, AlertSMTPHost, AlertSMTPUser, AlertSMTPPassword string
 	AlertSMTPPort                                                                 int
 	TLSAlreadyTerminated                                                          bool
@@ -321,6 +322,12 @@ func LoadConfig() Config {
 	c.SupportURL = strings.TrimSpace(os.Getenv("STEPANEL_SUPPORT_URL"))
 	c.SupportEmail = strings.TrimSpace(os.Getenv("STEPANEL_SUPPORT_EMAIL"))
 	c.PublicIPv4 = strings.TrimSpace(os.Getenv("STEPANEL_PUBLIC_IPV4"))
+	// The public IPv6 address visitors should reach, if any; domain checks
+	// compare AAAA records with it.
+	c.PublicIPv6 = strings.TrimSpace(os.Getenv("STEPANEL_PUBLIC_IPV6"))
+	if ip := net.ParseIP(c.PublicIPv6); ip != nil && strings.Contains(c.PublicIPv6, ":") {
+		c.PublicIPv6 = ip.String()
+	}
 	c.AlertEmailTo = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_EMAIL_TO"))
 	c.AlertEmailFrom = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_EMAIL_FROM"))
 	c.AlertSMTPHost = strings.TrimSpace(os.Getenv("STEPANEL_ALERT_SMTP_HOST"))
@@ -428,6 +435,9 @@ func ValidateConfig(c Config) error {
 		if !validPublicIPv4(c.PublicIPv4) {
 			problems = append(problems, errors.New("STEPANEL_PUBLIC_IPV4 must be a public IPv4 address"))
 		}
+	}
+	if c.PublicIPv6 != "" && !validPublicIPv6(c.PublicIPv6) {
+		problems = append(problems, errors.New("STEPANEL_PUBLIC_IPV6 must be a public IPv6 address"))
 	}
 	if c.WorkerMode != "embedded" && c.WorkerMode != "external" {
 		problems = append(problems, errors.New("STEPANEL_WORKER_MODE must be embedded or external"))
@@ -801,6 +811,24 @@ func validPublicIPv4(value string) bool {
 		return false
 	}
 	for _, raw := range nonPublicIPv4Prefixes {
+		_, prefix, err := net.ParseCIDR(raw)
+		if err == nil && prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// nonPublicIPv6Prefixes are global-unicast ranges that never carry public
+// website traffic: documentation, discard-only, NAT64, Teredo, 6to4 and ORCHID.
+var nonPublicIPv6Prefixes = []string{"2001:db8::/32", "100::/64", "64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2002::/16", "2001:10::/28", "2001:20::/28"}
+
+func validPublicIPv6(value string) bool {
+	ip := net.ParseIP(value)
+	if ip == nil || !strings.Contains(value, ":") || ip.To4() != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, raw := range nonPublicIPv6Prefixes {
 		_, prefix, err := net.ParseCIDR(raw)
 		if err == nil && prefix.Contains(ip) {
 			return false

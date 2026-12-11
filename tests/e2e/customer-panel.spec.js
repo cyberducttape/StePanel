@@ -231,7 +231,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let wordpressTLSStatus = 'valid';
   await page.route('**/api/wordpress/status/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(wordpressMainStatus) }));
   await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"installed","installed":true,"wp_cli":false}' }));
-  await page.route('**/api/sites/diagnostics/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tls: [{ domain: 'main.example.org', status: wordpressTLSStatus }] }) }));
+  let mainAppDatabase = { status: 'connected' };
+  let mainIPv6Status = 'ready';
+  await page.route('**/api/sites/diagnostics/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tls: [{ domain: 'main.example.org', status: wordpressTLSStatus }], ...(mainAppDatabase ? { application_database_connectivity: mainAppDatabase } : {}) }) }));
   await page.route('**/api/sites/domain-connection/e2e-main**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ checks: [{ key: 'ipv4', status: 'ready' }, { key: 'ipv6', status: 'ready' }] }) }));
   await page.route('**/api/deployments?site=e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"deployments":[]}' }));
   await page.route('**/api/sites/suspensions', (route) => {
@@ -545,6 +547,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       if (mode === 'direct') {
         if (failingStatus(status.ipv4) || failingStatus(status.ipv6)) dns = 'failed';
         else if (status.ipv4 === 'ready' && ['ready', 'not_applicable'].includes(status.ipv6)) dns = 'ready';
+        else if (status.ipv4 === 'ready' && status.ipv6 === 'unconfirmed') dns = 'unverified';
         if (failingStatus(status.https)) certificate = 'failed';
         else if (['valid', 'expiring'].includes(status.https)) certificate = 'ready';
         else if (status.https === 'not_tested') certificate = 'uninspected';
@@ -552,7 +555,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
         dns = 'failed';
       }
       let configured = dns !== 'failed' && certificate !== 'failed';
-      if (mode === 'direct') configured = configured && dns === 'ready' && ['ready', 'uninspected'].includes(certificate);
+      if (mode === 'direct') configured = configured && ['ready', 'unverified'].includes(dns) && ['ready', 'uninspected'].includes(certificate);
       return { route_state: 'applied', dns, certificate, visitor_access: confirmed ? 'confirmed' : 'pending', configured, ready: configured && confirmed, evidence, collected_at: new Date().toISOString() };
     };
     if (isMain) {
@@ -561,7 +564,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       const evidence = mainEvidence();
       const confirmed = Boolean(mainVisitorAccessAt) && mainVisitorEvidence === evidence;
       const checks = [
-        { key: 'ipv4', status: mainMode === 'direct' ? 'ready' : 'unconfirmed', detail: mainMode === 'direct' ? 'A record matches.' : 'CDN addresses cannot be compared with this server.' }, { key: 'ipv6', status: mainMode === 'direct' ? 'ready' : 'unconfirmed', detail: 'IPv6 routing is managed by your provider.' },
+        { key: 'ipv4', status: mainMode === 'direct' ? 'ready' : 'unconfirmed', detail: mainMode === 'direct' ? 'A record matches.' : 'CDN addresses cannot be compared with this server.' }, { key: 'ipv6', status: mainMode === 'direct' ? mainIPv6Status : 'unconfirmed', detail: 'IPv6 routing is managed by your provider.' },
         { key: 'https', status: mainMode === 'direct' ? wordpressTLSStatus : 'unconfirmed' },
         { key: 'visitor_access', status: confirmed ? 'ready' : 'pending' },
       ];
@@ -787,6 +790,44 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // other evidence: configured, not yet confirmed.
   await expect(readinessCard.getByRole('link', { name: 'Try WordPress Admin' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
+  const reloadOverview = async () => {
+    await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+    await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
+  };
+  // A working dual-stack site: IPv4 matches, the published IPv6 address has
+  // no expected value to compare with. It is unverified, not misconfigured,
+  // so a browser confirmation makes it ready.
+  mainIPv6Status = 'unconfirmed';
+  mainVisitorAccessAt = new Date().toISOString();
+  mainVisitorEvidence = 'main:direct:valid';
+  await reloadOverview();
+  await expect(readinessCard).toContainText('IPv4 verified; IPv6 not verified');
+  await expect(readinessCard).toContainText('Public HTTPS access confirmed');
+  await expect(readinessCard).toContainText('Your website is configured and a browser confirmed visitors can open it over HTTPS.');
+  await expect(readinessCard.getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
+  // A working domain does not make a working WordPress: a failed database
+  // connection replaces the success summary with repair guidance.
+  mainAppDatabase = { status: 'failed', detail: 'WordPress could not reach its database server.' };
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Database connection failed');
+  await expect(readinessCard).toContainText('WordPress could not reach its database server.');
+  await expect(readinessCard).toContainText('WordPress cannot connect to its database');
+  await expect(readinessCard).not.toContainText('Your website is configured and a browser confirmed');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: /WordPress Admin/ })).toHaveCount(0);
+  await expect(readinessCard.getByRole('link', { name: 'Review the database' })).toHaveAttribute('href', '#site=e2e-main&tab=databases');
+  await expect(readinessCard.getByRole('button', { name: 'Retry the check' })).toBeVisible();
+  // A missing database observation is shown, never omitted, and keeps the
+  // admin link an attempt rather than the ready action.
+  mainAppDatabase = null;
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Database connection not verified');
+  await expect(readinessCard).toContainText('StePanel could not verify WordPress’s database connection');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
+  await expect(readinessCard.getByRole('link', { name: 'Try WordPress Admin' })).toBeVisible();
+  mainAppDatabase = { status: 'connected' };
+  mainIPv6Status = 'ready';
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Database connected');
   await expect(page.locator('#siteDetail .wordpress-password-reset')).toBeVisible();
   customerOperatorOnlyRequests.length = 0;
   let resetRequest;
