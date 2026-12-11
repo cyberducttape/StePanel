@@ -766,6 +766,14 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 		_, err := tx.Exec(`ALTER TABLE desired_routes ADD COLUMN visitor_access_evidence TEXT NOT NULL DEFAULT ''`)
 		return err
 	}),
+	// How a proxy reaches the origin decides whether the origin certificate
+	// matters. Existing routes start unknown ('').
+	migration.NewMigrationWithCheck(51, "record how a proxy reaches the origin", func(tx *sql.Tx) (bool, error) {
+		return controlPlaneColumnExists(tx, "desired_routes", "origin_transport")
+	}, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`ALTER TABLE desired_routes ADD COLUMN origin_transport TEXT NOT NULL DEFAULT ''`)
+		return err
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,17 +100,19 @@ func TestDomainRoutingChecksFlagMismatchedOrUnknownAddresses(t *testing.T) {
 			t.Fatalf("IPv4 check = %+v", checks[0])
 		}
 	})
-	// STP-1211-009: no answer from the resolver is not a DNS problem; a name
-	// that does not exist is, with its own guidance.
+	// STP-1211-009: no answer from the resolver is not a DNS problem; an
+	// answer without address records is, with its own guidance.
 	t.Run("resolver failure is unknown, not a DNS problem", func(t *testing.T) {
 		checks := domainRoutingChecks(nil, errors.New("resolver unavailable"), "203.0.113.20", "", domainNetworkDirect)
 		if checks[0].Status != "unknown" || checks[1].Status != "unknown" || !strings.Contains(checks[0].Detail, "does not mean the record is wrong") {
 			t.Fatalf("DNS checks = %+v", checks[:2])
 		}
 	})
-	t.Run("nonexistent domain is a DNS problem", func(t *testing.T) {
+	// STP-1211-015: IsNotFound covers both NXDOMAIN and a name without
+	// address records, so the guidance claims neither.
+	t.Run("no address records is a DNS problem", func(t *testing.T) {
 		checks := domainRoutingChecks(nil, &net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}, "203.0.113.20", "", domainNetworkDirect)
-		if checks[0].Status != "pending" || !strings.Contains(checks[0].Detail, "does not exist") {
+		if checks[0].Status != "pending" || !strings.Contains(checks[0].Detail, "No usable A or AAAA records") || strings.Contains(checks[0].Detail, "does not exist") || strings.Contains(checks[0].Detail, "expired") {
 			t.Fatalf("DNS checks = %+v", checks[:2])
 		}
 	})
@@ -404,12 +408,118 @@ func TestDomainReadinessUsesOneObservation(t *testing.T) {
 	if got := domainReadinessFrom(applied, domainNetworkDirect, expired, "confirmed", "e", "", now); got.Ready || got.Configured || got.Certificate != "failed" {
 		t.Fatalf("expired certificate reported ready: %+v", got)
 	}
+	// STP-1211-014: behind a proxy, a failing origin certificate counts
+	// according to how the proxy connects.
 	proxied := []domainConnectionCheck{{Key: "ipv4", Status: "unconfirmed"}, {Key: "https", Status: "unconfirmed"}, {Key: "origin_https", Status: "expired"}}
-	if got := domainReadinessFrom(applied, domainNetworkProxy, proxied, "pending", "e", "", now); got.Ready || !got.Configured || got.OriginCertificate != "expired" || got.Certificate != "unconfirmed" {
-		t.Fatalf("unconfirmed proxied domain = %+v", got)
+	for transport, want := range map[string]struct {
+		configured bool
+		problem    string
+	}{
+		"":                           {false, "transport_unknown"},
+		originTransportHTTPSVerified: {false, "certificate_rejected"},
+		originTransportHTTPS:         {true, ""},
+		originTransportHTTP:          {true, ""},
+	} {
+		route := applied
+		route.OriginTransport = transport
+		got := domainReadinessFrom(route, domainNetworkProxy, proxied, "confirmed", "e", "", now)
+		if got.Configured != want.configured || got.Ready != want.configured || got.OriginProblem != want.problem || got.OriginCertificate != "expired" || got.DNS != "unconfirmed" {
+			t.Fatalf("proxied domain, transport %q, expired origin certificate = %+v", transport, got)
+		}
+		if block := visitorConfirmationBlock(route, got); strings.Contains(block, "proxy") == want.configured {
+			t.Fatalf("transport %q: confirmation block %q", transport, block)
+		}
 	}
-	if got := domainReadinessFrom(applied, domainNetworkProxy, proxied, "confirmed", "e", "", now); !got.Ready || got.DNS != "unconfirmed" {
+	healthy := []domainConnectionCheck{{Key: "ipv4", Status: "unconfirmed"}, {Key: "https", Status: "unconfirmed"}, {Key: "origin_https", Status: "valid"}}
+	if got := domainReadinessFrom(applied, domainNetworkProxy, healthy, "pending", "e", "", now); got.Ready || !got.Configured || got.OriginTransport != "unknown" || got.OriginProblem != "" {
+		t.Fatalf("unconfirmed proxied domain with a valid origin certificate = %+v", got)
+	}
+	if got := domainReadinessFrom(applied, domainNetworkProxy, healthy, "confirmed", "e", "", now); !got.Ready || got.Availability != "not_monitored" {
 		t.Fatalf("confirmed proxied domain = %+v", got)
+	}
+}
+
+// STP-1211-014: the origin transport is saved per route, survives a
+// restart, is cleared for a direct connection, and changing it withdraws
+// the visitor confirmation.
+func TestOriginTransportIsSavedAndChangesTheEvidence(t *testing.T) {
+	journey := newCustomerJourney(t)
+	app := journey.f.app
+	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
+		t.Fatal(err)
+	}
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	if err := app.Routes.save(route); err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/sites/domain-connection/demo", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), apiTokenUsernameKey{}, "customer"))
+		response := httptest.NewRecorder()
+		app.domainConnectionStatus(response, req)
+		return response
+	}
+	if response := post(`{"domain":"example.com","network_mode":"proxy","origin_transport":"https_verified"}`); response.Code != http.StatusOK {
+		t.Fatalf("save transport = %d %s", response.Code, response.Body.String())
+	}
+	if got := storedRoute(t, app); got.OriginTransport != originTransportHTTPSVerified || got.NetworkMode != domainNetworkProxy {
+		t.Fatalf("saved route = %+v", got)
+	}
+	if got := reopenedRoutes(t, app); func() string {
+		for _, r := range got.list() {
+			if r.Name == route.Name {
+				return r.OriginTransport
+			}
+		}
+		return "missing"
+	}() != originTransportHTTPSVerified {
+		t.Fatal("the origin transport did not survive a restart")
+	}
+	// Omitting it keeps it; a lifecycle transition keeps it.
+	if response := post(`{"domain":"example.com","network_mode":"proxy"}`); response.Code != http.StatusOK || storedRoute(t, app).OriginTransport != originTransportHTTPSVerified {
+		t.Fatalf("saving without origin_transport changed it: %d %+v", response.Code, storedRoute(t, app))
+	}
+	if _, err := app.Routes.transition(route.Name, "demo", "example.com", "applied", ""); err != nil || storedRoute(t, app).OriginTransport != originTransportHTTPSVerified {
+		t.Fatalf("a route transition lost the origin transport: %v", err)
+	}
+	// Changing it changes the route evidence and clears a confirmation.
+	withConfirmation := storedRoute(t, app)
+	before := domainConnectionEvidence(withConfirmation, domainNetworkProxy, nil, errors.New("x"), nil)
+	if _, err := app.Routes.updateSettings(route.Name, "demo", "example.com", func(r *RouteDesired) error {
+		r.VisitorAccessVerifiedAt, r.VisitorAccessEvidence = time.Now().UTC(), before
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if response := post(`{"domain":"example.com","network_mode":"proxy","origin_transport":"http"}`); response.Code != http.StatusOK {
+		t.Fatalf("change transport = %d", response.Code)
+	}
+	changed := storedRoute(t, app)
+	if !changed.VisitorAccessVerifiedAt.IsZero() || changed.OriginTransport != originTransportHTTP {
+		t.Fatalf("changing the origin transport kept the confirmation: %+v", changed)
+	}
+	if after := domainConnectionEvidence(changed, domainNetworkProxy, nil, errors.New("x"), nil); after == before {
+		t.Fatal("the origin transport is not part of the route evidence")
+	}
+	// Unset transport keeps the evidence recorded before the setting existed.
+	unset := changed
+	unset.OriginTransport = ""
+	legacy := domainEvidence{Route: evidenceDigest("route", unset.Name, unset.State, domainNetworkProxy)}
+	if parsed, _ := parseDomainEvidence(domainConnectionEvidence(unset, domainNetworkProxy, nil, errors.New("x"), nil)); parsed.Route != legacy.Route {
+		t.Fatal("an unset origin transport changed existing route evidence")
+	}
+	// A direct connection has none; invalid values are refused.
+	if response := post(`{"domain":"example.com","network_mode":"direct"}`); response.Code != http.StatusOK || storedRoute(t, app).OriginTransport != "" {
+		t.Fatalf("switching to direct kept the origin transport: %+v", storedRoute(t, app))
+	}
+	for _, body := range []string{
+		`{"domain":"example.com","network_mode":"proxy","origin_transport":"ftp"}`,
+		`{"domain":"example.com","network_mode":"direct","origin_transport":"http"}`,
+		`{"domain":"example.com","network_mode":"proxy","origin_transport":"http","visitor_access_verified":true,"evidence":"x"}`,
+	} {
+		if response := post(body); response.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s = %d, want 422", body, response.Code)
+		}
 	}
 }
 
@@ -705,8 +815,8 @@ func TestDNSProblemsAreToldApart(t *testing.T) {
 	lookupDomainIPAddresses = func(context.Context, string) ([]net.IPAddr, error) {
 		return nil, &net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}
 	}
-	if got := getDomainConnection(t, app, "customer").Readiness; got.DNS != "failed" || got.DNSProblem != "nxdomain" {
-		t.Fatalf("NXDOMAIN = dns %q problem %q", got.DNS, got.DNSProblem)
+	if got := getDomainConnection(t, app, "customer").Readiness; got.DNS != "failed" || got.DNSProblem != "no_records" {
+		t.Fatalf("no address records = dns %q problem %q", got.DNS, got.DNSProblem)
 	}
 	stubDomainLookup(t, "198.51.100.8")
 	if got := getDomainConnection(t, app, "customer").Readiness; got.DNS != "failed" || got.DNSProblem != "mismatch" {
@@ -774,5 +884,138 @@ func TestPublicIPv6Validation(t *testing.T) {
 		if got := validPublicIPv6(value); got != want {
 			t.Errorf("validPublicIPv6(%q) = %v, want %v", value, got, want)
 		}
+	}
+}
+
+// failVisitorWithdrawalSaves makes every withdrawal save fail, as during a
+// control-plane database outage, until the returned function restores it.
+func failVisitorWithdrawalSaves(t *testing.T) func() {
+	t.Helper()
+	previous := saveVisitorWithdrawal
+	saveVisitorWithdrawal = func(*App, visitorContradiction, func(*RouteDesired) error) error {
+		return errors.New("control-plane database unavailable")
+	}
+	restore := func() { saveVisitorWithdrawal = previous }
+	t.Cleanup(restore)
+	return restore
+}
+
+func pendingSpoolFiles(t *testing.T, app *App) []os.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(app.Config.RecoveryRoot, visitorWithdrawalSpoolDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+// STP-1211-011: a withdrawal that cannot be saved is held as pending, so the
+// confirmation stays withdrawn through a DNS rollback and a restart, until
+// the withdrawal is saved.
+func TestFailedWithdrawalStaysWithdrawnThroughRollbackAndRestart(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.Metrics = &Metrics{}
+	app.Config.RecoveryRoot = t.TempDir()
+	restore := failVisitorWithdrawalSaves(t)
+	stubDomainLookup(t, "198.51.100.8")
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "stale" || got.Ready {
+		t.Fatalf("readiness with contradicting DNS = %+v", got)
+	}
+	if storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("the outage was not simulated: the confirmation was cleared")
+	}
+	if n := len(pendingSpoolFiles(t, app)); n != 1 {
+		t.Fatalf("pending spool files = %d, want 1", n)
+	}
+	if app.Metrics.visitorWithdrawalFailures.Load() == 0 || app.Metrics.visitorWithdrawalsPending.Load() != 1 {
+		t.Fatalf("failures=%d pending=%d", app.Metrics.visitorWithdrawalFailures.Load(), app.Metrics.visitorWithdrawalsPending.Load())
+	}
+	// DNS rolls back before the next save succeeds: still withdrawn.
+	stubDomainLookup(t, "203.0.113.20")
+	result := getDomainConnection(t, app, "customer")
+	if got := result.Readiness; got.VisitorAccess != "stale" || got.Ready {
+		t.Fatalf("a DNS rollback revived an unsaved withdrawal: %+v", got)
+	}
+	if !strings.Contains(result.Checks[len(result.Checks)-1].Detail, "no longer counts") {
+		t.Fatalf("visitor check does not explain the pending withdrawal: %+v", result.Checks[len(result.Checks)-1])
+	}
+	// A restart (empty memory, same spool) keeps it withdrawn.
+	app.visitorPending.mu.Lock()
+	app.visitorPending.pending = nil
+	app.visitorPending.mu.Unlock()
+	if n, err := app.loadPendingVisitorWithdrawals(); err != nil || n != 1 {
+		t.Fatalf("loaded %d pending withdrawals: %v", n, err)
+	}
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "stale" || got.Ready {
+		t.Fatalf("a restart revived an unsaved withdrawal: %+v", got)
+	}
+	// The database returns: the retry saves it and drops the spool.
+	restore()
+	app.retryPendingVisitorWithdrawals(context.Background())
+	if !storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("the retried withdrawal was not saved")
+	}
+	if n := len(pendingSpoolFiles(t, app)); n != 0 || app.Metrics.visitorWithdrawalsPending.Load() != 0 {
+		t.Fatalf("after the retry: spool files=%d pending=%d", n, app.Metrics.visitorWithdrawalsPending.Load())
+	}
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "pending" || got.Ready {
+		t.Fatalf("after the saved withdrawal = %+v", got)
+	}
+}
+
+// STP-1211-011: with no spool (unwritable recovery root) the process still
+// fails closed from memory.
+func TestFailedWithdrawalFailsClosedWithoutTheSpool(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.Config.RecoveryRoot = blocker
+	failVisitorWithdrawalSaves(t)
+	stubDomainLookup(t, "198.51.100.8")
+	getDomainConnection(t, app, "customer")
+	stubDomainLookup(t, "203.0.113.20")
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "stale" || got.Ready {
+		t.Fatalf("without a spool, a rollback revived the confirmation: %+v", got)
+	}
+}
+
+// STP-1211-011: a request cancelled after the contradiction was observed
+// does not abandon its withdrawal.
+func TestCancelledRequestStillWithdraws(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	stubDomainLookup(t, "198.51.100.8")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result := app.observeDomainConnection(ctx, storedRoute(t, app), domainNetworkDirect)
+	if !result.Withdrawn || !storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatalf("a cancelled request abandoned the withdrawal: withdrawn=%v", result.Withdrawn)
+	}
+}
+
+// STP-1211-011: a confirmation given after the pending contradiction is
+// newer; the pending withdrawal never clears it and is dropped.
+func TestPendingWithdrawalPreservesANewerConfirmation(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.Config.RecoveryRoot = t.TempDir()
+	restore := failVisitorWithdrawalSaves(t)
+	stubDomainLookup(t, "198.51.100.8")
+	getDomainConnection(t, app, "customer")
+	// The customer confirms again while the old withdrawal is still pending.
+	stubDomainLookup(t, "203.0.113.20")
+	time.Sleep(time.Millisecond)
+	confirmVisitorAccess(t, app)
+	newer := storedRoute(t, app)
+	restore()
+	app.retryPendingVisitorWithdrawals(context.Background())
+	if got := storedRoute(t, app); !got.VisitorAccessVerifiedAt.Equal(newer.VisitorAccessVerifiedAt) {
+		t.Fatalf("the pending withdrawal cleared a newer confirmation: %+v", got)
+	}
+	if n := len(pendingSpoolFiles(t, app)); n != 0 {
+		t.Fatalf("a pending withdrawal of a replaced confirmation was kept (%d files)", n)
+	}
+	if got := getDomainConnection(t, app, "customer").Readiness; !got.Ready {
+		t.Fatalf("the newer confirmation does not count: %+v", got)
 	}
 }

@@ -593,8 +593,13 @@ Browser confirmations of visitor access are re-checked every 15 minutes.
 below that interval. A rising
 `stepanel_visitor_confirmation_withdrawal_failures_total` means contradicted
 confirmations could not be withdrawn, because the control-plane database
-refused the write. Check the log and readiness; the next check of each route
-tries again.
+refused the write. Such a withdrawal is held as pending, in memory and in
+`visitor-withdrawal-spool/` under the recovery root, and the confirmation is
+reported stale meanwhile, including after a restart.
+`stepanel_visitor_confirmation_withdrawals_pending` counts them; they are
+retried every minute and on every check of the route, and the spool file is
+removed once the withdrawal is saved. A pending count that does not fall
+back to zero means the control-plane database is still refusing writes.
 Archive uploads export `stepanel_upload_rejections_total{reason}`; a rising
 `capacity` count means hosts are refusing migrations for lack of disk, and
 `stalled` points at client or network problems. `/api/admin/resources/status`

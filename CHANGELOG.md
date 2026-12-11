@@ -73,6 +73,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   credentials are refused when deleting an object version. Bucket setup and
   a least-privilege IAM policy are in `docs/OFFSITE_OBJECT_LOCK.md`.
 
+- **Proxy origin connection setting.** Behind a CDN, reverse proxy or NAT
+  gateway, the domain check asks how the proxy reaches this server: HTTP,
+  HTTPS without certificate verification, or HTTPS with verification
+  (`origin_transport`, migration 51). A failing origin certificate now
+  blocks "configured" only when the proxy verifies it, or when the setting
+  is not chosen yet (with guidance to choose it), instead of showing
+  "needs attention" next to "Your website is configured".
+- Readiness gains `availability: "not_monitored"`, and the WordPress
+  overview says a browser confirmation is historical: it shows when visitors
+  could open the website, and that StePanel does not monitor availability.
+
 ### Security
 
 - The Go toolchain moves to 1.26.12 for standard-library fixes reachable from
@@ -87,6 +98,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unchanged; a pending or failed route publication withdraws it. Migration 50
   adds `desired_routes.visitor_access_evidence`; confirmations recorded before
   it must be repeated.
+- A contradicted visitor confirmation stays withdrawn even when the
+  withdrawal cannot be saved. The withdrawal runs under its own 10-second
+  deadline instead of the browser request's. If the control-plane database
+  still refuses it, the contradiction is held as pending, in memory and in a
+  spool under the recovery root, and the confirmation is reported stale
+  until the withdrawal is saved, through a DNS rollback and a restart. It is
+  retried every minute and on every check of the route; a newer confirmation
+  is never cleared. New metric:
+  `stepanel_visitor_confirmation_withdrawals_pending`.
 - A visitor confirmation that current evidence contradicts is now withdrawn
   durably by the observation that sees the contradiction, before it
   answers. That observation is a domain check or the periodic sweep. A
@@ -110,9 +130,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the server would refuse (for example when the certificate could not be
   inspected).
 - DNS failures are told apart. Readiness gains `dns_problem`: `mismatch`,
-  `nxdomain` or `resolver_failure`. A resolver that did not answer now reads
+  `no_records` or `resolver_failure`. A resolver that did not answer now reads
   `dns: "unavailable"` with guidance to retry, instead of "DNS does not point
-  to this server". A domain that does not exist gets its own guidance.
+  to this server". An answer without usable A or AAAA records gets its own
+  guidance; it does not claim the domain is unregistered or expired, because
+  the lookup cannot tell a missing name from one without address records.
 - Domain evidence is recorded per component (route, DNS, certificate), and a
   component this server could not observe is marked as such. A resolver
   timeout no longer hides a definitively expired or replaced certificate,
@@ -205,9 +227,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   smoke exercises every interruption window with the real account tools.
 - "Retry the check" on the WordPress overview now re-checks the WordPress
   database as well as the domain. It asks the server for a fresh probe
-  (`/api/sites/diagnostics/{site}?refresh=database`, reused only when
-  younger than two seconds), so a repaired database clears the failure in
-  place. The IPv6 note no longer claims the browser test covers IPv6.
+  (`/api/sites/diagnostics/{site}?refresh=database`), so a repaired database
+  clears the failure in place. A refresh is always a new observation: it
+  never reuses the cache or a probe that started before it was asked for.
+  Probes are coalesced per site, so concurrent requests share one WP-CLI
+  run, an older result never replaces a newer one, and at most four run at
+  once across all sites. A cached result is dropped when `wp-config.php`
+  changes, when a site mutation finishes, and when a database changes. The IPv6 note no longer claims the browser test covers IPv6.
 - The WordPress overview keeps application health separate from the domain.
   A failed WordPress database connection replaces the success summary with
   repair guidance and a link to the website's databases, and WordPress Admin

@@ -543,22 +543,31 @@ async function renderWordPressReadiness(container, { site, ctx, domain, adminURL
   if (readiness.dns === 'ready') rows.push(row('done', 'DNS configuration verified'));
   else if (readiness.dns === 'unverified') rows.push(row('unknown', 'IPv4 verified; IPv6 not verified', 'The IPv4 address points to this server. StePanel has no expected IPv6 address to compare the AAAA record with. Your browser test confirms that the website is reachable from your current network; IPv6 connectivity has not been independently verified.'));
   else if (readiness.dns_problem === 'resolver_failure') rows.push(row('unknown', 'DNS could not be checked', 'This server’s DNS resolver did not answer. This does not mean your DNS records are wrong; retry the check in a few minutes before changing DNS.'));
-  else if (readiness.dns_problem === 'nxdomain') rows.push(row('problem', 'Domain name not found in DNS', 'DNS reports that this domain does not exist. Check its spelling, that the domain is registered and not expired, and that your DNS provider publishes its records.'));
+  else if (readiness.dns_problem === 'no_records') rows.push(row('problem', 'No usable DNS address records', 'No usable A or AAAA records were returned for this domain. Check your DNS configuration: the domain needs an A record (or AAAA record) pointing to this server.'));
   else if (readiness.dns === 'failed') rows.push(row('problem', 'DNS does not point to this server', 'Check the A and AAAA records with your hosting provider before changing DNS.'));
   else rows.push(row('unknown', proxied ? 'DNS managed by your proxy or load balancer' : 'DNS not verified', proxied
     ? 'This server cannot compare your provider’s addresses with its own.'
     : 'StePanel could not confirm the A and AAAA records for this domain.'));
   if (proxied) {
+    // Whether the origin certificate matters depends on how the proxy
+    // connects; the server decides (readiness.origin_problem).
     const origin = readiness.origin_certificate;
+    const transport = readiness.origin_transport;
     if (origin === 'valid' || origin === 'expiring') rows.push(row('done', 'Origin HTTPS certificate ready'));
-    else if (origin && origin !== 'unknown') rows.push(row('problem', 'Origin HTTPS certificate needs attention', 'Your proxy or load balancer may refuse to connect to this server.'));
+    else if (readiness.origin_problem === 'certificate_rejected') rows.push(row('problem', 'Origin HTTPS certificate rejected', 'Your proxy verifies this server’s certificate, and the certificate is missing, expired, or does not cover this domain. Fix the certificate, or change how the proxy connects.'));
+    else if (readiness.origin_problem === 'transport_unknown') rows.push(row('problem', 'Origin HTTPS certificate needs attention', 'The certificate on this server has a problem. Whether visitors are affected depends on how your proxy connects. Choose the proxy’s connection type under Domains, then check again.'));
+    else if (origin && origin !== 'unknown' && transport === 'http') rows.push(row('done', 'Proxy connects over HTTP', 'The origin certificate is not used, so its problem does not affect visitors.'));
+    else if (origin && origin !== 'unknown' && transport === 'https') rows.push(row('done', 'Proxy connects over HTTPS without verifying the certificate', 'The origin certificate has a problem, but your proxy does not verify it.'));
   } else if (readiness.certificate === 'ready') rows.push(row('done', 'Local HTTPS certificate ready'));
   else if (readiness.certificate === 'failed') rows.push(row('problem', 'Local HTTPS certificate needs attention', 'The certificate on this server is missing, expired, or does not cover this domain.'));
   else if (readiness.certificate === 'uninspected') rows.push(row('unknown', 'Local HTTPS certificate managed by the web server', 'StePanel does not read this certificate; your browser test confirms it.'));
   else rows.push(row('problem', 'Local HTTPS certificate could not be checked', 'Retry the check, or ask your hosting provider to review the certificate.'));
+  // A browser confirmation is historical: it says visitors could open the
+  // website then, not that they can now (readiness.availability).
+  const confirmedAt = connection.visitor_access_verified_at ? new Date(connection.visitor_access_verified_at).toLocaleString() : '';
   rows.push(readiness.visitor_access === 'confirmed'
-    ? row('done', 'Public HTTPS access confirmed', 'Confirmed from a browser; this is not continuous monitoring.')
-    : row('unknown', 'Public HTTPS access not yet confirmed'));
+    ? row('done', 'HTTPS access confirmed from a browser', `Confirmed${confirmedAt ? ` on ${confirmedAt}` : ''}. StePanel does not monitor public availability continuously.`)
+    : row('unknown', 'HTTPS access not yet confirmed from a browser'));
 
   const testLink = el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Test website connection');
   let summary;
@@ -572,10 +581,10 @@ async function renderWordPressReadiness(container, { site, ctx, domain, adminURL
       button('Retry the check', retry, { className: 'quiet-action' }),
     ];
   } else if (readiness.ready === true && databaseState === 'connected') {
-    summary = 'Your website is configured and a browser confirmed visitors can open it over HTTPS.';
+    summary = 'Your website is configured, and a browser confirmed that visitors could open it over HTTPS. That confirmation is not live monitoring: if visitors report problems, check the domain again.';
     actions = [el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin')];
   } else if (readiness.ready === true) {
-    summary = 'Your domain is configured and a browser confirmed visitors can open it over HTTPS, but StePanel could not verify WordPress’s database connection. Open your website to check that WordPress loads.';
+    summary = 'Your domain is configured and a browser confirmed that visitors could open it over HTTPS, but StePanel could not verify WordPress’s database connection. Open your website to check that WordPress loads.';
     actions = [tryAdmin('Try WordPress Admin'), button('Retry the check', retry, { className: 'quiet-action' })];
   } else if (readiness.configured === true) {
     summary = databaseState === 'connected'
@@ -1663,6 +1672,17 @@ function wordpressPasswordResetForm(site, ctx) {
       el('option', { value: 'nat' }, 'NAT gateway or load balancer in front of this server'),
     ]);
     networkMode.value = '';
+    // Behind a proxy, how it reaches this server decides whether the origin
+    // certificate matters; '' means not chosen yet.
+    const TRANSPORTS = ['', 'http', 'https', 'https_verified'];
+    const originTransport = el('select', { 'aria-label': 'How your proxy connects to this server', disabled: true, hidden: true }, [
+      el('option', { value: '' }, 'Not sure how the proxy connects to this server'),
+      el('option', { value: 'http' }, 'Proxy connects to this server over HTTP'),
+      el('option', { value: 'https' }, 'Proxy connects over HTTPS without verifying the certificate'),
+      el('option', { value: 'https_verified' }, 'Proxy connects over HTTPS and verifies the certificate'),
+    ]);
+    originTransport.value = '';
+    const proxiedSelection = () => ['proxy', 'nat'].includes(networkMode.value);
     const modeHint = el('p', { className: 'import-note' }, 'Loading the saved network setup…');
     const defaultHint = canSave
       ? 'Choose the option that matches your hosting provider, then save it. For a proxy or load balancer, StePanel will not tell you to change DNS addresses it cannot verify.'
@@ -1672,11 +1692,13 @@ function wordpressPasswordResetForm(site, ctx) {
     // authorized changes. All three run through runOperation() below: one at
     // a time, and a response from a superseded operation is discarded.
     let savedMode = null;
+    let savedTransport = '';
     let loading = true;
     let busy = null;
     let revision = 0;
     let confirmButton = null;
-    const dirty = () => (savedMode === null ? networkMode.value !== '' : networkMode.value !== savedMode);
+    const dirty = () => (savedMode === null ? networkMode.value !== '' : networkMode.value !== savedMode)
+      || (proxiedSelection() && originTransport.value !== savedTransport);
     // These buttons take their enabled state from sync(), so they are not
     // wrapped by the busy-click helper (it re-enables a button when done).
     const checkButton = el('button', { type: 'button' }, 'Check DNS and TLS setup');
@@ -1684,6 +1706,8 @@ function wordpressPasswordResetForm(site, ctx) {
     const sync = () => {
       unchosen.hidden = savedMode !== null;
       networkMode.disabled = !canSave || loading || Boolean(busy);
+      originTransport.hidden = !proxiedSelection();
+      originTransport.disabled = networkMode.disabled;
       checkButton.disabled = loading || Boolean(busy) || dirty();
       if (saveButton) {
         saveButton.hidden = !dirty();
@@ -1698,11 +1722,15 @@ function wordpressPasswordResetForm(site, ctx) {
             : defaultHint;
       }
     };
-    const adoptSaved = (mode) => {
+    const adoptSaved = (mode, transport) => {
       if (!MODES.includes(mode)) return;
       const keepSelection = dirty();
       savedMode = mode;
-      if (!keepSelection) networkMode.value = mode;
+      savedTransport = TRANSPORTS.includes(transport) ? transport : '';
+      if (!keepSelection) {
+        networkMode.value = mode;
+        originTransport.value = savedTransport;
+      }
     };
     const runOperation = async (kind, operation) => {
       if (busy) return;
@@ -1716,13 +1744,15 @@ function wordpressPasswordResetForm(site, ctx) {
         sync();
       }
     };
-    networkMode.addEventListener('change', () => {
+    const selectionChanged = () => {
       revision += 1; // results for another setup no longer apply
       confirmButton = null;
       results.replaceChildren();
       checkButton.textContent = 'Check DNS and TLS setup';
       sync();
-    });
+    };
+    networkMode.addEventListener('change', selectionChanged);
+    originTransport.addEventListener('change', selectionChanged);
     const fetchConnection = () => ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(domain)}`);
     const statusLabel = (status) => ({
       ready: 'Ready', attention: 'Needs a change', pending: 'Waiting for DNS',
@@ -1775,7 +1805,7 @@ function wordpressPasswordResetForm(site, ctx) {
           try {
             const refreshed = await fetchConnection();
             if (!current()) return;
-            adoptSaved(refreshed.network_mode);
+            adoptSaved(refreshed.network_mode, refreshed.origin_transport);
             renderResult(refreshed, 'Your browser check was recorded.');
           } catch (error) {
             if (current()) showError(`Your browser check was recorded, but the refreshed checks could not be loaded: ${error.message || 'request failed'}`);
@@ -1785,7 +1815,7 @@ function wordpressPasswordResetForm(site, ctx) {
       }
       results.replaceChildren(
         ...(notice ? [el('p', { className: 'domain-connection-observation', role: 'status' }, notice)] : []),
-        el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${result.network_mode}.`),
+        el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${result.network_mode}${result.network_mode !== 'direct' ? `; origin connection: ${({ http: 'HTTP', https: 'HTTPS without certificate verification', https_verified: 'HTTPS with certificate verification' })[result.origin_transport] || 'not chosen'}` : ''}.`),
         ...checks,
         el('div', { className: 'domain-connection-tests' }, [
           el('strong', {}, 'Test from your browser'),
@@ -1807,7 +1837,7 @@ function wordpressPasswordResetForm(site, ctx) {
         try {
           const result = await fetchConnection();
           if (!current()) return;
-          adoptSaved(result.network_mode);
+          adoptSaved(result.network_mode, result.origin_transport);
           renderResult(result);
         } catch (error) {
           if (current()) showError(`Domain checks could not be loaded: ${error.message || 'request failed'}`);
@@ -1823,10 +1853,14 @@ function wordpressPasswordResetForm(site, ctx) {
         confirmButton = null;
         results.replaceChildren(el('p', { role: 'status' }, 'Saving the network setup…'));
         try {
-          const saved = await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: mode });
+          const body = { domain, network_mode: mode };
+          if (mode !== 'direct') body.origin_transport = originTransport.value;
+          const saved = await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, body);
           savedMode = MODES.includes(saved?.network_mode) ? saved.network_mode : mode;
+          savedTransport = TRANSPORTS.includes(saved?.origin_transport) ? saved.origin_transport : '';
           if (!current()) return;
           networkMode.value = savedMode;
+          originTransport.value = savedTransport;
           results.replaceChildren(el('p', { className: 'domain-connection-observation', role: 'status' }, 'Network setup saved. Check DNS and TLS to see the results for this setup.'));
         } catch (error) {
           if (current()) showError(`Could not save the network setup: ${error.message || 'request failed'}`);
@@ -1835,12 +1869,12 @@ function wordpressPasswordResetForm(site, ctx) {
     });
     sync();
     fetchConnection().then((saved) => {
-      adoptSaved(saved.network_mode);
+      adoptSaved(saved.network_mode, saved.origin_transport);
     }).catch(() => { /* sync() explains that the saved setup is unknown */ }).finally(() => {
       loading = false;
       sync();
     });
-    content.append(networkMode, modeHint, ...(saveButton ? [saveButton] : []), checkButton, results);
+    content.append(networkMode, originTransport, modeHint, ...(saveButton ? [saveButton] : []), checkButton, results);
     details.append(summary, content);
     return details;
   }

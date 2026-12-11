@@ -30,6 +30,7 @@ type domainConnectionDiagnostics struct {
 	Site                    string                  `json:"site"`
 	Domain                  string                  `json:"domain"`
 	NetworkMode             string                  `json:"network_mode"`
+	OriginTransport         string                  `json:"origin_transport"`
 	VisitorAccessVerifiedAt time.Time               `json:"visitor_access_verified_at,omitempty"`
 	Collected               time.Time               `json:"collected_at"`
 	Checks                  []domainConnectionCheck `json:"checks"`
@@ -67,14 +68,29 @@ type domainReadiness struct {
 	DNS         string `json:"dns"`
 	Certificate string `json:"certificate"`
 	// DNSProblem tells DNS failures apart, each with its own guidance:
-	// "mismatch" (records point elsewhere), "nxdomain" (the name does not
-	// exist) or "resolver_failure" (this server's resolver gave no answer;
+	// "mismatch" (records point elsewhere), "no_records" (DNS returned no
+	// usable A or AAAA record: the name may not exist, or may exist without
+	// address records; the two are not told apart) or "resolver_failure"
+	// (this server's resolver gave no answer;
 	// DNS is then "unavailable", which is not evidence the records are
 	// wrong). Empty when DNS has no problem.
 	DNSProblem string `json:"dns_problem,omitempty"`
 	// OriginCertificate is the certificate status on this server when a
 	// proxy or load balancer terminates visitor HTTPS ("" when not inspected).
 	OriginCertificate string `json:"origin_certificate,omitempty"`
+	// OriginTransport, behind a proxy, is how it reaches this server:
+	// "http", "https", "https_verified" or "unknown" (not yet chosen).
+	OriginTransport string `json:"origin_transport,omitempty"`
+	// OriginProblem is set when the origin certificate fails and that
+	// matters: "certificate_rejected" (the proxy verifies it) or
+	// "transport_unknown" (StePanel cannot tell whether it matters until
+	// the customer says how the proxy connects). Either keeps the domain
+	// from counting as configured.
+	OriginProblem string `json:"origin_problem,omitempty"`
+	// Availability is "not_monitored": a browser confirmation is
+	// historical evidence that visitors could open the website, not a
+	// check that they can now. StePanel does not probe public availability.
+	Availability string `json:"availability"`
 	// VisitorAccess is "confirmed", "pending" (never or no longer within
 	// seven days), "stale" (an observed component contradicts it) or
 	// "unverified" (some component could not be observed just now, and
@@ -85,8 +101,10 @@ type domainReadiness struct {
 	// direct connection, DNS points here). It does not show that the public
 	// internet can reach the website.
 	Configured bool `json:"configured"`
-	// Ready is Configured plus a current browser confirmation of visitor
-	// access: only then is the website known to be publicly reachable.
+	// Ready is Configured plus a browser confirmation of visitor access
+	// (within seven days) that nothing observed since contradicts. It says
+	// visitors could open the website when it was confirmed; it is not
+	// current availability (see Availability).
 	Ready bool `json:"ready"`
 	// Evidence fingerprints this observation. A visitor confirmation names
 	// it, so it can only vouch for the result the customer reviewed.
@@ -104,6 +122,23 @@ const (
 	domainNetworkNAT    = "nat"
 )
 
+// How a proxy, CDN or NAT gateway reaches this server (RouteDesired.
+// OriginTransport). "" means the customer has not said.
+const (
+	originTransportHTTP          = "http"
+	originTransportHTTPS         = "https"
+	originTransportHTTPSVerified = "https_verified"
+)
+
+func validOriginTransport(transport string) bool {
+	switch transport {
+	case "", originTransportHTTP, originTransportHTTPS, originTransportHTTPSVerified:
+		return true
+	default:
+		return false
+	}
+}
+
 func validDomainNetworkMode(mode string) bool {
 	switch mode {
 	case "", domainNetworkDirect, domainNetworkProxy, domainNetworkNAT:
@@ -113,12 +148,13 @@ func validDomainNetworkMode(mode string) bool {
 	}
 }
 
-// lookupFailureCheck is the status and guidance for a failed lookup. A name
-// that does not exist is a DNS problem ("pending"); no answer from this
-// server's resolver says nothing about the records ("unknown").
+// lookupFailureCheck is the status and guidance for a failed lookup. An
+// answer without usable address records is a DNS problem ("pending"); no
+// answer from this server's resolver says nothing about the records
+// ("unknown").
 func lookupFailureCheck(lookupErr error, record string) (string, string) {
-	if domainLookupProblem(lookupErr) == "nxdomain" {
-		return "pending", "DNS reports that this domain name does not exist. Check its spelling, that the domain is registered and not expired, and that your DNS provider publishes its " + record + " record."
+	if domainLookupProblem(lookupErr) == "no_records" {
+		return "pending", "No usable A or AAAA records were returned for this domain. Check your DNS configuration: your DNS provider should publish the domain's " + record + " record pointing to this server."
 	}
 	return "unknown", "This server's DNS resolver did not answer, so StePanel could not check the " + record + " record. This does not mean the record is wrong; check again in a few minutes before changing DNS."
 }
@@ -284,7 +320,10 @@ func (a *App) connectedRoute(site, domain string) (RouteDesired, bool) {
 
 // observeDomainConnection collects one DNS and certificate observation for a
 // connected route and derives its checks, evidence fingerprint and readiness
-// from that single snapshot. It never writes.
+// from that single snapshot. It changes no configuration; its only write is
+// the reconciliation of operational evidence: it withdraws a visitor
+// confirmation the observation contradicts (or holds that withdrawal as
+// pending when it cannot be saved).
 func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, networkMode string) domainConnectionDiagnostics {
 	if networkMode == "" {
 		networkMode = domainNetworkDirect
@@ -310,9 +349,20 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 		} else {
 			// Behind a proxy or load balancer the certificate on this server
 			// is the origin certificate; visitors may see a different one.
+			detail := "This is the certificate your proxy or load balancer sees when it connects to this server, not necessarily the one visitors see. "
+			switch route.OriginTransport {
+			case originTransportHTTP:
+				detail += "Your proxy connects over HTTP, so this certificate is not used. "
+			case originTransportHTTPS:
+				detail += "Your proxy connects over HTTPS without verifying this certificate. "
+			case originTransportHTTPSVerified:
+				detail += "Your proxy verifies this certificate, so it must be valid for this domain. "
+			default:
+				detail += "Choose how your proxy connects to this server so StePanel can tell whether this certificate matters. "
+			}
 			originCertificate = &domainConnectionCheck{
 				Key: "origin_https", Label: "Origin certificate on this server", Status: tls.Status,
-				Detail: "This is the certificate your proxy or load balancer sees when it connects to this server, not necessarily the one visitors see. " + tls.Detail,
+				Detail: detail + tls.Detail,
 			}
 		}
 	}
@@ -334,9 +384,15 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 	now := time.Now().UTC()
 	evidence := domainConnectionEvidence(route, networkMode, ips, lookupErr, certificate)
 	visitor, visitorState, reason := visitorAccessCheck(route, evidence, checks, networkMode, now)
+	// A contradiction whose withdrawal is not saved yet still withdraws the
+	// confirmation: fail closed, whatever this observation shows.
+	pending, held := a.pendingVisitorWithdrawal(route)
+	if held && (visitorState == "confirmed" || visitorState == "unverified") {
+		visitor, visitorState, reason = pendingWithdrawalCheck(route, pending)
+	}
 	checks = append(checks, visitor)
 	result := domainConnectionDiagnostics{
-		Site: route.Site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: route.VisitorAccessVerifiedAt,
+		Site: route.Site, Domain: domain, NetworkMode: networkMode, OriginTransport: route.OriginTransport, VisitorAccessVerifiedAt: route.VisitorAccessVerifiedAt,
 		Collected: now, Checks: checks,
 		HTTPURL: "http://" + domain, HTTPSURL: "https://" + domain,
 		Readiness: domainReadinessFrom(route, networkMode, checks, visitorState, evidence, domainLookupProblem(lookupErr), now),
@@ -348,25 +404,47 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 		// anywhere else could be lost to a restart or outlived by a DNS
 		// rollback. The compare-and-swap only ever clears this exact
 		// confirmation.
-		result.Withdrawn = a.enforceVisitorContradiction(ctx, visitorContradiction{
+		contradiction := visitorContradiction{
 			Route: route.Name, Site: route.Site, Domain: route.Domain,
 			VerifiedAt: route.VisitorAccessVerifiedAt, ConfirmedEvidence: route.VisitorAccessEvidence,
 			ObservedEvidence: evidence, ObservedAt: now, Reason: reason,
-		})
+		}
+		if held {
+			// Retry the pending withdrawal as first observed.
+			contradiction = pending
+		}
+		result.Withdrawn = a.enforceVisitorContradiction(ctx, contradiction)
 	}
 	return result
 }
 
-// domainLookupProblem classifies a DNS lookup failure: "nxdomain" for a
-// definite answer that the name does not exist, "resolver_failure" for no
-// answer at all (a timeout or resolver error), "" for success.
+// pendingWithdrawalCheck reports a confirmation that a pending
+// contradiction withdraws: stale, with the reason first observed.
+func pendingWithdrawalCheck(route RouteDesired, c visitorContradiction) (domainConnectionCheck, string, string) {
+	reason := c.Reason
+	if reason == "" {
+		reason = "current evidence contradicted it."
+	}
+	return domainConnectionCheck{
+		Key: "visitor_access", Label: "Visitor access", Status: "attention",
+		Detail: "Visitor access was confirmed from a browser on " + route.VisitorAccessVerifiedAt.UTC().Format(time.RFC1123) +
+			", but a check on " + c.ObservedAt.UTC().Format(time.RFC1123) + " found that " + reason +
+			" That confirmation no longer counts, even if the original setup has returned. Test HTTPS from your browser again and confirm again.",
+	}, "stale", reason
+}
+
+// domainLookupProblem classifies a DNS lookup failure: "no_records" for an
+// answer without usable address records (net.DNSError.IsNotFound covers
+// both a name that does not exist and one without A or AAAA records, so
+// the guidance does not claim either), "resolver_failure" for no answer at
+// all (a timeout or resolver error), "" for success.
 func domainLookupProblem(lookupErr error) string {
 	if lookupErr == nil {
 		return ""
 	}
 	var dnsErr *net.DNSError
 	if errors.As(lookupErr, &dnsErr) && dnsErr.IsNotFound {
-		return "nxdomain"
+		return "no_records"
 	}
 	return "resolver_failure"
 }
@@ -380,6 +458,12 @@ func visitorConfirmationBlock(route RouteDesired, readiness domainReadiness) str
 	}
 	if readiness.DNS == "failed" || readiness.Certificate == "failed" {
 		return "Current DNS or certificate checks show a problem. Fix it before confirming visitor access."
+	}
+	switch readiness.OriginProblem {
+	case "certificate_rejected":
+		return "Your proxy verifies this server's certificate, and the origin certificate check shows a problem. Fix the origin certificate before confirming visitor access."
+	case "transport_unknown":
+		return "The origin certificate check shows a problem. Choose how your proxy connects to this server (HTTP, HTTPS, or HTTPS with certificate verification) so StePanel can tell whether it matters."
 	}
 	evidence, ok := parseDomainEvidence(readiness.Evidence)
 	switch {
@@ -400,7 +484,7 @@ func visitorConfirmationBlock(route RouteDesired, readiness domainReadiness) str
 //
 // Each component is a 16-hex-digit digest, or "-" when it could not be
 // observed (a resolver timeout or failure, a certificate that could not be
-// inspected). A definite NXDOMAIN answer is an observation.
+// inspected). An answer without address records is an observation.
 const domainEvidenceUnobserved = "-"
 
 type domainEvidence struct {
@@ -452,10 +536,18 @@ func evidenceDigest(parts ...string) string {
 // outside this server's view), or "uninspected" where the web server
 // manages its own certificate.
 func domainConnectionEvidence(route RouteDesired, networkMode string, ips []net.IPAddr, lookupErr error, certificate *siteTLSDiagnostic) string {
-	evidence := domainEvidence{Route: evidenceDigest("route", route.Name, route.State, networkMode)}
+	routeParts := []string{route.Name, route.State, networkMode}
+	if networkMode != domainNetworkDirect && route.OriginTransport != "" {
+		// Appended only when set, so evidence recorded before the setting
+		// existed still matches while it stays unset.
+		routeParts = append(routeParts, "origin="+route.OriginTransport)
+	}
+	evidence := domainEvidence{Route: evidenceDigest(append([]string{"route"}, routeParts...)...)}
 	var dnsErr *net.DNSError
 	switch {
 	case lookupErr != nil && errors.As(lookupErr, &dnsErr) && dnsErr.IsNotFound:
+		// The digest input predates the "no_records" name; it is kept so
+		// existing evidence stays comparable.
 		evidence.DNS = evidenceDigest("dns", "nxdomain")
 	case lookupErr != nil:
 		evidence.DNS = domainEvidenceUnobserved
@@ -499,14 +591,14 @@ func domainReadinessFrom(route RouteDesired, networkMode string, checks []domain
 	}
 	failing := func(key string) bool { return domainConnectionFailureStatuses[status[key]] }
 	confirmed := visitorState == "confirmed"
-	readiness := domainReadiness{RouteState: route.State, DNS: "unconfirmed", Certificate: "unconfirmed", VisitorAccess: visitorState, Evidence: evidence, CollectedAt: now}
+	readiness := domainReadiness{RouteState: route.State, DNS: "unconfirmed", Certificate: "unconfirmed", VisitorAccess: visitorState, Availability: "not_monitored", Evidence: evidence, CollectedAt: now}
 	if networkMode == domainNetworkDirect {
 		observed := status["ipv4"] == "ready" && (status["ipv6"] == "ready" || status["ipv6"] == "not_applicable")
 		switch {
 		case lookupProblem == "resolver_failure":
 			readiness.DNS, readiness.DNSProblem = "unavailable", "resolver_failure"
-		case lookupProblem == "nxdomain":
-			readiness.DNS, readiness.DNSProblem = "failed", "nxdomain"
+		case lookupProblem == "no_records":
+			readiness.DNS, readiness.DNSProblem = "failed", "no_records"
 		case failing("ipv4") || failing("ipv6"):
 			readiness.DNS, readiness.DNSProblem = "failed", "mismatch"
 		case observed:
@@ -528,12 +620,26 @@ func domainReadinessFrom(route RouteDesired, networkMode string, checks []domain
 		switch lookupProblem {
 		case "resolver_failure":
 			readiness.DNS, readiness.DNSProblem = "unavailable", "resolver_failure"
-		case "nxdomain":
-			readiness.DNS, readiness.DNSProblem = "failed", "nxdomain"
+		case "no_records":
+			readiness.DNS, readiness.DNSProblem = "failed", "no_records"
 		}
 		readiness.OriginCertificate = status["origin_https"]
+		readiness.OriginTransport = route.OriginTransport
+		if readiness.OriginTransport == "" {
+			readiness.OriginTransport = "unknown"
+		}
+		// The origin certificate matters only when the proxy connects over
+		// HTTPS and verifies it; whether it does is the customer's setting.
+		if failing("origin_https") {
+			switch readiness.OriginTransport {
+			case originTransportHTTPSVerified:
+				readiness.OriginProblem = "certificate_rejected"
+			case "unknown":
+				readiness.OriginProblem = "transport_unknown"
+			}
+		}
 	}
-	readiness.Configured = route.State == "applied" && readiness.DNS != "failed" && readiness.DNS != "unavailable" && readiness.Certificate != "failed"
+	readiness.Configured = route.State == "applied" && readiness.DNS != "failed" && readiness.DNS != "unavailable" && readiness.Certificate != "failed" && readiness.OriginProblem == ""
 	if networkMode == domainNetworkDirect {
 		readiness.Configured = readiness.Configured && (readiness.DNS == "ready" || readiness.DNS == "unverified") &&
 			(readiness.Certificate == "ready" || readiness.Certificate == "uninspected")
@@ -619,6 +725,10 @@ type domainNetworkModeRequest struct {
 	Domain                string `json:"domain"`
 	NetworkMode           string `json:"network_mode"`
 	VisitorAccessVerified bool   `json:"visitor_access_verified"`
+	// OriginTransport, when present, sets how a proxy reaches this server
+	// ("http", "https", "https_verified" or "" for unknown). Absent keeps
+	// the saved value; a direct connection has none.
+	OriginTransport *string `json:"origin_transport"`
 	// Evidence is the readiness.evidence of the diagnostic result the
 	// customer reviewed; required with visitor_access_verified.
 	Evidence string `json:"evidence"`
@@ -644,6 +754,14 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 	if !safeDomainConnectionSite(site) || !domainname.Valid(input.Domain) || !validDomainNetworkMode(input.NetworkMode) || input.NetworkMode == "" {
 		http.Error(w, "invalid site, domain, or network mode", http.StatusUnprocessableEntity)
 		return
+	}
+	if input.OriginTransport != nil {
+		transport := strings.TrimSpace(*input.OriginTransport)
+		if !validOriginTransport(transport) || (input.NetworkMode == domainNetworkDirect && transport != "") || input.VisitorAccessVerified {
+			http.Error(w, "invalid origin transport: use http, https or https_verified behind a proxy or NAT gateway, and save it separately from a visitor confirmation", http.StatusUnprocessableEntity)
+			return
+		}
+		input.OriginTransport = &transport
 	}
 	if _, ok := a.requireSiteAccess(w, r, site, "invalid or inaccessible site", http.StatusForbidden); !ok || !a.requireCustomerScope(w, r, "site:deploy") {
 		return
@@ -720,11 +838,19 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 			current.VisitorAccessEvidence = confirmedEvidence
 			return nil
 		}
-		if currentMode != input.NetworkMode {
+		transport := current.OriginTransport
+		if input.OriginTransport != nil {
+			transport = *input.OriginTransport
+		}
+		if input.NetworkMode == domainNetworkDirect {
+			transport = ""
+		}
+		if currentMode != input.NetworkMode || transport != current.OriginTransport {
 			current.VisitorAccessVerifiedAt = time.Time{}
 			current.VisitorAccessEvidence = ""
 		}
 		current.NetworkMode = input.NetworkMode
+		current.OriginTransport = transport
 		return nil
 	})
 	switch {
@@ -747,5 +873,5 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 	if input.VisitorAccessVerified {
 		TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "domain.visitor_access.confirmed", routeName, fmt.Sprintf("site=%s domain=%s mode=%s evidence=%s", site, input.Domain, saved.NetworkMode, saved.VisitorAccessEvidence))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"site": site, "domain": input.Domain, "network_mode": saved.NetworkMode, "visitor_access_verified_at": saved.VisitorAccessVerifiedAt})
+	writeJSON(w, http.StatusOK, map[string]any{"site": site, "domain": input.Domain, "network_mode": saved.NetworkMode, "origin_transport": saved.OriginTransport, "visitor_access_verified_at": saved.VisitorAccessVerifiedAt})
 }

@@ -494,9 +494,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.route('**/api/sites/domains/verify', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"verified"}' }));
   const observedDomainModes = [];
   let savedShopNetworkMode = 'direct';
+  let savedShopOriginTransport = '';
   let shopVisitorAccessAt = null;
   let shopVisitorEvidence = '';
   let mainNetworkMode = 'direct';
+  // Behind a proxy: the origin certificate verdict the server would derive
+  // from the saved origin transport (STP-1211-014).
+  let mainOrigin = null;
   let mainVisitorAccessAt = null;
   let mainVisitorEvidence = '';
   let failShopLoads = 0;
@@ -533,10 +537,12 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
         if (body.network_mode !== mainNetworkMode) { mainVisitorAccessAt = null; mainVisitorEvidence = ''; }
         mainNetworkMode = body.network_mode;
       } else {
-        if (body.network_mode !== savedShopNetworkMode) { shopVisitorAccessAt = null; shopVisitorEvidence = ''; }
+        const transport = body.network_mode === 'direct' ? '' : ('origin_transport' in body ? body.origin_transport : savedShopOriginTransport);
+        if (body.network_mode !== savedShopNetworkMode || transport !== savedShopOriginTransport) { shopVisitorAccessAt = null; shopVisitorEvidence = ''; }
         savedShopNetworkMode = body.network_mode;
+        savedShopOriginTransport = transport;
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: isMain ? mainNetworkMode : savedShopNetworkMode }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: isMain ? mainNetworkMode : savedShopNetworkMode, origin_transport: isMain ? '' : savedShopOriginTransport }) });
     }
     const readinessFor = (mode, checks, confirmed, evidence) => {
       const status = Object.fromEntries(checks.map((check) => [check.key, check.status]));
@@ -578,6 +584,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
         { key: 'visitor_access', status: confirmed ? 'ready' : 'pending' },
       ];
       const readiness = readinessFor(mainMode, checks, confirmed, evidence);
+      if (mainOrigin && mainMode !== 'direct') {
+        readiness.origin_certificate = mainOrigin.certificate;
+        readiness.origin_transport = mainOrigin.transport;
+        if (mainOrigin.problem) {
+          readiness.origin_problem = mainOrigin.problem;
+          readiness.configured = false;
+          readiness.ready = false;
+        }
+      }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: mainMode, visitor_access_verified_at: mainVisitorAccessAt, collected_at: new Date().toISOString(), checks, readiness, ...eligibility(readiness, checks) }) });
     }
     const mode = savedShopNetworkMode;
@@ -597,7 +612,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       contentType: 'application/json',
       body: JSON.stringify({
         site: 'e2e-shop', domain: 'connect.example.org', collected_at: '2026-12-05T12:00:00Z', visitor_access_verified_at: shopVisitorAccessAt,
-        network_mode: mode,
+        network_mode: mode, origin_transport: savedShopOriginTransport,
         http_url: 'http://connect.example.org', https_url: 'https://connect.example.org',
         checks,
         readiness: readinessFor(mode, checks, confirmed, evidence),
@@ -648,11 +663,19 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   // A current DNS failure cannot be confirmed away.
   await expect(page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' })).toHaveCount(0);
   await expect(page.locator('#workspace-panel')).toContainText('Current DNS or certificate checks show a problem. Fix it before confirming visitor access.');
+  // STP-1211-014: how the proxy reaches this server is asked only behind a
+  // proxy, and saved with the network setup.
+  const originTransport = page.getByLabel('How your proxy connects to this server');
+  await expect(originTransport).toBeHidden();
   await page.getByLabel('Domain network setup').selectOption('proxy');
+  await expect(originTransport).toBeVisible();
+  await expect(originTransport).toHaveValue('');
+  await originTransport.selectOption('http');
   await expect(page.getByRole('button', { name: 'Check DNS and TLS setup' })).toBeDisabled();
   await page.getByRole('button', { name: 'Save network setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
-  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy' });
+  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy', origin_transport: 'http' });
+  await expect(originTransport).toHaveValue('http');
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('CDN addresses cannot be compared with this server.');
   await expect(page.locator('#workspace-panel')).not.toContainText('Update the A record.');
@@ -666,8 +689,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   expect(shopVisitorAccessAt).toBeTruthy();
   expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy', evidence: 'shop:proxy', visitor_access_verified: true });
   await page.getByLabel('Domain network setup').selectOption('direct');
+  await expect(originTransport).toBeHidden();
   await page.getByRole('button', { name: 'Save network setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
+  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'direct' });
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('IPv4 address');
   await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
@@ -738,7 +763,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(readinessCard).toContainText('Web server route published');
   await expect(readinessCard).toContainText('DNS configuration verified');
   await expect(readinessCard).toContainText('Local HTTPS certificate ready');
-  await expect(readinessCard).toContainText('Public HTTPS access not yet confirmed');
+  await expect(readinessCard).toContainText('HTTPS access not yet confirmed from a browser');
   await expect(readinessCard).toContainText('Your website is configured. Open your website from your browser to confirm that visitors can access it.');
   await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
   await expect(readinessCard.getByRole('link', { name: 'Try WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
@@ -820,8 +845,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(readinessCard).toContainText('IPv4 verified; IPv6 not verified');
   await expect(readinessCard).toContainText('IPv6 connectivity has not been independently verified.');
   await expect(readinessCard).not.toContainText('your browser test covers it');
-  await expect(readinessCard).toContainText('Public HTTPS access confirmed');
-  await expect(readinessCard).toContainText('Your website is configured and a browser confirmed visitors can open it over HTTPS.');
+  await expect(readinessCard).toContainText('HTTPS access confirmed from a browser');
+  // STP-1211-016: a confirmation is historical, not monitoring.
+  await expect(readinessCard).toContainText('StePanel does not monitor public availability continuously.');
+  await expect(readinessCard).toContainText('That confirmation is not live monitoring');
+  await expect(readinessCard).toContainText('Your website is configured, and a browser confirmed that visitors could open it over HTTPS.');
   await expect(readinessCard.getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
   // A working domain does not make a working WordPress: a failed database
   // connection replaces the success summary with repair guidance.
@@ -830,7 +858,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(readinessCard).toContainText('Database connection failed');
   await expect(readinessCard).toContainText('WordPress could not reach its database server.');
   await expect(readinessCard).toContainText('WordPress cannot connect to its database');
-  await expect(readinessCard).not.toContainText('Your website is configured and a browser confirmed');
+  await expect(readinessCard).not.toContainText('Your website is configured, and a browser confirmed');
   await expect(page.locator('#siteDetail').getByRole('link', { name: /WordPress Admin/ })).toHaveCount(0);
   await expect(readinessCard.getByRole('link', { name: 'Review the database' })).toHaveAttribute('href', '#site=e2e-main&tab=databases');
   // STP-1211-001: the customer repairs WordPress and retries. The retry
@@ -844,11 +872,34 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await readinessCard.getByRole('button', { name: 'Retry the check' }).click();
   await expect(readinessCard).toContainText('Database connected');
   await expect(readinessCard).not.toContainText('Database connection failed');
-  await expect(readinessCard).toContainText('Your website is configured and a browser confirmed visitors can open it over HTTPS.');
+  await expect(readinessCard).toContainText('Your website is configured, and a browser confirmed that visitors could open it over HTTPS.');
   await expect(readinessCard.getByRole('link', { name: 'Open WordPress Admin' })).toBeVisible();
   expect(page.url()).toBe(urlBeforeRetry);
   expect(diagnosticsRequests.some((url) => url.includes('refresh=database'))).toBe(true);
   page.off('request', recordDiagnostics);
+  // STP-1211-014: behind a proxy, a failing origin certificate is a problem
+  // only when it matters for how the proxy connects; never "needs
+  // attention" beside "configured".
+  mainNetworkMode = 'proxy';
+  mainVisitorAccessAt = null;
+  mainOrigin = { certificate: 'expired', transport: 'unknown', problem: 'transport_unknown' };
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Origin HTTPS certificate needs attention');
+  await expect(readinessCard).toContainText('Choose the proxy’s connection type under Domains');
+  await expect(readinessCard).toContainText('Your website is not fully configured yet.');
+  await expect(readinessCard).not.toContainText('Your website is configured');
+  mainOrigin = { certificate: 'expired', transport: 'https_verified', problem: 'certificate_rejected' };
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Origin HTTPS certificate rejected');
+  await expect(readinessCard).toContainText('Your website is not fully configured yet.');
+  mainOrigin = { certificate: 'expired', transport: 'http' };
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Proxy connects over HTTP');
+  await expect(readinessCard).not.toContainText('needs attention');
+  await expect(readinessCard).toContainText('Your website is configured. Open your website from your browser');
+  mainOrigin = null;
+  mainNetworkMode = 'direct';
+  mainVisitorAccessAt = new Date().toISOString();
   mainAppDatabase = { status: 'failed', detail: 'WordPress could not reach its database server.' };
   await reloadOverview();
   await expect(readinessCard).toContainText('Database connection failed');

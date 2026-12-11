@@ -14,11 +14,16 @@ import (
 )
 
 type RouteDesired struct {
-	Name                    string    `json:"name"`
-	Site                    string    `json:"site"`
-	Domain                  string    `json:"domain"`
-	State                   string    `json:"state"`
-	NetworkMode             string    `json:"network_mode,omitempty"`
+	Name        string `json:"name"`
+	Site        string `json:"site"`
+	Domain      string `json:"domain"`
+	State       string `json:"state"`
+	NetworkMode string `json:"network_mode,omitempty"`
+	// OriginTransport says how a proxy, CDN or NAT gateway reaches this
+	// server: "http", "https" (without verifying the certificate),
+	// "https_verified", or "" when the customer has not said. It decides
+	// whether the origin certificate matters to readiness.
+	OriginTransport         string    `json:"origin_transport,omitempty"`
 	VisitorAccessVerifiedAt time.Time `json:"visitor_access_verified_at,omitempty"`
 	// VisitorAccessEvidence fingerprints the diagnostic result the visitor
 	// confirmation vouched for (route state, network mode, DNS answers and
@@ -136,6 +141,7 @@ func (s *RouteStore) transition(name, site, domain, state, lastError string) (Ro
 		if existing.NetworkMode != "" {
 			route.NetworkMode = existing.NetworkMode
 		}
+		route.OriginTransport = existing.OriginTransport
 		if existing.State == "applied" && state == "applied" && lastError == "" {
 			route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
 			route.VisitorAccessEvidence = existing.VisitorAccessEvidence

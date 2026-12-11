@@ -55,6 +55,7 @@ type App struct {
 	Schedules                  *backupSchedules
 	Accounts                   *AccountStore
 	recovery                   recoveryState
+	visitorPending             visitorWithdrawalLedger // unsaved withdrawals (domain_visitor_reconciler.go)
 	startup                    startupState
 	Environments               *EnvironmentStore
 	Redis                      *RedisAllocationStore
@@ -817,6 +818,11 @@ func Main() {
 			failures = append(failures, fmt.Errorf("replay spooled deployment history: %w", err))
 		} else if replayed > 0 {
 			log.Printf("replayed %d spooled deployment history record(s)", replayed)
+		}
+		if pending, err := app.loadPendingVisitorWithdrawals(); err != nil {
+			failures = append(failures, fmt.Errorf("load pending visitor-confirmation withdrawals: %w", err))
+		} else if pending > 0 {
+			log.Printf("holding %d contradicted visitor confirmation(s) as withdrawn until their withdrawal is saved", pending)
 		}
 		if orphaned, err := app.reconcileOrphanedDNSDesired(); err != nil {
 			failures = append(failures, fmt.Errorf("reconcile DNS desired state: %w", err))

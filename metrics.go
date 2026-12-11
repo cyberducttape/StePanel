@@ -47,6 +47,7 @@ type Metrics struct {
 	visitorSweeps             atomic.Uint64
 	visitorWithdrawals        atomic.Uint64
 	visitorWithdrawalFailures atomic.Uint64
+	visitorWithdrawalsPending atomic.Int64
 }
 
 // ObserveVisitorConfirmationSweep records one sweep: how many live
@@ -68,13 +69,22 @@ func (m *Metrics) VisitorConfirmationWithdrawn() {
 	m.visitorWithdrawals.Add(1)
 }
 
-// VisitorWithdrawalFailed counts a withdrawal that could not be saved; the
-// next observation of the route tries again.
+// VisitorWithdrawalFailed counts a withdrawal that could not be saved; it
+// is held as pending (domain_visitor_reconciler.go) and retried.
 func (m *Metrics) VisitorWithdrawalFailed() {
 	if m == nil {
 		return
 	}
 	m.visitorWithdrawalFailures.Add(1)
+}
+
+// SetVisitorWithdrawalsPending records how many contradicted confirmations
+// are held as withdrawn while their withdrawal is not yet saved.
+func (m *Metrics) SetVisitorWithdrawalsPending(n int) {
+	if m == nil {
+		return
+	}
+	m.visitorWithdrawalsPending.Store(int64(n))
 }
 
 // Upload rejection reasons are a bounded label set for
@@ -254,6 +264,7 @@ func (m *Metrics) Write(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_sweep_duration_seconds Duration of the last visitor-confirmation sweep\n# TYPE stepanel_visitor_confirmation_sweep_duration_seconds gauge\nstepanel_visitor_confirmation_sweep_duration_seconds %.6f\n", float64(m.visitorSweepDurationNanos.Load())/float64(time.Second))
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmations_withdrawn_total Visitor confirmations withdrawn because current evidence contradicted them\n# TYPE stepanel_visitor_confirmations_withdrawn_total counter\nstepanel_visitor_confirmations_withdrawn_total %d\n", m.visitorWithdrawals.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_failures_total Contradicted visitor confirmations whose withdrawal could not be saved\n# TYPE stepanel_visitor_confirmation_withdrawal_failures_total counter\nstepanel_visitor_confirmation_withdrawal_failures_total %d\n", m.visitorWithdrawalFailures.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawals_pending Contradicted visitor confirmations treated as withdrawn while the withdrawal is not yet saved\n# TYPE stepanel_visitor_confirmation_withdrawals_pending gauge\nstepanel_visitor_confirmation_withdrawals_pending %d\n", m.visitorWithdrawalsPending.Load())
 }
 
 func writeReadinessMetrics(w io.Writer, checks map[string]ReadinessCheck) {
