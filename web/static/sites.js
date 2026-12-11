@@ -491,10 +491,25 @@
 // established; a configured website is not presented as publicly reachable
 // until a browser confirmation is current. A failed diagnostic request is
 // reported as such, never as a DNS or certificate problem.
+// loadWordPressDatabase reads the WordPress database check from the site
+// diagnostics; refresh asks the server for a new check rather than its
+// briefly cached one. An unavailable result is "not verified" (null).
+async function loadWordPressDatabase(ctx, site, refresh) {
+  try {
+    const diagnostics = await ctx.getJSON(`/api/sites/diagnostics/${encodeURIComponent(site)}${refresh ? '?refresh=database' : ''}`);
+    return diagnostics.application_database_connectivity || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function renderWordPressReadiness(container, { site, ctx, domain, adminURL, appDatabase }) {
-  const retry = () => {
-    container.replaceChildren(el('p', { className: 'import-note', role: 'status' }, 'Checking the domain connection…'));
-    renderWordPressReadiness(container, { site, ctx, domain, adminURL, appDatabase });
+  // Retrying re-checks everything the verdict depends on: the WordPress
+  // database as well as the domain connection.
+  const retry = async () => {
+    container.replaceChildren(el('p', { className: 'import-note', role: 'status' }, 'Checking WordPress and the domain connection…'));
+    const refreshedDatabase = await loadWordPressDatabase(ctx, site, true);
+    renderWordPressReadiness(container, { site, ctx, domain, adminURL, appDatabase: refreshedDatabase });
   };
   let connection;
   try {
@@ -526,7 +541,9 @@ async function renderWordPressReadiness(container, { site, ctx, domain, adminURL
     ? row('done', 'Web server route published')
     : row('problem', 'Web server route not published', `StePanel has not finished publishing the web-server route for ${domain} (state: ${readiness.route_state || 'unknown'}).`));
   if (readiness.dns === 'ready') rows.push(row('done', 'DNS configuration verified'));
-  else if (readiness.dns === 'unverified') rows.push(row('unknown', 'IPv4 verified; IPv6 not verified', 'The IPv4 address points to this server. StePanel has no expected IPv6 address to compare the AAAA record with; your browser test covers it.'));
+  else if (readiness.dns === 'unverified') rows.push(row('unknown', 'IPv4 verified; IPv6 not verified', 'The IPv4 address points to this server. StePanel has no expected IPv6 address to compare the AAAA record with. Your browser test confirms that the website is reachable from your current network; IPv6 connectivity has not been independently verified.'));
+  else if (readiness.dns_problem === 'resolver_failure') rows.push(row('unknown', 'DNS could not be checked', 'This server’s DNS resolver did not answer. This does not mean your DNS records are wrong; retry the check in a few minutes before changing DNS.'));
+  else if (readiness.dns_problem === 'nxdomain') rows.push(row('problem', 'Domain name not found in DNS', 'DNS reports that this domain does not exist. Check its spelling, that the domain is registered and not expired, and that your DNS provider publishes its records.'));
   else if (readiness.dns === 'failed') rows.push(row('problem', 'DNS does not point to this server', 'Check the A and AAAA records with your hosting provider before changing DNS.'));
   else rows.push(row('unknown', proxied ? 'DNS managed by your proxy or load balancer' : 'DNS not verified', proxied
     ? 'This server cannot compare your provider’s addresses with its own.'
@@ -1739,10 +1756,10 @@ function wordpressPasswordResetForm(site, ctx) {
         visitorAction = el('p', { className: 'domain-connection-observation', role: 'status' }, `Visitor access was confirmed on ${new Date(result.visitor_access_verified_at).toLocaleString()}. It stays valid for seven days while these DNS and certificate checks do not change.`);
       } else if (!canSave) {
         visitorAction = el('p', { className: 'domain-connection-observation' }, 'Ask the account owner to confirm visitor access after testing HTTPS in a browser.');
-      } else if (readiness.route_state && readiness.route_state !== 'applied') {
-        visitorAction = el('p', { className: 'domain-connection-observation' }, 'Visitor access can be confirmed after StePanel finishes publishing this domain’s web-server route.');
-      } else if (readiness.dns === 'failed' || readiness.certificate === 'failed') {
-        visitorAction = el('p', { className: 'domain-connection-observation' }, 'Fix the problems above first. Visitor access can be confirmed once the current checks pass.');
+      } else if (result.can_confirm_visitor_access !== true) {
+        // The server decides whether it would accept a confirmation of this
+        // result; the panel never reconstructs its rules.
+        visitorAction = el('p', { className: 'domain-connection-observation visitor-confirmation-blocked' }, result.confirmation_blocked_reason || 'Visitor access cannot be confirmed for this check. Check the domain again.');
       } else {
         // The confirmation names the evidence and setup of this exact result.
         const reviewed = { network_mode: result.network_mode, evidence: readiness.evidence || '' };

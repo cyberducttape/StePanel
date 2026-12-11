@@ -12,6 +12,26 @@
   - **Sweep:** bounded concurrent workers, with duration and backlog
     metrics.
   - **Account lock:** the wait now fits the broker's deadline.
+- STP-1211-001 to 009:
+  - **Contradicted confirmations:** withdrawn durably by the observation
+    that sees them, so a restart cannot lose one, a DNS rollback cannot
+    revive one, and a busy site cannot delay another site's.
+  - **WordPress retry:** re-checks the database through a cache-bypassing
+    refresh.
+  - **Confirm button:** follows a server-provided eligibility field.
+  - **DNS failures:** resolver failures, NXDOMAIN and mismatches are told
+    apart.
+  - **Account helper:** account deletion verifies that the group and home
+    are gone before it clears its marker, and placement takes the account
+    lock.
+  - **IPv6 wording:** no longer claims the browser test covers IPv6.
+- Installation smoke
+  [48730952491](https://github.com/cyberducttape/StePanel/actions/runs/48730952491)
+  and CI integration
+  [48730952541](https://github.com/cyberducttape/StePanel/actions/runs/48730952541)
+  passed on `ba0d07e3`. This was the first complete real-host run of the
+  userctl interruption smoke: 17 of 24 random kills confirmed as
+  interruptions, and every window recovered.
 - The first real-host run of the userctl interruption smoke
   ([48724745409](https://github.com/cyberducttape/StePanel/actions/runs/48724745409))
   passed every deterministic window. It then found that `account-delete`,

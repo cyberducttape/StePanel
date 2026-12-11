@@ -15,12 +15,16 @@ import (
 // evidence contradicts is withdrawn durably, so it never revives when a
 // temporary DNS or certificate change is reversed.
 //
-// Contradictions come from two places: a diagnostic GET (which writes
-// nothing itself) and a periodic sweep. Either one records an immutable
-// visitorContradiction naming the exact confirmation it contradicts; a
-// separate worker withdraws that confirmation by compare-and-swap, without
-// observing again, so the contradiction need not still hold when the work
-// is processed. Sweeps never delay withdrawals.
+// The observation that sees the contradiction (a diagnostic request or the
+// periodic sweep) withdraws the confirmation at once, before it returns, by
+// a compare-and-swap in the route store: it clears the confirmation only
+// while it is exactly the one observed (same time and evidence), so a newer
+// confirmation is never cleared. Nothing is held in memory between the
+// observation and the withdrawal, so a restart, crash or upgrade cannot
+// lose it, and no later request can see the contradicted confirmation as
+// valid. The confirmation endpoint saves through the same route-store lock,
+// so the site lock is not needed and one busy site never delays another
+// site's withdrawal.
 
 // visitorContradiction is one observed contradiction of one confirmation.
 type visitorContradiction struct {
@@ -34,133 +38,42 @@ type visitorContradiction struct {
 	Reason            string
 }
 
-func (c visitorContradiction) key() string {
-	return c.Route + "\x00" + c.VerifiedAt.UTC().Format(time.RFC3339Nano) + "\x00" + c.ConfirmedEvidence
-}
-
-// maxPendingVisitorContradictions bounds the queue. Entries are keyed by
-// route and confirmation, so the queue holds at most one per confirmed
-// route; the bound only guards memory against a pathological route count.
-const maxPendingVisitorContradictions = 10000
-
-// visitorContradictionQueue deduplicates pending contradictions by the
-// confirmation they contradict; the first observation is kept.
-type visitorContradictionQueue struct {
-	mu      sync.Mutex
-	pending map[string]visitorContradiction
-	wake    chan struct{}
-	metrics *Metrics
-}
-
-func newVisitorContradictionQueue(metrics *Metrics) *visitorContradictionQueue {
-	return &visitorContradictionQueue{pending: map[string]visitorContradiction{}, wake: make(chan struct{}, 1), metrics: metrics}
-}
-
-// add queues c unless the same confirmation is already queued. It reports
-// false only when the queue is full; the drop is counted, never silent.
-func (q *visitorContradictionQueue) add(c visitorContradiction) bool {
-	q.mu.Lock()
-	key := c.key()
-	if _, queued := q.pending[key]; !queued {
-		if len(q.pending) >= maxPendingVisitorContradictions {
-			q.mu.Unlock()
-			q.metrics.VisitorContradictionDropped()
-			log.Printf("visitor confirmation review queue is full; dropped the contradiction for route %s", c.Route)
-			return false
-		}
-		q.pending[key] = c
-	}
-	q.metrics.SetVisitorContradictionsPending(len(q.pending))
-	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
-	return true
-}
-
-func (q *visitorContradictionQueue) drain() []visitorContradiction {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	items := make([]visitorContradiction, 0, len(q.pending))
-	for key, item := range q.pending {
-		items = append(items, item)
-		delete(q.pending, key)
-	}
-	q.metrics.SetVisitorContradictionsPending(0)
-	return items
-}
-
-// reportVisitorContradiction queues c for withdrawal. Diagnostic requests
-// call it; it never blocks and never writes the route.
-func (a *App) reportVisitorContradiction(c visitorContradiction) {
-	if a.visitorContradictions == nil {
-		return
-	}
-	a.visitorContradictions.add(c)
-}
-
 // errVisitorConfirmationReplaced means the confirmation a contradiction
 // names is no longer the stored one; the stored one is left alone.
 var errVisitorConfirmationReplaced = errors.New("visitor confirmation was replaced")
 
 const (
 	// visitorConfirmationSweepInterval is how often every live confirmation
-	// is observed again, besides contradictions diagnostic requests report.
+	// is observed again, besides the observations diagnostic requests make.
 	visitorConfirmationSweepInterval = 15 * time.Minute
-	// visitorContradictionRetryPause spaces withdrawal runs, so a
-	// contradiction re-queued after a lock or persistence failure is retried
-	// shortly rather than in a tight loop.
-	visitorContradictionRetryPause = 5 * time.Second
 	// visitorConfirmationSweepWorkers bounds concurrent observations. Each
 	// can take up to three seconds of DNS and two of certificate
 	// inspection, so 500 confirmed domains need at most about 2.6 minutes.
 	visitorConfirmationSweepWorkers = 8
+	// visitorWithdrawalAttempts bounds retries of a withdrawal that lost a
+	// race with another process writing the same route row.
+	visitorWithdrawalAttempts = 3
 )
 
-// runVisitorConfirmationReconciler starts the withdrawal worker and the
-// periodic sweep; it returns when ctx ends.
+// runVisitorConfirmationReconciler sweeps every live confirmation on an
+// interval until ctx ends.
 func (a *App) runVisitorConfirmationReconciler(ctx context.Context) {
-	if a.visitorContradictions == nil {
-		return
-	}
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-a.visitorContradictions.wake:
-				a.processVisitorContradictions(ctx)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(visitorContradictionRetryPause):
-			}
-		}
-	}()
 	ticker := time.NewTicker(visitorConfirmationSweepInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			wg.Wait()
 			return
 		case <-ticker.C:
-			for _, contradiction := range a.sweepVisitorConfirmations(ctx) {
-				a.reportVisitorContradiction(contradiction)
-			}
+			a.sweepVisitorConfirmations(ctx)
 		}
 	}
 }
 
 // sweepVisitorConfirmations observes every live confirmation (not yet
-// expired) with bounded concurrency and returns the contradictions found.
-// It never writes.
-func (a *App) sweepVisitorConfirmations(ctx context.Context) []visitorContradiction {
+// expired) with bounded concurrency; each observation withdraws the
+// confirmation it contradicts. It returns the routes withdrawn.
+func (a *App) sweepVisitorConfirmations(ctx context.Context) []string {
 	if a.Routes == nil {
 		return nil
 	}
@@ -173,7 +86,7 @@ func (a *App) sweepVisitorConfirmations(ctx context.Context) []visitorContradict
 	}
 	work := make(chan RouteDesired)
 	var mu sync.Mutex
-	var found []visitorContradiction
+	var withdrawn []string
 	var wg sync.WaitGroup
 	for i := 0; i < visitorConfirmationSweepWorkers && i < len(candidates); i++ {
 		wg.Add(1)
@@ -184,9 +97,9 @@ func (a *App) sweepVisitorConfirmations(ctx context.Context) []visitorContradict
 				if mode == "" {
 					mode = domainNetworkDirect
 				}
-				if observed := a.observeDomainConnection(ctx, route, mode); observed.contradiction != nil {
+				if a.observeDomainConnection(ctx, route, mode).Withdrawn {
 					mu.Lock()
-					found = append(found, *observed.contradiction)
+					withdrawn = append(withdrawn, route.Name)
 					mu.Unlock()
 				}
 			}
@@ -201,55 +114,51 @@ func (a *App) sweepVisitorConfirmations(ctx context.Context) []visitorContradict
 	close(work)
 	wg.Wait()
 	a.Metrics.ObserveVisitorConfirmationSweep(len(candidates), time.Since(started))
-	return found
-}
-
-// processVisitorContradictions withdraws every queued contradiction's
-// confirmation and returns the routes whose confirmation was withdrawn.
-func (a *App) processVisitorContradictions(ctx context.Context) []string {
-	if a.visitorContradictions == nil {
-		return nil
-	}
-	var withdrawn []string
-	for _, contradiction := range a.visitorContradictions.drain() {
-		if ctx.Err() != nil {
-			// Not processed: keep it for the next run.
-			a.visitorContradictions.add(contradiction)
-			continue
-		}
-		err := a.withdrawVisitorConfirmation(ctx, contradiction)
-		switch {
-		case err == nil:
-			withdrawn = append(withdrawn, contradiction.Route)
-		case errors.Is(err, errVisitorConfirmationReplaced), errors.Is(err, errRouteNotConnected):
-		default:
-			log.Printf("withdraw contradicted visitor confirmation for route %s: %v", contradiction.Route, err)
-			// A lock or persistence failure: retry on the next wake-up.
-			a.visitorContradictions.add(contradiction)
-		}
-	}
 	return withdrawn
 }
 
-// withdrawVisitorConfirmation clears the confirmation c names, under the
-// same site lock as the confirmation endpoint, and only if it is still
-// exactly that confirmation. It does not observe again.
-func (a *App) withdrawVisitorConfirmation(ctx context.Context, c visitorContradiction) error {
-	lockCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	_, release, err := a.acquireSiteMutationLocksContext(lockCtx, c.Site, "domain-connection:"+c.Route)
-	if err != nil {
-		return fmt.Errorf("lock site: %w", err)
+// enforceVisitorContradiction withdraws the confirmation c names and
+// reports whether it did. A confirmation already replaced or a route no
+// longer connected is not an error; a persistence failure is recorded and
+// counted, and the next observation of the route tries again.
+func (a *App) enforceVisitorContradiction(ctx context.Context, c visitorContradiction) bool {
+	err := a.withdrawVisitorConfirmation(ctx, c)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errVisitorConfirmationReplaced), errors.Is(err, errRouteNotConnected):
+	default:
+		a.Metrics.VisitorWithdrawalFailed()
+		log.Printf("withdraw contradicted visitor confirmation for route %s: %v", c.Route, err)
 	}
-	defer release()
-	_, err = a.Routes.updateSettings(c.Route, c.Site, c.Domain, func(current *RouteDesired) error {
-		if !current.VisitorAccessVerifiedAt.Equal(c.VerifiedAt) || current.VisitorAccessEvidence != c.ConfirmedEvidence {
-			return errVisitorConfirmationReplaced
+	return false
+}
+
+// withdrawVisitorConfirmation clears the confirmation c names, and only if
+// it is still exactly that confirmation. It does not observe again.
+func (a *App) withdrawVisitorConfirmation(ctx context.Context, c visitorContradiction) error {
+	if a.Routes == nil {
+		return errRouteNotConnected
+	}
+	var err error
+	for attempt := 0; attempt < visitorWithdrawalAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		current.VisitorAccessVerifiedAt = time.Time{}
-		current.VisitorAccessEvidence = ""
-		return nil
-	})
+		_, err = a.Routes.updateSettings(c.Route, c.Site, c.Domain, func(current *RouteDesired) error {
+			if !current.VisitorAccessVerifiedAt.Equal(c.VerifiedAt) || current.VisitorAccessEvidence != c.ConfirmedEvidence {
+				return errVisitorConfirmationReplaced
+			}
+			current.VisitorAccessVerifiedAt = time.Time{}
+			current.VisitorAccessEvidence = ""
+			return nil
+		})
+		// Another process changed the row: the store reloaded it; retry
+		// the compare-and-swap against the reloaded confirmation.
+		if !errors.Is(err, errControlPlaneStateRefreshed) {
+			break
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, errVisitorConfirmationReplaced) && !errors.Is(err, errRouteNotConnected) {
 			a.observeStateError(state.NewPersistenceError("save_route", err, "failed to withdraw a contradicted visitor confirmation for "+c.Route))

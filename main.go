@@ -46,23 +46,20 @@ type App struct {
 	Config Config
 	View   *template.Template
 	// PanelView renders the customer panel (web/panel.html).
-	PanelView          *template.Template
-	AssetVersion       string
-	Auth               Auth
-	Jobs               *Jobs
-	Metrics            *Metrics
-	siteRuntimeMetrics *siteRuntimeMetricsStore
-	Schedules          *backupSchedules
-	Accounts           *AccountStore
-	recovery           recoveryState
-	startup            startupState
-	Environments       *EnvironmentStore
-	Redis              *RedisAllocationStore
-	DNSDesired         *DNSDesiredStore
-	Routes             *RouteStore
-	// visitorContradictions queues contradicted browser confirmations for
-	// withdrawal; nil disables reconciliation.
-	visitorContradictions      *visitorContradictionQueue
+	PanelView                  *template.Template
+	AssetVersion               string
+	Auth                       Auth
+	Jobs                       *Jobs
+	Metrics                    *Metrics
+	siteRuntimeMetrics         *siteRuntimeMetricsStore
+	Schedules                  *backupSchedules
+	Accounts                   *AccountStore
+	recovery                   recoveryState
+	startup                    startupState
+	Environments               *EnvironmentStore
+	Redis                      *RedisAllocationStore
+	DNSDesired                 *DNSDesiredStore
+	Routes                     *RouteStore
 	Domains                    *DomainClaimStore
 	Access                     *SiteAccessStore
 	Workers                    *WorkerStore
@@ -902,7 +899,6 @@ func Main() {
 	go app.runOperatorNotificationLoop(runCtx)
 	go app.runOffsiteStagingSweepLoop(runCtx)
 	go app.runSiteRuntimeMetricsLoop(runCtx)
-	app.visitorContradictions = newVisitorContradictionQueue(app.Metrics)
 	go app.runVisitorConfirmationReconciler(runCtx)
 	go func() {
 		scheduleTicker := time.NewTicker(time.Minute)

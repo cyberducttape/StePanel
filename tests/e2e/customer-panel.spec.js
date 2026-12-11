@@ -233,7 +233,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.route('**/api/wordpress/status/e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"state":"installed","installed":true,"wp_cli":false}' }));
   let mainAppDatabase = { status: 'connected' };
   let mainIPv6Status = 'ready';
-  await page.route('**/api/sites/diagnostics/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tls: [{ domain: 'main.example.org', status: wordpressTLSStatus }], ...(mainAppDatabase ? { application_database_connectivity: mainAppDatabase } : {}) }) }));
+  // Matched by path, so the retry's ?refresh=database is served here too.
+  await page.route((url) => url.pathname === '/api/sites/diagnostics/e2e-main', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tls: [{ domain: 'main.example.org', status: wordpressTLSStatus }], ...(mainAppDatabase ? { application_database_connectivity: mainAppDatabase } : {}) }) }));
   await page.route('**/api/sites/domain-connection/e2e-main**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ checks: [{ key: 'ipv4', status: 'ready' }, { key: 'ipv6', status: 'ready' }] }) }));
   await page.route('**/api/deployments?site=e2e-shop', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"deployments":[]}' }));
   await page.route('**/api/sites/suspensions', (route) => {
@@ -558,6 +559,14 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       if (mode === 'direct') configured = configured && ['ready', 'unverified'].includes(dns) && ['ready', 'uninspected'].includes(certificate);
       return { route_state: 'applied', dns, certificate, visitor_access: confirmed ? 'confirmed' : 'pending', configured, ready: configured && confirmed, evidence, collected_at: new Date().toISOString() };
     };
+    // Mirrors visitorConfirmationBlock: the server, not the panel, decides
+    // whether a confirmation of this result would be accepted.
+    const eligibility = (readiness, checks) => {
+      const status = Object.fromEntries(checks.map((check) => [check.key, check.status]));
+      if (readiness.dns === 'failed' || readiness.certificate === 'failed') return { can_confirm_visitor_access: false, confirmation_blocked_reason: 'Current DNS or certificate checks show a problem. Fix it before confirming visitor access.' };
+      if (status.https === 'unknown') return { can_confirm_visitor_access: false, confirmation_blocked_reason: 'Certificate inspection unavailable: StePanel could not read this domain\'s certificate just now. Check the domain again before confirming visitor access.' };
+      return { can_confirm_visitor_access: true };
+    };
     if (isMain) {
       const mainMode = mainNetworkMode;
       observedDomainModes.push(mainMode);
@@ -568,7 +577,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
         { key: 'https', status: mainMode === 'direct' ? wordpressTLSStatus : 'unconfirmed' },
         { key: 'visitor_access', status: confirmed ? 'ready' : 'pending' },
       ];
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: mainMode, visitor_access_verified_at: mainVisitorAccessAt, collected_at: new Date().toISOString(), checks, readiness: readinessFor(mainMode, checks, confirmed, evidence) }) });
+      const readiness = readinessFor(mainMode, checks, confirmed, evidence);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: mainMode, visitor_access_verified_at: mainVisitorAccessAt, collected_at: new Date().toISOString(), checks, readiness, ...eligibility(readiness, checks) }) });
     }
     const mode = savedShopNetworkMode;
     observedDomainModes.push(mode);
@@ -591,6 +601,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
         http_url: 'http://connect.example.org', https_url: 'https://connect.example.org',
         checks,
         readiness: readinessFor(mode, checks, confirmed, evidence),
+        ...eligibility(readinessFor(mode, checks, confirmed, evidence), checks),
       }),
     });
   });
@@ -636,7 +647,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.getByLabel('Domain network setup')).toHaveValue('direct');
   // A current DNS failure cannot be confirmed away.
   await expect(page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' })).toHaveCount(0);
-  await expect(page.locator('#workspace-panel')).toContainText('Fix the problems above first.');
+  await expect(page.locator('#workspace-panel')).toContainText('Current DNS or certificate checks show a problem. Fix it before confirming visitor access.');
   await page.getByLabel('Domain network setup').selectOption('proxy');
   await expect(page.getByRole('button', { name: 'Check DNS and TLS setup' })).toBeDisabled();
   await page.getByRole('button', { name: 'Save network setup' }).click();
@@ -758,6 +769,11 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(readinessCard).toContainText('Your website is not fully configured yet.');
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=domains'; });
   await page.getByText('Check domain connection', { exact: true }).click();
+  // STP-1211-004: with the certificate uninspectable the server would refuse
+  // a confirmation, so the panel shows its reason instead of the button.
+  await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
+  await expect(page.locator('#workspace-panel .visitor-confirmation-blocked')).toContainText('Certificate inspection unavailable');
+  await expect(page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' })).toHaveCount(0);
   await page.getByLabel('Domain network setup').selectOption('proxy');
   await page.getByRole('button', { name: 'Save network setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
@@ -802,6 +818,8 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   mainVisitorEvidence = 'main:direct:valid';
   await reloadOverview();
   await expect(readinessCard).toContainText('IPv4 verified; IPv6 not verified');
+  await expect(readinessCard).toContainText('IPv6 connectivity has not been independently verified.');
+  await expect(readinessCard).not.toContainText('your browser test covers it');
   await expect(readinessCard).toContainText('Public HTTPS access confirmed');
   await expect(readinessCard).toContainText('Your website is configured and a browser confirmed visitors can open it over HTTPS.');
   await expect(readinessCard.getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
@@ -815,7 +833,25 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(readinessCard).not.toContainText('Your website is configured and a browser confirmed');
   await expect(page.locator('#siteDetail').getByRole('link', { name: /WordPress Admin/ })).toHaveCount(0);
   await expect(readinessCard.getByRole('link', { name: 'Review the database' })).toHaveAttribute('href', '#site=e2e-main&tab=databases');
-  await expect(readinessCard.getByRole('button', { name: 'Retry the check' })).toBeVisible();
+  // STP-1211-001: the customer repairs WordPress and retries. The retry
+  // asks for a fresh database check and the failure disappears in place,
+  // without navigating away or reloading.
+  const diagnosticsRequests = [];
+  const recordDiagnostics = (request) => { if (request.url().includes('/api/sites/diagnostics/e2e-main')) diagnosticsRequests.push(request.url()); };
+  page.on('request', recordDiagnostics);
+  mainAppDatabase = { status: 'connected' };
+  const urlBeforeRetry = page.url();
+  await readinessCard.getByRole('button', { name: 'Retry the check' }).click();
+  await expect(readinessCard).toContainText('Database connected');
+  await expect(readinessCard).not.toContainText('Database connection failed');
+  await expect(readinessCard).toContainText('Your website is configured and a browser confirmed visitors can open it over HTTPS.');
+  await expect(readinessCard.getByRole('link', { name: 'Open WordPress Admin' })).toBeVisible();
+  expect(page.url()).toBe(urlBeforeRetry);
+  expect(diagnosticsRequests.some((url) => url.includes('refresh=database'))).toBe(true);
+  page.off('request', recordDiagnostics);
+  mainAppDatabase = { status: 'failed', detail: 'WordPress could not reach its database server.' };
+  await reloadOverview();
+  await expect(readinessCard).toContainText('Database connection failed');
   // A missing database observation is shown, never omitted, and keeps the
   // admin link an attempt rather than the ready action.
   mainAppDatabase = null;

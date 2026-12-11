@@ -590,9 +590,11 @@ the operator workflow before treating the host as healthy.
 Check `stepanel_restore_jobs_active` before package upgrades or planned reboots.
 Browser confirmations of visitor access are re-checked every 15 minutes.
 `stepanel_visitor_confirmation_sweep_duration_seconds` should stay well
-below that interval. `stepanel_visitor_contradictions_pending` above zero
-for more than a few minutes, or any `stepanel_visitor_contradictions_dropped_total`,
-means withdrawals are not keeping up: check the log for withdrawal errors.
+below that interval. A rising
+`stepanel_visitor_confirmation_withdrawal_failures_total` means contradicted
+confirmations could not be withdrawn, because the control-plane database
+refused the write. Check the log and readiness; the next check of each route
+tries again.
 Archive uploads export `stepanel_upload_rejections_total{reason}`; a rising
 `capacity` count means hosts are refusing migrations for lack of disk, and
 `stalled` points at client or network problems. `/api/admin/resources/status`

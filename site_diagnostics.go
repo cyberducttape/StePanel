@@ -40,6 +40,11 @@ type siteWordPressDBProbe struct {
 const wordpressDBProbeTimeout = 10 * time.Second
 const wordpressDBProbeCacheTTL = 20 * time.Second
 
+// wordpressDBProbeMinRefresh is the youngest cached probe an explicit
+// refresh (?refresh=database, the "Retry the check" action) still reuses,
+// so repeated retries cannot bootstrap WordPress back to back.
+const wordpressDBProbeMinRefresh = 2 * time.Second
+
 // siteDiagnostics correlates host facts scoped to one authorized site. It is
 // read-only and deliberately reports unknown where the host cannot establish
 // an application's effective permissions or a live TLS handshake.
@@ -121,7 +126,7 @@ func (a *App) siteDiagnostics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result["database_connectivity"] = connection
-	result["application_database_connectivity"] = a.siteWordPressDatabaseCheck(r.Context(), site)
+	result["application_database_connectivity"] = a.siteWordPressDatabaseCheck(r.Context(), site, r.URL.Query().Get("refresh") == "database")
 
 	if a.Schedules != nil {
 		a.Schedules.mu.Lock()
@@ -185,11 +190,13 @@ func (a *App) siteDiagnostics(w http.ResponseWriter, r *http.Request) {
 // siteWordPressDatabaseCheck verifies the configured application's database
 // connection with the existing restricted WP-CLI action. It runs as the site
 // identity through the root broker and is cached briefly to keep dashboard
-// refreshes from repeatedly bootstrapping WordPress.
-func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string) siteWordPressDBProbe {
+// refreshes from repeatedly bootstrapping WordPress. A refresh, after the
+// customer repaired WordPress, reuses only a probe younger than
+// wordpressDBProbeMinRefresh.
+func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, refresh bool) siteWordPressDBProbe {
 	now := time.Now().UTC()
 	a.wordpressDBProbeMu.Lock()
-	if cached, ok := a.wordpressDBProbeCache[site]; ok && now.Before(cached.expiresAt) {
+	if cached, ok := a.wordpressDBProbeCache[site]; ok && now.Before(cached.expiresAt) && (!refresh || now.Sub(cached.CollectedAt) < wordpressDBProbeMinRefresh) {
 		a.wordpressDBProbeMu.Unlock()
 		return cached
 	}

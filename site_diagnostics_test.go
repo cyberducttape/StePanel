@@ -27,17 +27,54 @@ func TestSiteWordPressDatabaseCheckUsesSiteWPCLIAndCachesEvidence(t *testing.T) 
 	}
 	t.Setenv("STEPANEL_TEST_WP_MARKER", marker)
 	a := &App{Config: Config{WebRoot: root, WPCLI: wp}}
-	first := a.siteWordPressDatabaseCheck(context.Background(), "shop")
+	first := a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
 	if first.Status != "connected" || first.CollectedAt.IsZero() || first.Detail == "" {
 		t.Fatalf("database probe = %+v, want timestamped connection evidence", first)
 	}
-	second := a.siteWordPressDatabaseCheck(context.Background(), "shop")
+	second := a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
 	if second.Status != "connected" || !second.CollectedAt.Equal(first.CollectedAt) {
 		t.Fatalf("cached probe = %+v, want original evidence timestamp", second)
 	}
 	calls, err := os.ReadFile(marker)
 	if err != nil || string(calls) != "x" {
 		t.Fatalf("WP-CLI invocation marker = %q, err %v; expected one cached execution", calls, err)
+	}
+}
+
+// STP-1211-001: "Retry the check" after a repair re-runs the probe instead
+// of returning the cached result, but never more often than every two
+// seconds.
+func TestSiteWordPressDatabaseRefreshBypassesTheCache(t *testing.T) {
+	root := t.TempDir()
+	public := filepath.Join(root, "sites", "shop", "public")
+	if err := os.MkdirAll(public, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(public, "wp-config.php"), []byte("<?php"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(root, "calls")
+	wp := filepath.Join(root, "wp")
+	if err := os.WriteFile(wp, []byte("#!/bin/sh\nprintf x >> \"$STEPANEL_TEST_WP_MARKER\"\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STEPANEL_TEST_WP_MARKER", marker)
+	a := &App{Config: Config{WebRoot: root, WPCLI: wp}}
+	a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	// Within the refresh floor the cached probe is reused.
+	a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
+	a.wordpressDBProbeMu.Lock()
+	cached := a.wordpressDBProbeCache["shop"]
+	cached.CollectedAt = cached.CollectedAt.Add(-wordpressDBProbeMinRefresh)
+	a.wordpressDBProbeCache["shop"] = cached
+	a.wordpressDBProbeMu.Unlock()
+	// Still within the 20 s cache, but older than the floor: re-run.
+	refreshed := a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
+	if !refreshed.CollectedAt.After(cached.CollectedAt) {
+		t.Fatalf("refresh returned the cached probe %+v", refreshed)
+	}
+	if calls, err := os.ReadFile(marker); err != nil || string(calls) != "xx" {
+		t.Fatalf("WP-CLI invocations = %q, err %v; want two (initial and refresh)", calls, err)
 	}
 }
 
@@ -55,7 +92,7 @@ func TestSiteWordPressDatabaseCheckDistinguishesMissingWordPressAndFailure(t *te
 		t.Fatal(err)
 	}
 	a := &App{Config: Config{WebRoot: root}}
-	if got := a.siteWordPressDatabaseCheck(context.Background(), "plain"); got.Status != "not_applicable" || got.Detail == "" {
+	if got := a.siteWordPressDatabaseCheck(context.Background(), "plain", false); got.Status != "not_applicable" || got.Detail == "" {
 		t.Fatalf("non-WordPress probe = %+v, want explicit not_applicable", got)
 	}
 	wp := filepath.Join(root, "wp-failing")
@@ -63,7 +100,7 @@ func TestSiteWordPressDatabaseCheckDistinguishesMissingWordPressAndFailure(t *te
 		t.Fatal(err)
 	}
 	a.Config.WPCLI = wp
-	got := a.siteWordPressDatabaseCheck(context.Background(), "wp-site")
+	got := a.siteWordPressDatabaseCheck(context.Background(), "wp-site", false)
 	if got.Status != "failed" || got.Detail == "" || strings.Contains(strings.ToLower(got.Detail), "access denied") {
 		t.Fatalf("failed probe = %+v; expected a useful redacted diagnosis", got)
 	}

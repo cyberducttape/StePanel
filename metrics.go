@@ -42,12 +42,11 @@ type Metrics struct {
 	streamsRejected     atomic.Uint64
 	activeStreams       atomic.Int64
 	// Visitor-confirmation reconciliation (domain_visitor_reconciler.go).
-	visitorSweepRoutes         atomic.Int64
-	visitorSweepDurationNanos  atomic.Int64
-	visitorSweeps              atomic.Uint64
-	visitorPending             atomic.Int64
-	visitorWithdrawals         atomic.Uint64
-	visitorContradictionsDrops atomic.Uint64
+	visitorSweepRoutes        atomic.Int64
+	visitorSweepDurationNanos atomic.Int64
+	visitorSweeps             atomic.Uint64
+	visitorWithdrawals        atomic.Uint64
+	visitorWithdrawalFailures atomic.Uint64
 }
 
 // ObserveVisitorConfirmationSweep records one sweep: how many live
@@ -61,14 +60,6 @@ func (m *Metrics) ObserveVisitorConfirmationSweep(routes int, duration time.Dura
 	m.visitorSweepDurationNanos.Store(int64(duration))
 }
 
-// SetVisitorContradictionsPending records the review backlog.
-func (m *Metrics) SetVisitorContradictionsPending(pending int) {
-	if m == nil {
-		return
-	}
-	m.visitorPending.Store(int64(pending))
-}
-
 // VisitorConfirmationWithdrawn counts a withdrawn confirmation.
 func (m *Metrics) VisitorConfirmationWithdrawn() {
 	if m == nil {
@@ -77,12 +68,13 @@ func (m *Metrics) VisitorConfirmationWithdrawn() {
 	m.visitorWithdrawals.Add(1)
 }
 
-// VisitorContradictionDropped counts a contradiction the full queue refused.
-func (m *Metrics) VisitorContradictionDropped() {
+// VisitorWithdrawalFailed counts a withdrawal that could not be saved; the
+// next observation of the route tries again.
+func (m *Metrics) VisitorWithdrawalFailed() {
 	if m == nil {
 		return
 	}
-	m.visitorContradictionsDrops.Add(1)
+	m.visitorWithdrawalFailures.Add(1)
 }
 
 // Upload rejection reasons are a bounded label set for
@@ -260,9 +252,8 @@ func (m *Metrics) Write(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_sweeps_total Visitor-confirmation sweeps completed\n# TYPE stepanel_visitor_confirmation_sweeps_total counter\nstepanel_visitor_confirmation_sweeps_total %d\n", m.visitorSweeps.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_sweep_routes Live confirmations observed by the last sweep\n# TYPE stepanel_visitor_confirmation_sweep_routes gauge\nstepanel_visitor_confirmation_sweep_routes %d\n", m.visitorSweepRoutes.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_sweep_duration_seconds Duration of the last visitor-confirmation sweep\n# TYPE stepanel_visitor_confirmation_sweep_duration_seconds gauge\nstepanel_visitor_confirmation_sweep_duration_seconds %.6f\n", float64(m.visitorSweepDurationNanos.Load())/float64(time.Second))
-	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_contradictions_pending Contradicted confirmations waiting to be withdrawn\n# TYPE stepanel_visitor_contradictions_pending gauge\nstepanel_visitor_contradictions_pending %d\n", m.visitorPending.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmations_withdrawn_total Visitor confirmations withdrawn because current evidence contradicted them\n# TYPE stepanel_visitor_confirmations_withdrawn_total counter\nstepanel_visitor_confirmations_withdrawn_total %d\n", m.visitorWithdrawals.Load())
-	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_contradictions_dropped_total Contradictions refused because the review queue was full\n# TYPE stepanel_visitor_contradictions_dropped_total counter\nstepanel_visitor_contradictions_dropped_total %d\n", m.visitorContradictionsDrops.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_failures_total Contradicted visitor confirmations whose withdrawal could not be saved\n# TYPE stepanel_visitor_confirmation_withdrawal_failures_total counter\nstepanel_visitor_confirmation_withdrawal_failures_total %d\n", m.visitorWithdrawalFailures.Load())
 }
 
 func writeReadinessMetrics(w io.Writer, checks map[string]ReadinessCheck) {

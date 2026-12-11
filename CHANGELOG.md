@@ -88,22 +88,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   adds `desired_routes.visitor_access_evidence`; confirmations recorded before
   it must be repeated.
 - A visitor confirmation that current evidence contradicts is now withdrawn
-  durably, even if the contradiction is gone by the time the withdrawal is
-  processed. A diagnostic request (which stays read-only) or the periodic
-  sweep records an immutable contradiction naming the exact confirmation,
-  its stored evidence and the contradicting observation. A separate worker
-  withdraws that confirmation by compare-and-swap without observing again,
-  so restoring the original DNS answers first no longer revives it, and a
-  newer confirmation is never cleared. Pending contradictions are
-  deduplicated per confirmation; a full queue is counted, never silently
-  dropped. Confirmations and withdrawals are recorded as
+  durably by the observation that sees the contradiction, before it
+  answers. That observation is a domain check or the periodic sweep. A
+  compare-and-swap in the route store clears only the exact confirmation
+  observed (same time and evidence), so a newer confirmation is never
+  cleared. Nothing waits in memory, so a restart, crash or upgrade cannot
+  lose a withdrawal. Restoring the original DNS answers cannot revive the
+  confirmation, and no later check reports it as valid. The withdrawal takes
+  no site lock, so a site busy with a long operation never delays another
+  site's. Confirmations and withdrawals are recorded as
   `domain.visitor_access.confirmed` and `domain.visitor_access.withdrawn`.
 - The sweep re-observes only unexpired confirmations, every 15 minutes, with
   eight concurrent workers, so 500 confirmed domains take at most about 2.6
-  minutes even when every lookup times out. Withdrawals never wait for a
-  sweep. New metrics: `stepanel_visitor_confirmation_sweep_duration_seconds`,
-  `_sweep_routes`, `_sweeps_total`, `stepanel_visitor_contradictions_pending`,
-  `_dropped_total` and `stepanel_visitor_confirmations_withdrawn_total`.
+  minutes even when every lookup times out. New metrics:
+  `stepanel_visitor_confirmation_sweep_duration_seconds`, `_sweep_routes`,
+  `_sweeps_total`, `stepanel_visitor_confirmations_withdrawn_total` and
+  `stepanel_visitor_confirmation_withdrawal_failures_total`.
+- The domain check reports `can_confirm_visitor_access` and, when false,
+  `confirmation_blocked_reason`, using the same rule the confirmation
+  endpoint enforces. The panel shows that reason instead of a confirm button
+  the server would refuse (for example when the certificate could not be
+  inspected).
+- DNS failures are told apart. Readiness gains `dns_problem`: `mismatch`,
+  `nxdomain` or `resolver_failure`. A resolver that did not answer now reads
+  `dns: "unavailable"` with guidance to retry, instead of "DNS does not point
+  to this server". A domain that does not exist gets its own guidance.
 - Domain evidence is recorded per component (route, DNS, certificate), and a
   component this server could not observe is marked as such. A resolver
   timeout no longer hides a definitively expired or replaced certificate,
@@ -151,6 +160,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unreadable and read-only storage, a randomized check that the verified
   and newest backups always survive, and an ENOSPC drill on the CI tmpfs
   showing retention works on a full disk.
+- `account-delete` clears its deletion marker only after verifying that the
+  user, its private group and its home are gone. A group `userdel` kept
+  because another user still uses it is removed only when the ownership and
+  membership checks allow it. Otherwise the deletion fails with a clear
+  message and keeps its marker, and the next run finishes it.
+- Site placement and unplacement take the host-wide account lock.
+  Previously a placement could write its site record between
+  `account-delete`'s check that no site uses the account and the account's
+  removal, leaving a site recorded in a deleted account. A real-host drill
+  now races `place` against `account-delete`.
 - An interrupted hosting-account deletion no longer leaves an account that
   can never be created or deleted again. The first real-host run of the
   interruption smoke (installation smoke 48724745409) killed `userdel`
@@ -175,6 +194,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   are serialized by a host-wide lock, so a concurrent run never takes
   another run's half-created user for an interrupted one. The installed-host
   smoke exercises every interruption window with the real account tools.
+- "Retry the check" on the WordPress overview now re-checks the WordPress
+  database as well as the domain. It asks the server for a fresh probe
+  (`/api/sites/diagnostics/{site}?refresh=database`, reused only when
+  younger than two seconds), so a repaired database clears the failure in
+  place. The IPv6 note no longer claims the browser test covers IPv6.
 - The WordPress overview keeps application health separate from the domain.
   A failed WordPress database connection replaces the success summary with
   repair guidance and a link to the website's databases, and WordPress Admin

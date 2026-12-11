@@ -36,10 +36,16 @@ type domainConnectionDiagnostics struct {
 	HTTPURL                 string                  `json:"http_url"`
 	HTTPSURL                string                  `json:"https_url"`
 	Readiness               domainReadiness         `json:"readiness"`
-	// contradiction is set when an observed component of this result
-	// contradicts the stored browser confirmation; the reconciler withdraws
-	// that confirmation from it.
-	contradiction *visitorContradiction
+	// CanConfirmVisitorAccess says whether the confirmation endpoint would
+	// accept a browser confirmation of this result; when it would not,
+	// ConfirmationBlockedReason says why. Clients use these instead of
+	// reconstructing the server's rules. (Whether the caller may save is
+	// a separate permission.)
+	CanConfirmVisitorAccess   bool   `json:"can_confirm_visitor_access"`
+	ConfirmationBlockedReason string `json:"confirmation_blocked_reason,omitempty"`
+	// Withdrawn is set when this observation contradicted the stored
+	// browser confirmation and withdrew it durably.
+	Withdrawn bool `json:"-"`
 }
 
 // domainReadiness is the single readiness verdict for a connected domain,
@@ -49,7 +55,8 @@ type domainReadiness struct {
 	// RouteState is the route's lifecycle state; only "applied" can be ready.
 	RouteState string `json:"route_state"`
 	// DNS and Certificate are what this server observed: "ready", "failed"
-	// or "unconfirmed"; DNS is "unverified" for a direct connection whose
+	// or "unconfirmed"; DNS is "unavailable" when the resolver gave no
+	// answer, and is "unverified" for a direct connection whose
 	// IPv4 matches but whose published IPv6 address has no expected value
 	// to compare with. A browser confirmation never upgrades them. For a
 	// direct connection Certificate is the certificate this server holds for
@@ -59,6 +66,12 @@ type domainReadiness struct {
 	// and stays "unconfirmed".
 	DNS         string `json:"dns"`
 	Certificate string `json:"certificate"`
+	// DNSProblem tells DNS failures apart, each with its own guidance:
+	// "mismatch" (records point elsewhere), "nxdomain" (the name does not
+	// exist) or "resolver_failure" (this server's resolver gave no answer;
+	// DNS is then "unavailable", which is not evidence the records are
+	// wrong). Empty when DNS has no problem.
+	DNSProblem string `json:"dns_problem,omitempty"`
 	// OriginCertificate is the certificate status on this server when a
 	// proxy or load balancer terminates visitor HTTPS ("" when not inspected).
 	OriginCertificate string `json:"origin_certificate,omitempty"`
@@ -100,6 +113,16 @@ func validDomainNetworkMode(mode string) bool {
 	}
 }
 
+// lookupFailureCheck is the status and guidance for a failed lookup. A name
+// that does not exist is a DNS problem ("pending"); no answer from this
+// server's resolver says nothing about the records ("unknown").
+func lookupFailureCheck(lookupErr error, record string) (string, string) {
+	if domainLookupProblem(lookupErr) == "nxdomain" {
+		return "pending", "DNS reports that this domain name does not exist. Check its spelling, that the domain is registered and not expired, and that your DNS provider publishes its " + record + " record."
+	}
+	return "unknown", "This server's DNS resolver did not answer, so StePanel could not check the " + record + " record. This does not mean the record is wrong; check again in a few minutes before changing DNS."
+}
+
 func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, expectedIPv6, networkMode string) []domainConnectionCheck {
 	if networkMode == "" {
 		networkMode = domainNetworkDirect
@@ -117,8 +140,7 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, expect
 
 	aCheck := domainConnectionCheck{Key: "ipv4", Label: "IPv4 address", Status: "unknown", Records: ipv4}
 	if lookupErr != nil {
-		aCheck.Status = "pending"
-		aCheck.Detail = "The server could not get an A/AAAA answer from its DNS resolver. Check the record at your DNS provider and try again."
+		aCheck.Status, aCheck.Detail = lookupFailureCheck(lookupErr, "A")
 	} else if networkMode == domainNetworkProxy {
 		aCheck.Status = "unconfirmed"
 		aCheck.Detail = "This domain uses a CDN or reverse proxy. The DNS addresses belong to that provider and cannot be compared with this server. Confirm the origin address in your provider's dashboard and test the website from your browser."
@@ -131,8 +153,7 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, expect
 		aCheck.Expected = expectedIPv4
 		switch {
 		case lookupErr != nil:
-			aCheck.Status = "pending"
-			aCheck.Detail = "The server could not get an A/AAAA answer from its DNS resolver. Check the record at your DNS provider and try again."
+			aCheck.Status, aCheck.Detail = lookupFailureCheck(lookupErr, "A")
 		case len(ipv4) == 1 && ipv4[0] == expectedIPv4:
 			aCheck.Status = "ready"
 			aCheck.Detail = "The A record seen by this server matches its configured public IPv4 address."
@@ -147,8 +168,7 @@ func domainRoutingChecks(ips []net.IPAddr, lookupErr error, expectedIPv4, expect
 
 	AAAA := domainConnectionCheck{Key: "ipv6", Label: "IPv6 address", Status: "ready", Records: ipv6}
 	if lookupErr != nil {
-		AAAA.Status = "pending"
-		AAAA.Detail = "The server could not read the domain's DNS answers. Check the AAAA record at your DNS provider and try again."
+		AAAA.Status, AAAA.Detail = lookupFailureCheck(lookupErr, "AAAA")
 	} else if networkMode == domainNetworkProxy {
 		AAAA.Status = "unconfirmed"
 		AAAA.Detail = "IPv6 routing is managed by your CDN or reverse proxy. Confirm its IPv6 setting with that provider; an address here does not reveal the origin server's IPv6 configuration."
@@ -246,13 +266,9 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The observation withdraws a confirmation it contradicts; it changes
+	// no setting of the customer's.
 	result := a.observeDomainConnection(r.Context(), matched, networkMode)
-	if result.contradiction != nil {
-		// This request writes nothing itself. It hands the immutable
-		// contradiction to the reconciler, which withdraws exactly that
-		// confirmation even if the contradiction has gone by then.
-		a.reportVisitorContradiction(*result.contradiction)
-	}
 	result.Checks = append([]domainConnectionCheck{ownership}, result.Checks...)
 	writeJSON(w, http.StatusOK, result)
 }
@@ -323,16 +339,58 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 		Site: route.Site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: route.VisitorAccessVerifiedAt,
 		Collected: now, Checks: checks,
 		HTTPURL: "http://" + domain, HTTPSURL: "https://" + domain,
-		Readiness: domainReadinessFrom(route, networkMode, checks, visitorState, evidence, now),
+		Readiness: domainReadinessFrom(route, networkMode, checks, visitorState, evidence, domainLookupProblem(lookupErr), now),
 	}
-	if visitorState == "stale" {
-		result.contradiction = &visitorContradiction{
+	result.ConfirmationBlockedReason = visitorConfirmationBlock(route, result.Readiness)
+	result.CanConfirmVisitorAccess = result.ConfirmationBlockedReason == ""
+	if visitorState == "stale" && !route.VisitorAccessVerifiedAt.IsZero() {
+		// Withdraw durably now, before answering: a contradiction held
+		// anywhere else could be lost to a restart or outlived by a DNS
+		// rollback. The compare-and-swap only ever clears this exact
+		// confirmation.
+		result.Withdrawn = a.enforceVisitorContradiction(ctx, visitorContradiction{
 			Route: route.Name, Site: route.Site, Domain: route.Domain,
 			VerifiedAt: route.VisitorAccessVerifiedAt, ConfirmedEvidence: route.VisitorAccessEvidence,
 			ObservedEvidence: evidence, ObservedAt: now, Reason: reason,
-		}
+		})
 	}
 	return result
+}
+
+// domainLookupProblem classifies a DNS lookup failure: "nxdomain" for a
+// definite answer that the name does not exist, "resolver_failure" for no
+// answer at all (a timeout or resolver error), "" for success.
+func domainLookupProblem(lookupErr error) string {
+	if lookupErr == nil {
+		return ""
+	}
+	var dnsErr *net.DNSError
+	if errors.As(lookupErr, &dnsErr) && dnsErr.IsNotFound {
+		return "nxdomain"
+	}
+	return "resolver_failure"
+}
+
+// visitorConfirmationBlock returns why the confirmation endpoint would
+// refuse a browser confirmation of this observation, or "" when it would
+// accept one. The endpoint and the diagnostics response share it.
+func visitorConfirmationBlock(route RouteDesired, readiness domainReadiness) string {
+	if route.State != "applied" {
+		return "This domain's web-server route is not published yet. Visitor access can be confirmed once StePanel finishes publishing it."
+	}
+	if readiness.DNS == "failed" || readiness.Certificate == "failed" {
+		return "Current DNS or certificate checks show a problem. Fix it before confirming visitor access."
+	}
+	evidence, ok := parseDomainEvidence(readiness.Evidence)
+	switch {
+	case !ok:
+		return "StePanel could not record this check. Check the domain again."
+	case evidence.DNS == domainEvidenceUnobserved:
+		return "DNS lookup unavailable: StePanel could not look up this domain just now. Check the domain again before confirming visitor access."
+	case evidence.Certificate == domainEvidenceUnobserved:
+		return "Certificate inspection unavailable: StePanel could not read this domain's certificate just now. Check the domain again before confirming visitor access."
+	}
+	return ""
 }
 
 // Domain evidence is per component, so a component this server could not
@@ -434,7 +492,7 @@ func domainConnectionEvidence(route RouteDesired, networkMode string, ips []net.
 	return evidence.String()
 }
 
-func domainReadinessFrom(route RouteDesired, networkMode string, checks []domainConnectionCheck, visitorState, evidence string, now time.Time) domainReadiness {
+func domainReadinessFrom(route RouteDesired, networkMode string, checks []domainConnectionCheck, visitorState, evidence, lookupProblem string, now time.Time) domainReadiness {
 	status := map[string]string{}
 	for _, check := range checks {
 		status[check.Key] = check.Status
@@ -445,8 +503,12 @@ func domainReadinessFrom(route RouteDesired, networkMode string, checks []domain
 	if networkMode == domainNetworkDirect {
 		observed := status["ipv4"] == "ready" && (status["ipv6"] == "ready" || status["ipv6"] == "not_applicable")
 		switch {
+		case lookupProblem == "resolver_failure":
+			readiness.DNS, readiness.DNSProblem = "unavailable", "resolver_failure"
+		case lookupProblem == "nxdomain":
+			readiness.DNS, readiness.DNSProblem = "failed", "nxdomain"
 		case failing("ipv4") || failing("ipv6"):
-			readiness.DNS = "failed"
+			readiness.DNS, readiness.DNSProblem = "failed", "mismatch"
 		case observed:
 			readiness.DNS = "ready"
 		case status["ipv4"] == "ready" && status["ipv6"] == "unconfirmed":
@@ -463,12 +525,15 @@ func domainReadinessFrom(route RouteDesired, networkMode string, checks []domain
 			readiness.Certificate = "uninspected"
 		}
 	} else {
-		if status["ipv4"] == "pending" {
-			readiness.DNS = "failed"
+		switch lookupProblem {
+		case "resolver_failure":
+			readiness.DNS, readiness.DNSProblem = "unavailable", "resolver_failure"
+		case "nxdomain":
+			readiness.DNS, readiness.DNSProblem = "failed", "nxdomain"
 		}
 		readiness.OriginCertificate = status["origin_https"]
 	}
-	readiness.Configured = route.State == "applied" && readiness.DNS != "failed" && readiness.Certificate != "failed"
+	readiness.Configured = route.State == "applied" && readiness.DNS != "failed" && readiness.DNS != "unavailable" && readiness.Certificate != "failed"
 	if networkMode == domainNetworkDirect {
 		readiness.Configured = readiness.Configured && (readiness.DNS == "ready" || readiness.DNS == "unverified") &&
 			(readiness.Certificate == "ready" || readiness.Certificate == "uninspected")
@@ -628,12 +693,8 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 			return
 		}
 		current := a.observeDomainConnection(r.Context(), route, mode)
-		if current.Readiness.DNS == "failed" || current.Readiness.Certificate == "failed" {
-			http.Error(w, "current DNS or certificate checks show a problem; fix it before confirming visitor access", http.StatusConflict)
-			return
-		}
-		if observed, ok := parseDomainEvidence(current.Readiness.Evidence); !ok || !observed.complete() {
-			http.Error(w, "StePanel could not check this domain's DNS or certificate just now; check the domain again before confirming visitor access", http.StatusConflict)
+		if !current.CanConfirmVisitorAccess {
+			http.Error(w, current.ConfirmationBlockedReason, http.StatusConflict)
 			return
 		}
 		if input.Evidence == "" || input.Evidence != current.Readiness.Evidence {
