@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,6 +121,40 @@ func TestDiskExhaustion_Backup(t *testing.T) {
 		t.Fatalf("published backups on full disk = %v, want only %s", got, good)
 	}
 
+	free()
+	ageStagingBeyondLiveOperations(t, f)
+	if err := CleanupBackupStages(f.cfg.BackupRoot, orphanedStagingMinAge); err != nil {
+		t.Fatal(err)
+	}
+	f.assertQuiescent(t)
+	if _, err := CreateSiteBackupContext(context.Background(), f.cfg, f.site, false); err != nil {
+		t.Fatalf("backup after space was freed: %v", err)
+	}
+}
+
+// Retention on a full disk (STP-1210-019): pruning needs no free space,
+// keeps exactly the newest verified backup, and leaves nothing that blocks
+// the next backup once space is available.
+func TestDiskExhaustion_Retention(t *testing.T) {
+	f := diskExhaustionFixture(t)
+	names := []string{}
+	for i := 0; i < 3; i++ {
+		f.writeSite(t, map[string]string{"index.html": fmt.Sprintf("v%d", i), "media.bin": incompressible(t, 256<<10)})
+		names = append(names, f.backup(t))
+		time.Sleep(1100 * time.Millisecond)
+	}
+	newest := names[len(names)-1]
+
+	free := fillDisk(t, f.root, 0)
+	if _, err := CreateSiteBackupContext(context.Background(), f.cfg, f.site, false); err == nil {
+		t.Fatal("backup on a full disk reported success")
+	}
+	if _, err := pruneSiteBackups(f.cfg.BackupRoot, f.site, 1, newest); err != nil {
+		t.Fatalf("retention on a full disk: %v", err)
+	}
+	if got := f.publishedBackups(t); len(got) != 1 || got[0] != newest {
+		t.Fatalf("published backups after retention on a full disk = %v, want only %s", got, newest)
+	}
 	free()
 	ageStagingBeyondLiveOperations(t, f)
 	if err := CleanupBackupStages(f.cfg.BackupRoot, orphanedStagingMinAge); err != nil {

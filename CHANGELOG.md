@@ -125,6 +125,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Backup retention has failure-path tests of its own: concurrent pruning
+  beside an active backup, a deletion interrupted after retirement,
+  unreadable and read-only storage, a randomized check that the verified
+  and newest backups always survive, and an ENOSPC drill on the CI tmpfs
+  showing retention works on a full disk.
 - A site whose hosting-account creation was interrupted inside `useradd`
   (for example by a root broker crash) can be created again. The account
   helper records a root-only marker before `useradd` and, on the next

@@ -414,3 +414,233 @@ func TestRemovePruneTombstonesReportsAMissingRoot(t *testing.T) {
 		t.Fatalf("RemovePruneTombstones on a missing root = %v, want a not-exist error", err)
 	}
 }
+
+// writeDatedBackups writes count backups for site, one second apart, and
+// returns their names from oldest to newest.
+func writeDatedBackups(t *testing.T, root, site string, count int) []string {
+	t.Helper()
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	names := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		created := base.Add(time.Duration(i) * time.Second)
+		name := created.Format(nameTimestampFormat) + "-" + site
+		writeRetentionBackup(t, root, site, name, created)
+		names = append(names, name)
+	}
+	return names
+}
+
+// STP-1210-019: retention running concurrently with itself and beside an
+// active backup never removes the newest backups or the active stage, and
+// leaves a consistent inventory.
+func TestConcurrentPruningKeepsTheNewestBackupsAndActiveStages(t *testing.T) {
+	root := t.TempDir()
+	names := writeDatedBackups(t, root, "demo", 12)
+	stage := filepath.Join(root, ".backup-running")
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := AcquireStageLock(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := ReleaseStageLock(lock); err != nil {
+			t.Error(err)
+		}
+	}()
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(stage, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	const keep = 3
+	start := make(chan struct{})
+	errs := make(chan error, 16)
+	for i := 0; i < 8; i++ {
+		go func() {
+			<-start
+			_, err := PruneSite(root, "demo", keep, "", nil)
+			errs <- err
+		}()
+		go func() {
+			<-start
+			errs <- CleanupStages(root, time.Hour)
+		}()
+	}
+	close(start)
+	for i := 0; i < 16; i++ {
+		// Two prunes can race to retire the same backup; the loser reports
+		// it. What must never happen is losing a backup that should stay.
+		if err := <-errs; err != nil {
+			t.Logf("concurrent retention reported: %v", err)
+		}
+	}
+	if _, err := PruneSite(root, "demo", keep, "", nil); err != nil {
+		t.Fatalf("retention after the concurrent runs: %v", err)
+	}
+	if got, want := siteBackupNames(t, root, "demo"), names[len(names)-keep:]; !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want the newest %v", got, want)
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatalf("an active backup stage was removed: %v", err)
+	}
+}
+
+// A crash between a backup's retirement and its deletion leaves only a
+// tombstone, which is out of the inventory; the next run finishes it.
+func TestInterruptedDeletionIsFinishedByTheNextRun(t *testing.T) {
+	root := t.TempDir()
+	names := writeDatedBackups(t, root, "demo", 4)
+	crashed := errors.New("simulated crash after retirement")
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != crashed {
+				panic(recovered)
+			}
+		}()
+		_, _ = PruneSite(root, "demo", 2, "", func() { panic(crashed) })
+	}()
+	// The excess is retired newest first, so the crash hit the second
+	// oldest backup; the oldest was not reached.
+	tombstone := filepath.Join(SitesRoot(root), "demo", PruneTombstonePrefix+names[1])
+	if _, err := os.Stat(tombstone); err != nil {
+		t.Fatalf("the interrupted deletion left no tombstone: %v", err)
+	}
+	if got, want := siteBackupNames(t, root, "demo"), []string{PruneTombstonePrefix + names[1], names[0], names[2], names[3]}; !slices.Equal(got, want) {
+		t.Fatalf("after the crash the directory holds %v, want %v", got, want)
+	}
+	if _, err := PruneSite(root, "demo", 2, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := siteBackupNames(t, root, "demo"), names[2:]; !slices.Equal(got, want) {
+		t.Fatalf("after recovery kept %v, want %v", got, want)
+	}
+}
+
+// Unreadable or read-only storage stops retention with an error and
+// removes nothing.
+func TestInaccessibleStorageStopsRetentionWithoutLoss(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	root := t.TempDir()
+	names := writeDatedBackups(t, root, "demo", 4)
+	directory := filepath.Join(SitesRoot(root), "demo")
+	restore := func() {
+		if err := os.Chmod(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.Chmod(directory, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := PruneSite(root, "demo", 1, "", nil)
+	restore()
+	if err == nil {
+		t.Fatal("retention succeeded on an unreadable backup directory")
+	}
+	if got := siteBackupNames(t, root, "demo"); !slices.Equal(got, names) {
+		t.Fatalf("unreadable storage lost backups: %v", got)
+	}
+
+	// Readable but not writable: nothing can be retired.
+	if err := os.Chmod(directory, 0500); err != nil {
+		t.Fatal(err)
+	}
+	_, err = PruneSite(root, "demo", 1, "", nil)
+	restore()
+	if err == nil {
+		t.Fatal("retention succeeded on a read-only backup directory")
+	}
+	if got := siteBackupNames(t, root, "demo"); !slices.Equal(got, names) {
+		t.Fatalf("read-only storage lost backups: %v", got)
+	}
+
+	// One unreadable manifest is kept and reported; the others are pruned.
+	manifest := filepath.Join(directory, names[0], "manifest.json")
+	if err := os.Chmod(manifest, 0); err != nil {
+		t.Fatal(err)
+	}
+	report, err := PruneSite(root, "demo", 1, "", nil)
+	if chmodErr := os.Chmod(manifest, 0600); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.UnattributedCount != 1 || report.Unattributed[0] != names[0] {
+		t.Fatalf("report = %+v, want the unreadable backup", report)
+	}
+	if got, want := siteBackupNames(t, root, "demo"), []string{names[0], names[3]}; !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want the unreadable backup and the newest %v", got, want)
+	}
+}
+
+// Property: for any inventory, keep and protected backup, retention keeps
+// the protected verified backup and the newest others, and nothing else.
+func TestRetentionAlwaysKeepsTheVerifiedAndNewestBackups(t *testing.T) {
+	random := uint64(20261210)
+	next := func(n int) int {
+		random = random*6364136223846793005 + 1442695040888963407
+		return int(random>>33) % n
+	}
+	for trial := 0; trial < 60; trial++ {
+		root := t.TempDir()
+		count := 1 + next(9)
+		keep := 1 + next(4)
+		base := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+		type backup struct {
+			name    string
+			created time.Time
+		}
+		backups := []backup{}
+		for i := 0; i < count; i++ {
+			// Names follow creation order, but manifest times may not
+			// (host clock corrections), and equal times are allowed.
+			created := base.Add(time.Duration(next(5)) * time.Hour)
+			name := base.Add(time.Duration(i)*time.Second).Format(nameTimestampFormat) + "-demo"
+			writeRetentionBackup(t, root, "demo", name, created)
+			backups = append(backups, backup{name, created})
+		}
+		protected := ""
+		if next(2) == 0 {
+			protected = backups[next(count)].name
+		}
+		if _, err := PruneSite(root, "demo", keep, protected, nil); err != nil {
+			t.Fatalf("trial %d: %v", trial, err)
+		}
+		// Expected: the protected backup, then the newest others by
+		// manifest time and then by name, up to keep in total.
+		others := []backup{}
+		for _, b := range backups {
+			if b.name != protected {
+				others = append(others, b)
+			}
+		}
+		slices.SortFunc(others, func(a, b backup) int {
+			if c := b.created.Compare(a.created); c != 0 {
+				return c
+			}
+			if a.name > b.name {
+				return -1
+			}
+			return 1
+		})
+		want := []string{}
+		if protected != "" {
+			want = append(want, protected)
+		}
+		for _, b := range others {
+			if len(want) == keep {
+				break
+			}
+			want = append(want, b.name)
+		}
+		slices.Sort(want)
+		if got := siteBackupNames(t, root, "demo"); !slices.Equal(got, want) {
+			t.Fatalf("trial %d (count=%d keep=%d protected=%q): kept %v, want %v", trial, count, keep, protected, got, want)
+		}
+	}
+}
