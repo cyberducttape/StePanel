@@ -5,7 +5,7 @@
 # from this file.
 # Use a dated Debian snapshot or record a complete package lock before making
 # reproducibility claims.
-# Updated: 2026-11-29 (CVE-2026-124851 libzstd1 and CVE-2026-85091 zlib1g)
+# Updated: 2026-12-10 (CVE-2026-53613 util-linux and CVE-2026-136270 glibc)
 # Base Image: debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
 #
 # To review or update these packages:
@@ -24,5 +24,7 @@ curl
 libpcre2-8-0
 libzstd1 (targeted security upgrade; CVE-2026-124851)
 zlib1g (targeted security upgrade; CVE-2026-85091)
+bsdutils, libblkid1, libmount1, libsmartcols1, libuuid1, mount, util-linux, util-linux-extra (targeted security upgrade; CVE-2026-53613, fixed in 2.38.1-5+deb12u4)
+libc6, libc-bin (targeted security upgrade; CVE-2026-136270, fixed in 2.36-9+deb12u15)
 mariadb-client
 rclone

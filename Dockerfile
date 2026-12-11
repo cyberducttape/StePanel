@@ -27,6 +27,12 @@ FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe6
 # vulnerable libzstd1 package to the fixed Bookworm security update.
 # CVE-2026-85091 (HIGH, zlib heap buffer overflow): upgrade zlib1g to its fixed
 # Bookworm security update as well.
+# CVE-2026-53613 (HIGH, util-linux mount TOCTOU): the base image's util-linux
+# 2.38.1-5+deb12u3 is fixed in 2.38.1-5+deb12u4, so exactly the util-linux
+# binary packages present in the image are upgraded.
+# CVE-2026-136270 (HIGH, glibc OUTPUT_CHARSET not sanitized): the base image's
+# glibc 2.36-9+deb12u14 is fixed in 2.36-9+deb12u15; upgrade libc6 and
+# libc-bin together so the loader and runtime stay at one version.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -36,6 +42,8 @@ RUN apt-get update \
         rclone \
     && apt-get install -y --no-install-recommends --only-upgrade apt libapt-pkg6.0 \
         libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g \
+        bsdutils libblkid1 libmount1 libsmartcols1 libuuid1 mount util-linux util-linux-extra \
+        libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /opt/stepanel --shell /usr/sbin/nologin stepanel \
     && mkdir -p /opt/stepanel/web/static /var/lib/ste-panel/imports /var/www/sites \
