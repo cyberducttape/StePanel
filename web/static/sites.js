@@ -990,41 +990,26 @@
           route = routes.find((item) => typeof item.domain === 'string' && item.domain.toLowerCase() === canonical.hostname.toLowerCase());
         }
       } catch (_) { /* Only a valid canonical HTTPS URL can be considered. */ }
-      let dnsReady = false;
-      let tlsReady = false;
+      // One server-side readiness verdict, derived from a single DNS and
+      // certificate observation, decides the link. It is never rebuilt here
+      // from separately collected snapshots.
+      let readiness = null;
       let dnsGuidance = '';
       if (route && canonical) {
         try {
           const connection = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(route.domain)}`);
-          const networkMode = connection.network_mode || 'direct';
-          const ipv4 = connection.checks?.find((check) => check.key === 'ipv4');
-          const ipv6 = connection.checks?.find((check) => check.key === 'ipv6');
-          const visitorCheck = connection.checks?.find((check) => check.key === 'visitor_access');
-          // The server already withdraws a browser confirmation that current
-          // checks contradict; still never let it outrank a current failure.
-          const visitorVerified = visitorCheck?.status === 'ready';
-          const failing = (status) => ['attention', 'pending', 'missing', 'failed', 'expired', 'hostname_mismatch'].includes(status);
-          const certificate = siteDiagnosticResult?.value?.tls?.find((check) => check.domain?.toLowerCase() === route.domain.toLowerCase());
-          if (networkMode === 'direct') {
-            const dnsFailed = failing(ipv4?.status) || failing(ipv6?.status);
-            const dnsObserved = ipv4?.status === 'ready' && ['ready', 'not_applicable'].includes(ipv6?.status);
-            dnsReady = !dnsFailed && (dnsObserved || visitorVerified);
-            const tlsFailed = failing(certificate?.status);
-            tlsReady = !tlsFailed && (certificate?.status === 'valid' || visitorVerified);
-          } else {
-            // Behind a proxy the visitor-facing certificate is the edge's; the
-            // origin certificate on this server is not what visitors see.
-            dnsReady = visitorVerified && ipv4?.status !== 'pending';
-            tlsReady = visitorVerified;
-          }
-          dnsGuidance = networkMode !== 'direct'
-            ? `The WordPress domain ${route.domain} uses a proxy or load balancer. Confirm the origin and visitor-facing HTTPS from your browser in Domains and TLS.`
-            : failing(ipv4?.status) || (ipv4?.status !== 'ready' && !visitorVerified)
-              ? `The WordPress domain ${route.domain} is connected, but its A record does not currently confirm this server. Check the address with your hosting provider before changing DNS.`
-              : failing(ipv6?.status) || (ipv6?.status === 'unconfirmed' && !visitorVerified)
-                ? `The A record for ${route.domain} matches this server, but its IPv6 address could not be checked. Ask your hosting provider whether the AAAA record should reach this server before changing it.`
-                : '';
-          if (dnsReady && tlsReady) {
+          readiness = connection.readiness || null;
+          const proxied = (connection.network_mode || 'direct') !== 'direct';
+          dnsGuidance = readiness?.route_state && readiness.route_state !== 'applied'
+            ? `StePanel has not finished publishing the web-server route for ${route.domain}. Check Domains and TLS, or ask your hosting provider to review the route, before opening WordPress Admin.`
+            : readiness?.dns === 'ready'
+              ? ''
+              : proxied
+                ? `The WordPress domain ${route.domain} uses a proxy or load balancer. Confirm the origin and visitor-facing HTTPS from your browser in Domains and TLS.`
+                : readiness?.dns === 'failed'
+                  ? `The WordPress domain ${route.domain} is connected, but its DNS records do not currently confirm this server. Check the address with your hosting provider before changing DNS.`
+                  : `StePanel could not confirm that ${route.domain} reaches this server. Check the A and AAAA records with your hosting provider, then confirm visitor access in Domains and TLS.`;
+          if (readiness?.ready === true) {
             const adminURL = new URL('wp-admin/', `${installationURL.href.replace(/\/$/, '')}/`);
             wordpressAdminLink = el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin');
           }
@@ -1039,7 +1024,7 @@
               ? 'WordPress’s home address and installation address use different hostnames or an unsupported URL. Ask your hosting provider to check both WordPress URL settings before using an administrator link.'
           : !route
             ? 'WordPress is installed, but its canonical domain is not connected to this website. Connect that domain before opening WordPress Admin.'
-              : !dnsReady && dnsGuidance
+              : dnsGuidance
                 ? dnsGuidance
               : 'The canonical WordPress domain resolves to this server, but a valid HTTPS certificate has not been confirmed. Finish the TLS check in Domains and TLS before signing in.';
         wordpressRouteGuidance = el('div', { className: 'import-note wordpress-admin-guidance', role: 'status' }, [
@@ -1580,46 +1565,73 @@
     const content = el('div', { className: 'domain-connection-content' });
     const results = el('div', { className: 'domain-connection-results' });
     const canSave = ctx.can('site:deploy');
+    const MODES = ['direct', 'proxy', 'nat'];
+    // An explicit "not chosen" option: when the saved setup is unknown the
+    // selector must not silently show (and offer to save) a default.
+    const unchosen = el('option', { value: '' }, 'Choose your network setup');
     const networkMode = el('select', { 'aria-label': 'Domain network setup', disabled: true }, [
+      unchosen,
       el('option', { value: 'direct' }, 'Domain points directly to this server'),
       el('option', { value: 'proxy' }, 'CDN or reverse proxy in front of this server'),
       el('option', { value: 'nat' }, 'NAT gateway or load balancer in front of this server'),
     ]);
+    networkMode.value = '';
     const modeHint = el('p', { className: 'import-note' }, 'Loading the saved network setup…');
     const defaultHint = canSave
       ? 'Choose the option that matches your hosting provider, then save it. For a proxy or load balancer, StePanel will not tell you to change DNS addresses it cannot verify.'
       : 'This is the saved network setup. Ask the account owner to change it if it does not match your hosting provider.';
     // Checking is read-only (site:read) and always uses the saved setup.
     // Saving the setup and confirming visitor access are separate,
-    // authorized changes. Nothing is saved until the customer asks.
+    // authorized changes. All three run through runOperation() below: one at
+    // a time, and a response from a superseded operation is discarded.
     let savedMode = null;
     let loading = true;
-    let busy = false;
-    let checkRevision = 0;
-    const dirty = () => savedMode !== null && networkMode.value !== savedMode;
+    let busy = null;
+    let revision = 0;
+    let confirmButton = null;
+    const dirty = () => (savedMode === null ? networkMode.value !== '' : networkMode.value !== savedMode);
+    // These buttons take their enabled state from sync(), so they are not
+    // wrapped by the busy-click helper (it re-enables a button when done).
+    const checkButton = el('button', { type: 'button' }, 'Check DNS and TLS setup');
+    const saveButton = canSave ? el('button', { type: 'button', className: 'button-secondary' }, 'Save network setup') : null;
     const sync = () => {
-      networkMode.disabled = !canSave || loading || busy;
-      checkButton.disabled = loading || busy || dirty();
+      unchosen.hidden = savedMode !== null;
+      networkMode.disabled = !canSave || loading || Boolean(busy);
+      checkButton.disabled = loading || Boolean(busy) || dirty();
       if (saveButton) {
-        saveButton.hidden = !dirty() && savedMode !== null;
-        saveButton.disabled = loading || busy || (savedMode !== null && !dirty());
+        saveButton.hidden = !dirty();
+        saveButton.disabled = loading || Boolean(busy) || !MODES.includes(networkMode.value);
       }
+      if (confirmButton) confirmButton.disabled = Boolean(busy);
       if (!loading) {
         modeHint.textContent = dirty()
           ? 'Save this network setup before checking. Saving a different setup clears an earlier visitor-access confirmation.'
           : savedMode === null
-            ? `Saved network setup could not be loaded. ${canSave ? 'Choose the correct option and save it, or check again.' : 'Check again in a moment.'}`
+            ? `The saved network setup could not be loaded, so none is selected. ${canSave ? 'Check again, or choose the option that matches your hosting provider and save it.' : 'Check again in a moment.'}`
             : defaultHint;
       }
     };
     const adoptSaved = (mode) => {
-      if (!['direct', 'proxy', 'nat'].includes(mode)) return;
+      if (!MODES.includes(mode)) return;
       const keepSelection = dirty();
       savedMode = mode;
       if (!keepSelection) networkMode.value = mode;
     };
+    const runOperation = async (kind, operation) => {
+      if (busy) return;
+      busy = kind;
+      const current = ++revision;
+      sync();
+      try {
+        await operation(() => current === revision);
+      } finally {
+        busy = null;
+        sync();
+      }
+    };
     networkMode.addEventListener('change', () => {
-      checkRevision += 1; // results for another setup no longer apply
+      revision += 1; // results for another setup no longer apply
+      confirmButton = null;
       results.replaceChildren();
       checkButton.textContent = 'Check DNS and TLS setup';
       sync();
@@ -1633,7 +1645,14 @@
       missing: 'Certificate missing', expired: 'Certificate expired',
       hostname_mismatch: 'Certificate name mismatch',
     }[status] || String(status || 'Unknown').replaceAll('_', ' '));
-    const renderResult = (result) => {
+    const showError = (message) => {
+      results.replaceChildren(el('p', { className: 'error-state', role: 'alert' }, message));
+      details.open = true;
+    };
+    // Renders one complete diagnostic response; nothing from an earlier
+    // response is kept on screen.
+    const renderResult = (result, notice) => {
+      confirmButton = null;
       const checks = (result.checks || []).map((check) => el('article', {
         className: `domain-connection-check ${['ready', 'valid'].includes(check.status) ? 'ready' : ['attention', 'expired', 'hostname_mismatch', 'missing'].includes(check.status) ? 'attention' : 'unknown'}`,
       }, [
@@ -1644,79 +1663,88 @@
         check.expected ? el('small', {}, `Expected: ${check.expected}`) : null,
         (check.records || []).length ? el('small', {}, `DNS records seen by this server: ${check.records.join(', ')}`) : null,
       ]));
-      const visitorCheck = (result.checks || []).find((check) => check.key === 'visitor_access');
-      // The confirmation vouches for exactly the setup this result checked.
-      const checkedMode = result.network_mode;
-      const confirm = ctx.button('I confirmed HTTPS opens without a browser warning', async () => {
-        confirm.disabled = true;
-        try {
-          await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: checkedMode, visitor_access_verified: true });
-          const refreshed = await fetchConnection();
-          const check = refreshed.checks?.find((item) => item.key === 'visitor_access');
-          results.append(el('p', { className: 'domain-connection-observation', role: 'status' }, check?.detail || 'Your browser check was recorded.'));
-        } catch (error) {
-          confirm.disabled = false;
-          results.append(el('p', { className: 'error-state', role: 'alert' }, `Could not save the browser check: ${error.message}`));
-        }
-      });
+      const readiness = result.readiness || {};
+      let visitorAction;
+      if (readiness.visitor_access === 'confirmed') {
+        visitorAction = el('p', { className: 'domain-connection-observation', role: 'status' }, `Visitor access was confirmed on ${new Date(result.visitor_access_verified_at).toLocaleString()}. It stays valid for seven days while these DNS and certificate checks do not change.`);
+      } else if (!canSave) {
+        visitorAction = el('p', { className: 'domain-connection-observation' }, 'Ask the account owner to confirm visitor access after testing HTTPS in a browser.');
+      } else if (readiness.route_state && readiness.route_state !== 'applied') {
+        visitorAction = el('p', { className: 'domain-connection-observation' }, 'Visitor access can be confirmed after StePanel finishes publishing this domain’s web-server route.');
+      } else if (readiness.dns === 'failed' || readiness.certificate === 'failed') {
+        visitorAction = el('p', { className: 'domain-connection-observation' }, 'Fix the problems above first. Visitor access can be confirmed once the current checks pass.');
+      } else {
+        // The confirmation names the evidence and setup of this exact result.
+        const reviewed = { network_mode: result.network_mode, evidence: readiness.evidence || '' };
+        confirmButton = el('button', { type: 'button' }, 'I confirmed HTTPS opens without a browser warning');
+        confirmButton.addEventListener('click', () => runOperation('confirm', async (current) => {
+          try {
+            await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, ...reviewed, visitor_access_verified: true });
+          } catch (error) {
+            if (!current()) return;
+            results.append(el('p', { className: 'error-state', role: 'alert' }, `Could not save the browser check: ${error.message}`));
+            return;
+          }
+          try {
+            const refreshed = await fetchConnection();
+            if (!current()) return;
+            adoptSaved(refreshed.network_mode);
+            renderResult(refreshed, 'Your browser check was recorded.');
+          } catch (error) {
+            if (current()) showError(`Your browser check was recorded, but the refreshed checks could not be loaded: ${error.message || 'request failed'}`);
+          }
+        }));
+        visitorAction = confirmButton;
+      }
       results.replaceChildren(
-        el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${checkedMode}.`),
+        ...(notice ? [el('p', { className: 'domain-connection-observation', role: 'status' }, notice)] : []),
+        el('p', { className: 'domain-connection-observation' }, `Checked ${new Date(result.collected_at).toLocaleString()}. DNS answers are from this server’s resolver and may differ from other locations while changes propagate. Network setup: ${result.network_mode}.`),
         ...checks,
         el('div', { className: 'domain-connection-tests' }, [
           el('strong', {}, 'Test from your browser'),
           el('p', {}, 'These links test from your current network, not from an independent monitoring service. If either link does not load, contact your hosting provider and ask them to check the domain’s A/AAAA records and inbound ports 80 and 443.'),
           el('a', { href: result.http_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTP test'),
           el('a', { href: result.https_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open HTTPS test'),
-          visitorCheck?.status === 'ready'
-            ? el('p', { className: 'domain-connection-observation', role: 'status' }, `Visitor access was confirmed on ${new Date(result.visitor_access_verified_at).toLocaleString()}. This operator check is valid for seven days unless a current check fails.`)
-            : canSave ? confirm : el('p', { className: 'domain-connection-observation' }, 'Ask the account owner to confirm visitor access after testing HTTPS in a browser.'),
+          visitorAction,
         ]),
       );
+      details.open = true;
+      sync();
     };
-    // These two buttons take their enabled state from sync(), so they are not
-    // wrapped by the busy-click helper (it re-enables a button when done).
-    const checkButton = el('button', { type: 'button' }, 'Check DNS and TLS setup');
-    checkButton.addEventListener('click', async () => {
+    checkButton.addEventListener('click', () => {
       if (checkButton.disabled || dirty()) return;
-      const revision = ++checkRevision;
-      busy = true;
-      sync();
-      checkButton.textContent = 'Checking…';
-      results.replaceChildren(el('p', { role: 'status' }, 'Checking the DNS records seen by this server and its local certificate inventory…'));
-      try {
-        const result = await fetchConnection();
-        if (revision !== checkRevision) return;
-        adoptSaved(result.network_mode);
-        renderResult(result);
-        details.open = true;
-      } catch (error) {
-        if (revision !== checkRevision) return;
-        results.replaceChildren(el('p', { className: 'error-state', role: 'alert' }, `Domain checks could not be loaded: ${error.message || 'request failed'}`));
-        details.open = true;
-      } finally {
-        busy = false;
-        if (checkButton.isConnected) checkButton.textContent = 'Refresh domain checks';
-        sync();
-      }
+      runOperation('check', async (current) => {
+        checkButton.textContent = 'Checking…';
+        confirmButton = null;
+        results.replaceChildren(el('p', { role: 'status' }, 'Checking the DNS records seen by this server and its local certificate inventory…'));
+        try {
+          const result = await fetchConnection();
+          if (!current()) return;
+          adoptSaved(result.network_mode);
+          renderResult(result);
+        } catch (error) {
+          if (current()) showError(`Domain checks could not be loaded: ${error.message || 'request failed'}`);
+        } finally {
+          if (checkButton.isConnected) checkButton.textContent = 'Refresh domain checks';
+        }
+      });
     });
-    const saveButton = canSave ? el('button', { type: 'button', className: 'button-secondary' }, 'Save network setup') : null;
-    saveButton?.addEventListener('click', async () => {
-      if (saveButton.disabled) return;
+    saveButton?.addEventListener('click', () => {
       const mode = networkMode.value;
-      checkRevision += 1;
-      busy = true;
-      sync();
-      results.replaceChildren(el('p', { role: 'status' }, 'Saving the network setup…'));
-      try {
-        const saved = await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: mode });
-        savedMode = ['direct', 'proxy', 'nat'].includes(saved?.network_mode) ? saved.network_mode : mode;
-        results.replaceChildren(el('p', { className: 'domain-connection-observation', role: 'status' }, 'Network setup saved. Check DNS and TLS to see the results for this setup.'));
-      } catch (error) {
-        results.replaceChildren(el('p', { className: 'error-state', role: 'alert' }, `Could not save the network setup: ${error.message || 'request failed'}`));
-      } finally {
-        busy = false;
-        sync();
-      }
+      if (saveButton.disabled || !MODES.includes(mode)) return;
+      runOperation('save', async (current) => {
+        confirmButton = null;
+        results.replaceChildren(el('p', { role: 'status' }, 'Saving the network setup…'));
+        try {
+          const saved = await ctx.postJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}`, { domain, network_mode: mode });
+          savedMode = MODES.includes(saved?.network_mode) ? saved.network_mode : mode;
+          if (!current()) return;
+          networkMode.value = savedMode;
+          results.replaceChildren(el('p', { className: 'domain-connection-observation', role: 'status' }, 'Network setup saved. Check DNS and TLS to see the results for this setup.'));
+        } catch (error) {
+          if (current()) showError(`Could not save the network setup: ${error.message || 'request failed'}`);
+        }
+      });
     });
     sync();
     fetchConnection().then((saved) => {

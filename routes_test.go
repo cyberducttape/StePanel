@@ -65,21 +65,34 @@ func TestRouteLifecycleTransitionsKeepCustomerNetworkSettings(t *testing.T) {
 	}
 	verified := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
-	route.NetworkMode, route.VisitorAccessVerifiedAt = domainNetworkNAT, verified
+	route.NetworkMode, route.VisitorAccessVerifiedAt, route.VisitorAccessEvidence = domainNetworkNAT, verified, "evidence"
 	if err := store.save(route); err != nil {
 		t.Fatal(err)
 	}
+	// Re-applying a published route keeps both the setting and the evidence.
+	got, err := store.transition(route.Name, "demo", "EXAMPLE.com", "applied", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NetworkMode != domainNetworkNAT || !got.VisitorAccessVerifiedAt.Equal(verified) || got.VisitorAccessEvidence != "evidence" {
+		t.Fatalf("applied re-application lost customer settings: %+v", got)
+	}
+	// A pending or failed publication keeps the network mode but withdraws
+	// the visitor confirmation; republishing does not bring it back.
 	for _, step := range []struct{ state, lastError string }{{"pending", ""}, {"pending", "reload failed"}, {"applied", ""}} {
-		got, err := store.transition(route.Name, "demo", "EXAMPLE.com", step.state, step.lastError)
+		got, err := store.transition(route.Name, "demo", "example.com", step.state, step.lastError)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.State != step.state || got.LastError != step.lastError || got.NetworkMode != domainNetworkNAT || !got.VisitorAccessVerifiedAt.Equal(verified) {
-			t.Fatalf("transition to %s lost customer settings: %+v", step.state, got)
+		if got.State != step.state || got.LastError != step.lastError || got.NetworkMode != domainNetworkNAT {
+			t.Fatalf("transition to %s lost the network mode: %+v", step.state, got)
+		}
+		if !got.VisitorAccessVerifiedAt.IsZero() || got.VisitorAccessEvidence != "" {
+			t.Fatalf("transition to %s kept a visitor confirmation: %+v", step.state, got)
 		}
 	}
 	// A route record reused for another site is a routing change and starts fresh.
-	got, err := store.transition(route.Name, "other", "example.com", "pending", "")
+	got, err = store.transition(route.Name, "other", "example.com", "pending", "")
 	if err != nil {
 		t.Fatal(err)
 	}

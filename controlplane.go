@@ -757,6 +757,15 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 		}
 		return nil
 	}),
+	// A visitor confirmation is bound to the diagnostic evidence it was given
+	// for. Confirmations recorded before this column existed carry no
+	// evidence and must be repeated.
+	migration.NewMigrationWithCheck(50, "bind visitor access confirmations to their evidence", func(tx *sql.Tx) (bool, error) {
+		return controlPlaneColumnExists(tx, "desired_routes", "visitor_access_evidence")
+	}, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`ALTER TABLE desired_routes ADD COLUMN visitor_access_evidence TEXT NOT NULL DEFAULT ''`)
+		return err
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

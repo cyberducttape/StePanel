@@ -20,8 +20,13 @@ type RouteDesired struct {
 	State                   string    `json:"state"`
 	NetworkMode             string    `json:"network_mode,omitempty"`
 	VisitorAccessVerifiedAt time.Time `json:"visitor_access_verified_at,omitempty"`
-	LastError               string    `json:"last_error,omitempty"`
-	UpdatedAt               time.Time `json:"updated_at"`
+	// VisitorAccessEvidence fingerprints the diagnostic result the visitor
+	// confirmation vouched for (route state, network mode, DNS answers and
+	// certificate identity). The confirmation counts only while the current
+	// observation has the same fingerprint.
+	VisitorAccessEvidence string    `json:"visitor_access_evidence,omitempty"`
+	LastError             string    `json:"last_error,omitempty"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 type RouteStore struct {
@@ -116,9 +121,12 @@ func routeState(name, site, domain, state string) RouteDesired {
 
 // transition records a lifecycle state for a route (publication, failure,
 // re-application). When the route already exists for the same site and
-// domain, the customer's network mode and visitor-access confirmation are
-// kept: re-applying the same virtual host is not a routing change that
-// invalidates them. A route that changes site or domain starts fresh.
+// domain, the customer's network mode is kept. A visitor-access
+// confirmation is operational evidence, not a setting: it survives only an
+// applied-to-applied transition. Any pending, failed or deleting state
+// clears it, so a route whose publication failed is never presented as
+// reachable and is confirmed again after it is republished. A route that
+// changes site or domain starts fresh.
 func (s *RouteStore) transition(name, site, domain, state, lastError string) (RouteDesired, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,7 +136,10 @@ func (s *RouteStore) transition(name, site, domain, state, lastError string) (Ro
 		if existing.NetworkMode != "" {
 			route.NetworkMode = existing.NetworkMode
 		}
-		route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
+		if existing.State == "applied" && state == "applied" && lastError == "" {
+			route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
+			route.VisitorAccessEvidence = existing.VisitorAccessEvidence
+		}
 	}
 	if err := persistMapKeyChange(s.values, route.Name, &route, s.persistLocked); err != nil {
 		return RouteDesired{}, err

@@ -2,6 +2,8 @@ package stepanel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -32,6 +34,31 @@ type domainConnectionDiagnostics struct {
 	Checks                  []domainConnectionCheck `json:"checks"`
 	HTTPURL                 string                  `json:"http_url"`
 	HTTPSURL                string                  `json:"https_url"`
+	Readiness               domainReadiness         `json:"readiness"`
+}
+
+// domainReadiness is the single readiness verdict for a connected domain,
+// derived from one observation. Clients (the WordPress Admin link) use it
+// instead of combining separately collected snapshots.
+type domainReadiness struct {
+	// RouteState is the route's lifecycle state; only "applied" can be ready.
+	RouteState string `json:"route_state"`
+	// DNS and Certificate are "ready", "failed" or "unconfirmed". Certificate
+	// is the visitor-facing certificate: the certificate on this server for a
+	// direct connection, the edge's behind a proxy or load balancer.
+	DNS         string `json:"dns"`
+	Certificate string `json:"certificate"`
+	// OriginCertificate is the certificate status on this server when a
+	// proxy or load balancer terminates visitor HTTPS ("" when not inspected).
+	OriginCertificate string `json:"origin_certificate,omitempty"`
+	// VisitorAccess is "confirmed", "pending" (never or no longer within
+	// seven days) or "stale" (the evidence it vouched for has changed).
+	VisitorAccess string `json:"visitor_access"`
+	Ready         bool   `json:"ready"`
+	// Evidence fingerprints this observation. A visitor confirmation names
+	// it, so it can only vouch for the result the customer reviewed.
+	Evidence    string    `json:"evidence"`
+	CollectedAt time.Time `json:"collected_at"`
 }
 
 var lookupDomainIPAddresses = func(ctx context.Context, domain string) ([]net.IPAddr, error) {
@@ -151,15 +178,8 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "domain route inventory is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var matched *RouteDesired
-	for _, route := range a.Routes.list() {
-		if route.Site == site && strings.EqualFold(route.Domain, domain) {
-			copy := route
-			matched = &copy
-			break
-		}
-	}
-	if matched == nil {
+	matched, found := a.connectedRoute(site, domain)
+	if !found {
 		http.Error(w, "domain is not connected to this website", http.StatusNotFound)
 		return
 	}
@@ -169,15 +189,10 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 		// query during migration, but every new UI selection is persisted.
 		networkMode = strings.TrimSpace(r.URL.Query().Get("network_mode"))
 	}
-	if !validDomainNetworkMode(networkMode) || safeUser(site) == "" || strings.Contains(site, "/") || !domainname.Valid(domain) {
+	if !validDomainNetworkMode(networkMode) {
 		http.Error(w, "invalid site or domain", http.StatusUnprocessableEntity)
 		return
 	}
-
-	dnsCtx, cancelDNS := context.WithTimeout(r.Context(), 3*time.Second)
-	ips, lookupErr := lookupDomainIPAddresses(dnsCtx, domain)
-	cancelDNS()
-	checks := domainRoutingChecks(ips, lookupErr, a.Config.PublicIPv4, networkMode)
 
 	ownership := domainConnectionCheck{Key: "ownership", Label: "Domain ownership", Status: "not_applicable", Detail: "This domain was connected by the hosting administrator; customer TXT proof is not recorded for it."}
 	if !a.Auth.IsAdministrator(r) {
@@ -199,16 +214,41 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	checks = append([]domainConnectionCheck{ownership}, checks...)
 
+	result := a.observeDomainConnection(r.Context(), matched, networkMode)
+	result.Checks = append([]domainConnectionCheck{ownership}, result.Checks...)
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *App) connectedRoute(site, domain string) (RouteDesired, bool) {
+	for _, route := range a.Routes.list() {
+		if route.Site == site && strings.EqualFold(route.Domain, domain) {
+			return route, true
+		}
+	}
+	return RouteDesired{}, false
+}
+
+// observeDomainConnection collects one DNS and certificate observation for a
+// connected route and derives its checks, evidence fingerprint and readiness
+// from that single snapshot. It never writes.
+func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, networkMode string) domainConnectionDiagnostics {
 	if networkMode == "" {
 		networkMode = domainNetworkDirect
 	}
+	domain := strings.ToLower(route.Domain)
+	dnsCtx, cancelDNS := context.WithTimeout(ctx, 3*time.Second)
+	ips, lookupErr := lookupDomainIPAddresses(dnsCtx, domain)
+	cancelDNS()
+	checks := domainRoutingChecks(ips, lookupErr, a.Config.PublicIPv4, networkMode)
+
+	var certificate *siteTLSDiagnostic
 	var originCertificate *domainConnectionCheck
 	if a.Config.WebServer == "apache" {
-		tlsCtx, cancelTLS := context.WithTimeout(r.Context(), 2*time.Second)
-		tls := a.inspectSiteCertificate(tlsCtx, site, domain, "connected")
+		tlsCtx, cancelTLS := context.WithTimeout(ctx, 2*time.Second)
+		tls := a.inspectSiteCertificate(tlsCtx, route.Site, domain, route.State)
 		cancelTLS()
+		certificate = &tls
 		if networkMode == domainNetworkDirect {
 			checks[len(checks)-1] = domainConnectionCheck{
 				Key: "https", Label: "HTTPS certificate", Status: tls.Status,
@@ -223,7 +263,6 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
 	if networkMode == domainNetworkProxy || networkMode == domainNetworkNAT {
 		checks[len(checks)-1] = domainConnectionCheck{
 			Key: "https", Label: "HTTPS certificate", Status: "unconfirmed",
@@ -233,14 +272,90 @@ func (a *App) domainConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	if originCertificate != nil {
 		checks = append(checks, *originCertificate)
 	}
-	base := "https://" + domain
-	visitorAccess := visitorAccessCheck(matched.VisitorAccessVerifiedAt, checks, networkMode, time.Now())
-	checks = append(checks, visitorAccess)
-	writeJSON(w, http.StatusOK, domainConnectionDiagnostics{
-		Site: site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: matched.VisitorAccessVerifiedAt,
-		Collected: time.Now().UTC(), Checks: checks,
-		HTTPURL: "http://" + domain, HTTPSURL: base,
-	})
+	if route.State != "applied" {
+		checks = append(checks, domainConnectionCheck{
+			Key: "route", Label: "Website route", Status: "attention",
+			Detail: "StePanel has not finished publishing this domain's web-server route (state: " + route.State + "). Visitors may not reach this website until it is published.",
+		})
+	}
+	now := time.Now().UTC()
+	evidence := domainConnectionEvidence(route, networkMode, ips, lookupErr, certificate)
+	visitor, visitorState := visitorAccessCheck(route, evidence, checks, networkMode, now)
+	checks = append(checks, visitor)
+	return domainConnectionDiagnostics{
+		Site: route.Site, Domain: domain, NetworkMode: networkMode, VisitorAccessVerifiedAt: route.VisitorAccessVerifiedAt,
+		Collected: now, Checks: checks,
+		HTTPURL: "http://" + domain, HTTPSURL: "https://" + domain,
+		Readiness: domainReadinessFrom(route, networkMode, checks, visitorState, evidence, now),
+	}
+}
+
+// domainConnectionEvidence fingerprints what a visitor confirmation vouches
+// for. For a direct connection that is the published route, the DNS answers
+// and the certificate's identity; behind a proxy or load balancer, edge
+// addresses rotate and are not this server's, so only whether DNS answered.
+func domainConnectionEvidence(route RouteDesired, networkMode string, ips []net.IPAddr, lookupErr error, certificate *siteTLSDiagnostic) string {
+	parts := []string{"v1", route.Name, route.State, networkMode}
+	switch {
+	case lookupErr != nil:
+		parts = append(parts, "dns=unavailable")
+	case networkMode == domainNetworkDirect:
+		records := make([]string, 0, len(ips))
+		for _, address := range ips {
+			records = append(records, address.IP.String())
+		}
+		sort.Strings(records)
+		parts = append(parts, "dns="+strings.Join(records, ","))
+	default:
+		parts = append(parts, "dns=answered")
+	}
+	if networkMode == domainNetworkDirect && certificate != nil {
+		state := "ok"
+		if domainConnectionFailureStatuses[certificate.Status] {
+			state = "failing"
+		}
+		parts = append(parts, "certificate="+certificate.NotAfter.UTC().Format(time.RFC3339)+":"+state)
+	}
+	digest := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(digest[:16])
+}
+
+func domainReadinessFrom(route RouteDesired, networkMode string, checks []domainConnectionCheck, visitorState, evidence string, now time.Time) domainReadiness {
+	status := map[string]string{}
+	for _, check := range checks {
+		status[check.Key] = check.Status
+	}
+	failing := func(key string) bool { return domainConnectionFailureStatuses[status[key]] }
+	confirmed := visitorState == "confirmed"
+	readiness := domainReadiness{RouteState: route.State, DNS: "unconfirmed", Certificate: "unconfirmed", VisitorAccess: visitorState, Evidence: evidence, CollectedAt: now}
+	if networkMode == domainNetworkDirect {
+		observed := status["ipv4"] == "ready" && (status["ipv6"] == "ready" || status["ipv6"] == "not_applicable")
+		switch {
+		case failing("ipv4") || failing("ipv6"):
+			readiness.DNS = "failed"
+		case observed || confirmed:
+			readiness.DNS = "ready"
+		}
+		switch {
+		case failing("https"):
+			readiness.Certificate = "failed"
+		case status["https"] == "valid" || status["https"] == "expiring" || confirmed:
+			readiness.Certificate = "ready"
+		}
+	} else {
+		switch {
+		case status["ipv4"] == "pending":
+			readiness.DNS = "failed"
+		case confirmed:
+			readiness.DNS = "ready"
+		}
+		if confirmed {
+			readiness.Certificate = "ready"
+		}
+		readiness.OriginCertificate = status["origin_https"]
+	}
+	readiness.Ready = route.State == "applied" && readiness.DNS == "ready" && readiness.Certificate == "ready"
+	return readiness
 }
 
 // domainConnectionFailureStatuses are current observations that contradict a
@@ -249,16 +364,26 @@ var domainConnectionFailureStatuses = map[string]bool{
 	"attention": true, "pending": true, "missing": true, "failed": true, "expired": true, "hostname_mismatch": true,
 }
 
-// visitorAccessCheck reports the operator's browser confirmation. The
-// confirmation is historical evidence: it fills in what this server cannot
-// observe, but it never outranks a current failure. For a direct connection
-// a DNS or certificate failure overrides it; behind a proxy or load balancer
-// only a failed DNS lookup does, because the visitor-facing certificate and
-// edge addresses are outside this server's view.
-func visitorAccessCheck(verifiedAt time.Time, checks []domainConnectionCheck, networkMode string, now time.Time) domainConnectionCheck {
+// visitorAccessCheck reports the operator's browser confirmation and its
+// state: "confirmed", "pending" or "stale". The confirmation is historical
+// evidence bound to the observation it was given for: it counts only while
+// the route is published, within seven days, while the current evidence
+// fingerprint matches, and while no current check fails. Once the evidence
+// changes (DNS answers, certificate, network mode or route state), the
+// customer must test and confirm again; the check stays read-only.
+func visitorAccessCheck(route RouteDesired, evidence string, checks []domainConnectionCheck, networkMode string, now time.Time) (domainConnectionCheck, string) {
 	check := domainConnectionCheck{Key: "visitor_access", Label: "Visitor access", Status: "pending", Detail: "Open the HTTPS test below from your browser. Confirm this website loads without a certificate warning before using WordPress Admin."}
+	verifiedAt := route.VisitorAccessVerifiedAt
 	if verifiedAt.IsZero() || now.Sub(verifiedAt) >= 7*24*time.Hour {
-		return check
+		return check, "pending"
+	}
+	stale := func(detail string) (domainConnectionCheck, string) {
+		check.Status = "attention"
+		check.Detail = "Visitor access was confirmed from a browser on " + verifiedAt.UTC().Format(time.RFC1123) + ", but " + detail + " Test HTTPS from your browser again and confirm again."
+		return check, "stale"
+	}
+	if route.State != "applied" {
+		return stale("this domain's web-server route is not currently published.")
 	}
 	for _, current := range checks {
 		relevant := false
@@ -269,22 +394,29 @@ func visitorAccessCheck(verifiedAt time.Time, checks []domainConnectionCheck, ne
 			relevant = networkMode == domainNetworkDirect
 		}
 		if relevant && domainConnectionFailureStatuses[current.Status] {
-			check.Status = "attention"
-			check.Detail = "Visitor access was confirmed from a browser on " + verifiedAt.UTC().Format(time.RFC1123) + ", but the current " + current.Label + " check shows a problem. Fix it, test HTTPS from your browser again, and confirm again."
-			return check
+			return stale("the current " + current.Label + " check shows a problem. Fix it first.")
 		}
 	}
+	if route.VisitorAccessEvidence == "" || route.VisitorAccessEvidence != evidence {
+		return stale("the DNS, certificate or network setup has changed since then.")
+	}
 	check.Status = "ready"
-	check.Detail = "An administrator or account owner confirmed the website loaded over HTTPS from their browser within the last seven days. This is an operator check, not independent monitoring."
-	return check
+	check.Detail = "An administrator or account owner confirmed the website loaded over HTTPS from their browser within the last seven days, and the DNS and certificate checks have not changed since. This is an operator check, not independent monitoring."
+	return check, "confirmed"
 }
 
-var errDomainNetworkModeChanged = errors.New("domain network mode changed")
+var (
+	errDomainNetworkModeChanged = errors.New("domain network mode changed")
+	errDomainEvidenceChanged    = errors.New("domain connection evidence changed")
+)
 
 type domainNetworkModeRequest struct {
 	Domain                string `json:"domain"`
 	NetworkMode           string `json:"network_mode"`
 	VisitorAccessVerified bool   `json:"visitor_access_verified"`
+	// Evidence is the readiness.evidence of the diagnostic result the
+	// customer reviewed; required with visitor_access_verified.
+	Evidence string `json:"evidence"`
 }
 
 func safeDomainConnectionSite(site string) bool {
@@ -332,22 +464,60 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 		return
 	}
 	defer release()
+	// A browser confirmation vouches for exactly the result the customer
+	// reviewed. Observe again now (under the site lock) and accept it only
+	// for a published route, with no current failure, whose evidence still
+	// matches what was reviewed.
+	var confirmedEvidence string
+	if input.VisitorAccessVerified {
+		route, found := a.connectedRoute(site, input.Domain)
+		if !found || route.Name != routeName {
+			http.Error(w, "domain is no longer connected to this website", http.StatusNotFound)
+			return
+		}
+		mode := route.NetworkMode
+		if mode == "" {
+			mode = domainNetworkDirect
+		}
+		if mode != input.NetworkMode {
+			http.Error(w, "the network setup changed after this check; check the domain again before confirming visitor access", http.StatusConflict)
+			return
+		}
+		if route.State != "applied" {
+			http.Error(w, "this domain's web-server route is not published; visitor access cannot be confirmed until it is", http.StatusConflict)
+			return
+		}
+		current := a.observeDomainConnection(r.Context(), route, mode)
+		if current.Readiness.DNS == "failed" || current.Readiness.Certificate == "failed" {
+			http.Error(w, "current DNS or certificate checks show a problem; fix it before confirming visitor access", http.StatusConflict)
+			return
+		}
+		if input.Evidence == "" || input.Evidence != current.Readiness.Evidence {
+			http.Error(w, "the domain checks changed after you reviewed them; check the domain again before confirming visitor access", http.StatusConflict)
+			return
+		}
+		confirmedEvidence = current.Readiness.Evidence
+	}
 	saved, err := a.Routes.updateSettings(routeName, site, input.Domain, func(current *RouteDesired) error {
 		currentMode := current.NetworkMode
 		if currentMode == "" {
 			currentMode = domainNetworkDirect
 		}
 		if input.VisitorAccessVerified {
-			// A browser confirmation vouches for the setup that was checked.
 			// It must name the saved network mode; it never changes it.
 			if currentMode != input.NetworkMode {
 				return errDomainNetworkModeChanged
 			}
+			if current.State != "applied" {
+				return errDomainEvidenceChanged
+			}
 			current.VisitorAccessVerifiedAt = time.Now().UTC()
+			current.VisitorAccessEvidence = confirmedEvidence
 			return nil
 		}
 		if currentMode != input.NetworkMode {
 			current.VisitorAccessVerifiedAt = time.Time{}
+			current.VisitorAccessEvidence = ""
 		}
 		current.NetworkMode = input.NetworkMode
 		return nil
@@ -355,6 +525,9 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 	switch {
 	case errors.Is(err, errDomainNetworkModeChanged):
 		http.Error(w, "the network setup changed after this check; check the domain again before confirming visitor access", http.StatusConflict)
+		return
+	case errors.Is(err, errDomainEvidenceChanged):
+		http.Error(w, "the domain checks changed after you reviewed them; check the domain again before confirming visitor access", http.StatusConflict)
 		return
 	case errors.Is(err, errRouteNotConnected):
 		http.Error(w, "domain is no longer connected to this website", http.StatusNotFound)

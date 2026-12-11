@@ -492,49 +492,92 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   const observedDomainModes = [];
   let savedShopNetworkMode = 'direct';
   let shopVisitorAccessAt = null;
+  let shopVisitorEvidence = '';
   let mainNetworkMode = 'direct';
   let mainVisitorAccessAt = null;
+  let mainVisitorEvidence = '';
+  let failShopLoads = 0;
   const domainConnectionPosts = [];
+  // Mirrors the server contract: a visitor confirmation names the evidence
+  // of the result it vouches for and counts only while that evidence is
+  // current; readiness is one verdict derived from one observation.
+  const failingStatus = (status) => ['attention', 'pending', 'missing', 'failed', 'expired', 'hostname_mismatch'].includes(status);
   await page.route('**/api/sites/domain-connection/**', (route) => {
     const body = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
     if (body) domainConnectionPosts.push(body);
     const isMain = new URL(route.request().url()).pathname.includes('/e2e-main');
-    if (body && isMain) {
-      if (body.network_mode !== mainNetworkMode) mainVisitorAccessAt = null;
-      mainNetworkMode = body.network_mode;
-      if (body.visitor_access_verified) mainVisitorAccessAt = new Date().toISOString();
+    if (!body && !isMain && failShopLoads > 0) {
+      failShopLoads -= 1;
+      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'domain route inventory is unavailable' }) });
     }
-    if (body && !isMain) {
-      if (body.network_mode !== savedShopNetworkMode) shopVisitorAccessAt = null;
-      savedShopNetworkMode = body.network_mode;
-      if (body.visitor_access_verified) shopVisitorAccessAt = new Date().toISOString();
+    const mainEvidence = () => `main:${mainNetworkMode}:${mainNetworkMode === 'direct' ? wordpressTLSStatus : 'edge'}`;
+    const shopEvidence = () => `shop:${savedShopNetworkMode}`;
+    if (body) {
+      const currentEvidence = isMain ? mainEvidence() : shopEvidence();
+      const savedMode = isMain ? mainNetworkMode : savedShopNetworkMode;
+      if (body.visitor_access_verified) {
+        if (body.network_mode !== savedMode || body.evidence !== currentEvidence) {
+          return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'the domain checks changed after you reviewed them' }) });
+        }
+        if (isMain) { mainVisitorAccessAt = new Date().toISOString(); mainVisitorEvidence = currentEvidence; }
+        else { shopVisitorAccessAt = new Date().toISOString(); shopVisitorEvidence = currentEvidence; }
+      } else if (isMain) {
+        if (body.network_mode !== mainNetworkMode) { mainVisitorAccessAt = null; mainVisitorEvidence = ''; }
+        mainNetworkMode = body.network_mode;
+      } else {
+        if (body.network_mode !== savedShopNetworkMode) { shopVisitorAccessAt = null; shopVisitorEvidence = ''; }
+        savedShopNetworkMode = body.network_mode;
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: isMain ? mainNetworkMode : savedShopNetworkMode }) });
     }
-    const mode = isMain ? 'direct' : savedShopNetworkMode;
-    observedDomainModes.push(mode);
+    const readinessFor = (mode, checks, confirmed, evidence) => {
+      const status = Object.fromEntries(checks.map((check) => [check.key, check.status]));
+      let dns = 'unconfirmed';
+      let certificate = 'unconfirmed';
+      if (mode === 'direct') {
+        if (failingStatus(status.ipv4) || failingStatus(status.ipv6)) dns = 'failed';
+        else if ((status.ipv4 === 'ready' && ['ready', 'not_applicable'].includes(status.ipv6)) || confirmed) dns = 'ready';
+        if (failingStatus(status.https)) certificate = 'failed';
+        else if (['valid', 'expiring'].includes(status.https) || confirmed) certificate = 'ready';
+      } else if (confirmed) {
+        dns = 'ready';
+        certificate = 'ready';
+      }
+      return { route_state: 'applied', dns, certificate, visitor_access: confirmed ? 'confirmed' : 'pending', ready: dns === 'ready' && certificate === 'ready', evidence, collected_at: new Date().toISOString() };
+    };
     if (isMain) {
       const mainMode = mainNetworkMode;
       observedDomainModes.push(mainMode);
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: mainMode, visitor_access_verified_at: mainVisitorAccessAt, checks: [
+      const evidence = mainEvidence();
+      const confirmed = Boolean(mainVisitorAccessAt) && mainVisitorEvidence === evidence;
+      const checks = [
         { key: 'ipv4', status: mainMode === 'direct' ? 'ready' : 'unconfirmed', detail: mainMode === 'direct' ? 'A record matches.' : 'CDN addresses cannot be compared with this server.' }, { key: 'ipv6', status: mainMode === 'direct' ? 'ready' : 'unconfirmed', detail: 'IPv6 routing is managed by your provider.' },
         { key: 'https', status: mainMode === 'direct' ? wordpressTLSStatus : 'unconfirmed' },
-        { key: 'visitor_access', status: mainVisitorAccessAt ? 'ready' : 'pending' },
-      ] }) });
+        { key: 'visitor_access', status: confirmed ? 'ready' : 'pending' },
+      ];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ network_mode: mainMode, visitor_access_verified_at: mainVisitorAccessAt, collected_at: new Date().toISOString(), checks, readiness: readinessFor(mainMode, checks, confirmed, evidence) }) });
     }
+    const mode = savedShopNetworkMode;
+    observedDomainModes.push(mode);
+    const evidence = shopEvidence();
+    const confirmed = Boolean(shopVisitorAccessAt) && shopVisitorEvidence === evidence;
+    const checks = [
+      { key: 'ownership', label: 'Domain ownership', status: 'ready', detail: 'TXT proof recorded.' },
+      { key: 'ipv4', label: 'IPv4 address', status: mode === 'direct' ? 'attention' : 'unconfirmed', expected: mode === 'direct' ? '198.51.100.20' : undefined, records: ['203.0.113.8'], detail: mode === 'direct' ? 'Update the A record.' : 'CDN addresses cannot be compared with this server.' },
+      { key: 'ipv6', label: 'IPv6 address', status: 'unconfirmed', records: ['2001:db8::8'], detail: mode === 'direct' ? 'Confirm with your host before changing the AAAA record.' : 'CDN IPv6 is managed by the provider.' },
+      { key: 'http', label: 'Public HTTP connection', status: 'not_tested', detail: 'No independent external probe is configured.' },
+      { key: 'https', label: 'HTTPS certificate', status: 'not_tested', detail: 'Test from outside this server.' },
+      { key: 'visitor_access', label: 'Visitor access', status: confirmed ? 'ready' : 'pending', detail: confirmed ? 'Browser access was confirmed.' : 'Confirm the site opens securely in a browser.' },
+    ];
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-      site: 'e2e-shop', domain: 'connect.example.org', collected_at: '2026-12-05T12:00:00Z', visitor_access_verified_at: shopVisitorAccessAt,
-      network_mode: mode,
-      http_url: 'http://connect.example.org', https_url: 'https://connect.example.org',
-      checks: [
-        { key: 'ownership', label: 'Domain ownership', status: 'ready', detail: 'TXT proof recorded.' },
-        { key: 'ipv4', label: 'IPv4 address', status: mode === 'direct' ? 'attention' : 'unconfirmed', expected: mode === 'direct' ? '198.51.100.20' : undefined, records: ['203.0.113.8'], detail: mode === 'direct' ? 'Update the A record.' : 'CDN addresses cannot be compared with this server.' },
-        { key: 'ipv6', label: 'IPv6 address', status: mode === 'direct' ? 'unconfirmed' : 'unconfirmed', records: ['2001:db8::8'], detail: mode === 'direct' ? 'Confirm with your host before changing the AAAA record.' : 'CDN IPv6 is managed by the provider.' },
-        { key: 'http', label: 'Public HTTP connection', status: 'not_tested', detail: 'No independent external probe is configured.' },
-        { key: 'https', label: 'HTTPS certificate', status: 'not_tested', detail: 'Test from outside this server.' },
-        { key: 'visitor_access', label: 'Visitor access', status: shopVisitorAccessAt ? 'ready' : 'pending', detail: shopVisitorAccessAt ? 'Browser access was confirmed.' : 'Confirm the site opens securely in a browser.' },
-      ],
+        site: 'e2e-shop', domain: 'connect.example.org', collected_at: '2026-12-05T12:00:00Z', visitor_access_verified_at: shopVisitorAccessAt,
+        network_mode: mode,
+        http_url: 'http://connect.example.org', https_url: 'https://connect.example.org',
+        checks,
+        readiness: readinessFor(mode, checks, confirmed, evidence),
       }),
     });
   });
@@ -561,16 +604,26 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#workspace-panel')).toContainText('Domain ownership is verified and the domain is connected here');
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=backups'; });
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-backups');
+  // If the saved network setup cannot be loaded, nothing is preselected and
+  // nothing can be saved by accident.
+  failShopLoads = 1;
   await page.evaluate(() => { location.hash = '#site=e2e-shop&tab=domains'; });
   await expect(page.locator('#workspace-panel')).toHaveAttribute('aria-labelledby', 'tab-domains');
   await expect(page.locator('#workspace-panel')).toContainText('Connected to this website');
   await page.getByText('Check domain connection').click();
+  await expect(page.locator('#workspace-panel')).toContainText('could not be loaded, so none is selected');
+  await expect(page.getByLabel('Domain network setup')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Save network setup' })).toBeHidden();
   // Checking is read-only; the network setup is saved only on request.
   await expect(page.getByLabel('Domain network setup')).toBeEnabled();
   const domainPostsBeforeCheck = domainConnectionPosts.length;
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Update the A record.');
   expect(domainConnectionPosts.length).toBe(domainPostsBeforeCheck);
+  await expect(page.getByLabel('Domain network setup')).toHaveValue('direct');
+  // A current DNS failure cannot be confirmed away.
+  await expect(page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' })).toHaveCount(0);
+  await expect(page.locator('#workspace-panel')).toContainText('Fix the problems above first.');
   await page.getByLabel('Domain network setup').selectOption('proxy');
   await expect(page.getByRole('button', { name: 'Check DNS and TLS setup' })).toBeDisabled();
   await page.getByRole('button', { name: 'Save network setup' }).click();
@@ -581,9 +634,13 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#workspace-panel')).not.toContainText('Update the A record.');
   expect(observedDomainModes.at(-1)).toBe('proxy');
   await page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' }).click();
+  // The whole result is replaced by the refreshed diagnostics.
+  await expect(page.locator('#workspace-panel')).toContainText('Your browser check was recorded.');
   await expect(page.locator('#workspace-panel')).toContainText('Browser access was confirmed.');
+  await expect(page.locator('#workspace-panel')).not.toContainText('Confirm the site opens securely in a browser.');
+  await expect(page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' })).toHaveCount(0);
   expect(shopVisitorAccessAt).toBeTruthy();
-  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy', visitor_access_verified: true });
+  expect(domainConnectionPosts.at(-1)).toEqual({ domain: 'connect.example.org', network_mode: 'proxy', evidence: 'shop:proxy', visitor_access_verified: true });
   await page.getByLabel('Domain network setup').selectOption('direct');
   await page.getByRole('button', { name: 'Save network setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('Network setup saved.');
@@ -669,6 +726,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await page.getByRole('button', { name: 'Check DNS and TLS setup' }).click();
   await expect(page.locator('#workspace-panel')).toContainText('CDN addresses cannot be compared with this server.');
   await page.getByRole('button', { name: 'I confirmed HTTPS opens without a browser warning' }).click();
+  await expect(page.locator('#workspace-panel')).toContainText('Your browser check was recorded.');
   expect(mainVisitorAccessAt).toBeTruthy();
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
   await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
