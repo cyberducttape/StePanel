@@ -65,13 +65,26 @@ account_creation_marker() {
   [[ -f $marker && ! -L $marker && ! -L $account_creation_markers ]]
 }
 
+# begin_account_creation USER [delete] records durably that an account
+# operation is under way: an empty marker for a creation, "delete" for a
+# deletion. A run interrupted after this point is finished by the next run.
 begin_account_creation() {
   local marker="$account_creation_markers/$1"
   [[ ! -L $account_creation_markers ]] || { echo 'the account creation marker directory is unsafe' >&2; exit 1; }
   install -d -m 0700 -o root -g root "$account_creation_markers"
   [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
-  : > "$marker"
+  if [[ ${2:-} == delete ]]; then
+    printf 'delete\n' > "$marker"
+  else
+    : > "$marker"
+  fi
   sync -- "$marker" "$account_creation_markers"
+}
+
+# account_deletion_marker USER succeeds when USER's marker records a
+# deletion that was begun and never finished.
+account_deletion_marker() {
+  account_creation_marker "$1" && [[ $(head -c 7 -- "$account_creation_markers/$1") == delete ]]
 }
 
 finish_account_creation() {
@@ -128,8 +141,9 @@ partial_group_removable() {
 }
 
 remove_partial_account() {
-  local user=$1 home="$stepanel_home_root/$1"
-  echo "removing hosting account user $user left by an interrupted creation" >&2
+  local user=$1 home="$stepanel_home_root/$1" operation=creation
+  account_deletion_marker "$user" && operation=deletion
+  echo "removing hosting account user $user left by an interrupted $operation" >&2
   pkill -KILL -u "$user" 2>/dev/null || true
   if [[ -d $home && ! -L $home ]]; then
     rm -rf --one-file-system -- "$home"
@@ -145,24 +159,38 @@ remove_partial_account() {
 # useradd and its completion and take it for an interrupted creation. The
 # kernel releases the lock when its holder exits or is killed, so a crash
 # never leaves it held.
+#
+# The wait stays well inside the root broker's 60 s deadline for account
+# ensure and delete (internal/rootbroker/timeouts.go, enforced by
+# TestUserctlLockWaitFitsTheBrokerDeadline), so a contended run fails with
+# this message instead of being SIGKILLed by the broker. Work under the lock
+# is short: account sites are removed before their account, so deletion
+# removes an almost empty home.
 account_lock_file=/run/stepanel-userctl.lock
+account_lock_wait=30
 account_lock() {
   [[ ! -L $account_lock_file ]] || { echo 'the account lock file is unsafe' >&2; exit 1; }
   exec 9>>"$account_lock_file"
-  flock -w 120 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
+  flock -w "$account_lock_wait" 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
 }
 
 # repair_interrupted_creation USER removes what an interrupted account-ensure
-# left for USER, and nothing else.
+# or account-delete left for USER, and nothing else. An interrupted
+# deletion is completed even when the account still looks valid (its home
+# may be partly removed); an interrupted creation is removed only while the
+# account is incomplete.
 repair_interrupted_creation() {
   local user=$1
   if getent passwd "$user" >/dev/null; then
-    if ! stepanel_account_user_valid "$user" && partial_account_removable "$user"; then
+    if { account_deletion_marker "$user" || ! stepanel_account_user_valid "$user"; } && partial_account_removable "$user"; then
       remove_partial_account "$user"
     fi
   elif getent group "$user" >/dev/null && partial_group_removable "$user"; then
-    echo "removing group $user left by an interrupted hosting account creation" >&2
+    echo "removing group $user left by an interrupted hosting account operation" >&2
     groupdel "$user"
+  fi
+  if account_deletion_marker "$user" && ! getent passwd "$user" >/dev/null && ! getent group "$user" >/dev/null; then
+    finish_account_creation "$user"
   fi
 }
 
@@ -176,6 +204,7 @@ case "$action" in
     repair_interrupted_creation "$user"
     if getent passwd "$user" >/dev/null; then
       stepanel_account_user_valid "$user" || { echo "Unix user $user already exists and is not a StePanel hosting account" >&2; exit 1; }
+      ! account_deletion_marker "$user" || { echo "an interrupted deletion of $user could not be completed; inspect it before retrying" >&2; exit 1; }
       if account_creation_marker "$user"; then
         # Creation stopped after useradd completed; finish it.
         usermod --lock "$user" >/dev/null
@@ -232,6 +261,9 @@ case "$action" in
     stepanel_account_user_valid "$user" || { echo "refusing to delete $user: not a StePanel hosting account" >&2; exit 1; }
     remaining=$(account_sites "$user")
     [[ -z $remaining ]] || { echo "account $user still has sites: $(tr '\n' ' ' <<<"$remaining")" >&2; exit 1; }
+    # From here the deletion is committed: if this run is killed, the next
+    # ensure or delete finishes it rather than finding a user without a home.
+    begin_account_creation "$user" delete
     pkill -KILL -u "$user" 2>/dev/null || true
     home="$stepanel_home_root/$user"
     if [[ -d $home && ! -L $home ]]; then

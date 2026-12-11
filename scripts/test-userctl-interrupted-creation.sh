@@ -14,13 +14,14 @@ helper=deploy/integrations/stepanel-userctl
 awk '/^account_sites\(\) \{/,/^\}/
      /^account_creation_marker\(\) \{/,/^\}/
      /^begin_account_creation\(\) \{/,/^\}/
+     /^account_deletion_marker\(\) \{/,/^\}/
      /^finish_account_creation\(\) \{/,/^\}/
      /^login_defs_min\(\) \{/,/^\}/
      /^partial_account_removable\(\) \{/,/^\}/
      /^partial_group_removable\(\) \{/,/^\}/
      /^remove_partial_account\(\) \{/,/^\}/
      /^repair_interrupted_creation\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
-for name in account_sites account_creation_marker begin_account_creation finish_account_creation login_defs_min \
+for name in account_sites account_creation_marker begin_account_creation account_deletion_marker finish_account_creation login_defs_min \
   partial_account_removable partial_group_removable remove_partial_account repair_interrupted_creation; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
 done
@@ -140,6 +141,45 @@ finish_account_creation acct || fail 'finishing without a marker failed'
 reset; mkdir -p "$account_creation_markers"; ln -s "$work/passwd" "$account_creation_markers/acct"
 if (begin_account_creation acct) 2>/dev/null; then fail 'begin wrote through a symlinked marker'; fi
 
+# Interrupted deletion: account-delete records a "delete" marker before it
+# removes anything. The next run completes the deletion even while the
+# account still looks valid, and after userdel it clears the marker.
+reset; partial acct; begin_account_creation acct delete; valid_account=acct; mkdir "$stepanel_home_root/acct"
+account_deletion_marker acct || fail 'begin ... delete did not record a deletion marker'
+repair_interrupted_creation acct
+! grep -q '^acct:' "$passwd_db" || fail 'an interrupted deletion of a still-valid account was not completed'
+! grep -q '^acct:' "$group_db" || fail 'an interrupted deletion left the group'
+[[ ! -e $stepanel_home_root/acct ]] || fail 'an interrupted deletion left the home'
+! account_creation_marker acct || fail 'a completed deletion left its marker'
+valid_account=
+# Killed between removing the home and userdel: user without a home.
+reset; partial acct; begin_account_creation acct delete
+repair_interrupted_creation acct
+! grep -q '^acct:' "$passwd_db" || fail 'a user left without its home by an interrupted deletion was kept'
+! account_creation_marker acct || fail 'the deletion marker survived its completion'
+# Killed inside userdel, after the passwd entry went and before the group
+# did (seen on a real host): the group is removed and the marker cleared.
+reset; printf 'acct:x:%s:\n' "$uid" > "$group_db"; begin_account_creation acct delete
+repair_interrupted_creation acct
+! grep -q '^acct:' "$group_db" || fail 'a group left inside an interrupted userdel was kept'
+! account_creation_marker acct || fail 'the deletion marker survived removing the leftover group'
+# Killed after userdel: only the marker remains.
+reset; begin_account_creation acct delete
+repair_interrupted_creation acct
+! account_creation_marker acct || fail 'a deletion marker with nothing left was kept'
+# A creation marker never deletes a complete account.
+reset; partial acct; marker acct; valid_account=acct
+! account_deletion_marker acct || fail 'a creation marker read as a deletion'
+repair_interrupted_creation acct
+grep -q '^acct:' "$passwd_db" || fail 'a creation marker removed a complete account'
+valid_account=
+# A deletion marker still never removes an account with sites.
+reset; partial acct; begin_account_creation acct delete; valid_account=acct
+mkdir -p "$stepanel_site_registry/shop"; printf 'user=acct\n' > "$stepanel_site_registry/shop/location"
+repair_interrupted_creation acct
+grep -q '^acct:' "$passwd_db" || fail 'a deletion marker removed an account that has sites'
+valid_account=
+
 # Wiring: account-ensure repairs before it inspects the user, records the
 # marker before useradd and clears it once the account is locked;
 # account-delete repairs before refusing an invalid user.
@@ -159,6 +199,9 @@ for action in ensure delete; do
   repair_line=$(grep -n -m1 'repair_interrupted_creation' <<<"$body" | cut -d: -f1)
   [[ -n $lock_line ]] && (( lock_line < repair_line )) || fail "account-$action repairs before taking the account lock"
 done
-grep -q 'flock -w 120 9' "$helper" || fail 'the account lock does not use flock'
+grep -q 'flock -w "$account_lock_wait" 9' "$helper" || fail 'the account lock does not use flock'
+# account-delete commits to the deletion before it removes anything.
+(( $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'rm -rf' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete removes the home before recording its deletion marker'
+
 
 echo 'userctl interrupted-creation contract passed'

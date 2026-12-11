@@ -98,3 +98,29 @@ func TestEveryBrokerActionHasATimeoutClass(t *testing.T) {
 		}
 	}
 }
+
+// TestUserctlLockWaitFitsTheBrokerDeadline keeps stepanel-userctl's wait for
+// the host-wide account lock well inside the broker deadline for account
+// ensure and delete: a contended run must fail with the helper's own "try
+// again" message, not be SIGKILLed by the broker mid-operation.
+func TestUserctlLockWaitFitsTheBrokerDeadline(t *testing.T) {
+	script, err := os.ReadFile("../../deploy/integrations/stepanel-userctl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?m)^account_lock_wait=([0-9]+)$`).FindSubmatch(script)
+	if match == nil {
+		t.Fatal("stepanel-userctl does not declare account_lock_wait")
+	}
+	wait, err := time.ParseDuration(string(match[1]) + "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"ensure", "delete"} {
+		deadline := typedTimeouts["account"][action]
+		// Leave at least half the deadline for the work under the lock.
+		if wait > deadline/2 {
+			t.Errorf("account %s: lock wait %s exceeds half the broker deadline %s", action, wait, deadline)
+		}
+	}
+}

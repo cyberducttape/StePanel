@@ -13,8 +13,11 @@
 #   during home directory creation  partial home removed, account created
 #   before account locking          locking finished, marker cleared
 #   during cleanup itself           still recoverable (both cleanup halves)
+#   during deletion                 next ensure or delete finishes it
 #   random SIGKILL during ensure    final ensure completes the account
 #   random SIGKILL during delete    final delete leaves nothing behind
+#                                   (every exit classified; a minimum number
+#                                   of confirmed interruptions is required)
 #   simultaneous operations         no destructive race; one valid account
 #   existing unrelated accounts     never modified or deleted
 #
@@ -32,6 +35,9 @@ getent group stepanel-users >/dev/null || { echo 'the stepanel-users group is mi
 markers=/etc/stepanel/account-creation
 home_root=/home
 : "${USERCTL_KILL_ROUNDS:=12}"
+# Each round makes two kill attempts (ensure, then delete); at least this
+# many must actually interrupt the helper for the drill to count.
+: "${USERCTL_MIN_INTERRUPTIONS:=$USERCTL_KILL_ROUNDS}"
 suffix=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
 names=()
 work=$(mktemp -d)
@@ -148,26 +154,62 @@ name 7; u=$REPLY; marker "$u"; groupadd "$u"
 delete "$u"; assert_absent "$u"
 pass 'during cleanup: both partial cleanup states recover (ensure and delete)'
 
-# 7. Random SIGKILL of the real helper during ensure, then during delete.
-name 8; u=$REPLY
-for (( round = 1; round <= USERCTL_KILL_ROUNDS; round++ )); do
-  delay=$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.005 + (r % 300) / 1000 }')
-  timeout -s KILL "$delay" "$helper" account-ensure "$u" >/dev/null 2>&1 || true
-  if (( round % 3 == 0 )); then
-    delay=$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.005 + (r % 200) / 1000 }')
-    timeout -s KILL "$delay" "$helper" account-delete "$u" >/dev/null 2>&1 || true
-  fi
-done
+# 7. Interrupted deletion: the deletion marker is recorded and the home
+# partly or fully removed, but userdel never ran. The next delete, or the
+# next ensure, finishes the deletion instead of refusing a user without a
+# home.
+name 14; u=$REPLY
 ensure "$u"; assert_complete "$u"
-pass "random SIGKILL during ensure/delete ($USERCTL_KILL_ROUNDS rounds): the next ensure completed the account"
-for (( round = 1; round <= 4; round++ )); do
-  delay=$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.005 + (r % 150) / 1000 }')
-  timeout -s KILL "$delay" "$helper" account-delete "$u" >/dev/null 2>&1 || true
-done
+printf 'delete\n' > "$markers/$u"; rm -rf --one-file-system -- "${home_root:?}/$u/.stepanel"
 delete "$u"; assert_absent "$u"
-pass 'random SIGKILL during delete: the next delete left nothing behind'
+ensure "$u"; assert_complete "$u"
+printf 'delete\n' > "$markers/$u"; rm -rf --one-file-system -- "${home_root:?}/$u"
+ensure "$u"; assert_complete "$u"
+[[ ! -e $markers/$u ]] || fail "ensure after an interrupted deletion left the marker for $u"
+delete "$u"; assert_absent "$u"
+# Killed inside userdel after the passwd entry went, before the group did
+# (installation smoke 48724745409).
+groupadd "$u"; printf 'delete\n' > "$markers/$u"
+ensure "$u"; assert_complete "$u"
+delete "$u"; assert_absent "$u"
+groupadd "$u"; printf 'delete\n' > "$markers/$u"
+delete "$u"; assert_absent "$u"
+pass 'during deletion: the next delete or ensure finished it'
 
-# 8. Simultaneous operations on one account and on different accounts.
+# 8. Random SIGKILL of the real helper during ensure, then during delete.
+# Kill delays are drawn from the measured duration of an uninterrupted run,
+# and every attempt's exit status is classified: completed (0), killed
+# (124/137) or an unexpected failure, which fails the drill.
+now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
+name 8; u=$REPLY
+started=$(now_ms); ensure "$u"; ensure_ms=$(( $(now_ms) - started ))
+started=$(now_ms); delete "$u"; delete_ms=$(( $(now_ms) - started ))
+assert_absent "$u"
+interrupted=0 completed=0
+# attempt ACTION MAX_MS: run ACTION under a SIGKILL timer drawn from
+# [5 ms, MAX_MS) and classify the outcome.
+attempt() {
+  local action=$1 max_ms=$2 delay status=0
+  (( max_ms > 10 )) || max_ms=10
+  delay=$(awk -v r="$RANDOM" -v m="$max_ms" 'BEGIN { printf "%.3f", (5 + (r % (m - 5))) / 1000 }')
+  timeout -s KILL "$delay" "$helper" "account-$action" "$u" >"$work/attempt.out" 2>&1 || status=$?
+  case $status in
+    0) completed=$(( completed + 1 )) ;;
+    124|137) interrupted=$(( interrupted + 1 )) ;;
+    *) fail "account-$action $u failed unexpectedly (status $status) after an earlier interruption: $(tr '\n' ' ' < "$work/attempt.out")" ;;
+  esac
+}
+for (( round = 1; round <= USERCTL_KILL_ROUNDS; round++ )); do
+  attempt ensure "$ensure_ms"
+  attempt delete "$delete_ms"
+done
+(( interrupted >= USERCTL_MIN_INTERRUPTIONS )) ||
+  fail "only $interrupted of $(( 2 * USERCTL_KILL_ROUNDS )) kill attempts interrupted the helper (minimum $USERCTL_MIN_INTERRUPTIONS; ensure took ${ensure_ms} ms, delete ${delete_ms} ms)"
+ensure "$u"; assert_complete "$u"
+delete "$u"; assert_absent "$u"
+pass "random SIGKILL: $interrupted confirmed interruptions and $completed completed runs in $(( 2 * USERCTL_KILL_ROUNDS )) attempts (ensure ${ensure_ms} ms, delete ${delete_ms} ms); the next ensure completed the account and the next delete left nothing behind"
+
+# 9. Simultaneous operations on one account and on different accounts.
 name 9; u=$REPLY; name 10; v=$REPLY
 pids=()
 for _ in 1 2 3 4; do "$helper" account-ensure "$u" >/dev/null 2>&1 & pids+=($!); done
@@ -184,7 +226,7 @@ assert_absent "$v"
 pass 'simultaneous operations: one valid account, no destructive race'
 delete "$u"; assert_absent "$u"
 
-# 9. Existing unrelated accounts are never modified or deleted, even with a
+# 10. Existing unrelated accounts are never modified or deleted, even with a
 # stale marker naming them.
 name 11; u=$REPLY
 useradd --create-home --home-dir "$home_root/$u" --shell /bin/bash --user-group "$u"
