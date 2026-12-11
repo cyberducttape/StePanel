@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -41,40 +42,161 @@ func TestSiteWordPressDatabaseCheckUsesSiteWPCLIAndCachesEvidence(t *testing.T) 
 	}
 }
 
-// STP-1211-001: "Retry the check" after a repair re-runs the probe instead
-// of returning the cached result, but never more often than every two
-// seconds.
-func TestSiteWordPressDatabaseRefreshBypassesTheCache(t *testing.T) {
+// wordpressProbeFixture is a WordPress site whose WP-CLI records each call
+// and takes delay to answer.
+func wordpressProbeFixture(t *testing.T, delay string) (*App, string, func() int) {
+	t.Helper()
 	root := t.TempDir()
 	public := filepath.Join(root, "sites", "shop", "public")
 	if err := os.MkdirAll(public, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(public, "wp-config.php"), []byte("<?php"), 0640); err != nil {
+	config := filepath.Join(public, "wp-config.php")
+	if err := os.WriteFile(config, []byte("<?php"), 0640); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(root, "calls")
 	wp := filepath.Join(root, "wp")
-	if err := os.WriteFile(wp, []byte("#!/bin/sh\nprintf x >> \"$STEPANEL_TEST_WP_MARKER\"\nexit 0\n"), 0700); err != nil {
+	if err := os.WriteFile(wp, []byte("#!/bin/sh\nprintf x >> \"$STEPANEL_TEST_WP_MARKER\"\nsleep "+delay+"\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("STEPANEL_TEST_WP_MARKER", marker)
-	a := &App{Config: Config{WebRoot: root, WPCLI: wp}}
-	a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
-	// Within the refresh floor the cached probe is reused.
+	calls := func() int {
+		data, err := os.ReadFile(marker)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return len(data)
+	}
+	return &App{Config: Config{WebRoot: root, WPCLI: wp}}, config, calls
+}
+
+// STP-1211-001/013: "Retry the check" after a repair is always a new
+// observation, however young the cached one is.
+func TestSiteWordPressDatabaseRefreshIsAlwaysANewObservation(t *testing.T) {
+	a, _, calls := wordpressProbeFixture(t, "0")
+	first := a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	requested := time.Now().UTC()
+	refreshed := a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
+	if calls() != 2 || refreshed.CollectedAt.Before(requested) || !refreshed.CollectedAt.After(first.CollectedAt) {
+		t.Fatalf("refresh right after a probe: calls=%d first=%s refreshed=%s requested=%s", calls(), first.CollectedAt, refreshed.CollectedAt, requested)
+	}
+	// The refreshed result is what later plain requests see.
+	if cached := a.siteWordPressDatabaseCheck(context.Background(), "shop", false); !cached.CollectedAt.Equal(refreshed.CollectedAt) || calls() != 2 {
+		t.Fatalf("after a refresh the cache holds %s (calls=%d)", cached.CollectedAt, calls())
+	}
+}
+
+// STP-1211-012: concurrent requests share one probe.
+func TestSiteWordPressDatabaseProbesAreCoalesced(t *testing.T) {
+	a, _, calls := wordpressProbeFixture(t, "0.3")
+	var wg sync.WaitGroup
+	results := make([]siteWordPressDBProbe, 6)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+		}()
+	}
+	wg.Wait()
+	if calls() != 1 {
+		t.Fatalf("six concurrent requests ran WP-CLI %d times, want 1", calls())
+	}
+	for _, result := range results {
+		if result.Status != "connected" || !result.CollectedAt.Equal(results[0].CollectedAt) {
+			t.Fatalf("coalesced results differ: %+v", results)
+		}
+	}
+}
+
+// STP-1211-012/013: a refresh asked for while an older probe runs does not
+// take that probe's result (it may predate the repair); concurrent
+// refreshes share one new probe.
+func TestSiteWordPressDatabaseRefreshWaitsForAProbeThatStartsAfterIt(t *testing.T) {
+	a, _, calls := wordpressProbeFixture(t, "0.3")
+	older := make(chan siteWordPressDBProbe, 1)
+	go func() { older <- a.siteWordPressDatabaseCheck(context.Background(), "shop", false) }()
+	for calls() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	requested := time.Now().UTC()
+	var wg sync.WaitGroup
+	refreshed := make([]siteWordPressDBProbe, 3)
+	for i := range refreshed {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			refreshed[i] = a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
+		}()
+	}
+	wg.Wait()
+	first := <-older
+	if calls() != 2 {
+		t.Fatalf("WP-CLI ran %d times, want 2 (the running probe and one shared refresh)", calls())
+	}
+	for _, result := range refreshed {
+		if result.CollectedAt.Before(requested) || !result.CollectedAt.After(first.CollectedAt) {
+			t.Fatalf("a refresh returned a probe started before it was asked for: %s < %s", result.CollectedAt, requested)
+		}
+	}
+}
+
+// STP-1211-012: a cancelled caller does not cancel the probe others share,
+// and a result never replaces a newer cached one.
+func TestSiteWordPressDatabaseProbeOutlivesACancelledCallerAndNeverRegresses(t *testing.T) {
+	a, _, calls := wordpressProbeFixture(t, "0.2")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelled := make(chan siteWordPressDBProbe, 1)
+	go func() { cancelled <- a.siteWordPressDatabaseCheck(ctx, "shop", false) }()
+	for calls() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if got := <-cancelled; got.Status != "unknown" {
+		t.Fatalf("cancelled caller got %+v", got)
+	}
+	if got := a.siteWordPressDatabaseCheck(context.Background(), "shop", false); got.Status != "connected" || calls() != 1 {
+		t.Fatalf("the shared probe was abandoned with its first caller: %+v calls=%d", got, calls())
+	}
+	newer := siteWordPressDBProbe{Status: "failed", CollectedAt: time.Now().UTC().Add(time.Hour), expiresAt: time.Now().Add(time.Hour), configStamp: a.wordpressConfigStamp("shop")}
+	a.wordpressDBProbeMu.Lock()
+	a.wordpressDBProbeCache["shop"] = newer
+	a.wordpressDBProbeMu.Unlock()
 	a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
 	a.wordpressDBProbeMu.Lock()
-	cached := a.wordpressDBProbeCache["shop"]
-	cached.CollectedAt = cached.CollectedAt.Add(-wordpressDBProbeMinRefresh)
-	a.wordpressDBProbeCache["shop"] = cached
+	kept := a.wordpressDBProbeCache["shop"]
 	a.wordpressDBProbeMu.Unlock()
-	// Still within the 20 s cache, but older than the floor: re-run.
-	refreshed := a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
-	if !refreshed.CollectedAt.After(cached.CollectedAt) {
-		t.Fatalf("refresh returned the cached probe %+v", refreshed)
+	if !kept.CollectedAt.Equal(newer.CollectedAt) {
+		t.Fatalf("an older probe replaced a newer cached one: %+v", kept)
 	}
-	if calls, err := os.ReadFile(marker); err != nil || string(calls) != "xx" {
-		t.Fatalf("WP-CLI invocations = %q, err %v; want two (initial and refresh)", calls, err)
+}
+
+// STP-1211-013: a cached probe is dropped when wp-config.php changes, when
+// a site mutation lock is released, and when a database changes.
+func TestSiteWordPressDatabaseCacheIsInvalidatedByChanges(t *testing.T) {
+	a, config, calls := wordpressProbeFixture(t, "0")
+	a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	future := time.Now().Add(time.Minute)
+	if err := os.WriteFile(config, []byte("<?php // new credentials"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(config, future, future); err != nil {
+		t.Fatal(err)
+	}
+	a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	if calls() != 2 {
+		t.Fatalf("a changed wp-config.php reused the cached probe (calls=%d)", calls())
+	}
+	a.releaseDroppingSiteProbes(func() {}, "shop")()
+	a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	if calls() != 3 {
+		t.Fatalf("releasing the site lock kept the cached probe (calls=%d)", calls())
+	}
+	a.invalidateDatabaseInventory()
+	a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	if calls() != 4 {
+		t.Fatalf("a database change kept the cached probe (calls=%d)", calls())
 	}
 }
 

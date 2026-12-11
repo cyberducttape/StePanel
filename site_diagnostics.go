@@ -35,15 +35,15 @@ type siteWordPressDBProbe struct {
 	CollectedAt time.Time `json:"collected_at"`
 	Detail      string    `json:"detail"`
 	expiresAt   time.Time
+	// configStamp is the wp-config.php the probe ran against.
+	configStamp string
+	// uncacheable marks a result that says nothing about the site (no
+	// probe slot was free).
+	uncacheable bool
 }
 
 const wordpressDBProbeTimeout = 10 * time.Second
 const wordpressDBProbeCacheTTL = 20 * time.Second
-
-// wordpressDBProbeMinRefresh is the youngest cached probe an explicit
-// refresh (?refresh=database, the "Retry the check" action) still reuses,
-// so repeated retries cannot bootstrap WordPress back to back.
-const wordpressDBProbeMinRefresh = 2 * time.Second
 
 // siteDiagnostics correlates host facts scoped to one authorized site. It is
 // read-only and deliberately reports unknown where the host cannot establish
@@ -190,52 +190,113 @@ func (a *App) siteDiagnostics(w http.ResponseWriter, r *http.Request) {
 // siteWordPressDatabaseCheck verifies the configured application's database
 // connection with the existing restricted WP-CLI action. It runs as the site
 // identity through the root broker and is cached briefly to keep dashboard
-// refreshes from repeatedly bootstrapping WordPress. A refresh, after the
-// customer repaired WordPress, reuses only a probe younger than
-// wordpressDBProbeMinRefresh.
+// refreshes from repeatedly bootstrapping WordPress.
+//
+// Probes are coalesced per site: one runs at a time, and concurrent
+// requests share it. An explicit refresh (?refresh=database, the "Retry the
+// check" action after a repair) always gets an observation that started
+// after it was asked for: it never reuses the cache or joins a probe that
+// was already running. A cached result is also dropped when wp-config.php
+// changes, and when this process releases a mutation lock on the site.
+// At most wordpressDBProbeSlots probes run at once across all sites.
 func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, refresh bool) siteWordPressDBProbe {
-	now := time.Now().UTC()
-	a.wordpressDBProbeMu.Lock()
-	if cached, ok := a.wordpressDBProbeCache[site]; ok && now.Before(cached.expiresAt) && (!refresh || now.Sub(cached.CollectedAt) < wordpressDBProbeMinRefresh) {
+	requested := time.Now().UTC()
+	for {
+		config := a.wordpressConfigStamp(site)
+		a.wordpressDBProbeMu.Lock()
+		if !refresh {
+			if cached, ok := a.wordpressDBProbeCache[site]; ok && requested.Before(cached.expiresAt) && cached.configStamp == config {
+				a.wordpressDBProbeMu.Unlock()
+				return cached
+			}
+		}
+		flight := a.wordpressDBProbeFlights[site]
+		if flight == nil {
+			flight = &wordpressDBProbeFlight{done: make(chan struct{}), started: time.Now().UTC()}
+			if a.wordpressDBProbeFlights == nil {
+				a.wordpressDBProbeFlights = make(map[string]*wordpressDBProbeFlight)
+			}
+			a.wordpressDBProbeFlights[site] = flight
+			// The probe belongs to the flight, not to this request: a caller
+			// that goes away does not cancel it for the others sharing it.
+			go a.runWordPressDBProbeFlight(context.WithoutCancel(parent), site, flight)
+		}
 		a.wordpressDBProbeMu.Unlock()
-		return cached
+		select {
+		case <-flight.done:
+		case <-parent.Done():
+			return siteWordPressDBProbe{Status: "unknown", CollectedAt: requested, Detail: "The application database probe was cancelled with the diagnostics request."}
+		}
+		if refresh && flight.started.Before(requested) {
+			// That probe began before this refresh was asked for, so it may
+			// predate the repair; wait for one that starts after.
+			continue
+		}
+		return flight.result
 	}
-	a.wordpressDBProbeMu.Unlock()
+}
 
-	probe := siteWordPressDBProbe{Status: "unknown", CollectedAt: now, Detail: "The application's database connection could not be verified."}
+// wordpressDBProbeSlots bounds concurrent WP-CLI database probes across all
+// sites; each bootstraps WordPress and opens a database connection.
+var wordpressDBProbeSlots = make(chan struct{}, 4)
+
+type wordpressDBProbeFlight struct {
+	done    chan struct{}
+	started time.Time
+	result  siteWordPressDBProbe
+}
+
+// wordpressConfigStamp identifies the site's current wp-config.php (inode,
+// size, modification time), or "" when it cannot be read. A cached probe
+// counts only while the stamp is unchanged.
+func (a *App) wordpressConfigStamp(site string) string {
 	root, err := existingManagedDocRoot(a.Config, site)
 	if err != nil {
-		probe.Detail = "WordPress configuration could not be safely inspected; no application database claim is made."
-	} else if _, err := existingRegularEntry(root, "wp-config.php"); errors.Is(err, os.ErrNotExist) {
-		probe.Status = "not_applicable"
-		probe.Detail = "No regular wp-config.php was found; the application-specific database check does not apply."
-	} else if err != nil {
-		probe.Detail = "wp-config.php could not be verified as a regular file; no application database probe was run."
-	} else if a.Config.WPCLI == "" {
-		probe.Detail = "WordPress is present, but WP-CLI is not configured for a credential-safe database check."
-	} else if !commandAvailable(a.Config.WPCLI) {
-		probe.Detail = "WordPress is present, but the configured WP-CLI executable is unavailable."
-	} else {
-		ctx, cancel := context.WithTimeout(parent, wordpressDBProbeTimeout)
-		_, err := runWordPress(ctx, a.Config, rootbroker.WordPressRequest{Action: "db-check", Site: site})
-		cancel()
-		if err == nil {
-			probe.Status = "connected"
-			probe.Detail = "WP-CLI db check succeeded using this site's configured WordPress database credentials; this proves connectivity and a successful table check at the sample time."
-		} else if parent.Err() == nil {
-			probe.Status = "failed"
-			probe.Detail = classifyWordPressDBCheckFailure(err)
-		}
+		return ""
 	}
-	if parent.Err() != nil {
-		probe.Detail = "The application database probe was cancelled with the diagnostics request."
-		return probe
+	path, err := existingRegularEntry(root, "wp-config.php")
+	if err != nil {
+		return ""
 	}
-	probe.expiresAt = now.Add(wordpressDBProbeCacheTTL)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ""
+	}
+	stamp := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		stamp = fmt.Sprintf("%d:%s", stat.Ino, stamp)
+	}
+	return stamp
+}
+
+// invalidateWordPressDBProbe drops the cached probe of site.
+func (a *App) invalidateWordPressDBProbe(site string) {
 	a.wordpressDBProbeMu.Lock()
+	delete(a.wordpressDBProbeCache, site)
+	a.wordpressDBProbeMu.Unlock()
+}
+
+func (a *App) runWordPressDBProbeFlight(ctx context.Context, site string, flight *wordpressDBProbeFlight) {
+	config := a.wordpressConfigStamp(site)
+	probe := a.runWordPressDBProbe(ctx, site, flight.started)
+	probe.configStamp = config
+	probe.expiresAt = flight.started.Add(wordpressDBProbeCacheTTL)
+	a.wordpressDBProbeMu.Lock()
+	defer a.wordpressDBProbeMu.Unlock()
+	flight.result = probe
+	delete(a.wordpressDBProbeFlights, site)
+	close(flight.done)
+	if probe.uncacheable {
+		return
+	}
 	if a.wordpressDBProbeCache == nil {
 		a.wordpressDBProbeCache = make(map[string]siteWordPressDBProbe)
 	}
+	// Never replace a newer observation with an older one.
+	if cached, ok := a.wordpressDBProbeCache[site]; ok && cached.CollectedAt.After(probe.CollectedAt) {
+		return
+	}
+	now := time.Now().UTC()
 	for cachedSite, cached := range a.wordpressDBProbeCache {
 		if !now.Before(cached.expiresAt) {
 			delete(a.wordpressDBProbeCache, cachedSite)
@@ -252,7 +313,49 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 		delete(a.wordpressDBProbeCache, oldestSite)
 	}
 	a.wordpressDBProbeCache[site] = probe
-	a.wordpressDBProbeMu.Unlock()
+}
+
+// runWordPressDBProbe performs one observation, timestamped when it started.
+func (a *App) runWordPressDBProbe(parent context.Context, site string, started time.Time) siteWordPressDBProbe {
+	probe := siteWordPressDBProbe{Status: "unknown", CollectedAt: started, Detail: "The application's database connection could not be verified."}
+	root, err := existingManagedDocRoot(a.Config, site)
+	if err != nil {
+		probe.Detail = "WordPress configuration could not be safely inspected; no application database claim is made."
+		return probe
+	}
+	if _, err := existingRegularEntry(root, "wp-config.php"); errors.Is(err, os.ErrNotExist) {
+		probe.Status = "not_applicable"
+		probe.Detail = "No regular wp-config.php was found; the application-specific database check does not apply."
+		return probe
+	} else if err != nil {
+		probe.Detail = "wp-config.php could not be verified as a regular file; no application database probe was run."
+		return probe
+	}
+	if a.Config.WPCLI == "" {
+		probe.Detail = "WordPress is present, but WP-CLI is not configured for a credential-safe database check."
+		return probe
+	}
+	if !commandAvailable(a.Config.WPCLI) {
+		probe.Detail = "WordPress is present, but the configured WP-CLI executable is unavailable."
+		return probe
+	}
+	ctx, cancel := context.WithTimeout(parent, wordpressDBProbeTimeout)
+	defer cancel()
+	select {
+	case wordpressDBProbeSlots <- struct{}{}:
+		defer func() { <-wordpressDBProbeSlots }()
+	case <-ctx.Done():
+		probe.Detail = "Too many application database checks are running on this server; retry the check in a moment."
+		probe.uncacheable = true
+		return probe
+	}
+	if _, err := runWordPress(ctx, a.Config, rootbroker.WordPressRequest{Action: "db-check", Site: site}); err == nil {
+		probe.Status = "connected"
+		probe.Detail = "WP-CLI db check succeeded using this site's configured WordPress database credentials; this proves connectivity and a successful table check at the sample time."
+	} else {
+		probe.Status = "failed"
+		probe.Detail = classifyWordPressDBCheckFailure(err)
+	}
 	return probe
 }
 

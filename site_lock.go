@@ -206,7 +206,7 @@ func (a *App) acquireSiteMutationLockContext(ctx context.Context, key string) (c
 		release()
 		return nil, nil, err
 	}
-	return operationCtx, release, nil
+	return operationCtx, a.releaseDroppingSiteProbes(release, key), nil
 }
 
 func (a *App) tryAcquireSiteMutationLockContext(ctx context.Context, key string) (context.Context, func(), error) {
@@ -218,7 +218,7 @@ func (a *App) tryAcquireSiteMutationLockContext(ctx context.Context, key string)
 		release()
 		return nil, nil, err
 	}
-	return operationCtx, release, nil
+	return operationCtx, a.releaseDroppingSiteProbes(release, key), nil
 }
 
 func (a *App) acquireSiteMutationLocksContext(ctx context.Context, keys ...string) (context.Context, func(), error) {
@@ -232,5 +232,18 @@ func (a *App) acquireSiteMutationLocksContext(ctx context.Context, keys ...strin
 			return nil, nil, err
 		}
 	}
-	return operationCtx, release, nil
+	return operationCtx, a.releaseDroppingSiteProbes(release, keys...), nil
+}
+
+// releaseDroppingSiteProbes wraps a site lock's release so a cached
+// application database probe of the site is dropped once a mutation under
+// the lock (an install, a restore, a configuration or credential change)
+// is done. Keys that are not site names drop nothing.
+func (a *App) releaseDroppingSiteProbes(release func(), keys ...string) func() {
+	return func() {
+		release()
+		for _, key := range keys {
+			a.invalidateWordPressDBProbe(key)
+		}
+	}
 }

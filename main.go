@@ -95,6 +95,7 @@ type App struct {
 	databaseInventoryEpoch       uint64
 	wordpressDBProbeMu           sync.Mutex
 	wordpressDBProbeCache        map[string]siteWordPressDBProbe
+	wordpressDBProbeFlights      map[string]*wordpressDBProbeFlight
 	fpmStatusMu                  sync.Mutex
 	fpmStatusCache               map[string]fpmStatusCacheEntry
 	gitActivationMu              sync.Mutex

@@ -578,6 +578,11 @@ func (a *App) invalidateDatabaseInventory() {
 	a.databaseInventoryAttemptAt = time.Time{}
 	a.databaseInventoryRefreshErr = ""
 	a.databaseInventoryMu.Unlock()
+	// A database changed: application probes cached before it no longer
+	// describe it.
+	a.wordpressDBProbeMu.Lock()
+	a.wordpressDBProbeCache = nil
+	a.wordpressDBProbeMu.Unlock()
 	if a.MetadataCache != nil {
 		a.MetadataCache.invalidateSiteOverviews()
 	}
