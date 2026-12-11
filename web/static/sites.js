@@ -556,8 +556,8 @@ async function renderWordPressReadiness(container, { site, ctx, domain, adminURL
     if (origin === 'valid' || origin === 'expiring') rows.push(row('done', 'Origin HTTPS certificate ready'));
     else if (readiness.origin_problem === 'certificate_rejected') rows.push(row('problem', 'Origin HTTPS certificate rejected', 'Your proxy verifies this server’s certificate, and the certificate is missing, expired, or does not cover this domain. Fix the certificate, or change how the proxy connects.'));
     else if (readiness.origin_problem === 'transport_unknown') rows.push(row('problem', 'Origin HTTPS certificate needs attention', 'The certificate on this server has a problem. Whether visitors are affected depends on how your proxy connects. Choose the proxy’s connection type under Domains, then check again.'));
-    else if (origin && origin !== 'unknown' && transport === 'http') rows.push(row('done', 'Proxy connects over HTTP', 'The origin certificate is not used, so its problem does not affect visitors.'));
-    else if (origin && origin !== 'unknown' && transport === 'https') rows.push(row('done', 'Proxy connects over HTTPS without verifying the certificate', 'The origin certificate has a problem, but your proxy does not verify it.'));
+    else if (origin && origin !== 'unknown' && transport === 'http') rows.push(row('done', 'Proxy connects over HTTP', 'The origin certificate is not used, so its problem does not affect visitors. Connecting over HTTPS with certificate verification is more secure.'));
+    else if (origin && origin !== 'unknown' && transport === 'https') rows.push(row('done', 'Proxy connects over HTTPS without verifying the certificate', 'The origin certificate has a problem, but your proxy does not verify it. Verifying the certificate is more secure.'));
   } else if (readiness.certificate === 'ready') rows.push(row('done', 'Local HTTPS certificate ready'));
   else if (readiness.certificate === 'failed') rows.push(row('problem', 'Local HTTPS certificate needs attention', 'The certificate on this server is missing, expired, or does not cover this domain.'));
   else if (readiness.certificate === 'uninspected') rows.push(row('unknown', 'Local HTTPS certificate managed by the web server', 'StePanel does not read this certificate; your browser test confirms it.'));
@@ -1679,7 +1679,7 @@ function wordpressPasswordResetForm(site, ctx) {
       el('option', { value: '' }, 'Not sure how the proxy connects to this server'),
       el('option', { value: 'http' }, 'Proxy connects to this server over HTTP'),
       el('option', { value: 'https' }, 'Proxy connects over HTTPS without verifying the certificate'),
-      el('option', { value: 'https_verified' }, 'Proxy connects over HTTPS and verifies the certificate'),
+      el('option', { value: 'https_verified' }, 'Proxy connects over HTTPS and verifies the certificate (recommended)'),
     ]);
     originTransport.value = '';
     const proxiedSelection = () => ['proxy', 'nat'].includes(networkMode.value);

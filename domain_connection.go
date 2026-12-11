@@ -352,13 +352,13 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 			detail := "This is the certificate your proxy or load balancer sees when it connects to this server, not necessarily the one visitors see. "
 			switch route.OriginTransport {
 			case originTransportHTTP:
-				detail += "Your proxy connects over HTTP, so this certificate is not used. "
+				detail += "Your proxy connects over HTTP, so this certificate is not used. Connecting over HTTPS with certificate verification is the recommended, more secure setup. "
 			case originTransportHTTPS:
-				detail += "Your proxy connects over HTTPS without verifying this certificate. "
+				detail += "Your proxy connects over HTTPS without verifying this certificate. Verifying it is the recommended, more secure setup. "
 			case originTransportHTTPSVerified:
 				detail += "Your proxy verifies this certificate, so it must be valid for this domain. "
 			default:
-				detail += "Choose how your proxy connects to this server so StePanel can tell whether this certificate matters. "
+				detail += "Choose how your proxy connects to this server so StePanel can tell whether this certificate matters; HTTPS with certificate verification is recommended. "
 			}
 			originCertificate = &domainConnectionCheck{
 				Key: "origin_https", Label: "Origin certificate on this server", Status: tls.Status,
@@ -386,7 +386,7 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 	visitor, visitorState, reason := visitorAccessCheck(route, evidence, checks, networkMode, now)
 	// A contradiction whose withdrawal is not saved yet still withdraws the
 	// confirmation: fail closed, whatever this observation shows.
-	pending, held := a.pendingVisitorWithdrawal(route)
+	pending, held, retryDue := a.pendingVisitorWithdrawal(route)
 	if held && (visitorState == "confirmed" || visitorState == "unverified") {
 		visitor, visitorState, reason = pendingWithdrawalCheck(route, pending)
 	}
@@ -409,11 +409,16 @@ func (a *App) observeDomainConnection(ctx context.Context, route RouteDesired, n
 			VerifiedAt: route.VisitorAccessVerifiedAt, ConfirmedEvidence: route.VisitorAccessEvidence,
 			ObservedEvidence: evidence, ObservedAt: now, Reason: reason,
 		}
-		if held {
+		switch {
+		case held && retryDue:
 			// Retry the pending withdrawal as first observed.
-			contradiction = pending
+			result.Withdrawn = a.enforceVisitorContradiction(ctx, pending)
+		case held:
+			// Backing off after a failed save: it stays withdrawn, and
+			// the retry worker tries again when it is due.
+		default:
+			result.Withdrawn = a.enforceVisitorContradiction(ctx, contradiction)
 		}
-		result.Withdrawn = a.enforceVisitorContradiction(ctx, contradiction)
 	}
 	return result
 }
@@ -566,6 +571,12 @@ func domainConnectionEvidence(route RouteDesired, networkMode string, ips []net.
 		label = "origin_certificate"
 	}
 	switch {
+	case networkMode != domainNetworkDirect && route.OriginTransport == originTransportHTTP:
+		// The proxy reaches this server over HTTP, so the origin
+		// certificate plays no part in a visit: its renewal, expiry or an
+		// inspection that failed neither contradicts nor blocks a
+		// confirmation. Changing the transport clears the confirmation.
+		evidence.Certificate = evidenceDigest(label, "not_applicable")
 	case certificate == nil:
 		evidence.Certificate = evidenceDigest(label, "uninspected")
 	case certificate.Status == "unknown":

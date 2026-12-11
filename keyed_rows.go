@@ -109,6 +109,12 @@ func (t keyedRowTable[V]) replace(state *keyedRowState[V], values, loaded map[st
 
 // persist writes the keys whose values changed. Caller holds the store lock.
 func (t keyedRowTable[V]) persist(state *keyedRowState[V], values map[string]V) error {
+	return t.persistContext(context.Background(), state, values)
+}
+
+// persistContext is persist bounded by ctx as well as by
+// controlPlaneStateWriteTimeout.
+func (t keyedRowTable[V]) persistContext(parent context.Context, state *keyedRowState[V], values map[string]V) error {
 	type change struct {
 		key      string
 		value    V
@@ -133,13 +139,18 @@ func (t keyedRowTable[V]) persist(state *keyedRowState[V], values map[string]V) 
 		return nil
 	}
 	storageFailure := func(err error) error {
+		if parent.Err() != nil {
+			// The caller's own deadline or cancellation, not a storage
+			// verdict: readiness is not told the database is unavailable.
+			return fmt.Errorf("persist %s: %w", t.name, errors.Join(parent.Err(), err))
+		}
 		err = classifyIfStorageError(err)
 		if errors.Is(err, errControlPlaneStorageUnavailable) || errors.Is(err, errControlPlaneStorageExhausted) {
 			recordControlPlaneStorageResult(err)
 		}
 		return fmt.Errorf("persist %s: %w", t.name, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), controlPlaneStateWriteTimeout)
+	ctx, cancel := context.WithTimeout(parent, controlPlaneStateWriteTimeout)
 	defer cancel()
 	tx, err := state.db.BeginTx(ctx, nil)
 	if err != nil {

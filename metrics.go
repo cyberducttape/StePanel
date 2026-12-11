@@ -48,6 +48,10 @@ type Metrics struct {
 	visitorWithdrawals        atomic.Uint64
 	visitorWithdrawalFailures atomic.Uint64
 	visitorWithdrawalsPending atomic.Int64
+	// visitorWithdrawalOldestUnix is when the oldest pending withdrawal was
+	// first held (Unix seconds), 0 when none is pending.
+	visitorWithdrawalOldestUnix  atomic.Int64
+	visitorWithdrawalSpoolErrors atomic.Uint64
 }
 
 // ObserveVisitorConfirmationSweep records one sweep: how many live
@@ -79,12 +83,27 @@ func (m *Metrics) VisitorWithdrawalFailed() {
 }
 
 // SetVisitorWithdrawalsPending records how many contradicted confirmations
-// are held as withdrawn while their withdrawal is not yet saved.
-func (m *Metrics) SetVisitorWithdrawalsPending(n int) {
+// are held as withdrawn while their withdrawal is not yet saved, and when
+// the oldest of them was first held (zero when none is).
+func (m *Metrics) SetVisitorWithdrawalsPending(n int, oldest time.Time) {
 	if m == nil {
 		return
 	}
 	m.visitorWithdrawalsPending.Store(int64(n))
+	if oldest.IsZero() {
+		m.visitorWithdrawalOldestUnix.Store(0)
+	} else {
+		m.visitorWithdrawalOldestUnix.Store(oldest.Unix())
+	}
+}
+
+// VisitorWithdrawalSpoolFailed counts a pending withdrawal that could not
+// be written to the spool, so it is held in memory only.
+func (m *Metrics) VisitorWithdrawalSpoolFailed() {
+	if m == nil {
+		return
+	}
+	m.visitorWithdrawalSpoolErrors.Add(1)
 }
 
 // Upload rejection reasons are a bounded label set for
@@ -265,6 +284,8 @@ func (m *Metrics) Write(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmations_withdrawn_total Visitor confirmations withdrawn because current evidence contradicted them\n# TYPE stepanel_visitor_confirmations_withdrawn_total counter\nstepanel_visitor_confirmations_withdrawn_total %d\n", m.visitorWithdrawals.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_failures_total Contradicted visitor confirmations whose withdrawal could not be saved\n# TYPE stepanel_visitor_confirmation_withdrawal_failures_total counter\nstepanel_visitor_confirmation_withdrawal_failures_total %d\n", m.visitorWithdrawalFailures.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawals_pending Contradicted visitor confirmations treated as withdrawn while the withdrawal is not yet saved\n# TYPE stepanel_visitor_confirmation_withdrawals_pending gauge\nstepanel_visitor_confirmation_withdrawals_pending %d\n", m.visitorWithdrawalsPending.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds When the oldest pending visitor-confirmation withdrawal was first held (Unix time), 0 when none is pending\n# TYPE stepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds gauge\nstepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds %d\n", m.visitorWithdrawalOldestUnix.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_spool_failures_total Pending visitor-confirmation withdrawals that could not be written to the recovery spool and were held in memory only\n# TYPE stepanel_visitor_confirmation_withdrawal_spool_failures_total counter\nstepanel_visitor_confirmation_withdrawal_spool_failures_total %d\n", m.visitorWithdrawalSpoolErrors.Load())
 }
 
 func writeReadinessMetrics(w io.Writer, checks map[string]ReadinessCheck) {

@@ -79,7 +79,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`origin_transport`, migration 51). A failing origin certificate now
   blocks "configured" only when the proxy verifies it, or when the setting
   is not chosen yet (with guidance to choose it), instead of showing
-  "needs attention" next to "Your website is configured".
+  "needs attention" next to "Your website is configured". Over HTTP the
+  unused origin certificate is not part of the visitor-confirmation
+  evidence, so its renewal, expiry or a failed inspection neither withdraws
+  nor blocks a confirmation. The panel recommends HTTPS with certificate
+  verification.
 - Readiness gains `availability: "not_monitored"`, and the WordPress
   overview says a browser confirmation is historical: it shows when visitors
   could open the website, and that StePanel does not monitor availability.
@@ -100,13 +104,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   it must be repeated.
 - A contradicted visitor confirmation stays withdrawn even when the
   withdrawal cannot be saved. The withdrawal runs under its own 10-second
-  deadline instead of the browser request's. If the control-plane database
-  still refuses it, the contradiction is held as pending, in memory and in a
-  spool under the recovery root, and the confirmation is reported stale
-  until the withdrawal is saved, through a DNS rollback and a restart. It is
-  retried every minute and on every check of the route; a newer confirmation
-  is never cleared. New metric:
-  `stepanel_visitor_confirmation_withdrawals_pending`.
+  deadline instead of the browser request's, and the deadline reaches the
+  route store: waiting for its lock and the database write both end with
+  it. Before the route store is written, the contradiction is held as
+  pending, in memory and in a spool under the recovery root, so a crash
+  between the observation and the save cannot lose it. Until the withdrawal
+  is saved the confirmation is reported stale, through a DNS rollback and a
+  restart. A spool record that cannot be read at startup withdraws its
+  route's confirmation instead of being ignored. Each route's record is
+  changed under its own lock, memory and spool together, so releasing an
+  old record can never delete a newer one's spool file, and a record for an
+  older confirmation never replaces one for a newer confirmation. Pending
+  withdrawals are retried by their own worker, apart from the sweep, eight
+  at a time, with backoff from one minute to 15 minutes; a newer
+  confirmation is never cleared. New metrics:
+  `stepanel_visitor_confirmation_withdrawals_pending`,
+  `stepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds`
+  and `stepanel_visitor_confirmation_withdrawal_spool_failures_total`.
 - A visitor confirmation that current evidence contradicts is now withdrawn
   durably by the observation that sees the contradiction, before it
   answers. That observation is a domain check or the periodic sweep. A
@@ -189,6 +203,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   by a UID that no longer has an account, is removed. Anything else (a
   link, a file, a directory a live user owns) is left alone, the marker is
   kept, and `account-delete` fails and says what remains.
+- No hosting-account home is removed recursively while storage is mounted
+  in it. `rm --one-file-system` does not protect a home that is itself a
+  mount point, or a bind mount of the home's own filesystem. The account
+  helper now reads the kernel's mount table first. `account-delete` refuses
+  such a home before it commits to the deletion, and checks again right
+  before removing it. Recovery of an interrupted deletion or creation keeps
+  the home and its marker and says what is mounted. An unreadable mount
+  table counts as a mount. The real-host smoke covers a home that is a
+  mount point, a nested mount and a same-filesystem bind mount.
 - `account-delete` clears its deletion marker only after verifying that the
   user, its private group and its home are gone. A group `userdel` kept
   because another user still uses it is removed only when the ownership and
@@ -233,7 +256,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Probes are coalesced per site, so concurrent requests share one WP-CLI
   run, an older result never replaces a newer one, and at most four run at
   once across all sites. A cached result is dropped when `wp-config.php`
-  changes, when a site mutation finishes, and when a database changes. The IPv6 note no longer claims the browser test covers IPv6.
+  changes, when a site mutation finishes, and when a database changes, and
+  so is a probe that was running then: probes record a database generation
+  when they start, and one that started before an invalidation is neither
+  cached nor joined by later requests. Waiting for a probe slot no longer
+  uses up the WP-CLI deadline. A check that timed out, could not get a slot
+  or could not be run by the root broker reports `unknown` ("inconclusive")
+  rather than `failed`, is not cached, and does not suggest changing
+  database credentials. The IPv6 note no longer claims the browser test covers IPv6.
 - The WordPress overview keeps application health separate from the domain.
   A failed WordPress database connection replaces the success summary with
   repair guidance and a link to the website's databases, and WordPress Admin

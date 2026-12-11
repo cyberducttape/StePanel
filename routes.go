@@ -73,8 +73,14 @@ func OpenRouteStore(path string) (*RouteStore, error) {
 }
 
 func (s *RouteStore) persistLocked() error {
+	return s.persistLockedContext(context.Background())
+}
+
+// persistLockedContext persists within ctx: the database write is
+// abandoned (rolled back) once ctx ends.
+func (s *RouteStore) persistLockedContext(ctx context.Context) error {
 	if s.rows.bound() {
-		return routeRows.persist(s.rows, s.values)
+		return routeRows.persistContext(ctx, s.rows, s.values)
 	}
 	b, err := json.MarshalIndent(s.values, "", "  ")
 	if err != nil {
@@ -157,7 +163,15 @@ func (s *RouteStore) transition(name, site, domain, state, lastError string) (Ro
 // place under the store lock, so a concurrent lifecycle transition's state is
 // never overwritten with a stale copy.
 func (s *RouteStore) updateSettings(name, site, domain string, mutate func(*RouteDesired) error) (RouteDesired, error) {
-	s.mu.Lock()
+	return s.updateSettingsContext(context.Background(), name, site, domain, mutate)
+}
+
+// updateSettingsContext is updateSettings within ctx: waiting for the store
+// lock and the database write both end when ctx does.
+func (s *RouteStore) updateSettingsContext(ctx context.Context, name, site, domain string, mutate func(*RouteDesired) error) (RouteDesired, error) {
+	if err := lockContext(ctx, &s.mu); err != nil {
+		return RouteDesired{}, err
+	}
 	defer s.mu.Unlock()
 	existing, ok := s.values[name]
 	if !ok || existing.Site != site || !strings.EqualFold(existing.Domain, domain) {
@@ -168,10 +182,29 @@ func (s *RouteStore) updateSettings(name, site, domain string, mutate func(*Rout
 		return RouteDesired{}, err
 	}
 	route.UpdatedAt = time.Now().UTC()
-	if err := persistMapKeyChange(s.values, route.Name, &route, s.persistLocked); err != nil {
+	if err := persistMapKeyChange(s.values, route.Name, &route, func() error { return s.persistLockedContext(ctx) }); err != nil {
 		return RouteDesired{}, err
 	}
 	return route, nil
+}
+
+// lockContext write-locks mu, or returns ctx's error if ctx ends first.
+// sync.RWMutex has no cancellable Lock, so it polls TryLock; it is meant
+// for writes that must stay bounded while the lock may be held long (a
+// control-plane storage stall).
+func lockContext(ctx context.Context, mu *sync.RWMutex) error {
+	for !mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for the route store: %w", ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 var errRouteNotConnected = errors.New("domain is no longer connected to this website")

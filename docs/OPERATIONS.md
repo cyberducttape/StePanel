@@ -593,13 +593,23 @@ Browser confirmations of visitor access are re-checked every 15 minutes.
 below that interval. A rising
 `stepanel_visitor_confirmation_withdrawal_failures_total` means contradicted
 confirmations could not be withdrawn, because the control-plane database
-refused the write. Such a withdrawal is held as pending, in memory and in
-`visitor-withdrawal-spool/` under the recovery root, and the confirmation is
-reported stale meanwhile, including after a restart.
-`stepanel_visitor_confirmation_withdrawals_pending` counts them; they are
-retried every minute and on every check of the route, and the spool file is
-removed once the withdrawal is saved. A pending count that does not fall
-back to zero means the control-plane database is still refusing writes.
+refused the write or did not answer within the 10-second withdrawal
+deadline. Every withdrawal is held as pending before it is saved, in memory
+and in `visitor-withdrawal-spool/` under the recovery root, and the
+confirmation is reported stale meanwhile, including after a restart.
+`stepanel_visitor_confirmation_withdrawals_pending` counts the ones not yet
+saved, and
+`stepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds`
+says since when the oldest has waited (0 when none is pending). They are
+retried by a worker of their own, eight at a time, with backoff from one
+minute to 15 minutes, and the spool file is removed once the withdrawal is
+saved. A pending count that does not fall back to zero means the
+control-plane database is still refusing writes. A rising
+`stepanel_visitor_confirmation_withdrawal_spool_failures_total` means the
+recovery root is not writable: those withdrawals are held in memory only
+and would not survive a restart, so fix the recovery root first. A spool
+file that cannot be read at startup is reported as a startup failure, and
+its route's confirmation is withdrawn rather than trusted.
 Archive uploads export `stepanel_upload_rejections_total{reason}`; a rising
 `capacity` count means hosts are refusing migrations for lack of disk, and
 `stalled` points at client or network problems. `/api/admin/resources/status`

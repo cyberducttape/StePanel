@@ -2,14 +2,17 @@ package stepanel
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -892,7 +895,7 @@ func TestPublicIPv6Validation(t *testing.T) {
 func failVisitorWithdrawalSaves(t *testing.T) func() {
 	t.Helper()
 	previous := saveVisitorWithdrawal
-	saveVisitorWithdrawal = func(*App, visitorContradiction, func(*RouteDesired) error) error {
+	saveVisitorWithdrawal = func(context.Context, *App, visitorContradiction, func(*RouteDesired) error) error {
 		return errors.New("control-plane database unavailable")
 	}
 	restore := func() { saveVisitorWithdrawal = previous }
@@ -1017,5 +1020,284 @@ func TestPendingWithdrawalPreservesANewerConfirmation(t *testing.T) {
 	}
 	if got := getDomainConnection(t, app, "customer").Readiness; !got.Ready {
 		t.Fatalf("the newer confirmation does not count: %+v", got)
+	}
+}
+
+// STP-1211-019: a release of an old pending withdrawal never removes the
+// spool record of a newer contradiction held meanwhile.
+func TestReleasingAnOldWithdrawalKeepsANewerSpoolRecord(t *testing.T) {
+	app := &App{Config: Config{RecoveryRoot: t.TempDir()}}
+	older := visitorContradiction{Route: "r", Site: "demo", Domain: "example.com", VerifiedAt: time.Unix(100, 0).UTC(), ConfirmedEvidence: "old"}
+	newer := older
+	newer.VerifiedAt, newer.ConfirmedEvidence = time.Unix(200, 0).UTC(), "new"
+	app.holdVisitorWithdrawal(older)
+	// Hold the newer contradiction while the older release is between its
+	// memory update and its spool removal.
+	previous := visitorWithdrawalSpoolHook
+	t.Cleanup(func() { visitorWithdrawalSpoolHook = previous })
+	var wg sync.WaitGroup
+	visitorWithdrawalSpoolHook = func(op string) {
+		if op != "remove" {
+			return
+		}
+		visitorWithdrawalSpoolHook = func(string) {}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			app.holdVisitorWithdrawal(newer)
+		}()
+		time.Sleep(100 * time.Millisecond)
+	}
+	app.releaseVisitorWithdrawal(older)
+	wg.Wait()
+	spooled := readSpooledWithdrawal(t, app, "r")
+	if !spooled.sameConfirmation(newer) {
+		t.Fatalf("spool holds %+v, want the newer contradiction", spooled)
+	}
+	// An older contradiction never replaces the newer record.
+	app.holdVisitorWithdrawal(older)
+	if spooled := readSpooledWithdrawal(t, app, "r"); !spooled.sameConfirmation(newer) {
+		t.Fatalf("an older contradiction replaced the newer record: %+v", spooled)
+	}
+	if held := app.visitorPending.pending["r"]; !held.c.sameConfirmation(newer) {
+		t.Fatalf("memory holds %+v", held.c)
+	}
+}
+
+func readSpooledWithdrawal(t *testing.T, app *App, route string) visitorContradiction {
+	t.Helper()
+	path, err := visitorWithdrawalSpoolPath(app.Config.RecoveryRoot, route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("no spool record for %s: %v", route, err)
+	}
+	var c visitorContradiction
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// STP-1211-020: the withdrawal intent is durable before the route store is
+// written, so a crash during the write still leaves it held after restart.
+func TestWithdrawalIntentIsSpooledBeforeTheRouteStoreWrite(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.Config.RecoveryRoot = t.TempDir()
+	previous := saveVisitorWithdrawal
+	t.Cleanup(func() { saveVisitorWithdrawal = previous })
+	crashed := errors.New("process killed during the write")
+	saveVisitorWithdrawal = func(context.Context, *App, visitorContradiction, func(*RouteDesired) error) error {
+		if n := len(pendingSpoolFiles(t, app)); n != 1 {
+			t.Errorf("the route store is written with %d spool records, want the intent first", n)
+		}
+		return crashed
+	}
+	stubDomainLookup(t, "198.51.100.8")
+	getDomainConnection(t, app, "customer")
+	// Restart: memory gone, the spool and the rolled-back DNS remain.
+	app.visitorPending = visitorWithdrawalLedger{}
+	if n, err := app.loadPendingVisitorWithdrawals(); err != nil || n != 1 {
+		t.Fatalf("loaded %d: %v", n, err)
+	}
+	stubDomainLookup(t, "203.0.113.20")
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "stale" {
+		t.Fatalf("after a crash during the write the confirmation revived: %+v", got)
+	}
+	// Replaying the intent is idempotent: once saved, a second replay
+	// changes nothing and drops the record.
+	saveVisitorWithdrawal = previous
+	app.retryPendingVisitorWithdrawals(context.Background())
+	app.retryPendingVisitorWithdrawals(context.Background())
+	if !storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() || len(pendingSpoolFiles(t, app)) != 0 {
+		t.Fatal("the replayed withdrawal was not saved exactly once")
+	}
+}
+
+// STP-1211-020: a spool record that cannot be read after a restart is not
+// ignored: its route's stored confirmation is treated as withdrawn.
+func TestUnreadableSpoolRecordWithdrawsItsRoute(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.Config.RecoveryRoot = t.TempDir()
+	route := storedRoute(t, app)
+	path, err := visitorWithdrawalSpoolPath(app.Config.RecoveryRoot, route.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := app.loadPendingVisitorWithdrawals()
+	if err == nil || n != 1 {
+		t.Fatalf("an unreadable record loaded as n=%d err=%v, want it reported and held", n, err)
+	}
+	if spooled := readSpooledWithdrawal(t, app, route.Name); !spooled.names(route) {
+		t.Fatalf("the unreadable record was not replaced by a readable one: %+v", spooled)
+	}
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess == "confirmed" || got.Ready {
+		t.Fatalf("an unreadable withdrawal record restored the confirmation: %+v", got)
+	}
+	// The observation saved the withdrawal it stood for.
+	if !storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() || len(pendingSpoolFiles(t, app)) != 0 {
+		t.Fatal("the withdrawal was not saved")
+	}
+}
+
+// STP-1211-023: a withdrawal blocked on the route store (its lock, or a
+// database write another connection holds up) returns within its deadline
+// and stays pending.
+func TestBlockedWithdrawalWriteHonoursItsDeadline(t *testing.T) {
+	previousTimeout := visitorWithdrawalTimeout
+	visitorWithdrawalTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { visitorWithdrawalTimeout = previousTimeout })
+	for name, block := range map[string]func(t *testing.T, app *App) func(){
+		"store lock": func(t *testing.T, app *App) func() {
+			app.Routes.mu.Lock()
+			return app.Routes.mu.Unlock
+		},
+		"database write": func(t *testing.T, app *App) func() {
+			db := openTestControlPlane(t)
+			if err := bindRoutes(app.Routes, db); err != nil {
+				t.Fatal(err)
+			}
+			var file string
+			var seq int
+			var schema string
+			if err := db.QueryRow(`PRAGMA database_list`).Scan(&seq, &schema, &file); err != nil {
+				t.Fatal(err)
+			}
+			other, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := other.Conn(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if _, err := conn.ExecContext(context.Background(), `ROLLBACK`); err != nil {
+					t.Error(err)
+				}
+				conn.Close()
+				other.Close()
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := newConfirmedDomainApp(t)
+			app.Config.RecoveryRoot = t.TempDir()
+			route := storedRoute(t, app)
+			unblock := block(t, app)
+			stubDomainLookup(t, "198.51.100.8")
+			started := time.Now()
+			result := app.observeDomainConnection(context.Background(), route, domainNetworkDirect)
+			elapsed := time.Since(started)
+			unblock()
+			if result.Withdrawn || elapsed > 3*time.Second {
+				t.Fatalf("blocked withdrawal: withdrawn=%v after %s", result.Withdrawn, elapsed)
+			}
+			if result.Readiness.VisitorAccess != "stale" || len(pendingSpoolFiles(t, app)) != 1 {
+				t.Fatalf("a blocked withdrawal was not held: %+v", result.Readiness)
+			}
+			app.retryPendingVisitorWithdrawals(context.Background())
+			if !storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+				t.Fatal("the withdrawal was not saved once unblocked")
+			}
+		})
+	}
+}
+
+// STP-1211-024: failed retries back off, retries run concurrently, and the
+// oldest pending withdrawal is exported.
+func TestPendingWithdrawalRetriesBackOffAndRunConcurrently(t *testing.T) {
+	app := &App{Config: Config{RecoveryRoot: t.TempDir()}, Metrics: &Metrics{}, Routes: &RouteStore{values: map[string]RouteDesired{}}}
+	var mu sync.Mutex
+	inFlight, peak, attempts := 0, 0, 0
+	previous := saveVisitorWithdrawal
+	t.Cleanup(func() { saveVisitorWithdrawal = previous })
+	saveVisitorWithdrawal = func(context.Context, *App, visitorContradiction, func(*RouteDesired) error) error {
+		mu.Lock()
+		inFlight++
+		attempts++
+		peak = max(peak, inFlight)
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return errors.New("control-plane database unavailable")
+	}
+	for i := range 20 {
+		app.enforceVisitorContradiction(context.Background(), visitorContradiction{Route: fmt.Sprintf("r%02d", i), VerifiedAt: time.Unix(100, 0)})
+	}
+	if app.Metrics.visitorWithdrawalOldestUnix.Load() == 0 || app.Metrics.visitorWithdrawalsPending.Load() != 20 {
+		t.Fatalf("oldest=%d pending=%d", app.Metrics.visitorWithdrawalOldestUnix.Load(), app.Metrics.visitorWithdrawalsPending.Load())
+	}
+	attempts, peak = 0, 0
+	started := time.Now()
+	app.retryVisitorWithdrawals(context.Background(), false)
+	if peak < 2 || peak > visitorWithdrawalRetryWorkers || time.Since(started) > 20*50*time.Millisecond {
+		t.Fatalf("retries ran with peak concurrency %d in %s", peak, time.Since(started))
+	}
+	// None is due again yet: the backoff after a failure holds.
+	attempts = 0
+	app.retryVisitorWithdrawals(context.Background(), true)
+	if attempts != 0 {
+		t.Fatalf("%d withdrawals were retried inside their backoff", attempts)
+	}
+	held := app.visitorPending.pending["r00"]
+	if held.attempts != 2 || time.Until(held.nextAttempt) <= visitorWithdrawalRetryInterval {
+		t.Fatalf("after two failures: attempts=%d next in %s, want more than %s", held.attempts, time.Until(held.nextAttempt), visitorWithdrawalRetryInterval)
+	}
+}
+
+// STP-1211-022: with the proxy connecting over HTTP, the unused origin
+// certificate is not evidence: its renewal or expiry does not contradict
+// a confirmation, and an inspection that failed does not block one. Over
+// HTTPS it still counts.
+func TestOriginCertificateEvidenceFollowsTheTransport(t *testing.T) {
+	ips := []net.IPAddr{{IP: net.ParseIP("203.0.113.20")}}
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	route.NetworkMode = domainNetworkProxy
+	valid := &siteTLSDiagnostic{Status: "valid", Fingerprint: "aa"}
+	renewed := &siteTLSDiagnostic{Status: "valid", Fingerprint: "bb"}
+	expired := &siteTLSDiagnostic{Status: "expired", Fingerprint: "aa"}
+	unknown := &siteTLSDiagnostic{Status: "unknown"}
+	for _, transport := range []string{originTransportHTTP, originTransportHTTPS, originTransportHTTPSVerified, ""} {
+		route.OriginTransport = transport
+		base := domainConnectionEvidence(route, domainNetworkProxy, ips, nil, valid)
+		same := true
+		for _, cert := range []*siteTLSDiagnostic{renewed, expired, unknown, nil} {
+			if domainConnectionEvidence(route, domainNetworkProxy, ips, nil, cert) != base {
+				same = false
+			}
+		}
+		if transport == originTransportHTTP && !same {
+			t.Fatalf("over HTTP the unused origin certificate still changes the evidence")
+		}
+		if transport != originTransportHTTP && same {
+			t.Fatalf("over %q the origin certificate is not evidence", transport)
+		}
+	}
+	// An origin certificate that could not be inspected does not block a
+	// confirmation over HTTP.
+	route.OriginTransport = originTransportHTTP
+	evidence := domainConnectionEvidence(route, domainNetworkProxy, ips, nil, unknown)
+	readiness := domainReadiness{Evidence: evidence, DNS: "unconfirmed", Certificate: "unconfirmed"}
+	if block := visitorConfirmationBlock(route, readiness); block != "" {
+		t.Fatalf("an unused origin certificate blocked a confirmation: %s", block)
+	}
+	route.OriginTransport = originTransportHTTPSVerified
+	readiness.Evidence = domainConnectionEvidence(route, domainNetworkProxy, ips, nil, unknown)
+	if block := visitorConfirmationBlock(route, readiness); !strings.Contains(block, "Certificate inspection unavailable") {
+		t.Fatalf("over verified HTTPS an uninspected certificate did not block: %q", block)
 	}
 }
