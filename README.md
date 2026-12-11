@@ -246,7 +246,7 @@ creates isolated demo files under `data/.evaluation` in that checkout:
 
 Requirements: Git, Bash, and `flock` from util-linux, plus either Go 1.21 or later with automatic
 toolchain selection, or `curl`/`wget`, `tar`, and `sha256sum`. If Go is missing
-or too old, the launcher downloads the repository-pinned Go 1.26.11 toolchain
+or too old, the launcher downloads the repository-pinned Go 1.26.12 toolchain
 to a temporary directory, verifies its SHA-256, builds the preview, and removes
 the compiler when you stop it. The initial download requires internet access.
 

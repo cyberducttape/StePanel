@@ -45,7 +45,7 @@ patch_workspace=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-cache-patch.XXXXXX")
 cat > "$patch_workspace/go.mod" <<'EOF'
 module stepanel-caddy-cache-patch
 
-go 1.26.11
+go 1.26.12
 EOF
 souin_source_dir=$(cd "$patch_workspace" && "$go_bin" mod download -json "$souin_module" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
 souin_patch_dir="$patch_workspace/souin"

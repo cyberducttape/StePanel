@@ -44,7 +44,7 @@ for arch in ${STEPANEL_CADDY_TARGETS:-amd64 arm64}; do
 done
 SH
 chmod 0755 "$fake_repo/scripts/build-caddy.sh"
-printf 'module guided-test\n\ntoolchain go1.26.11\n' > "$fake_repo/go.mod"
+printf 'module guided-test\n\ntoolchain go1.26.12\n' > "$fake_repo/go.mod"
 touch "$fake_repo/install.sh"
 chmod 0755 "$fake_repo/install.sh"
 
@@ -52,7 +52,7 @@ cat > "$fake_bin/go" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ ${1:-} == version ]]; then
-  printf 'go version %s linux/amd64\n' "${GO_TEST_VERSION:-go1.26.11}"
+  printf 'go version %s linux/amd64\n' "${GO_TEST_VERSION:-go1.26.12}"
   exit 0
 fi
 if [[ ${VERIFY_RECOVERED_SET:-0} == 1 && " $* " == *' build '* ]]; then
@@ -148,7 +148,7 @@ mkdir -p "$dest/go/bin"
 cat > "$dest/go/bin/go" <<'GO'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-if [[ ${1:-} == version ]]; then echo 'go version go1.26.11 linux/amd64'; exit 0; fi
+if [[ ${1:-} == version ]]; then echo 'go version go1.26.12 linux/amd64'; exit 0; fi
 [[ ${GOTOOLCHAIN:-} == local ]]
 printf '%s\n' "$*" >> "$GO_LOG"
 output=

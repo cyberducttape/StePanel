@@ -330,7 +330,7 @@ coreutils util-linux`. The host preflight separately checks the supported OS,
 systemd, filesystem quotas, rclone, Python 3, and `ss` (package `iproute2` on
 Ubuntu/Debian or `iproute` on RHEL/Fedora). It reports all detected blockers
 and repair commands together. If Go is missing, too old, unrecognized, or forced
-toolchain mode, it downloads the repository-pinned Go 1.26.11 compiler into a
+toolchain mode, it downloads the repository-pinned Go 1.26.12 compiler into a
 temporary directory, verifies its published SHA-256, and removes it after the
 build. It does not install Go or modify host packages. Automatic bootstrap
 supports Linux amd64 and arm64. With a suitable installed Go version, Go's

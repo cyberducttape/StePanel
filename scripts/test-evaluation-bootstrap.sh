@@ -11,13 +11,13 @@ cp "$ROOT_DIR/scripts/evaluate-local.sh" "$repo/scripts/evaluate-local.sh"
 cp "$ROOT_DIR/scripts/evaluate.sh" "$repo/scripts/evaluate.sh"
 cp "$ROOT_DIR/scripts/evaluation-lock.sh" "$repo/scripts/evaluation-lock.sh"
 cp "$ROOT_DIR/scripts/go-toolchain.sh" "$repo/scripts/go-toolchain.sh"
-printf 'module evaluate-test\n\ntoolchain go1.26.11\n' > "$repo/go.mod"
+printf 'module evaluate-test\n\ntoolchain go1.26.12\n' > "$repo/go.mod"
 
 cat > "$tmp/bin/go" <<'GO'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ ${1:-} == version ]]; then
-  echo 'go version go1.26.11 linux/amd64'
+  echo 'go version go1.26.12 linux/amd64'
   exit 0
 fi
 printf '%s\n' "$*" >> "$EVALUATION_GO_LOG"

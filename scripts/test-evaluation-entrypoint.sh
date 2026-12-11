@@ -16,7 +16,7 @@ grep -Fq "Requirements: Git, Bash, and \`flock\` from util-linux" <<<"$evaluatio
   echo 'README local evaluation instructions omit the supported compiler/bootstrap prerequisites' >&2
   exit 1
 }
-grep -Fq 'launcher downloads the repository-pinned Go 1.26.11 toolchain' <<<"$evaluation_docs" || {
+grep -Fq 'launcher downloads the repository-pinned Go 1.26.12 toolchain' <<<"$evaluation_docs" || {
   echo 'README local evaluation instructions omit the temporary toolchain bootstrap behavior' >&2
   exit 1
 }

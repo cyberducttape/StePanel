@@ -50,8 +50,8 @@ stepanel_prepare_go() {
       ;;
   esac
   case "$toolchain_version:$go_arch" in
-    go1.26.11:amd64) go_sha256=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;;
-    go1.26.11:arm64) go_sha256=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;;
+    go1.26.12:amd64) go_sha256=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f ;;
+    go1.26.12:arm64) go_sha256=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428 ;;
     *)
       echo "No verified Go archive checksum is configured for $toolchain_version linux/$go_arch." >&2
       echo 'Update the bootstrap checksum map before changing the repository toolchain pin.' >&2
