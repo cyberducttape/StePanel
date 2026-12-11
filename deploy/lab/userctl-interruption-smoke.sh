@@ -29,7 +29,7 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo 'userctl interruption smoke must run as root' >&2; exit 1; }
 helper=${STEPANEL_USERCTL:-/usr/local/sbin/stepanel-userctl}
 [[ -x $helper ]] || { echo "userctl interruption smoke requires $helper" >&2; exit 77; }
-for tool in useradd groupadd userdel groupdel getent getfacl passwd flock stat timeout; do
+for tool in useradd groupadd userdel groupdel getent getfacl passwd flock pgrep stat timeout; do
   command -v "$tool" >/dev/null || { echo "userctl interruption smoke requires $tool" >&2; exit 77; }
 done
 getent group stepanel-users >/dev/null || { echo 'the stepanel-users group is missing; is StePanel installed?' >&2; exit 77; }
@@ -237,29 +237,65 @@ delete "$u"; assert_absent "$u"
 # account lock, so either the placement lands first and the deletion
 # refuses the account, or the deletion finishes first and the placement
 # refuses the missing account. Never a site record naming a deleted user.
-placed=0 refused=0
+#
+# Left to the scheduler, the deletion always won (installation smoke
+# 48767483490), so the order is chosen: the smoke holds the account lock,
+# starts the operation that should win, waits until it is blocked in flock,
+# then releases the lock and starts the other one. The first is then the
+# only waiter and takes the lock first; the second usually arrives while it
+# still holds the lock and has to wait (counted as contended).
+account_lock_file=/run/stepanel-userctl.lock
+# blocked_in_flock PID waits up to 10 s until PID has a flock child.
+blocked_in_flock() {
+  local i
+  for (( i = 0; i < 200; i++ )); do
+    pgrep -P "$1" -x flock >/dev/null && return 0
+    kill -0 "$1" 2>/dev/null || return 1
+    sleep 0.05
+  done
+  return 1
+}
+placed=0 refused=0 contended=0
 for (( round = 1; round <= 6; round++ )); do
   name "$(( 20 + round ))"; u=$REPLY
   site="uip${round}-$suffix"; sites+=("$site")
   ensure "$u"
-  "$helper" place "$site" "$u" main public_html >/dev/null 2>&1 & place_pid=$!
-  "$helper" account-delete "$u" >/dev/null 2>&1 & delete_pid=$!
+  if (( round % 2 )); then first=place; else first=delete; fi
+  exec 8>>"$account_lock_file"
+  flock -w 30 8 || fail "round $round: could not take the account lock"
+  # The helpers must not inherit fd 8: it shares the smoke's lock.
+  if [[ $first == place ]]; then
+    "$helper" place "$site" "$u" main public_html >/dev/null 2>&1 8>&- & place_pid=$!
+    blocked_in_flock "$place_pid" || fail "round $round: place never waited for the account lock"
+    exec 8>&-
+    "$helper" account-delete "$u" >/dev/null 2>&1 & delete_pid=$!
+    blocked_in_flock "$delete_pid" && contended=$(( contended + 1 ))
+  else
+    "$helper" account-delete "$u" >/dev/null 2>&1 8>&- & delete_pid=$!
+    blocked_in_flock "$delete_pid" || fail "round $round: account-delete never waited for the account lock"
+    exec 8>&-
+    "$helper" place "$site" "$u" main public_html >/dev/null 2>&1 & place_pid=$!
+    blocked_in_flock "$place_pid" && contended=$(( contended + 1 ))
+  fi
   place_status=0 delete_status=0
   wait "$place_pid" || place_status=$?
   wait "$delete_pid" || delete_status=$?
   if [[ -e $registry/$site/location ]]; then
     getent passwd "$u" >/dev/null || fail "round $round: site $site is recorded in $u, which was deleted"
+    [[ $first == place ]] || fail "round $round: placement recorded although account-delete took the lock first"
     (( place_status == 0 && delete_status != 0 )) || fail "round $round: placement recorded with place=$place_status delete=$delete_status"
     placed=$(( placed + 1 ))
     "$helper" unplace "$site" "$u" >/dev/null 2>&1 || fail "round $round: could not unplace $site"
     delete "$u"
   else
+    [[ $first == delete ]] || fail "round $round: no placement although place took the lock first (place=$place_status delete=$delete_status)"
     (( place_status != 0 && delete_status == 0 )) || fail "round $round: no placement with place=$place_status delete=$delete_status"
     refused=$(( refused + 1 ))
   fi
   assert_absent "$u"
 done
-pass "place beside account-delete: $placed placements first (deletion refused), $refused deletions first (placement refused); no record ever named a deleted user"
+(( placed == 3 && refused == 3 )) || fail "place beside account-delete: expected 3 rounds of each order, got $placed placements first and $refused deletions first"
+pass "place beside account-delete: $placed placements first (deletion refused), $refused deletions first (placement refused), $contended of 6 with the second operation waiting on the lock; no record ever named a deleted user"
 
 # 11. userdel keeps the private group because another user has it as its
 # primary group (STP-1211-005): the deletion reports it, keeps its marker,

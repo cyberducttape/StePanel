@@ -169,7 +169,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Previously a placement could write its site record between
   `account-delete`'s check that no site uses the account and the account's
   removal, leaving a site recorded in a deleted account. A real-host drill
-  now races `place` against `account-delete`.
+  runs `place` and `account-delete` together and decides which one gets
+  the lock first, three rounds each way, because without that the deletion
+  always won and the placement-first case was never tested.
 - An interrupted hosting-account deletion no longer leaves an account that
   can never be created or deleted again. The first real-host run of the
   interruption smoke (installation smoke 48724745409) killed `userdel`
