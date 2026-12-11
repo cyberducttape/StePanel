@@ -19,13 +19,15 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^login_defs_min\(\) \{/,/^\}/
      /^partial_account_removable\(\) \{/,/^\}/
      /^partial_group_removable\(\) \{/,/^\}/
+     /^home_mounts\(\) \{/,/^\}/
+     /^refuse_mounted\(\) \{/,/^\}/
      /^remove_partial_account\(\) \{/,/^\}/
      /^repair_interrupted_creation\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
 for name in account_sites account_creation_marker begin_account_creation account_deletion_marker finish_account_creation login_defs_min \
-  partial_account_removable partial_group_removable remove_partial_account repair_interrupted_creation \
+  partial_account_removable partial_group_removable home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
   remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
 done
@@ -40,6 +42,15 @@ login_defs_file=$work/login.defs
 passwd_db=$work/passwd
 group_db=$work/group
 calls=$work/calls
+stepanel_mountinfo=$work/mountinfo
+: > "$stepanel_mountinfo"
+# mount_at DIR [ROOT] adds a mountinfo line for a mount at DIR (ROOT is the
+# mounted filesystem's own path: "/" for a whole filesystem, a directory for
+# a bind mount).
+mount_at() {
+  local dir=${1// /\\040}
+  printf '99 1 8:1 %s %s rw,relatime shared:1 - ext4 /dev/sda1 rw\n' "${2:-/}" "$dir" >> "$stepanel_mountinfo"
+}
 
 # Stubs for the account database and the privileged commands.
 getent() {
@@ -214,6 +225,46 @@ reset; begin_account_creation acct delete
 [[ -z $(account_deletion_remains acct) ]] || fail 'a finished deletion reported something left'
 complete_account_deletion acct && ! account_creation_marker acct || fail 'a finished deletion kept its marker'
 
+# STP-1211-021: nothing is removed recursively while storage is mounted in
+# the home: neither a residual home of an interrupted deletion, nor the
+# home of an interrupted creation. --one-file-system would not protect a
+# home that is itself a mount point, or a same-filesystem bind mount.
+for case in home nested bind; do
+  reset; : > "$stepanel_mountinfo"
+  begin_account_creation acct delete; mkdir -p "$stepanel_home_root/acct/public_html/data"; : > "$stepanel_home_root/acct/public_html/data/keep"
+  case $case in
+    home) mount_at "$stepanel_home_root/acct" ;;
+    nested) mount_at "$stepanel_home_root/acct/public_html/data" ;;
+    bind) mount_at "$stepanel_home_root/acct/public_html/data" /srv/shared ;;
+  esac
+  stat() { echo 0; }
+  repair_interrupted_creation acct 2>/dev/null
+  unset -f stat
+  [[ -e $stepanel_home_root/acct/public_html/data/keep ]] || fail "a residual home with a $case mount was removed"
+  account_deletion_marker acct || fail "the deletion marker was cleared with a $case mount in the home"
+  if message=$(complete_account_deletion acct 2>&1); then fail "a deletion with a $case mount in the home reported completion"; fi
+  [[ $message == *'storage is still mounted in its home'* ]] || fail "the $case-mount message does not say what remains: $message"
+done
+# A sibling whose name extends the home's is not a mount in it.
+reset; : > "$stepanel_mountinfo"; mount_at "$stepanel_home_root/acct2"
+[[ -z $(home_mounts "$stepanel_home_root/acct") ]] || fail "a mount at a sibling directory counted as inside the home"
+# Escaped mount points match their directory.
+spaced="$work/with space"; mkdir -p "$spaced"; mount_at "$spaced/inner"
+[[ -n $(home_mounts "$spaced") ]] || fail 'a mount point with an escaped space was missed'
+# An unreadable mount table refuses, rather than guessing.
+saved_mountinfo=$stepanel_mountinfo; stepanel_mountinfo=$work/missing
+refuse_mounted "$stepanel_home_root/acct" 2>/dev/null && fail 'an unreadable mount table allowed a removal'
+stepanel_mountinfo=$saved_mountinfo
+# An interrupted creation with a mount in its home: the user and home stay,
+# and repair fails rather than removing them.
+reset; : > "$stepanel_mountinfo"; partial acct; marker acct; mkdir -p "$stepanel_home_root/acct"
+mount_at "$stepanel_home_root/acct"
+stat() { echo 0; }
+if (repair_interrupted_creation acct) 2>/dev/null; then fail 'repair reported success with a mount in an interrupted creation'"'"'s home'; fi
+unset -f stat
+grep -q '^acct:' "$passwd_db" && [[ -d $stepanel_home_root/acct ]] || fail 'repair removed an interrupted creation with a mount in its home'
+: > "$stepanel_mountinfo"
+
 # A creation marker never deletes a complete account.
 reset; partial acct; marker acct; valid_account=acct
 ! account_deletion_marker acct || fail 'a creation marker read as a deletion'
@@ -274,6 +325,11 @@ for body in "$delete" "$repair"; do
     fail 'a deletion marker is cleared without complete_account_deletion'
   fi
 done
+# account-delete refuses a home with mounted storage before it commits to
+# the deletion, and checks again right before removing it (STP-1211-021).
+(( $(grep -n -m1 'refuse_mounted "$home" || exit 1' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete commits to deleting a home before checking it for mounts'
+grep -B1 'rm -rf --one-file-system -- "$home"' <<<"$delete" | grep -q 'refuse_mounted "$home" || exit 1' || fail 'account-delete removes the home without checking it for mounts right before'
+grep -q '^stepanel_mountinfo=/proc/self/mountinfo$' "$helper" || fail 'the mount table is not read from the kernel'
 # account-delete commits to the deletion before it removes anything.
 (( $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'rm -rf' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete removes the home before recording its deletion marker'
 

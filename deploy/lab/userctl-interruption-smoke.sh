@@ -15,6 +15,8 @@
 #   during cleanup itself           still recoverable (both cleanup halves)
 #   during deletion                 next ensure or delete finishes it
 #   home left after userdel         removed, or reported with marker kept
+#   storage mounted in the home     never removed: delete refused (normal or
+#                                   interrupted), resumes once unmounted
 #   random SIGKILL during ensure    final ensure completes the account
 #   random SIGKILL during delete    final delete leaves nothing behind
 #                                   (every exit classified; a minimum number
@@ -30,7 +32,7 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo 'userctl interruption smoke must run as root' >&2; exit 1; }
 helper=${STEPANEL_USERCTL:-/usr/local/sbin/stepanel-userctl}
 [[ -x $helper ]] || { echo "userctl interruption smoke requires $helper" >&2; exit 77; }
-for tool in useradd groupadd userdel groupdel getent getfacl passwd flock pgrep stat timeout; do
+for tool in useradd groupadd userdel groupdel getent getfacl passwd flock pgrep stat timeout mount umount mountpoint; do
   command -v "$tool" >/dev/null || { echo "userctl interruption smoke requires $tool" >&2; exit 77; }
 done
 getent group stepanel-users >/dev/null || { echo 'the stepanel-users group is missing; is StePanel installed?' >&2; exit 77; }
@@ -98,12 +100,22 @@ fingerprint() {
   } | sha256sum
 }
 
+# unmount_under DIR unmounts everything mounted at DIR or below it, deepest
+# first, so cleanup never removes mounted storage.
+unmount_under() {
+  local mount
+  awk -v dir="$1" '$5 == dir || index($5, dir "/") == 1 { print $5 }' /proc/self/mountinfo | sort -r | while read -r mount; do
+    umount "$mount" || umount -l "$mount"
+  done
+}
+
 cleanup() {
   local status=$? user i site
   set +e
   # Newest first: a fixture user goes before the group it uses.
   for (( i = ${#names[@]} - 1; i >= 0; i-- )); do
     user=${names[i]}
+    unmount_under "$home_root/$user"
     pkill -KILL -u "$user" 2>/dev/null
     getent passwd "$user" >/dev/null && userdel -r "$user" >/dev/null 2>&1
     getent group "$user" >/dev/null && groupdel "$user" >/dev/null 2>&1
@@ -112,6 +124,7 @@ cleanup() {
   for site in "${sites[@]}"; do
     rm -rf -- "${registry:?}/$site"
   done
+  [[ -n ${shared:-} ]] && rm -rf --one-file-system -- "$shared"
   rm -rf -- "$work"
   (( status == 0 )) || echo "userctl interruption smoke failed (status $status)" >&2
   return "$status"
@@ -197,6 +210,46 @@ grep -q 'is not a directory' "$work/out" || fail "account-delete did not say wha
 rm -f -- "${home_root:?}/$u"
 delete "$u"; assert_absent "$u"
 pass 'during deletion: the next delete or ensure finished it; a residual home is removed or reported, never left behind with the marker cleared'
+
+# 7b. Storage mounted in a home (STP-1211-021). rm --one-file-system does
+# not protect a home that is itself a mount point, or a bind mount of the
+# home's own filesystem, so account-delete must refuse while anything is
+# mounted there, before it commits to the deletion, and an interrupted
+# deletion must keep the residual home and its marker. Mounted data
+# survives every refusal, and the deletion finishes once it is unmounted.
+shared="$home_root/.ui-shared-$suffix"
+install -d -m 0700 "$shared"; : > "$shared/keep"
+refused_delete() {
+  local user=$1 what=$2 data=$3
+  if "$helper" account-delete "$user" >"$work/out" 2>&1; then fail "account-delete of $user succeeded with $what"; fi
+  grep -q 'storage is mounted\|storage is still mounted' "$work/out" || fail "account-delete of $user did not name the mount ($what): $(cat "$work/out")"
+  [[ -e $data ]] || fail "account-delete of $user removed data on $what"
+}
+name 17; u=$REPLY
+for what in 'a tmpfs mounted at the home' 'a tmpfs mounted inside the home' 'a same-filesystem bind mount inside the home'; do
+  ensure "$u"
+  case $what in
+    *'at the home') mount -t tmpfs -o size=1m tmpfs "$home_root/$u"; : > "$home_root/$u/keep"; data=$home_root/$u/keep ;;
+    *tmpfs*) install -d "$home_root/$u/public_html/data"; mount -t tmpfs -o size=1m tmpfs "$home_root/$u/public_html/data"
+      : > "$home_root/$u/public_html/data/keep"; data=$home_root/$u/public_html/data/keep ;;
+    *bind*) install -d "$home_root/$u/data"; mount --bind "$shared" "$home_root/$u/data"; data=$home_root/$u/data/keep
+      [[ $(stat -c %d -- "$shared") == $(stat -c %d -- "$home_root/$u") ]] || fail 'the bind-mount source is not on the home filesystem' ;;
+  esac
+  refused_delete "$u" "$what" "$data"
+  getent passwd "$u" >/dev/null && [[ ! -e $markers/$u ]] || fail "a refused delete of $u ($what) removed the user or committed the deletion"
+  unmount_under "$home_root/$u"
+  delete "$u"; assert_absent "$u"
+done
+[[ -e $shared/keep ]] || fail 'the bind-mount source lost its data'
+# Interrupted after userdel, with storage mounted in the residual home.
+ensure "$u"; printf 'delete\n' > "$markers/$u"; userdel "$u" 2>/dev/null || true
+install -d "$home_root/$u/data"; mount --bind "$shared" "$home_root/$u/data"
+refused_delete "$u" 'a bind mount in a residual home' "$home_root/$u/data/keep"
+[[ -f $markers/$u && -d $home_root/$u ]] || fail "an interrupted deletion of $u with a mount in its home cleared the marker or removed the home"
+unmount_under "$home_root/$u"
+delete "$u"; assert_absent "$u"
+[[ -e $shared/keep ]] || fail 'the bind-mount source lost its data during recovery'
+pass 'storage mounted in a home: delete refused at the home, inside it and for a same-filesystem bind mount, normal and interrupted; mounted data kept; deletion finished once unmounted'
 
 # 8. Random SIGKILL of the real helper during ensure, then during delete.
 # Kill delays are drawn from the measured duration of an uninterrupted run,

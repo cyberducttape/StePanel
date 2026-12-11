@@ -140,9 +140,44 @@ partial_group_removable() {
   ! getent passwd | awk -F: -v gid="$gid" '$4 == gid { found = 1 } END { exit !found }'
 }
 
+# Mount topology comes from the kernel, never from the environment.
+stepanel_mountinfo=/proc/self/mountinfo
+
+# home_mounts DIR prints every mount point at DIR or below it, one per line
+# as the kernel escapes it, or nothing. Bind mounts are listed like any
+# other mount, whether or not they share DIR's filesystem. An unreadable
+# mount table is reported as a mount, so nothing is removed on a guess.
+home_mounts() {
+  local dir=$1 escaped
+  [[ -r $stepanel_mountinfo ]] || { echo "$dir (the mount table could not be read)"; return 0; }
+  # /proc/self/mountinfo escapes space, tab, newline and backslash in octal.
+  escaped=${dir//\\/\\134}
+  escaped=${escaped// /\\040}
+  escaped=${escaped//$'\t'/\\011}
+  escaped=${escaped//$'\n'/\\012}
+  # Passed through the environment: awk -v would undo the escapes.
+  STEPANEL_MOUNT_DIR=$escaped awk '{ dir = ENVIRON["STEPANEL_MOUNT_DIR"] } $5 == dir || index($5, dir "/") == 1 { print $5 }' "$stepanel_mountinfo"
+}
+
+# refuse_mounted DIR fails, naming the mounts, while storage is mounted at
+# DIR or below it. rm --one-file-system does not protect DIR itself when it
+# is a mount point, nor a bind mount of the same filesystem, so a home is
+# never removed recursively while anything is mounted in it; an operator
+# unmounts it first.
+refuse_mounted() {
+  local mounts
+  mounts=$(home_mounts "$1")
+  [[ -n $mounts ]] || return 0
+  echo "refusing to remove $1: storage is mounted at $(tr '\n' ' ' <<<"$mounts")- unmount it, then run the operation again" >&2
+  return 1
+}
+
 remove_partial_account() {
   local user=$1 home="$stepanel_home_root/$1" operation=creation
   account_deletion_marker "$user" && operation=deletion
+  if [[ -d $home && ! -L $home ]]; then
+    refuse_mounted "$home" || return 1
+  fi
   echo "removing hosting account user $user left by an interrupted $operation" >&2
   pkill -KILL -u "$user" 2>/dev/null || true
   if [[ -d $home && ! -L $home ]]; then
@@ -189,7 +224,7 @@ repair_interrupted_creation() {
   local user=$1
   if getent passwd "$user" >/dev/null; then
     if { account_deletion_marker "$user" || ! stepanel_account_user_valid "$user"; } && partial_account_removable "$user"; then
-      remove_partial_account "$user"
+      remove_partial_account "$user" || exit 1
     fi
   elif getent group "$user" >/dev/null && partial_group_removable "$user"; then
     echo "removing group $user left by an interrupted hosting account operation" >&2
@@ -205,14 +240,16 @@ repair_interrupted_creation() {
 
 # remove_deleted_home USER removes the home an interrupted deletion left
 # after USER's passwd entry was gone, but only while it is a real directory
-# owned by root or by a UID no account has any more. Anything else (a link,
-# a file, a directory a live user owns) is left for an operator, and
-# account_deletion_remains keeps reporting it.
+# owned by root or by a UID no account has any more, with nothing mounted
+# in it. Anything else (a link, a file, a directory a live user owns,
+# mounted storage) is left for an operator, and account_deletion_remains
+# keeps reporting it.
 remove_deleted_home() {
   local home="$stepanel_home_root/$1" owner
   [[ -d $home && ! -L $home ]] || return 0
   owner=$(stat -c %u -- "$home") || return 0
   [[ $owner == 0 ]] || ! getent passwd "$owner" >/dev/null || return 0
+  [[ -z $(home_mounts "$home") ]] || return 0
   echo "removing home $home left by an interrupted deletion of $1" >&2
   rm -rf --one-file-system -- "$home" || echo "could not fully remove $home" >&2
 }
@@ -228,6 +265,8 @@ account_deletion_remains() {
     echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again"
   elif [[ -L $home || ( -e $home && ! -d $home ) ]]; then
     echo "account $user was deleted, but $home is still there and is not a directory; inspect it, remove it by hand, then run account-delete again"
+  elif [[ -e $home && -n $(home_mounts "$home") ]]; then
+    echo "account $user was deleted, but storage is still mounted in its home: $(home_mounts "$home" | tr '\n' ' ')- unmount it, then run account-delete again"
   elif [[ -e $home ]]; then
     echo "account $user was deleted, but its home $home is still there (it may hold a mount point or belong to another user); inspect it, remove it by hand, then run account-delete again"
   fi
@@ -319,12 +358,16 @@ case "$action" in
     stepanel_account_user_valid "$user" || { echo "refusing to delete $user: not a StePanel hosting account" >&2; exit 1; }
     remaining=$(account_sites "$user")
     [[ -z $remaining ]] || { echo "account $user still has sites: $(tr '\n' ' ' <<<"$remaining")" >&2; exit 1; }
+    home="$stepanel_home_root/$user"
+    # Refused before the deletion is committed, so the account stays whole.
+    refuse_mounted "$home" || exit 1
     # From here the deletion is committed: if this run is killed, the next
     # ensure or delete finishes it rather than finding a user without a home.
     begin_account_creation "$user" delete
     pkill -KILL -u "$user" 2>/dev/null || true
-    home="$stepanel_home_root/$user"
     if [[ -d $home && ! -L $home ]]; then
+      # Checked again: a mount made since keeps the home and the marker.
+      refuse_mounted "$home" || exit 1
       rm -rf --one-file-system -- "$home"
     fi
     # userdel can report a failure after removing the user (for example a
