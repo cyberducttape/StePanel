@@ -38,11 +38,16 @@ type siteWordPressDBProbe struct {
 	// configStamp is the wp-config.php the probe ran against.
 	configStamp string
 	// uncacheable marks a result that says nothing about the site (no
-	// probe slot was free).
+	// probe slot was free, the probe timed out or the broker failed).
 	uncacheable bool
 }
 
-const wordpressDBProbeTimeout = 10 * time.Second
+// wordpressDBProbeTimeout bounds one WP-CLI run; waiting for a probe slot
+// has its own bound, wordpressDBProbeSlotWait, so a probe that waited is
+// not left with too little time to finish.
+var wordpressDBProbeTimeout = 10 * time.Second
+var wordpressDBProbeSlotWait = 10 * time.Second
+
 const wordpressDBProbeCacheTTL = 20 * time.Second
 
 // siteDiagnostics correlates host facts scoped to one authorized site. It is
@@ -197,7 +202,11 @@ func (a *App) siteDiagnostics(w http.ResponseWriter, r *http.Request) {
 // check" action after a repair) always gets an observation that started
 // after it was asked for: it never reuses the cache or joins a probe that
 // was already running. A cached result is also dropped when wp-config.php
-// changes, and when this process releases a mutation lock on the site.
+// changes, and when this process releases a mutation lock on the site or
+// changes a database. Such an invalidation also covers a probe that is
+// running: every probe records the database generations (global and the
+// site's) when it starts, and its result is neither cached nor shared with
+// a request that arrives after a generation moved.
 // At most wordpressDBProbeSlots probes run at once across all sites.
 func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, refresh bool) siteWordPressDBProbe {
 	requested := time.Now().UTC()
@@ -211,8 +220,13 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 			}
 		}
 		flight := a.wordpressDBProbeFlights[site]
+		if flight != nil && flight.generation != a.wordpressDBProbeGenerationLocked(site) {
+			// Started before an invalidation: it may describe the database
+			// as it was. It finishes for the requests already waiting on it.
+			flight = nil
+		}
 		if flight == nil {
-			flight = &wordpressDBProbeFlight{done: make(chan struct{}), started: time.Now().UTC()}
+			flight = &wordpressDBProbeFlight{done: make(chan struct{}), started: time.Now().UTC(), generation: a.wordpressDBProbeGenerationLocked(site)}
 			if a.wordpressDBProbeFlights == nil {
 				a.wordpressDBProbeFlights = make(map[string]*wordpressDBProbeFlight)
 			}
@@ -243,7 +257,22 @@ var wordpressDBProbeSlots = make(chan struct{}, 4)
 type wordpressDBProbeFlight struct {
 	done    chan struct{}
 	started time.Time
-	result  siteWordPressDBProbe
+	// generation is the database generation the probe started under.
+	generation wordpressDBProbeGeneration
+	result     siteWordPressDBProbe
+}
+
+// wordpressDBProbeGeneration identifies the database state a probe
+// observed: global moves when any database changes, site when a mutation
+// of that site finishes.
+type wordpressDBProbeGeneration struct {
+	global, site uint64
+}
+
+// wordpressDBProbeGenerationLocked returns site's current generation.
+// Caller holds wordpressDBProbeMu.
+func (a *App) wordpressDBProbeGenerationLocked(site string) wordpressDBProbeGeneration {
+	return wordpressDBProbeGeneration{global: a.wordpressDBProbeGlobalGen, site: a.wordpressDBProbeSiteGen[site]}
 }
 
 // wordpressConfigStamp identifies the site's current wp-config.php (inode,
@@ -269,11 +298,29 @@ func (a *App) wordpressConfigStamp(site string) string {
 	return stamp
 }
 
-// invalidateWordPressDBProbe drops the cached probe of site.
+// invalidateWordPressDBProbe drops the cached probe of site, and any probe
+// of it already running.
 func (a *App) invalidateWordPressDBProbe(site string) {
 	a.wordpressDBProbeMu.Lock()
+	defer a.wordpressDBProbeMu.Unlock()
+	if a.wordpressDBProbeSiteGen == nil {
+		a.wordpressDBProbeSiteGen = make(map[string]uint64)
+	}
+	// Counters only for sites that have a probe to invalidate keep the map
+	// as small as the set of probed sites.
+	if _, cached := a.wordpressDBProbeCache[site]; cached || a.wordpressDBProbeFlights[site] != nil || a.wordpressDBProbeSiteGen[site] != 0 {
+		a.wordpressDBProbeSiteGen[site]++
+	}
 	delete(a.wordpressDBProbeCache, site)
-	a.wordpressDBProbeMu.Unlock()
+}
+
+// invalidateAllWordPressDBProbes drops every cached probe, and every probe
+// already running.
+func (a *App) invalidateAllWordPressDBProbes() {
+	a.wordpressDBProbeMu.Lock()
+	defer a.wordpressDBProbeMu.Unlock()
+	a.wordpressDBProbeGlobalGen++
+	a.wordpressDBProbeCache = nil
 }
 
 func (a *App) runWordPressDBProbeFlight(ctx context.Context, site string, flight *wordpressDBProbeFlight) {
@@ -284,9 +331,13 @@ func (a *App) runWordPressDBProbeFlight(ctx context.Context, site string, flight
 	a.wordpressDBProbeMu.Lock()
 	defer a.wordpressDBProbeMu.Unlock()
 	flight.result = probe
-	delete(a.wordpressDBProbeFlights, site)
+	if a.wordpressDBProbeFlights[site] == flight {
+		delete(a.wordpressDBProbeFlights, site)
+	}
 	close(flight.done)
-	if probe.uncacheable {
+	if probe.uncacheable || flight.generation != a.wordpressDBProbeGenerationLocked(site) {
+		// A database or the site changed while the probe ran: its result
+		// answers the requests that were waiting, but is not reused.
 		return
 	}
 	if a.wordpressDBProbeCache == nil {
@@ -339,24 +390,46 @@ func (a *App) runWordPressDBProbe(parent context.Context, site string, started t
 		probe.Detail = "WordPress is present, but the configured WP-CLI executable is unavailable."
 		return probe
 	}
-	ctx, cancel := context.WithTimeout(parent, wordpressDBProbeTimeout)
-	defer cancel()
+	slotCtx, cancelSlot := context.WithTimeout(parent, wordpressDBProbeSlotWait)
 	select {
 	case wordpressDBProbeSlots <- struct{}{}:
+		cancelSlot()
 		defer func() { <-wordpressDBProbeSlots }()
-	case <-ctx.Done():
-		probe.Detail = "Too many application database checks are running on this server; retry the check in a moment."
+	case <-slotCtx.Done():
+		cancelSlot()
+		probe.Detail = "Too many application database checks are running on this server, so this one did not run; this says nothing about the database. Retry the check in a moment."
 		probe.uncacheable = true
 		return probe
 	}
-	if _, err := runWordPress(ctx, a.Config, rootbroker.WordPressRequest{Action: "db-check", Site: site}); err == nil {
-		probe.Status = "connected"
-		probe.Detail = "WP-CLI db check succeeded using this site's configured WordPress database credentials; this proves connectivity and a successful table check at the sample time."
-	} else {
-		probe.Status = "failed"
-		probe.Detail = classifyWordPressDBCheckFailure(err)
-	}
+	// The WP-CLI deadline starts once a slot is held.
+	ctx, cancel := context.WithTimeout(parent, wordpressDBProbeTimeout)
+	defer cancel()
+	_, err = runWordPressDBCheck(ctx, a.Config, rootbroker.WordPressRequest{Action: "db-check", Site: site})
+	status, detail := classifyWordPressDBProbe(ctx, err)
+	probe.Status, probe.Detail = status, detail
+	// Only an answer from WP-CLI about the database is reused.
+	probe.uncacheable = status == "unknown"
 	return probe
+}
+
+// runWordPressDBCheck runs the WP-CLI database check. Tests replace it.
+var runWordPressDBCheck = runWordPress
+
+// classifyWordPressDBProbe turns the outcome of a WP-CLI db check into a
+// status. Only an answer from WP-CLI that the database check failed is
+// "failed"; a probe that ran out of time, or a broker that could not run
+// it, is inconclusive ("unknown"), so it never suggests changing database
+// credentials that may be fine.
+func classifyWordPressDBProbe(ctx context.Context, err error) (string, string) {
+	switch {
+	case err == nil:
+		return "connected", "WP-CLI db check succeeded using this site's configured WordPress database credentials; this proves connectivity and a successful table check at the sample time."
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return "unknown", "The application database check did not finish in time, so it is inconclusive: this does not mean the database or its credentials are wrong. The server may be busy; retry the check in a moment."
+	case errors.Is(err, errWordPressBrokerUnavailable):
+		return "unknown", "StePanel could not run the application database check on this server, so it is inconclusive: this does not mean the database or its credentials are wrong. Retry the check; if it keeps failing, check the StePanel service logs."
+	}
+	return "failed", classifyWordPressDBCheckFailure(err)
 }
 
 func classifyWordPressDBCheckFailure(err error) string {

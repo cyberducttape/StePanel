@@ -17,6 +17,10 @@ import (
 // broker as the site's isolated user: tenant PHP must never execute with the
 // panel's privileges. Development hosts run the configured wp-cli directly
 // with the same arguments.
+// errWordPressBrokerUnavailable marks a WordPress request the root broker
+// could not run at all, as opposed to one WP-CLI ran and answered.
+var errWordPressBrokerUnavailable = errors.New("the root broker could not run the WordPress request")
+
 func runWordPress(ctx context.Context, cfg Config, request rootbroker.WordPressRequest) (rootbroker.WordPressResponse, error) {
 	args, err := rootbroker.WordPressArgs(&request)
 	if err != nil {
@@ -25,11 +29,11 @@ func runWordPress(ctx context.Context, cfg Config, request rootbroker.WordPressR
 	if cfg.Production || labDirectRootBrokerEnabled() {
 		client, err := rootbroker.NewClient("/usr/local/sbin/stepanel-root", cfg.WebRoot)
 		if err != nil {
-			return rootbroker.WordPressResponse{}, err
+			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %w", errWordPressBrokerUnavailable, err)
 		}
 		response, err := client.Execute(ctx, &rootbroker.Request{RequestType: "wordpress", WordPress: &request})
 		if err != nil {
-			return rootbroker.WordPressResponse{}, err
+			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %w", errWordPressBrokerUnavailable, err)
 		}
 		if !response.OK {
 			return rootbroker.WordPressResponse{}, errors.New(response.Error)

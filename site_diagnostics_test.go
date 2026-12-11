@@ -3,6 +3,7 @@ package stepanel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cyberducttape/StePanel/internal/rootbroker"
 )
 
 func TestSiteWordPressDatabaseCheckUsesSiteWPCLIAndCachesEvidence(t *testing.T) {
@@ -334,5 +337,183 @@ func TestOpenManagedVhostRejectsPathAndSymlink(t *testing.T) {
 	}
 	if _, _, err := openManagedVhost(root, "site-demo-outside.conf"); err == nil {
 		t.Fatal("symlinked vhost was accepted")
+	}
+}
+
+// blockingDBCheck replaces the WP-CLI database check with one that reports
+// each start on started and waits for a value on release.
+func blockingDBCheck(t *testing.T) (started chan int, release chan error, calls func() int) {
+	t.Helper()
+	started, release = make(chan int, 8), make(chan error)
+	var mu sync.Mutex
+	count := 0
+	previous := runWordPressDBCheck
+	runWordPressDBCheck = func(ctx context.Context, _ Config, _ rootbroker.WordPressRequest) (rootbroker.WordPressResponse, error) {
+		mu.Lock()
+		count++
+		n := count
+		mu.Unlock()
+		started <- n
+		select {
+		case err := <-release:
+			return rootbroker.WordPressResponse{}, err
+		case <-ctx.Done():
+			return rootbroker.WordPressResponse{}, ctx.Err()
+		}
+	}
+	t.Cleanup(func() { runWordPressDBCheck = previous })
+	return started, release, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return count
+	}
+}
+
+func waitStarted(t *testing.T, started chan int, want int) {
+	t.Helper()
+	select {
+	case n := <-started:
+		if n != want {
+			t.Fatalf("probe %d started, want %d", n, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("probe %d never started", want)
+	}
+}
+
+// STP-1211-018: a probe running while a database changes is not reused,
+// for either kind of invalidation.
+func TestInvalidatedRunningProbeIsNeverReused(t *testing.T) {
+	for name, invalidate := range map[string]func(*App){
+		"database inventory": (*App).invalidateDatabaseInventory,
+		"site mutation":      func(a *App) { a.invalidateWordPressDBProbe("shop") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, _, _ := wordpressProbeFixture(t, "0")
+			started, release, calls := blockingDBCheck(t)
+			first := make(chan siteWordPressDBProbe, 1)
+			go func() { first <- a.siteWordPressDatabaseCheck(context.Background(), "shop", false) }()
+			waitStarted(t, started, 1)
+			invalidate(a)
+			release <- nil
+			if result := <-first; result.Status != "connected" {
+				t.Fatalf("the waiting request got %+v", result)
+			}
+			// The next diagnostics observe again rather than reuse the
+			// invalidated result.
+			next := make(chan siteWordPressDBProbe, 1)
+			go func() { next <- a.siteWordPressDatabaseCheck(context.Background(), "shop", false) }()
+			waitStarted(t, started, 2)
+			release <- errors.New("Access denied for user")
+			if result := <-next; result.Status != "failed" || calls() != 2 {
+				t.Fatalf("after the invalidation: %+v, calls=%d", result, calls())
+			}
+			// That new observation is cached normally.
+			if result := a.siteWordPressDatabaseCheck(context.Background(), "shop", false); result.Status != "failed" || calls() != 2 {
+				t.Fatalf("the new observation was not reused: %+v, calls=%d", result, calls())
+			}
+		})
+	}
+}
+
+// STP-1211-018: a request that arrives after an invalidation does not join
+// a probe that started before it.
+func TestRequestAfterInvalidationDoesNotJoinAnOlderProbe(t *testing.T) {
+	a, _, _ := wordpressProbeFixture(t, "0")
+	started, release, calls := blockingDBCheck(t)
+	first := make(chan siteWordPressDBProbe, 1)
+	go func() { first <- a.siteWordPressDatabaseCheck(context.Background(), "shop", false) }()
+	waitStarted(t, started, 1)
+	a.invalidateDatabaseInventory()
+	second := make(chan siteWordPressDBProbe, 1)
+	go func() { second <- a.siteWordPressDatabaseCheck(context.Background(), "shop", false) }()
+	waitStarted(t, started, 2)
+	release <- errors.New("Access denied for user")
+	release <- nil
+	results := []siteWordPressDBProbe{<-first, <-second}
+	if calls() != 2 || results[0].Status == results[1].Status {
+		t.Fatalf("calls=%d results=%+v", calls(), results)
+	}
+	// Whichever finished, the cache holds the probe that started after the
+	// invalidation.
+	if cached := a.siteWordPressDatabaseCheck(context.Background(), "shop", false); cached.Status != results[1].Status || calls() != 2 {
+		t.Fatalf("cache holds %+v, want the second probe %+v", cached, results[1])
+	}
+}
+
+// STP-1211-025: only WP-CLI's answer about the database is a failure; a
+// timeout or a broker that could not run the check is inconclusive and
+// not cached.
+func TestWordPressDBProbeClassifiesInconclusiveOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		err          error
+	}{
+		{"timeout", "unknown", context.DeadlineExceeded},
+		{"broker", "unknown", fmt.Errorf("%w: dial unix: connection refused", errWordPressBrokerUnavailable)},
+		{"authentication", "failed", errors.New("ERROR 1045: Access denied for user")},
+		{"wp-cli failure", "failed", errors.New("WordPress db-check failed: exit status 1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, _ := wordpressProbeFixture(t, "0")
+			calls := 0
+			previous := runWordPressDBCheck
+			runWordPressDBCheck = func(context.Context, Config, rootbroker.WordPressRequest) (rootbroker.WordPressResponse, error) {
+				calls++
+				return rootbroker.WordPressResponse{}, tc.err
+			}
+			t.Cleanup(func() { runWordPressDBCheck = previous })
+			result := a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+			if result.Status != tc.status {
+				t.Fatalf("status %q (%s), want %q", result.Status, result.Detail, tc.status)
+			}
+			if tc.status == "unknown" && (strings.Contains(result.Detail, "credential rotation") || !strings.Contains(result.Detail, "inconclusive")) {
+				t.Fatalf("an inconclusive check suggests a credential problem: %s", result.Detail)
+			}
+			a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+			if want := map[string]int{"unknown": 2, "failed": 1}[tc.status]; calls != want {
+				t.Fatalf("two requests ran %d checks, want %d", calls, want)
+			}
+		})
+	}
+}
+
+// STP-1211-025: time spent waiting for a probe slot does not come out of
+// the WP-CLI deadline, and a probe that never got a slot is inconclusive.
+func TestWordPressDBProbeSlotWaitIsSeparateFromTheCheckDeadline(t *testing.T) {
+	previousWait, previousTimeout := wordpressDBProbeSlotWait, wordpressDBProbeTimeout
+	wordpressDBProbeSlotWait, wordpressDBProbeTimeout = 2*time.Second, 400*time.Millisecond
+	t.Cleanup(func() { wordpressDBProbeSlotWait, wordpressDBProbeTimeout = previousWait, previousTimeout })
+	a, _, _ := wordpressProbeFixture(t, "0")
+	var remaining time.Duration
+	previous := runWordPressDBCheck
+	runWordPressDBCheck = func(ctx context.Context, _ Config, _ rootbroker.WordPressRequest) (rootbroker.WordPressResponse, error) {
+		deadline, _ := ctx.Deadline()
+		remaining = time.Until(deadline)
+		return rootbroker.WordPressResponse{}, nil
+	}
+	t.Cleanup(func() { runWordPressDBCheck = previous })
+	fill := func() {
+		for i := 0; i < cap(wordpressDBProbeSlots); i++ {
+			wordpressDBProbeSlots <- struct{}{}
+		}
+	}
+	drain := func() {
+		for i := 0; i < cap(wordpressDBProbeSlots); i++ {
+			<-wordpressDBProbeSlots
+		}
+	}
+	fill()
+	time.AfterFunc(600*time.Millisecond, drain)
+	result := a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
+	if result.Status != "connected" || remaining < 300*time.Millisecond {
+		t.Fatalf("after waiting 600ms for a slot: %+v with %s of the check deadline left", result, remaining)
+	}
+	wordpressDBProbeSlotWait = 100 * time.Millisecond
+	fill()
+	defer drain()
+	result = a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
+	if result.Status != "unknown" || !strings.Contains(result.Detail, "says nothing about the database") {
+		t.Fatalf("without a free slot: %+v", result)
 	}
 }

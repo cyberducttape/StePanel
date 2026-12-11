@@ -96,6 +96,8 @@ type App struct {
 	wordpressDBProbeMu           sync.Mutex
 	wordpressDBProbeCache        map[string]siteWordPressDBProbe
 	wordpressDBProbeFlights      map[string]*wordpressDBProbeFlight
+	wordpressDBProbeGlobalGen    uint64
+	wordpressDBProbeSiteGen      map[string]uint64
 	fpmStatusMu                  sync.Mutex
 	fpmStatusCache               map[string]fpmStatusCacheEntry
 	gitActivationMu              sync.Mutex
