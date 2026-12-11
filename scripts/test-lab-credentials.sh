@@ -23,6 +23,33 @@ lab_ensure_admin_test_credentials
 [[ $STEPANEL_ADMIN_PASSWORD == provided-lab-password ]] || { echo 'helper replaced an explicit lab password' >&2; exit 1; }
 [[ $STEPANEL_ADMIN_TOTP_SECRET == "$first_totp" ]] || { echo 'helper replaced an explicit lab TOTP seed' >&2; exit 1; }
 
+# Separate processes targeting one host share an identity through a private
+# credentials file; it is never sourced, and only a private file is trusted.
+shared_dir=$(mktemp -d)
+trap 'rm -rf -- "$shared_dir"' EXIT
+shared_file="$shared_dir/admin-credentials"
+first_process=$(unset STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET
+  STEPANEL_LAB_CREDENTIALS_FILE=$shared_file lab_ensure_admin_test_credentials
+  printf '%s %s' "$STEPANEL_ADMIN_PASSWORD" "$STEPANEL_ADMIN_TOTP_SECRET")
+second_process=$(unset STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET
+  STEPANEL_LAB_CREDENTIALS_FILE=$shared_file lab_ensure_admin_test_credentials
+  printf '%s %s' "$STEPANEL_ADMIN_PASSWORD" "$STEPANEL_ADMIN_TOTP_SECRET")
+[[ -n $first_process && $first_process == "$second_process" ]] || { echo 'separate lab processes did not share one identity' >&2; exit 1; }
+[[ $(stat -c '%a' -- "$shared_file") == 600 ]] || { echo 'lab credentials file is not mode 0600' >&2; exit 1; }
+[[ -z $(find "$shared_dir" -name '.stepanel-lab-credentials.*') ]] || { echo 'lab credentials left a temporary file' >&2; exit 1; }
+chmod 0644 "$shared_file"
+if (unset STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET
+    STEPANEL_LAB_CREDENTIALS_FILE=$shared_file lab_ensure_admin_test_credentials) 2>/dev/null; then
+  echo 'helper trusted a group- or world-readable credentials file' >&2; exit 1
+fi
+chmod 0600 "$shared_file"
+printf 'touch %s/sourced\n' "$shared_dir" >> "$shared_file"
+if (unset STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET
+    STEPANEL_LAB_CREDENTIALS_FILE=$shared_file lab_ensure_admin_test_credentials) 2>/dev/null; then
+  echo 'helper accepted an unexpected credentials entry' >&2; exit 1
+fi
+[[ ! -e $shared_dir/sourced ]] || { echo 'helper executed the credentials file' >&2; exit 1; }
+
 python3 - "$repo_root" <<'PY'
 from pathlib import Path
 import sys
@@ -48,4 +75,4 @@ if offenders:
     raise SystemExit("static lab administrator credentials found: " + ", ".join(offenders))
 PY
 
-echo 'lab credentials are unique per run and explicit values are preserved'
+echo 'lab credentials are unique per run, shared per host file, and explicit values are preserved'
