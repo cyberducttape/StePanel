@@ -2,6 +2,7 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -263,5 +264,153 @@ func TestRemovePruneTombstonesFinishesInterruptedDeletions(t *testing.T) {
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Fatalf("live backup removed: %v", err)
+	}
+}
+
+func TestCleanupStagesRemovesAnOldStageWhoseLockIsNotHeld(t *testing.T) {
+	root := t.TempDir()
+	stage := filepath.Join(root, ".backup-crashed")
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := AcquireStageLock(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The process that held the lock is gone; its lock file remains.
+	if err := ReleaseStageLock(lock); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stage, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupStages(root, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Fatalf("abandoned stage with a released lock was kept: %v", err)
+	}
+}
+
+func TestCleanupStagesReportsUnreadableOwnershipAndRoot(t *testing.T) {
+	root := t.TempDir()
+	stage := filepath.Join(root, ".backup-odd")
+	// A directory where the lock file belongs cannot be opened for locking;
+	// cleanup must stop rather than guess whether the stage is active.
+	if err := os.MkdirAll(filepath.Join(stage, StageLockName), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupStages(root, time.Hour); err == nil {
+		t.Fatal("cleanup ignored a stage whose ownership it could not inspect")
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatalf("stage with unreadable ownership was removed: %v", err)
+	}
+
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupStages(file, time.Hour); err == nil {
+		t.Fatal("cleanup accepted a root that is not a directory")
+	}
+}
+
+func TestAcquireStageLockFailsForAMissingStage(t *testing.T) {
+	if lock, err := AcquireStageLock(filepath.Join(t.TempDir(), "missing")); err == nil {
+		_ = ReleaseStageLock(lock)
+		t.Fatal("locked a stage that does not exist")
+	}
+}
+
+func TestPruneSiteWithoutASiteDirectory(t *testing.T) {
+	root := t.TempDir()
+	report, err := PruneSite(root, "demo", 1, "", nil)
+	if err != nil || report.UnattributedCount != 0 {
+		t.Fatalf("PruneSite on a site without backups = %+v, %v", report, err)
+	}
+	if _, err := PruneSite(root, "demo", 1, "20260101-000000.000000000-demo", nil); err == nil {
+		t.Fatal("a missing site directory satisfied a verified backup")
+	}
+}
+
+func TestPruneSiteReportsManifestsThatProveNoOwner(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(SitesRoot(root), "demo")
+	write := func(name, manifest string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(directory, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, name, "manifest.json"), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("legacy-invalid-site", `{"site":"Bad Site","created_at":"2026-01-01T00:00:00Z"}`)
+	write("20260101-000000.000000000-demo", `{"site":"other","created_at":"2026-01-01T00:00:00Z"}`)
+	write("legacy-oversized", `{"site":"demo","pad":"`+string(make([]byte, MaxManifestBytes))+`"}`)
+	// Hidden entries and plain files are not backups.
+	if err := os.WriteFile(filepath.Join(directory, "notes.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(directory, ".scratch"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := PruneSite(root, "demo", 1, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"20260101-000000.000000000-demo", "legacy-invalid-site", "legacy-oversized"}
+	got := slices.Clone(report.Unattributed)
+	slices.Sort(got)
+	if report.UnattributedCount != 3 || !slices.Equal(got, want) {
+		t.Fatalf("unattributed = %v (%d), want %v", got, report.UnattributedCount, want)
+	}
+	if names := siteBackupNames(t, root, "demo"); len(names) != 5 {
+		t.Fatalf("entries were removed: %v", names)
+	}
+}
+
+func TestPruneSiteOrdersEqualTimesByName(t *testing.T) {
+	root := t.TempDir()
+	same := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{"20260101-000000.000000001-demo", "20260101-000000.000000003-demo", "20260101-000000.000000002-demo"} {
+		writeRetentionBackup(t, root, "demo", name, same)
+	}
+	if _, err := PruneSite(root, "demo", 1, "20260101-000000.000000001-demo", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := siteBackupNames(t, root, "demo"); !slices.Equal(got, []string{"20260101-000000.000000001-demo"}) {
+		t.Fatalf("kept %v, want only the protected backup", got)
+	}
+	writeRetentionBackup(t, root, "demo", "20260101-000000.000000004-demo", same)
+	writeRetentionBackup(t, root, "demo", "20260101-000000.000000005-demo", same)
+	if _, err := PruneSite(root, "demo", 2, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"20260101-000000.000000004-demo", "20260101-000000.000000005-demo"}
+	if got := siteBackupNames(t, root, "demo"); !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want the two greatest names %v", got, want)
+	}
+}
+
+func TestDiscardReportsAMissingBackup(t *testing.T) {
+	called := false
+	if err := Discard(t.TempDir(), "20260101-000000.000000000-demo", func() { called = true }); err == nil {
+		t.Fatal("discarded a backup that does not exist")
+	}
+	if called {
+		t.Fatal("afterRetire ran although nothing was retired")
+	}
+}
+
+func TestRemovePruneTombstonesReportsAMissingRoot(t *testing.T) {
+	// Startup treats a missing backup root as nothing to finish; the error
+	// must stay recognizable for it to do so.
+	err := RemovePruneTombstones(filepath.Join(t.TempDir(), "missing"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("RemovePruneTombstones on a missing root = %v, want a not-exist error", err)
 	}
 }

@@ -24,6 +24,10 @@
 - `d404e71d` moved backup retention and staging hygiene into
   `internal/backup/retention.go`. Root bridges keep callers and the
   existing crash-drill tests unchanged, and new package tests were added.
+  CI integration [48708017070](https://github.com/cyberducttape/StePanel/actions/runs/48708017070)
+  on that commit failed the `internal/backup` 90% coverage floor (86.9%):
+  the moved code had been covered only by root-package tests. The floor was
+  kept, and further package tests raise it to 90.5%.
 - The six-host recovery cohort
   [47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794)
   on `ffcea952` passed 125 of 126 host jobs.
