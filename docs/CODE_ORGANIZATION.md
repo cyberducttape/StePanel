@@ -33,8 +33,10 @@ orchestration:
   `certificates.go`, `node_proxy.go`, `staging.go`, `staging_cleanup.go`,
   `htaccess.go`
 - **Backups and recovery**: `backups.go`, `internal/backup` (archive
-  encryption, backup naming and per-site layout, tree validation),
-  `backup_restore.go`, `backup_restore_validation.go`, `backup_retention.go`,
+  encryption, backup naming and per-site layout, tree validation, staging
+  locks and cleanup, per-site retention and tombstoned deletion),
+  `backup_restore.go`, `backup_restore_validation.go`, `backup_retention.go`
+  (bridges to `internal/backup` retention),
   `backup_schedule.go`, `offsite.go`, `recovery.go`, `recovery_status.go`,
   `dr.go`, `retention.go`, `startup_recovery.go`, `startup_barrier.go`
   (cross-process startup recovery barrier), `startup_reconcile.go`,
@@ -73,7 +75,7 @@ orchestration:
 | `archivesafe` | The single policy for reading untrusted archives: format detection, entry-type rules, path normalization, confined extraction |
 | `audit` | HMAC-chained audit logger, audit levels and handlers |
 | `auth` | Authentication policy independent of the HTTP assembly: login rate limiting, legacy token deprecation |
-| `backup` | Backup manifest, result, and restore request types |
+| `backup` | Backup manifest, result, and restore request types; backup layout, staging locks, stage cleanup, and per-site retention |
 | `deployment` | Durable deployment-history state |
 | `doctor` | Server inventory types and analysis for the migration doctor |
 | `domainname` | The single host-name validator and IDNA policy |

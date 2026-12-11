@@ -55,7 +55,7 @@ const maxBackupBytes = backup.MaxBackupBytes
 // Backup manifests contain one bounded record per archived path. Keep the
 // verifier's memory contract aligned with retention and reject oversized
 // metadata before JSON decoding.
-const maxBackupManifestBytes = 8 << 20
+const maxBackupManifestBytes = backup.MaxManifestBytes
 
 // backupVerificationCache stores recent verification results for backup listing
 // only. Restore and other trust-sensitive paths must use VerifySiteBackupStrict,
