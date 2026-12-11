@@ -486,7 +486,82 @@
   // diagnostics, TLS, recovery, staging, and termination workflows together.
   // Every status is based on a named API observation; unavailable evidence is
   // rendered as unknown instead of being treated as a successful check.
-  function wordpressPasswordResetForm(site, ctx) {
+  // renderWordPressReadiness fills container with the WordPress website
+// checklist for one connected domain. Each row reports only what the server
+// established; a configured website is not presented as publicly reachable
+// until a browser confirmation is current. A failed diagnostic request is
+// reported as such, never as a DNS or certificate problem.
+async function renderWordPressReadiness(container, { site, ctx, domain, adminURL, appDatabase }) {
+  const retry = () => {
+    container.replaceChildren(el('p', { className: 'import-note', role: 'status' }, 'Checking the domain connection…'));
+    renderWordPressReadiness(container, { site, ctx, domain, adminURL, appDatabase });
+  };
+  let connection;
+  try {
+    connection = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(domain)}`);
+  } catch (_) {
+    container.replaceChildren(el('div', { className: 'import-note wordpress-admin-guidance wordpress-check-failed', role: 'status' }, [
+      el('p', {}, 'StePanel could not complete the domain connection check. Retry the check before changing your DNS or HTTPS configuration.'),
+      button('Retry the check', retry, { className: 'quiet-action' }),
+    ]));
+    return;
+  }
+  const readiness = connection.readiness || {};
+  const proxied = (connection.network_mode || 'direct') !== 'direct';
+  const routePublished = readiness.route_state === 'applied';
+  const row = (state, label, detail) => el('li', { className: `wordpress-readiness-item is-${state}` }, [
+    el('span', { className: 'wordpress-readiness-marker', 'aria-hidden': 'true' }, state === 'done' ? '✓' : state === 'problem' ? '!' : '–'),
+    el('span', {}, [el('strong', {}, label), detail ? el('small', {}, detail) : null]),
+  ]);
+  const rows = [row('done', 'WordPress installation complete')];
+  if (appDatabase && appDatabase.status === 'connected') rows.push(row('done', 'Database connected'));
+  else if (appDatabase && appDatabase.status === 'failed') rows.push(row('problem', 'Database connection failed', appDatabase.detail || 'WordPress could not connect to its database.'));
+  else if (appDatabase && appDatabase.status !== 'not_applicable') rows.push(row('unknown', 'Database connection not verified'));
+  rows.push(routePublished
+    ? row('done', 'Web server route published')
+    : row('problem', 'Web server route not published', `StePanel has not finished publishing the web-server route for ${domain} (state: ${readiness.route_state || 'unknown'}).`));
+  if (readiness.dns === 'ready') rows.push(row('done', 'DNS configuration verified'));
+  else if (readiness.dns === 'failed') rows.push(row('problem', 'DNS does not point to this server', 'Check the A and AAAA records with your hosting provider before changing DNS.'));
+  else rows.push(row('unknown', proxied ? 'DNS managed by your proxy or load balancer' : 'DNS not verified', proxied
+    ? 'This server cannot compare your provider’s addresses with its own.'
+    : 'StePanel could not confirm the A and AAAA records for this domain.'));
+  if (proxied) {
+    const origin = readiness.origin_certificate;
+    if (origin === 'valid' || origin === 'expiring') rows.push(row('done', 'Origin HTTPS certificate ready'));
+    else if (origin && origin !== 'unknown') rows.push(row('problem', 'Origin HTTPS certificate needs attention', 'Your proxy or load balancer may refuse to connect to this server.'));
+  } else if (readiness.certificate === 'ready') rows.push(row('done', 'Local HTTPS certificate ready'));
+  else if (readiness.certificate === 'failed') rows.push(row('problem', 'Local HTTPS certificate needs attention', 'The certificate on this server is missing, expired, or does not cover this domain.'));
+  else if (readiness.certificate === 'uninspected') rows.push(row('unknown', 'Local HTTPS certificate managed by the web server', 'StePanel does not read this certificate; your browser test confirms it.'));
+  else rows.push(row('problem', 'Local HTTPS certificate could not be checked', 'Retry the check, or ask your hosting provider to review the certificate.'));
+  rows.push(readiness.visitor_access === 'confirmed'
+    ? row('done', 'Public HTTPS access confirmed', 'Confirmed from a browser; this is not continuous monitoring.')
+    : row('unknown', 'Public HTTPS access not yet confirmed'));
+
+  const testLink = el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Test website connection');
+  let summary;
+  let actions;
+  if (readiness.ready === true) {
+    summary = 'Your website is configured and a browser confirmed visitors can open it over HTTPS.';
+    actions = [el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin')];
+  } else if (readiness.configured === true) {
+    summary = 'Your website is configured. Open your website from your browser to confirm that visitors can access it.';
+    actions = [
+      testLink,
+      el('a', { className: 'quiet-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Try WordPress Admin'),
+    ];
+  } else {
+    summary = 'Your website is not fully configured yet. Fix the items marked above before opening WordPress Admin.';
+    actions = [el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Review DNS and TLS')];
+  }
+  container.replaceChildren(
+    el('h4', {}, 'Your WordPress website'),
+    el('ul', { className: 'wordpress-readiness-list' }, rows),
+    el('p', { className: 'wordpress-readiness-summary', role: 'status' }, summary),
+    el('div', { className: 'workspace-panel-actions' }, actions),
+  );
+}
+
+function wordpressPasswordResetForm(site, ctx) {
     const adminUsername = field({ label: 'WordPress administrator username', name: 'wordpress-reset-username', required: true, pattern: '[A-Za-z0-9_.-]{1,60}', title: 'Enter the WordPress username (letters, numbers, dots, underscores, or dashes).', autocomplete: 'username', hint: 'Enter the administrator username used to sign in to WordPress.' });
     const newPassword = withGenerateButton(field({ label: 'New WordPress password', name: 'wordpress-reset-password', type: 'password', minlength: 20, maxlength: 72, pattern: '[A-Za-z0-9!@#%^*_=+.,:\\-]{20,72}', title: 'Use 20–72 supported characters.', required: true, autocomplete: 'new-password', hint: 'Use 20–72 characters. Generate a strong password and save it in your password manager before resetting. StePanel does not retain a readable copy.' }));
     const passwordInput = newPassword.querySelector('input');
@@ -973,7 +1048,6 @@
     }) : null;
     const incidentSection = el('div', {}, [incidentMount, incidentLogButton, incidentLogStatus]);
 
-    let wordpressAdminLink = null;
     let wordpressRouteGuidance = null;
     if (wordpress?.installed) {
       let canonical;
@@ -990,43 +1064,24 @@
           route = routes.find((item) => typeof item.domain === 'string' && item.domain.toLowerCase() === canonical.hostname.toLowerCase());
         }
       } catch (_) { /* Only a valid canonical HTTPS URL can be considered. */ }
-      // One server-side readiness verdict, derived from a single DNS and
-      // certificate observation, decides the link. It is never rebuilt here
-      // from separately collected snapshots.
-      let readiness = null;
-      let dnsGuidance = '';
       if (route && canonical) {
-        try {
-          const connection = await ctx.getJSON(`/api/sites/domain-connection/${encodeURIComponent(site)}?domain=${encodeURIComponent(route.domain)}`);
-          readiness = connection.readiness || null;
-          const proxied = (connection.network_mode || 'direct') !== 'direct';
-          dnsGuidance = readiness?.route_state && readiness.route_state !== 'applied'
-            ? `StePanel has not finished publishing the web-server route for ${route.domain}. Check Domains and TLS, or ask your hosting provider to review the route, before opening WordPress Admin.`
-            : readiness?.dns === 'ready'
-              ? ''
-              : proxied
-                ? `The WordPress domain ${route.domain} uses a proxy or load balancer. Confirm the origin and visitor-facing HTTPS from your browser in Domains and TLS.`
-                : readiness?.dns === 'failed'
-                  ? `The WordPress domain ${route.domain} is connected, but its DNS records do not currently confirm this server. Check the address with your hosting provider before changing DNS.`
-                  : `StePanel could not confirm that ${route.domain} reaches this server. Check the A and AAAA records with your hosting provider, then confirm visitor access in Domains and TLS.`;
-          if (readiness?.ready === true) {
-            const adminURL = new URL('wp-admin/', `${installationURL.href.replace(/\/$/, '')}/`);
-            wordpressAdminLink = el('a', { className: 'primary-action', href: adminURL.href, target: '_blank', rel: 'noopener noreferrer' }, 'Open WordPress Admin');
-          }
-        } catch (_) { /* Failed or unavailable observations must not become a ready link. */ }
-      }
-      if (!wordpressAdminLink) {
+        // One server-side readiness verdict, derived from a single DNS and
+        // certificate observation, drives the card; it is never rebuilt here
+        // from separately collected snapshots.
+        const adminURL = new URL('wp-admin/', `${installationURL.href.replace(/\/$/, '')}/`);
+        const appDatabase = siteDiagnosticResult && siteDiagnosticResult.ok
+          ? (siteDiagnosticResult.value.application_database_connectivity || null)
+          : null;
+        wordpressRouteGuidance = el('section', { className: 'wordpress-readiness', 'aria-label': 'WordPress website readiness' });
+        await renderWordPressReadiness(wordpressRouteGuidance, { site, ctx, domain: route.domain, adminURL, appDatabase });
+      } else {
         const detail = !wordpress.canonical_url
           ? 'StePanel could not read WordPress’s canonical home address. Ask your hosting provider to check WP-CLI and the WordPress site URL.'
           : !wordpress.site_url
             ? 'StePanel could not read WordPress’s installation address (siteurl). Ask your hosting provider to check WP-CLI and the WordPress installation settings.'
             : canonical && installationURL && !installationHostMatches
               ? 'WordPress’s home address and installation address use different hostnames or an unsupported URL. Ask your hosting provider to check both WordPress URL settings before using an administrator link.'
-          : !route
-            ? 'WordPress is installed, but its canonical domain is not connected to this website. Connect that domain before opening WordPress Admin.'
-              : dnsGuidance
-                ? dnsGuidance
-              : 'The canonical WordPress domain resolves to this server, but a valid HTTPS certificate has not been confirmed. Finish the TLS check in Domains and TLS before signing in.';
+              : 'WordPress is installed, but its canonical domain is not connected to this website. Connect that domain before opening WordPress Admin.';
         wordpressRouteGuidance = el('div', { className: 'import-note wordpress-admin-guidance', role: 'status' }, [
           el('p', {}, detail),
           el('a', { href: workspaceHash(site, 'domains'), className: 'quiet-action' }, 'Review DNS and TLS'),
@@ -1035,7 +1090,6 @@
     }
     const wordpressQuickActions = wordpressResult.ok && wordpress?.installed
       ? el('section', { className: 'wordpress-quick-actions', 'aria-label': 'WordPress access and password recovery' }, [
-        el('div', { className: 'workspace-panel-actions' }, [wordpressAdminLink]),
         wordpressRouteGuidance,
         ctx.can('site:deploy') && wordpress.wp_cli
           ? wordpressPasswordResetForm(site, ctx)

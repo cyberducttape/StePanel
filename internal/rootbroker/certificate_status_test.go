@@ -131,3 +131,29 @@ func TestBrokerCertificateStatusReadsConfiguredStore(t *testing.T) {
 		t.Fatalf("certificate status details = %s, error = %v", response.Details, err)
 	}
 }
+
+func TestInspectCertificateIdentifiesTheLeafNotItsExpiry(t *testing.T) {
+	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	notAfter := now.Add(60 * 24 * time.Hour)
+	first, second := t.TempDir(), t.TempDir()
+	// Two different certificates for the same name, expiry and status.
+	writeCertbotLineage(t, first, "shop.example.test", []string{"shop.example.test"}, notAfter)
+	writeCertbotLineage(t, second, "shop.example.test", []string{"shop.example.test"}, notAfter)
+	a := InspectCertificate(first, "shop.example.test", now)
+	b := InspectCertificate(second, "shop.example.test", now)
+	if a.Status != "valid" || b.Status != "valid" || !a.NotAfter.Equal(b.NotAfter) {
+		t.Fatalf("fixtures differ in status or expiry: %+v / %+v", a, b)
+	}
+	if len(a.SHA256) != 64 || len(b.SHA256) != 64 {
+		t.Fatalf("leaf fingerprints = %q / %q, want 64 hex characters", a.SHA256, b.SHA256)
+	}
+	if a.SHA256 == b.SHA256 {
+		t.Fatal("different certificates with the same expiry share a fingerprint")
+	}
+	if again := InspectCertificate(first, "shop.example.test", now); again.SHA256 != a.SHA256 {
+		t.Fatal("the same certificate produced a different fingerprint")
+	}
+	if missing := InspectCertificate(first, "absent.example.test", now); missing.SHA256 != "" {
+		t.Fatalf("a missing certificate has fingerprint %q", missing.SHA256)
+	}
+}

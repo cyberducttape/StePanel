@@ -121,6 +121,7 @@ and never affects the operation; failures are logged.
 | Cloud provider mutations: instance start, stop, reboot and snapshot; DNS record create, update and delete; load-balancer node add and remove | A, intent-first, recorded by the worker before the provider call | `cloud.<action>`, `cloud.dns.<action>`, `cloud.loadbalancer.<action>` |
 | Remote SSH service actions | B | `ssh.<action>` |
 | TLS certificate issuance | B | `certificate.issued` |
+| Browser confirmation of a domain's visitor access, and its withdrawal by the route reconciler when current evidence contradicts it | B | `domain.visitor_access.confirmed`, `domain.visitor_access.withdrawn` |
 | Backup schedule changes and removal | B | `backup.schedule.updated`, `backup.schedule.deleted` |
 | SSH access policy, SSH key addition, Git deploy key creation | A, intent-first | `site.ssh-access.updated`, `site.ssh-key.added`, `site.git-deploy-key.created` |
 | SSH key removal, Git deploy key deletion | A, revocation | `site.ssh-key.removed`, `site.git-deploy-key.deleted` |

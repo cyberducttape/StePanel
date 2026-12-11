@@ -25,6 +25,9 @@ type siteTLSDiagnostic struct {
 	NotAfter        time.Time `json:"not_after,omitempty"`
 	DaysLeft        int       `json:"days_left,omitempty"`
 	Detail          string    `json:"detail,omitempty"`
+	// Fingerprint is the leaf certificate's SHA-256 when it was inspected.
+	// Domain-connection evidence uses it; the diagnostics API does not.
+	Fingerprint string `json:"-"`
 }
 
 type siteWordPressDBProbe struct {
@@ -336,5 +339,5 @@ func (a *App) inspectSiteCertificate(ctx context.Context, site, domain, routeSta
 	} else {
 		status = rootbroker.InspectCertificate(rootbroker.CertbotStoreRoot, domain, time.Now())
 	}
-	return siteTLSDiagnostic{Domain: domain, RouteState: routeState, Status: status.Status, NotAfter: status.NotAfter, DaysLeft: status.DaysLeft, Detail: status.Detail}
+	return siteTLSDiagnostic{Domain: domain, RouteState: routeState, Status: status.Status, NotAfter: status.NotAfter, DaysLeft: status.DaysLeft, Detail: status.Detail, Fingerprint: status.SHA256}
 }

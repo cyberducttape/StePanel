@@ -2034,3 +2034,14 @@ body[data-theme] .staging-only-banner { color: var(--appearance-text); border-co
 @media (max-width: 700px) {
   .domain-connection-wizard { box-sizing: border-box; }
 }
+/* WordPress website readiness: configured is not the same as publicly reachable. */
+.wordpress-readiness { display: grid; gap: 10px; min-width: 0; }
+.wordpress-readiness h4 { margin: 0; }
+.wordpress-readiness-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wordpress-readiness-item { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; }
+.wordpress-readiness-item small { display: block; color: var(--panel-muted); }
+.wordpress-readiness-marker { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-weight: 700; font-size: .8rem; border: 1px solid currentColor; }
+.wordpress-readiness-item.is-done .wordpress-readiness-marker { color: #1f7a4d; }
+.wordpress-readiness-item.is-problem .wordpress-readiness-marker { color: #b3261e; }
+.wordpress-readiness-item.is-unknown .wordpress-readiness-marker { color: var(--panel-muted); }
+.wordpress-readiness-summary { margin: 0; max-width: 70ch; }

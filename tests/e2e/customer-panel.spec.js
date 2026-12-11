@@ -497,6 +497,7 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   let mainVisitorAccessAt = null;
   let mainVisitorEvidence = '';
   let failShopLoads = 0;
+  let failMainLoads = 0;
   const domainConnectionPosts = [];
   // Mirrors the server contract: a visitor confirmation names the evidence
   // of the result it vouches for and counts only while that evidence is
@@ -509,6 +510,10 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
     if (!body && !isMain && failShopLoads > 0) {
       failShopLoads -= 1;
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'domain route inventory is unavailable' }) });
+    }
+    if (!body && isMain && failMainLoads > 0) {
+      failMainLoads -= 1;
+      return route.abort('connectionreset');
     }
     const mainEvidence = () => `main:${mainNetworkMode}:${mainNetworkMode === 'direct' ? wordpressTLSStatus : 'edge'}`;
     const shopEvidence = () => `shop:${savedShopNetworkMode}`;
@@ -534,16 +539,21 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
       const status = Object.fromEntries(checks.map((check) => [check.key, check.status]));
       let dns = 'unconfirmed';
       let certificate = 'unconfirmed';
+      // DNS and certificate report observations only; a confirmation never
+      // upgrades them. Configured is the server-side verdict; ready also
+      // needs a current browser confirmation.
       if (mode === 'direct') {
         if (failingStatus(status.ipv4) || failingStatus(status.ipv6)) dns = 'failed';
-        else if ((status.ipv4 === 'ready' && ['ready', 'not_applicable'].includes(status.ipv6)) || confirmed) dns = 'ready';
+        else if (status.ipv4 === 'ready' && ['ready', 'not_applicable'].includes(status.ipv6)) dns = 'ready';
         if (failingStatus(status.https)) certificate = 'failed';
-        else if (['valid', 'expiring'].includes(status.https) || confirmed) certificate = 'ready';
-      } else if (confirmed) {
-        dns = 'ready';
-        certificate = 'ready';
+        else if (['valid', 'expiring'].includes(status.https)) certificate = 'ready';
+        else if (status.https === 'not_tested') certificate = 'uninspected';
+      } else if (status.ipv4 === 'pending') {
+        dns = 'failed';
       }
-      return { route_state: 'applied', dns, certificate, visitor_access: confirmed ? 'confirmed' : 'pending', ready: dns === 'ready' && certificate === 'ready', evidence, collected_at: new Date().toISOString() };
+      let configured = dns !== 'failed' && certificate !== 'failed';
+      if (mode === 'direct') configured = configured && dns === 'ready' && ['ready', 'uninspected'].includes(certificate);
+      return { route_state: 'applied', dns, certificate, visitor_access: confirmed ? 'confirmed' : 'pending', configured, ready: configured && confirmed, evidence, collected_at: new Date().toISOString() };
     };
     if (isMain) {
       const mainMode = mainNetworkMode;
@@ -706,7 +716,31 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Overview' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Databases' })).toBeVisible();
   await expect(page.locator('#siteDetail').getByRole('tab', { name: 'Runtime' })).toBeHidden();
-  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
+  // Configured locally is not the same as reachable by visitors: until a
+  // browser confirmation is recorded, WordPress Admin is offered as an
+  // attempt next to the connection test, never as a ready action.
+  const readinessCard = page.locator('#siteDetail .wordpress-readiness');
+  await expect(readinessCard).toContainText('WordPress installation complete');
+  await expect(readinessCard).toContainText('Web server route published');
+  await expect(readinessCard).toContainText('DNS configuration verified');
+  await expect(readinessCard).toContainText('Local HTTPS certificate ready');
+  await expect(readinessCard).toContainText('Public HTTPS access not yet confirmed');
+  await expect(readinessCard).toContainText('Your website is configured. Open your website from your browser to confirm that visitors can access it.');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
+  await expect(readinessCard.getByRole('link', { name: 'Try WordPress Admin' })).toHaveAttribute('href', 'https://main.example.org/wordpress/wp-admin/');
+  await expect(readinessCard.getByRole('link', { name: 'Test website connection' })).toHaveAttribute('href', '#site=e2e-main&tab=domains');
+  // A failed diagnostic request is reported as such, not as a DNS or
+  // certificate problem, with a retry next to it.
+  failMainLoads = 1;
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
+  await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
+  const failedCheck = page.locator('#siteDetail .wordpress-check-failed');
+  await expect(failedCheck).toContainText('StePanel could not complete the domain connection check. Retry the check before changing your DNS or HTTPS configuration.');
+  await expect(page.locator('#siteDetail')).not.toContainText('DNS configuration verified');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: /WordPress Admin/ })).toHaveCount(0);
+  await failedCheck.getByRole('button', { name: 'Retry the check' }).click();
+  await expect(readinessCard).toContainText('DNS configuration verified');
+  await expect(page.locator('#siteDetail .wordpress-check-failed')).toHaveCount(0);
   wordpressMainStatus = { state: 'installed', installed: true, wp_cli: true, canonical_url: 'https://main.example.org', site_url: 'https://unexpected.example.org/wordpress' };
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
@@ -716,8 +750,9 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   wordpressTLSStatus = 'unknown';
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
-  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
-  await expect(page.locator('#siteDetail .wordpress-admin-guidance')).toContainText('valid HTTPS certificate has not been confirmed');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: /WordPress Admin/ })).toHaveCount(0);
+  await expect(readinessCard).toContainText('Local HTTPS certificate could not be checked');
+  await expect(readinessCard).toContainText('Your website is not fully configured yet.');
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=domains'; });
   await page.getByText('Check domain connection', { exact: true }).click();
   await page.getByLabel('Domain network setup').selectOption('proxy');
@@ -743,12 +778,15 @@ test('customer panel: views, file manager and accessibility', async ({ browser }
   wordpressTLSStatus = 'expired';
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
-  await expect(page.locator('#siteDetail .wordpress-admin-guidance')).toContainText('valid HTTPS certificate has not been confirmed');
-  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
+  await expect(readinessCard).toContainText('Local HTTPS certificate needs attention');
+  await expect(page.locator('#siteDetail').getByRole('link', { name: /WordPress Admin/ })).toHaveCount(0);
   wordpressTLSStatus = 'valid';
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=journey'; });
   await page.evaluate(() => { location.hash = '#site=e2e-main&tab=overview'; });
-  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toBeVisible();
+  // The certificate is fine again, but the earlier confirmation vouched for
+  // other evidence: configured, not yet confirmed.
+  await expect(readinessCard.getByRole('link', { name: 'Try WordPress Admin' })).toBeVisible();
+  await expect(page.locator('#siteDetail').getByRole('link', { name: 'Open WordPress Admin' })).toHaveCount(0);
   await expect(page.locator('#siteDetail .wordpress-password-reset')).toBeVisible();
   customerOperatorOnlyRequests.length = 0;
   let resetRequest;

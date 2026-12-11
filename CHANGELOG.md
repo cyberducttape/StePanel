@@ -87,6 +87,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unchanged; a pending or failed route publication withdraws it. Migration 50
   adds `desired_routes.visitor_access_evidence`; confirmations recorded before
   it must be repeated.
+- A visitor confirmation that current evidence contradicts is now withdrawn
+  durably. The panel's route reconciler observes confirmed routes on its own
+  (every 15 minutes, and soon after a diagnostic request sees a
+  contradiction; the request itself stays read-only) and clears the
+  confirmation when DNS answers differ, the name does not resolve, a check
+  fails or the certificate changed. Restoring the original setup then needs
+  a new browser confirmation. A resolver timeout or an uninspectable
+  certificate does not withdraw it. Confirmations and withdrawals are
+  recorded as `domain.visitor_access.confirmed` and
+  `domain.visitor_access.withdrawn`.
+- Domain evidence identifies the certificate by the SHA-256 of its leaf
+  instead of its expiry date, and records the certificate on this server as
+  origin evidence behind a proxy or load balancer. Confirmations recorded
+  with the previous evidence format must be repeated.
 - WordPress password resets require confirming the new password is saved
   before it is sent. A lost response is reported as an uncertain outcome
   rather than a failure, and credential fields are cleared by a dedicated
@@ -118,6 +132,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   interrupted creation left behind. Previously the half-created user was
   refused as a foreign account forever. Found by the six-host recovery
   cohort's broker-interruption smoke.
+- The WordPress overview separates a configured website from one visitors are
+  known to reach. A checklist shows the installation, database, published
+  route, DNS, local HTTPS certificate and public HTTPS access, each as this
+  server observed it. WordPress Admin is the primary action only after a
+  browser confirmation; before that the card offers a connection test and a
+  "Try WordPress Admin" link. Readiness gains `configured`, and `ready` now
+  also requires that confirmation; `dns` and `certificate` report only
+  observations (`certificate` is `uninspected` where the web server manages
+  its own certificate).
+- When the domain connection check itself fails, the WordPress overview says
+  so and offers a retry, instead of suggesting a DNS or HTTPS problem.
 - A live cPanel source scan is bound to the archive that started it. Selecting
   another archive cancels the wait, and a late result can no longer attach the
   first server's evidence to another archive's report.

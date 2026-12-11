@@ -1,7 +1,9 @@
 package rootbroker
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -26,6 +28,10 @@ type CertificateStatus struct {
 	NotAfter time.Time `json:"not_after,omitempty"`
 	DaysLeft int       `json:"days_left,omitempty"`
 	Detail   string    `json:"detail,omitempty"`
+	// SHA256 is the hex SHA-256 of the leaf certificate's DER encoding: its
+	// identity, public like everything a TLS handshake discloses. Two
+	// certificates with the same expiry and status still differ here.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // InspectCertificate reads live/<domain>/fullchain.pem below storeRoot. The
@@ -78,6 +84,8 @@ func InspectCertificate(storeRoot, domain string, now time.Time) CertificateStat
 		check.Detail = "The certificate is malformed."
 		return check
 	}
+	leaf := sha256.Sum256(cert.Raw)
+	check.SHA256 = hex.EncodeToString(leaf[:])
 	check.NotAfter = cert.NotAfter.UTC()
 	check.DaysLeft = int(cert.NotAfter.Sub(now).Hours() / 24)
 	switch {

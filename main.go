@@ -46,20 +46,23 @@ type App struct {
 	Config Config
 	View   *template.Template
 	// PanelView renders the customer panel (web/panel.html).
-	PanelView                  *template.Template
-	AssetVersion               string
-	Auth                       Auth
-	Jobs                       *Jobs
-	Metrics                    *Metrics
-	siteRuntimeMetrics         *siteRuntimeMetricsStore
-	Schedules                  *backupSchedules
-	Accounts                   *AccountStore
-	recovery                   recoveryState
-	startup                    startupState
-	Environments               *EnvironmentStore
-	Redis                      *RedisAllocationStore
-	DNSDesired                 *DNSDesiredStore
-	Routes                     *RouteStore
+	PanelView          *template.Template
+	AssetVersion       string
+	Auth               Auth
+	Jobs               *Jobs
+	Metrics            *Metrics
+	siteRuntimeMetrics *siteRuntimeMetricsStore
+	Schedules          *backupSchedules
+	Accounts           *AccountStore
+	recovery           recoveryState
+	startup            startupState
+	Environments       *EnvironmentStore
+	Redis              *RedisAllocationStore
+	DNSDesired         *DNSDesiredStore
+	Routes             *RouteStore
+	// visitorConfirmationReviews carries route names whose browser
+	// confirmation a diagnostic request saw contradicted; nil disables reviews.
+	visitorConfirmationReviews chan string
 	Domains                    *DomainClaimStore
 	Access                     *SiteAccessStore
 	Workers                    *WorkerStore
@@ -899,6 +902,8 @@ func Main() {
 	go app.runOperatorNotificationLoop(runCtx)
 	go app.runOffsiteStagingSweepLoop(runCtx)
 	go app.runSiteRuntimeMetricsLoop(runCtx)
+	app.visitorConfirmationReviews = make(chan string, 64)
+	go app.runVisitorConfirmationReconciler(runCtx)
 	go func() {
 		scheduleTicker := time.NewTicker(time.Minute)
 		cleanupTicker := time.NewTicker(15 * time.Minute)

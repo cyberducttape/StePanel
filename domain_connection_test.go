@@ -255,12 +255,14 @@ func TestDomainEvidenceTracksDNSCertificateAndRouteButNotEdgeAddresses(t *testin
 		return out
 	}
 	notAfter := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
-	cert := &siteTLSDiagnostic{Status: "valid", NotAfter: notAfter}
+	cert := &siteTLSDiagnostic{Status: "valid", NotAfter: notAfter, Fingerprint: strings.Repeat("a", 64)}
 	base := domainConnectionEvidence(route, domainNetworkDirect, ips("203.0.113.20"), nil, cert)
-	if again := domainConnectionEvidence(route, domainNetworkDirect, ips("203.0.113.20"), nil, &siteTLSDiagnostic{Status: "valid", NotAfter: notAfter}); again != base {
+	if again := domainConnectionEvidence(route, domainNetworkDirect, ips("203.0.113.20"), nil, &siteTLSDiagnostic{Status: "valid", NotAfter: notAfter, Fingerprint: strings.Repeat("a", 64)}); again != base {
 		t.Fatal("identical observations produced different evidence")
 	}
-	renewed := &siteTLSDiagnostic{Status: "valid", NotAfter: notAfter.AddDate(0, 3, 0)}
+	// A different certificate with the same expiry and status is different
+	// evidence: the leaf's identity counts, not its expiry.
+	renewed := &siteTLSDiagnostic{Status: "valid", NotAfter: notAfter, Fingerprint: strings.Repeat("b", 64)}
 	pending := route
 	pending.State = "pending"
 	for name, changed := range map[string]string{
@@ -268,6 +270,8 @@ func TestDomainEvidenceTracksDNSCertificateAndRouteButNotEdgeAddresses(t *testin
 		"certificate": domainConnectionEvidence(route, domainNetworkDirect, ips("203.0.113.20"), nil, renewed),
 		"route":       domainConnectionEvidence(pending, domainNetworkDirect, ips("203.0.113.20"), nil, cert),
 		"mode":        domainConnectionEvidence(route, domainNetworkProxy, ips("203.0.113.20"), nil, cert),
+		"inspection":  domainConnectionEvidence(route, domainNetworkDirect, ips("203.0.113.20"), nil, nil),
+		"failing":     domainConnectionEvidence(route, domainNetworkDirect, ips("203.0.113.20"), nil, &siteTLSDiagnostic{Status: "expired", NotAfter: notAfter, Fingerprint: strings.Repeat("a", 64)}),
 	} {
 		if changed == base {
 			t.Fatalf("evidence ignored a %s change", name)
@@ -276,29 +280,53 @@ func TestDomainEvidenceTracksDNSCertificateAndRouteButNotEdgeAddresses(t *testin
 	if domainConnectionEvidence(route, domainNetworkProxy, ips("198.51.100.1"), nil, nil) != domainConnectionEvidence(route, domainNetworkProxy, ips("198.51.100.2"), nil, nil) {
 		t.Fatal("rotating proxy edge addresses invalidated the evidence")
 	}
+	// Behind a proxy the certificate on this server is origin evidence: a
+	// changed origin certificate changes the evidence too.
+	if domainConnectionEvidence(route, domainNetworkProxy, ips("198.51.100.1"), nil, cert) == domainConnectionEvidence(route, domainNetworkProxy, ips("198.51.100.1"), nil, renewed) {
+		t.Fatal("a replaced origin certificate left proxy evidence unchanged")
+	}
 }
 
 func TestDomainReadinessUsesOneObservation(t *testing.T) {
 	now := time.Now()
 	applied := routeState("site-demo-example_com.conf", "demo", "example.com", "applied")
 	direct := []domainConnectionCheck{{Key: "ipv4", Status: "ready"}, {Key: "ipv6", Status: "not_applicable"}, {Key: "https", Status: "valid"}}
-	if got := domainReadinessFrom(applied, domainNetworkDirect, direct, "pending", "e", now); !got.Ready {
-		t.Fatalf("healthy direct domain = %+v", got)
+	// Healthy server-side checks are configuration, not public reachability.
+	if got := domainReadinessFrom(applied, domainNetworkDirect, direct, "pending", "e", now); !got.Configured || got.Ready || got.DNS != "ready" || got.Certificate != "ready" {
+		t.Fatalf("healthy unconfirmed direct domain = %+v", got)
+	}
+	if got := domainReadinessFrom(applied, domainNetworkDirect, direct, "confirmed", "e", now); !got.Configured || !got.Ready {
+		t.Fatalf("healthy confirmed direct domain = %+v", got)
+	}
+	// A confirmation never stands in for an observation this server lacks.
+	uninspected := []domainConnectionCheck{{Key: "ipv4", Status: "unknown"}, {Key: "ipv6", Status: "ready"}, {Key: "https", Status: "not_tested"}}
+	if got := domainReadinessFrom(applied, domainNetworkDirect, uninspected, "confirmed", "e", now); got.Configured || got.Ready || got.DNS != "unconfirmed" || got.Certificate != "uninspected" {
+		t.Fatalf("confirmation upgraded unobserved checks: %+v", got)
+	}
+	// A web server that manages its own certificate (not read here) can be
+	// configured; one whose certificate could not be inspected cannot.
+	selfManaged := []domainConnectionCheck{{Key: "ipv4", Status: "ready"}, {Key: "ipv6", Status: "ready"}, {Key: "https", Status: "not_tested"}}
+	if got := domainReadinessFrom(applied, domainNetworkDirect, selfManaged, "pending", "e", now); !got.Configured || got.Ready || got.Certificate != "uninspected" {
+		t.Fatalf("self-managed certificate = %+v", got)
+	}
+	unreadable := []domainConnectionCheck{{Key: "ipv4", Status: "ready"}, {Key: "ipv6", Status: "ready"}, {Key: "https", Status: "unknown"}}
+	if got := domainReadinessFrom(applied, domainNetworkDirect, unreadable, "confirmed", "e", now); got.Configured || got.Ready || got.Certificate != "unconfirmed" {
+		t.Fatalf("uninspectable certificate = %+v", got)
 	}
 	unpublished := applied
 	unpublished.State = "pending"
-	if got := domainReadinessFrom(unpublished, domainNetworkDirect, direct, "pending", "e", now); got.Ready {
+	if got := domainReadinessFrom(unpublished, domainNetworkDirect, direct, "confirmed", "e", now); got.Ready || got.Configured {
 		t.Fatalf("unpublished route reported ready: %+v", got)
 	}
 	expired := []domainConnectionCheck{{Key: "ipv4", Status: "ready"}, {Key: "ipv6", Status: "ready"}, {Key: "https", Status: "expired"}}
-	if got := domainReadinessFrom(applied, domainNetworkDirect, expired, "confirmed", "e", now); got.Ready || got.Certificate != "failed" {
+	if got := domainReadinessFrom(applied, domainNetworkDirect, expired, "confirmed", "e", now); got.Ready || got.Configured || got.Certificate != "failed" {
 		t.Fatalf("expired certificate reported ready: %+v", got)
 	}
 	proxied := []domainConnectionCheck{{Key: "ipv4", Status: "unconfirmed"}, {Key: "https", Status: "unconfirmed"}, {Key: "origin_https", Status: "expired"}}
-	if got := domainReadinessFrom(applied, domainNetworkProxy, proxied, "pending", "e", now); got.Ready || got.OriginCertificate != "expired" {
+	if got := domainReadinessFrom(applied, domainNetworkProxy, proxied, "pending", "e", now); got.Ready || !got.Configured || got.OriginCertificate != "expired" || got.Certificate != "unconfirmed" {
 		t.Fatalf("unconfirmed proxied domain = %+v", got)
 	}
-	if got := domainReadinessFrom(applied, domainNetworkProxy, proxied, "confirmed", "e", now); !got.Ready {
+	if got := domainReadinessFrom(applied, domainNetworkProxy, proxied, "confirmed", "e", now); !got.Ready || got.DNS != "unconfirmed" {
 		t.Fatalf("confirmed proxied domain = %+v", got)
 	}
 }
@@ -405,5 +433,135 @@ func TestVisitorConfirmationMustNameTheSavedNetworkMode(t *testing.T) {
 	saved := app.Routes.list()[0]
 	if saved.NetworkMode != domainNetworkProxy || !saved.VisitorAccessVerifiedAt.IsZero() {
 		t.Fatalf("stale confirmation changed the route: %+v", saved)
+	}
+}
+
+// confirmVisitorAccess confirms the result the customer just reviewed.
+func confirmVisitorAccess(t *testing.T, app *App) {
+	t.Helper()
+	reviewed := getDomainConnection(t, app, "customer").Readiness.Evidence
+	req := httptest.NewRequest(http.MethodPost, "/api/sites/domain-connection/demo", strings.NewReader(`{"domain":"example.com","network_mode":"direct","visitor_access_verified":true,"evidence":"`+reviewed+`"}`))
+	req = req.WithContext(context.WithValue(req.Context(), apiTokenUsernameKey{}, "customer"))
+	response := httptest.NewRecorder()
+	app.domainConnectionStatus(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("confirmation status = %d: %s", response.Code, response.Body.String())
+	}
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "confirmed" || !got.Ready {
+		t.Fatalf("readiness after confirmation = %+v", got)
+	}
+}
+
+func newConfirmedDomainApp(t *testing.T) *App {
+	t.Helper()
+	journey := newCustomerJourney(t)
+	app := journey.f.app
+	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
+		t.Fatal(err)
+	}
+	app.Config.PublicIPv4 = "203.0.113.20"
+	stubDomainLookup(t, "203.0.113.20")
+	if err := app.Routes.save(routeState("site-demo-example_com.caddy", "demo", "example.com", "applied")); err != nil {
+		t.Fatal(err)
+	}
+	confirmVisitorAccess(t, app)
+	return app
+}
+
+func storedRoute(t *testing.T, app *App) RouteDesired {
+	t.Helper()
+	route, ok := app.connectedRoute("demo", "example.com")
+	if !ok {
+		t.Fatal("route disappeared")
+	}
+	return route
+}
+
+// STP-1210-014: a confirmation contradicted by different DNS answers is
+// withdrawn durably, so restoring the original answers does not revive it.
+func TestContradictedVisitorConfirmationDoesNotReviveWhenDNSIsRestored(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.visitorConfirmationReviews = make(chan string, 1)
+
+	stubDomainLookup(t, "198.51.100.8")
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "stale" || got.Ready {
+		t.Fatalf("readiness with different DNS answers = %+v", got)
+	}
+	// The diagnostic request stays read-only: it asks for a review only.
+	if storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("a diagnostic GET wrote to the route")
+	}
+	var requested string
+	select {
+	case requested = <-app.visitorConfirmationReviews:
+	default:
+		t.Fatal("the contradicted confirmation was not sent for review")
+	}
+	if withdrawn := app.reconcileVisitorConfirmations(context.Background(), map[string]bool{requested: true}); len(withdrawn) != 1 {
+		t.Fatalf("reconciler withdrew %v, want the contradicted route", withdrawn)
+	}
+	if route := storedRoute(t, app); !route.VisitorAccessVerifiedAt.IsZero() || route.VisitorAccessEvidence != "" {
+		t.Fatalf("withdrawn confirmation still stored: %+v", route)
+	}
+
+	stubDomainLookup(t, "203.0.113.20")
+	got := getDomainConnection(t, app, "customer").Readiness
+	if got.VisitorAccess != "pending" || got.Ready || !got.Configured {
+		t.Fatalf("restored DNS revived the confirmation: %+v", got)
+	}
+	confirmVisitorAccess(t, app)
+}
+
+func TestReconcilerSweepWithdrawsWithoutADiagnosticRequest(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	previous := lookupDomainIPAddresses
+	lookupDomainIPAddresses = func(context.Context, string) ([]net.IPAddr, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}
+	}
+	t.Cleanup(func() { lookupDomainIPAddresses = previous })
+	// A definite NXDOMAIN answer is contradictory evidence.
+	if withdrawn := app.reconcileVisitorConfirmations(context.Background(), nil); len(withdrawn) != 1 {
+		t.Fatalf("sweep withdrew %v after NXDOMAIN", withdrawn)
+	}
+	if !storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("NXDOMAIN left the confirmation stored")
+	}
+}
+
+func TestReconcilerKeepsConfirmationsWhenItCannotObserve(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.visitorConfirmationReviews = make(chan string, 1)
+	previous := lookupDomainIPAddresses
+	lookupDomainIPAddresses = func(context.Context, string) ([]net.IPAddr, error) {
+		return nil, &net.DNSError{Err: "i/o timeout", Name: "example.com", IsTimeout: true}
+	}
+	t.Cleanup(func() { lookupDomainIPAddresses = previous })
+	getDomainConnection(t, app, "customer")
+	select {
+	case name := <-app.visitorConfirmationReviews:
+		t.Fatalf("a resolver timeout requested a review of %s", name)
+	default:
+	}
+	if withdrawn := app.reconcileVisitorConfirmations(context.Background(), nil); len(withdrawn) != 0 {
+		t.Fatalf("a resolver timeout withdrew %v", withdrawn)
+	}
+	stubDomainLookup(t, "203.0.113.20")
+	if got := getDomainConnection(t, app, "customer").Readiness; got.VisitorAccess != "confirmed" {
+		t.Fatalf("confirmation lost to an observation failure: %+v", got)
+	}
+}
+
+func TestWithdrawalNeverClearsANewerConfirmation(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	observed := storedRoute(t, app)
+	// The customer confirms again while the reconciler was observing.
+	time.Sleep(time.Millisecond)
+	confirmVisitorAccess(t, app)
+	err := app.withdrawVisitorConfirmation(context.Background(), observed, "other-evidence")
+	if !errors.Is(err, errVisitorConfirmationReplaced) {
+		t.Fatalf("withdrawal of a superseded confirmation = %v, want errVisitorConfirmationReplaced", err)
+	}
+	if storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("the newer confirmation was cleared")
 	}
 }
