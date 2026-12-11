@@ -14,6 +14,7 @@
 #   before account locking          locking finished, marker cleared
 #   during cleanup itself           still recoverable (both cleanup halves)
 #   during deletion                 next ensure or delete finishes it
+#   home left after userdel         removed, or reported with marker kept
 #   random SIGKILL during ensure    final ensure completes the account
 #   random SIGKILL during delete    final delete leaves nothing behind
 #                                   (every exit classified; a minimum number
@@ -181,7 +182,21 @@ ensure "$u"; assert_complete "$u"
 delete "$u"; assert_absent "$u"
 groupadd "$u"; printf 'delete\n' > "$markers/$u"
 delete "$u"; assert_absent "$u"
-pass 'during deletion: the next delete or ensure finished it'
+# Killed after userdel with the home still there (STP-1211-010): the next
+# delete removes a home whose owner no longer has an account before it
+# clears the marker. A home that is a link stays, the marker stays and the
+# deletion is reported unfinished until an operator removes it.
+ensure "$u"; printf 'delete\n' > "$markers/$u"; userdel "$u" 2>/dev/null || true
+[[ -d $home_root/$u ]] || fail "userdel removed the home of $u, so the residual-home case was not staged"
+delete "$u"; assert_absent "$u"
+install -d -m 0700 "$work/target"; : > "$work/target/keep"
+printf 'delete\n' > "$markers/$u"; ln -s "$work/target" "$home_root/$u"
+if "$helper" account-delete "$u" >"$work/out" 2>&1; then fail "account-delete reported success with $home_root/$u still a link"; fi
+grep -q 'is not a directory' "$work/out" || fail "account-delete did not say what remains: $(cat "$work/out")"
+[[ -L $home_root/$u && -e $work/target/keep && -f $markers/$u ]] || fail "account-delete removed the linked home, followed it or cleared the marker of $u"
+rm -f -- "${home_root:?}/$u"
+delete "$u"; assert_absent "$u"
+pass 'during deletion: the next delete or ensure finished it; a residual home is removed or reported, never left behind with the marker cleared'
 
 # 8. Random SIGKILL of the real helper during ensure, then during delete.
 # Kill delays are drawn from the measured duration of an uninterrupted run,

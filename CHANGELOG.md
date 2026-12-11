@@ -160,6 +160,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unreadable and read-only storage, a randomized check that the verified
   and newest backups always survive, and an ENOSPC drill on the CI tmpfs
   showing retention works on a full disk.
+- Recovering an interrupted account deletion no longer clears its marker
+  while the home is still there. Every deletion and recovery path now
+  finishes through one check that the user, its private group and its home
+  are all gone. A leftover home that is a real directory, owned by root or
+  by a UID that no longer has an account, is removed. Anything else (a
+  link, a file, a directory a live user owns) is left alone, the marker is
+  kept, and `account-delete` fails and says what remains.
 - `account-delete` clears its deletion marker only after verifying that the
   user, its private group and its home are gone. A group `userdel` kept
   because another user still uses it is removed only when the ownership and

@@ -195,9 +195,56 @@ repair_interrupted_creation() {
     echo "removing group $user left by an interrupted hosting account operation" >&2
     groupdel "$user"
   fi
-  if account_deletion_marker "$user" && ! getent passwd "$user" >/dev/null && ! getent group "$user" >/dev/null; then
-    finish_account_creation "$user"
+  if account_deletion_marker "$user" && ! getent passwd "$user" >/dev/null; then
+    remove_deleted_home "$user"
+    if [[ -z $(account_deletion_remains "$user") ]]; then
+      complete_account_deletion "$user"
+    fi
   fi
+}
+
+# remove_deleted_home USER removes the home an interrupted deletion left
+# after USER's passwd entry was gone, but only while it is a real directory
+# owned by root or by a UID no account has any more. Anything else (a link,
+# a file, a directory a live user owns) is left for an operator, and
+# account_deletion_remains keeps reporting it.
+remove_deleted_home() {
+  local home="$stepanel_home_root/$1" owner
+  [[ -d $home && ! -L $home ]] || return 0
+  owner=$(stat -c %u -- "$home") || return 0
+  [[ $owner == 0 ]] || ! getent passwd "$owner" >/dev/null || return 0
+  echo "removing home $home left by an interrupted deletion of $1" >&2
+  rm -rf --one-file-system -- "$home" || echo "could not fully remove $home" >&2
+}
+
+# account_deletion_remains USER prints why USER's deletion is not finished,
+# or nothing once its Unix user, its private group and its home are all
+# gone. It is the single definition of a finished deletion.
+account_deletion_remains() {
+  local user=$1 home="$stepanel_home_root/$1"
+  if getent passwd "$user" >/dev/null; then
+    echo "account $user was not fully removed: Unix user $user still exists; run account-delete again"
+  elif getent group "$user" >/dev/null; then
+    echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again"
+  elif [[ -L $home || ( -e $home && ! -d $home ) ]]; then
+    echo "account $user was deleted, but $home is still there and is not a directory; inspect it, remove it by hand, then run account-delete again"
+  elif [[ -e $home ]]; then
+    echo "account $user was deleted, but its home $home is still there (it may hold a mount point or belong to another user); inspect it, remove it by hand, then run account-delete again"
+  fi
+}
+
+# complete_account_deletion USER clears USER's marker only when
+# account_deletion_remains finds nothing left. Otherwise it reports what
+# remains, keeps the marker as the recorded recovery state, and fails.
+# Every deletion and recovery path finishes through it.
+complete_account_deletion() {
+  local remains
+  remains=$(account_deletion_remains "$1")
+  if [[ -n $remains ]]; then
+    printf '%s\n' "$remains" >&2
+    return 1
+  fi
+  finish_account_creation "$1"
 }
 
 case "$action" in
@@ -217,6 +264,7 @@ case "$action" in
         finish_account_creation "$user"
       fi
     else
+      ! account_deletion_marker "$user" || complete_account_deletion "$user" || exit 1
       [[ ! -e $home && ! -L $home ]] || { echo "$home already exists; refusing to adopt it" >&2; exit 1; }
       ! getent group "$user" >/dev/null || { echo "group $user already exists; refusing to adopt it" >&2; exit 1; }
       begin_account_creation "$user"
@@ -261,11 +309,11 @@ case "$action" in
     account_lock
     repair_interrupted_creation "$user"
     if ! getent passwd "$user" >/dev/null; then
-      if getent group "$user" >/dev/null && account_deletion_marker "$user"; then
-        echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again" >&2
-        exit 1
+      if account_deletion_marker "$user"; then
+        complete_account_deletion "$user" || exit 1
+      elif ! getent group "$user" >/dev/null; then
+        finish_account_creation "$user"
       fi
-      getent group "$user" >/dev/null || finish_account_creation "$user"
       exit 0
     fi
     stepanel_account_user_valid "$user" || { echo "refusing to delete $user: not a StePanel hosting account" >&2; exit 1; }
@@ -288,19 +336,10 @@ case "$action" in
     # while nobody else uses it. The deletion counts as finished, and its
     # marker is cleared, only once the user, its group and its home are all
     # gone; otherwise the marker stays as the recorded recovery state.
-    if getent group "$user" >/dev/null; then
-      if partial_group_removable "$user"; then
-        groupdel "$user"
-      else
-        echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again" >&2
-        exit 1
-      fi
+    if getent group "$user" >/dev/null && partial_group_removable "$user"; then
+      groupdel "$user"
     fi
-    if getent passwd "$user" >/dev/null || [[ -e $home || -L $home ]]; then
-      echo "account $user was not fully removed; run account-delete again" >&2
-      exit 1
-    fi
-    finish_account_creation "$user"
+    complete_account_deletion "$user" || exit 1
     ;;
   account-quota-usage)
     (( $# == 2 )) || { echo 'usage: stepanel-userctl account-quota-usage USER' >&2; exit 64; }

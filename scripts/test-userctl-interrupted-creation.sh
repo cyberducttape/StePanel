@@ -20,9 +20,13 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^partial_account_removable\(\) \{/,/^\}/
      /^partial_group_removable\(\) \{/,/^\}/
      /^remove_partial_account\(\) \{/,/^\}/
-     /^repair_interrupted_creation\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
+     /^repair_interrupted_creation\(\) \{/,/^\}/
+     /^remove_deleted_home\(\) \{/,/^\}/
+     /^account_deletion_remains\(\) \{/,/^\}/
+     /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
 for name in account_sites account_creation_marker begin_account_creation account_deletion_marker finish_account_creation login_defs_min \
-  partial_account_removable partial_group_removable remove_partial_account repair_interrupted_creation; do
+  partial_account_removable partial_group_removable remove_partial_account repair_interrupted_creation \
+  remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
 done
 # shellcheck source=/dev/null
@@ -167,6 +171,49 @@ repair_interrupted_creation acct
 reset; begin_account_creation acct delete
 repair_interrupted_creation acct
 ! account_creation_marker acct || fail 'a deletion marker with nothing left was kept'
+# Killed after userdel with the home still there (STP-1211-010): user and
+# group are gone, so only the home can say the deletion is unfinished. A
+# real directory owned by a UID no account has, or by root, is removed and
+# the marker cleared.
+for owner in 4242 0; do
+  reset; begin_account_creation acct delete; mkdir -p "$stepanel_home_root/acct/public_html"
+  stub_owner=$owner
+  stat() { echo "$stub_owner"; }
+  repair_interrupted_creation acct 2>/dev/null
+  unset -f stat
+  [[ ! -e $stepanel_home_root/acct ]] || fail "the home an interrupted deletion left (owner $owner) was kept"
+  ! account_creation_marker acct || fail "the deletion marker was cleared with the home owned by $owner"
+done
+# A home that is a link, a file, or a directory a live user owns stays, and
+# so does the marker: the deletion is reported unfinished, never complete.
+reset; begin_account_creation acct delete; mkdir "$work/target"; ln -s "$work/target" "$stepanel_home_root/acct"
+repair_interrupted_creation acct 2>/dev/null
+[[ -L $stepanel_home_root/acct && -d $work/target ]] || fail 'repair removed a home that is a link, or followed it'
+account_deletion_marker acct || fail 'the deletion marker was cleared while a linked home remained'
+if message=$(complete_account_deletion acct 2>&1); then fail 'a deletion with a linked home left reported completion'; fi
+[[ $message == *'is not a directory'* ]] || fail "the linked-home message does not say what remains: $message"
+account_deletion_marker acct || fail 'complete_account_deletion cleared the marker while the home remained'
+reset; begin_account_creation acct delete; : > "$stepanel_home_root/acct"
+repair_interrupted_creation acct 2>/dev/null
+[[ -f $stepanel_home_root/acct ]] && account_deletion_marker acct || fail 'a home that is a file was removed or its marker cleared'
+reset; begin_account_creation acct delete; mkdir "$stepanel_home_root/acct"
+printf 'other:x:4242:4242::/home/other:/bin/sh\n' > "$passwd_db"
+stat() { echo 4242; }
+repair_interrupted_creation acct 2>/dev/null
+unset -f stat
+[[ -d $stepanel_home_root/acct ]] || fail 'repair removed a home that a live user owns'
+account_deletion_marker acct || fail 'the deletion marker was cleared while a home a live user owns remained'
+if message=$(complete_account_deletion acct 2>&1); then fail 'a deletion with a remaining home reported completion'; fi
+[[ $message == *"its home $stepanel_home_root/acct is still there"* ]] || fail "the remaining-home message does not name the home: $message"
+# Each piece left is reported; with nothing left the marker is cleared.
+reset; begin_account_creation acct delete; partial acct
+[[ $(account_deletion_remains acct) == *'Unix user acct still exists'* ]] || fail 'a remaining user was not reported'
+reset; begin_account_creation acct delete; printf 'acct:x:%s:\n' "$uid" > "$group_db"
+[[ $(account_deletion_remains acct) == *'group acct is still in use'* ]] || fail 'a remaining group was not reported'
+reset; begin_account_creation acct delete
+[[ -z $(account_deletion_remains acct) ]] || fail 'a finished deletion reported something left'
+complete_account_deletion acct && ! account_creation_marker acct || fail 'a finished deletion kept its marker'
+
 # A creation marker never deletes a complete account.
 reset; partial acct; marker acct; valid_account=acct
 ! account_deletion_marker acct || fail 'a creation marker read as a deletion'
@@ -212,10 +259,21 @@ unplace=$(awk '/^  unplace\)/,/^    ;;/' "$helper")
 # group and its home are gone (STP-1211-005).
 userdel_line=$(grep -n -m1 '^    if ! userdel "$user"; then' <<<"$delete" | cut -d: -f1 || true)
 groupdel_line=$(grep -n 'groupdel "$user"' <<<"$delete" | tail -n 1 | cut -d: -f1 || true)
-verify_line=$(grep -n -m1 -F 'if getent passwd "$user" >/dev/null || [[ -e $home || -L $home ]]; then' <<<"$delete" | cut -d: -f1 || true)
-finish_line=$(grep -n 'finish_account_creation "$user"' <<<"$delete" | tail -n 1 | cut -d: -f1 || true)
-[[ -n $groupdel_line && -n $verify_line ]] && (( userdel_line < groupdel_line && groupdel_line < verify_line && verify_line < finish_line )) || fail 'account-delete clears its marker without verifying the group and home are gone'
+complete_line=$(grep -n -F 'complete_account_deletion "$user" || exit 1' <<<"$delete" | tail -n 1 | cut -d: -f1 || true)
+[[ -n $userdel_line && -n $groupdel_line && -n $complete_line ]] && (( userdel_line < groupdel_line && groupdel_line < complete_line )) || fail 'account-delete clears its marker without verifying the user, group and home are gone'
 grep -q 'partial_group_removable "$user"' <<<"$delete" || fail 'account-delete removes a leftover group without the ownership and membership checks'
+# Every path that ends a deletion goes through complete_account_deletion
+# (STP-1211-010): account-delete for a user already gone, account-ensure
+# before it recreates the name, and the recovery path.
+grep -A3 -F 'if ! getent passwd "$user" >/dev/null; then' <<<"$delete" | grep -qF 'account_deletion_marker "$user"' || fail 'account-delete of a missing user does not check for an unfinished deletion'
+grep -qF '! account_deletion_marker "$user" || complete_account_deletion "$user" || exit 1' <<<"$ensure" || fail 'account-ensure recreates a name whose deletion is unfinished'
+repair=$(awk '/^repair_interrupted_creation\(\) \{/,/^\}/' "$helper")
+grep -q 'complete_account_deletion "$user"' <<<"$repair" || fail 'the recovery path clears a deletion marker without complete_account_deletion'
+for body in "$delete" "$repair"; do
+  if grep -B2 'finish_account_creation "$user"' <<<"$body" | grep -q 'account_deletion_marker'; then
+    fail 'a deletion marker is cleared without complete_account_deletion'
+  fi
+done
 # account-delete commits to the deletion before it removes anything.
 (( $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'rm -rf' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete removes the home before recording its deletion marker'
 
