@@ -1,3 +1,40 @@
+## Close STP-1208/1210 findings, move to Go 1.26.12, and fix interrupted account creation — 2026-12-10
+
+- Fixed the STP-1208-001/002 and STP-1210-001 to 013 findings in `5ff02637`,
+  `af5283c9`, `5aa671f8`, `edee2148` and `5bb9af1a`. They cover:
+  - cPanel source scans bound to their archive;
+  - WordPress password resets with outcome tracking;
+  - domain checks that are read-only, with a separate setup save;
+  - visitor confirmations bound to diagnostic evidence (migration 50);
+  - one server readiness verdict;
+  - targeted container CVE upgrades;
+  - a shared lab administrator identity for the quota smoke's SSH sessions.
+- `96b5369e` moved the Go toolchain to 1.26.12 after CI integration's
+  govulncheck reported five reachable standard-library vulnerabilities fixed
+  there. On that commit, CI integration
+  [48701012496](https://github.com/cyberducttape/StePanel/actions/runs/48701012496),
+  installation smoke
+  [48701012544](https://github.com/cyberducttape/StePanel/actions/runs/48701012544),
+  CodeQL and documentation all passed. This was the first run since the
+  container CVE fix to reach the Trivy scan.
+- The quota-enabled Ubuntu/ext4 install smoke
+  [48696862721](https://github.com/cyberducttape/StePanel/actions/runs/48696862721)
+  passed on `5bb9af1a`, confirming the shared lab credentials fix for the
+  401 seen in earlier runs.
+- `d404e71d` moved backup retention and staging hygiene into
+  `internal/backup/retention.go`. Root bridges keep callers and the
+  existing crash-drill tests unchanged, and new package tests were added.
+- The six-host recovery cohort
+  [47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794)
+  on `ffcea952` passed 125 of 126 host jobs.
+  - Repetition 18 on Ubuntu/Apache failed: the root broker was killed
+    inside `useradd`, leaving a half-created hosting-account user, and
+    every retry then refused that user.
+  - `28f56e4b` makes the account helper recover only what its own
+    interrupted creation left, proven by a root-only creation marker.
+  - A new cohort is required for repeated-recovery evidence. Production
+    remains **NO-GO**.
+
 ## Verify current-source nonpublishing install candidate — 2026-11-29
 
 - Exact-source integration CI [46306502743](https://github.com/cyberducttape/StePanel/actions/runs/46306502743)
