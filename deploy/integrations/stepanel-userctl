@@ -140,6 +140,18 @@ remove_partial_account() {
   fi
 }
 
+# account_lock serializes account creation, repair and deletion on this
+# host. Without it a concurrent run could see another run's user between
+# useradd and its completion and take it for an interrupted creation. The
+# kernel releases the lock when its holder exits or is killed, so a crash
+# never leaves it held.
+account_lock_file=/run/stepanel-userctl.lock
+account_lock() {
+  [[ ! -L $account_lock_file ]] || { echo 'the account lock file is unsafe' >&2; exit 1; }
+  exec 9>>"$account_lock_file"
+  flock -w 120 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
+}
+
 # repair_interrupted_creation USER removes what an interrupted account-ensure
 # left for USER, and nothing else.
 repair_interrupted_creation() {
@@ -160,6 +172,7 @@ case "$action" in
     user=$2
     valid_name "$user" || { echo 'invalid account name' >&2; exit 1; }
     home="$stepanel_home_root/$user"
+    account_lock
     repair_interrupted_creation "$user"
     if getent passwd "$user" >/dev/null; then
       stepanel_account_user_valid "$user" || { echo "Unix user $user already exists and is not a StePanel hosting account" >&2; exit 1; }
@@ -210,6 +223,7 @@ case "$action" in
     (( $# == 2 )) || { echo 'usage: stepanel-userctl account-delete USER' >&2; exit 64; }
     user=$2
     valid_name "$user" || { echo 'invalid account name' >&2; exit 1; }
+    account_lock
     repair_interrupted_creation "$user"
     if ! getent passwd "$user" >/dev/null; then
       getent group "$user" >/dev/null || finish_account_creation "$user"

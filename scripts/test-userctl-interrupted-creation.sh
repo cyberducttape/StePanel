@@ -151,5 +151,14 @@ first() { grep -n -m1 -F -- "$1" "$work/order" | cut -d: -f1; }
 [[ $(tail -n 1 "$work/order") == 'finish_account_creation "$user"' ]] || fail 'account-ensure does not clear its marker after locking the new account'
 delete=$(awk '/^  account-delete\)/,/^    ;;/' "$helper")
 (( $(grep -n -m1 repair_interrupted_creation <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'refusing to delete' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete refuses before repairing an interrupted creation'
+# Both actions hold the host-wide account lock before they inspect or repair
+# anything, so a concurrent run never sees another run's half-made user.
+for action in ensure delete; do
+  body=$ensure; [[ $action == delete ]] && body=$delete
+  lock_line=$(grep -n -m1 '^    account_lock$' <<<"$body" | cut -d: -f1)
+  repair_line=$(grep -n -m1 'repair_interrupted_creation' <<<"$body" | cut -d: -f1)
+  [[ -n $lock_line ]] && (( lock_line < repair_line )) || fail "account-$action repairs before taking the account lock"
+done
+grep -q 'flock -w 120 9' "$helper" || fail 'the account lock does not use flock'
 
 echo 'userctl interrupted-creation contract passed'

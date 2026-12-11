@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Real-host fault injection for stepanel-userctl's interrupted account
+# creation recovery (STP-1210-017).
+#
+# Runs the installed helper as root against the host's real account
+# database (useradd, groupadd, userdel, passwd, shadow) and checks real
+# state after every interruption window:
+#
+#   window                          expected recovery
+#   before useradd                  safe retry
+#   after group creation            orphaned group removed, account created
+#   after passwd entry creation     incomplete user removed, account created
+#   during home directory creation  partial home removed, account created
+#   before account locking          locking finished, marker cleared
+#   during cleanup itself           still recoverable (both cleanup halves)
+#   random SIGKILL during ensure    final ensure completes the account
+#   random SIGKILL during delete    final delete leaves nothing behind
+#   simultaneous operations         no destructive race; one valid account
+#   existing unrelated accounts     never modified or deleted
+#
+# Destructive to the host's account database: run only on a disposable host.
+set -Eeuo pipefail
+
+[[ $EUID -eq 0 ]] || { echo 'userctl interruption smoke must run as root' >&2; exit 1; }
+helper=${STEPANEL_USERCTL:-/usr/local/sbin/stepanel-userctl}
+[[ -x $helper ]] || { echo "userctl interruption smoke requires $helper" >&2; exit 77; }
+for tool in useradd groupadd userdel groupdel getent passwd flock stat timeout; do
+  command -v "$tool" >/dev/null || { echo "userctl interruption smoke requires $tool" >&2; exit 77; }
+done
+getent group stepanel-users >/dev/null || { echo 'the stepanel-users group is missing; is StePanel installed?' >&2; exit 77; }
+
+markers=/etc/stepanel/account-creation
+home_root=/home
+: "${USERCTL_KILL_ROUNDS:=12}"
+suffix=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+names=()
+work=$(mktemp -d)
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "ok: $*"; }
+
+# name N sets REPLY to a fresh account name and registers it for cleanup.
+name() { REPLY="ui$1-$suffix"; names+=("$REPLY"); }
+marker() { install -d -m 0700 -o root -g root "$markers"; : > "$markers/$1"; }
+# password_state USER prints L (locked) or P (usable); EL prints LK and PS.
+password_state() { passwd -S "$1" | awk '{ print substr($2, 1, 1) }'; }
+uid_min() { awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null || echo 1000; }
+
+# A complete hosting account: the passwd entry, its own group, the managed
+# group, a 0711 home it owns, a locked password and no creation marker.
+assert_complete() {
+  local user=$1 entry home
+  entry=$(getent passwd "$user") || fail "$user does not exist"
+  home=$(cut -d: -f6 <<<"$entry")
+  [[ $home == "$home_root/$user" && -d $home && ! -L $home ]] || fail "$user has home '$home'"
+  [[ $(stat -c '%U %a' -- "$home") == "$user 711" ]] || fail "$user's home is $(stat -c '%U %a' -- "$home")"
+  [[ " $(id -nG "$user") " == *" stepanel-users "* ]] || fail "$user is not in stepanel-users"
+  [[ $(cut -d: -f7 <<<"$entry") == /usr/sbin/nologin ]] || fail "$user has a login shell"
+  [[ $(password_state "$user") == L ]] || fail "$user's password is not locked"
+  [[ ! -e $markers/$user ]] || fail "$user's creation marker remains"
+}
+assert_absent() {
+  local user=$1
+  ! getent passwd "$user" >/dev/null || fail "user $user remains"
+  ! getent group "$user" >/dev/null || fail "group $user remains"
+  [[ ! -e $home_root/$user ]] || fail "home of $user remains"
+  [[ ! -e $markers/$user ]] || fail "creation marker of $user remains"
+}
+ensure() { "$helper" account-ensure "$1" >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "account-ensure $1 failed"; }; }
+delete() { "$helper" account-delete "$1" >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "account-delete $1 failed"; }; }
+
+# fingerprint USER records everything ensure/delete could change about an
+# account that is not theirs.
+fingerprint() {
+  local user=$1
+  {
+    getent passwd "$user" || echo 'no passwd entry'
+    getent group "$user" || echo 'no group'
+    getent shadow "$user" | cut -d: -f1,2 || echo 'no shadow entry'
+    stat -c '%i %U %G %a' -- "$home_root/$user" 2>/dev/null || echo 'no home'
+    id -nG "$user" 2>/dev/null || true
+  } | sha256sum
+}
+
+cleanup() {
+  local status=$? user i
+  set +e
+  # Newest first: a fixture user goes before the group it uses.
+  for (( i = ${#names[@]} - 1; i >= 0; i-- )); do
+    user=${names[i]}
+    pkill -KILL -u "$user" 2>/dev/null
+    getent passwd "$user" >/dev/null && userdel -r "$user" >/dev/null 2>&1
+    getent group "$user" >/dev/null && groupdel "$user" >/dev/null 2>&1
+    rm -rf --one-file-system -- "${home_root:?}/$user" "${markers:?}/$user"
+  done
+  rm -rf -- "$work"
+  (( status == 0 )) || echo "userctl interruption smoke failed (status $status)" >&2
+  return "$status"
+}
+trap cleanup EXIT
+
+# 1. Interrupted before useradd: only the marker exists.
+name 1; u=$REPLY; marker "$u"
+ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
+pass 'before useradd: retry created the account and cleared the marker'
+
+# 2. Interrupted after useradd wrote the group but not the user.
+name 2; u=$REPLY; marker "$u"; groupadd "$u"
+ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
+pass 'after group creation: orphaned group removed and the account created'
+
+# 3. Interrupted after the passwd entry, before home and managed group.
+name 3; u=$REPLY; marker "$u"
+useradd --no-create-home --home-dir "$home_root/$u" --shell /usr/sbin/nologin --user-group "$u"
+ensure "$u"; assert_complete "$u"
+pass 'after passwd entry creation: incomplete user replaced by a complete account'
+delete "$u"; assert_absent "$u"
+
+# 4. Interrupted while useradd created the home (still root-owned, partial).
+name 4; u=$REPLY; marker "$u"
+useradd --no-create-home --home-dir "$home_root/$u" --shell /usr/sbin/nologin --user-group "$u"
+install -d -m 0700 -o root -g root "$home_root/$u"; printf 'partial\n' > "$home_root/$u/.partial-skel"
+ensure "$u"; assert_complete "$u"
+[[ ! -e $home_root/$u/.partial-skel ]] || fail 'the partial home content survived recovery'
+pass 'during home directory creation: partial home removed and recreated'
+delete "$u"; assert_absent "$u"
+
+# 5. Interrupted after useradd completed, before usermod --lock.
+name 5; u=$REPLY; marker "$u"
+useradd --create-home --home-dir "$home_root/$u" --shell /usr/sbin/nologin --user-group --groups stepanel-users -K UMASK=0077 "$u"
+usermod -p '$6$stepanel$smokeplaceholderhashthatisnotarealpassword' "$u"
+[[ $(password_state "$u") == P ]] || fail 'could not stage an unlocked account'
+ensure "$u"; assert_complete "$u"
+pass 'before account locking: lock finished and marker cleared'
+delete "$u"; assert_absent "$u"
+
+# 6. Interrupted during cleanup: after the home was removed but before
+# userdel, and after userdel but before groupdel.
+name 6; u=$REPLY; marker "$u"
+useradd --no-create-home --home-dir "$home_root/$u" --shell /usr/sbin/nologin --user-group "$u"
+ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
+name 7; u=$REPLY; marker "$u"; groupadd "$u"
+delete "$u"; assert_absent "$u"
+pass 'during cleanup: both partial cleanup states recover (ensure and delete)'
+
+# 7. Random SIGKILL of the real helper during ensure, then during delete.
+name 8; u=$REPLY
+for (( round = 1; round <= USERCTL_KILL_ROUNDS; round++ )); do
+  delay=$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.005 + (r % 300) / 1000 }')
+  timeout -s KILL "$delay" "$helper" account-ensure "$u" >/dev/null 2>&1 || true
+  if (( round % 3 == 0 )); then
+    delay=$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.005 + (r % 200) / 1000 }')
+    timeout -s KILL "$delay" "$helper" account-delete "$u" >/dev/null 2>&1 || true
+  fi
+done
+ensure "$u"; assert_complete "$u"
+pass "random SIGKILL during ensure/delete ($USERCTL_KILL_ROUNDS rounds): the next ensure completed the account"
+for (( round = 1; round <= 4; round++ )); do
+  delay=$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.005 + (r % 150) / 1000 }')
+  timeout -s KILL "$delay" "$helper" account-delete "$u" >/dev/null 2>&1 || true
+done
+delete "$u"; assert_absent "$u"
+pass 'random SIGKILL during delete: the next delete left nothing behind'
+
+# 8. Simultaneous operations on one account and on different accounts.
+name 9; u=$REPLY; name 10; v=$REPLY
+pids=()
+for _ in 1 2 3 4; do "$helper" account-ensure "$u" >/dev/null 2>&1 & pids+=($!); done
+"$helper" account-ensure "$v" >/dev/null 2>&1 & pids+=($!)
+for pid in "${pids[@]}"; do wait "$pid" || fail 'a concurrent account-ensure failed'; done
+assert_complete "$u"; assert_complete "$v"
+before=$(fingerprint "$u")
+"$helper" account-ensure "$u" >/dev/null 2>&1 & ensure_pid=$!
+"$helper" account-delete "$v" >/dev/null 2>&1 & delete_pid=$!
+wait "$ensure_pid" || fail 'account-ensure beside a deletion failed'
+wait "$delete_pid" || fail 'account-delete beside an ensure failed'
+[[ $(fingerprint "$u") == "$before" ]] || fail 'a concurrent run changed a complete account'
+assert_absent "$v"
+pass 'simultaneous operations: one valid account, no destructive race'
+delete "$u"; assert_absent "$u"
+
+# 9. Existing unrelated accounts are never modified or deleted, even with a
+# stale marker naming them.
+name 11; u=$REPLY
+useradd --create-home --home-dir "$home_root/$u" --shell /bin/bash --user-group "$u"
+before=$(fingerprint "$u")
+if "$helper" account-ensure "$u" >/dev/null 2>&1; then fail 'ensure adopted an unrelated user'; fi
+if "$helper" account-delete "$u" >/dev/null 2>&1; then fail 'delete accepted an unrelated user'; fi
+marker "$u"
+if "$helper" account-ensure "$u" >/dev/null 2>&1; then fail 'ensure adopted an unrelated user with a stale marker'; fi
+if "$helper" account-delete "$u" >/dev/null 2>&1; then fail 'delete removed an unrelated user with a stale marker'; fi
+[[ $(fingerprint "$u") == "$before" ]] || fail 'an unrelated user was modified'
+name 12; w=$REPLY
+useradd --system --no-create-home --home-dir "$home_root/$w" --shell /usr/sbin/nologin --user-group "$w"
+(( $(id -u "$w") < $(uid_min) )) || fail 'could not stage a system-range account'
+before=$(fingerprint "$w"); marker "$w"
+if "$helper" account-ensure "$w" >/dev/null 2>&1; then fail 'ensure adopted a system account'; fi
+if "$helper" account-delete "$w" >/dev/null 2>&1; then fail 'delete removed a system account'; fi
+[[ $(fingerprint "$w") == "$before" ]] || fail 'a system account was modified'
+name 13; x=$REPLY; groupadd "$x"; useradd --no-create-home --gid "$x" --shell /bin/sh "${x}m"; names+=("${x}m"); marker "$x"
+if "$helper" account-ensure "$x" >/dev/null 2>&1; then fail 'ensure took over a group that is another user'"'"'s primary group'; fi
+getent group "$x" >/dev/null || fail 'a group in use as a primary group was deleted'
+pass 'existing unrelated accounts, system accounts and groups in use were left unchanged'
+
+echo 'userctl interruption smoke passed'

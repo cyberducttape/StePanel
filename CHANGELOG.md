@@ -131,7 +131,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   attempt or account deletion, removes only the user or group that its own
   interrupted creation left behind. Previously the half-created user was
   refused as a foreign account forever. Found by the six-host recovery
-  cohort's broker-interruption smoke.
+  cohort's broker-interruption smoke. Account creation, repair and deletion
+  are serialized by a host-wide lock, so a concurrent run never takes
+  another run's half-created user for an interrupted one. The installed-host
+  smoke exercises every interruption window with the real account tools.
 - The WordPress overview separates a configured website from one visitors are
   known to reach. A checklist shows the installation, database, published
   route, DNS, local HTTPS certificate and public HTTPS access, each as this
