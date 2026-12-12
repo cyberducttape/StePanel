@@ -396,7 +396,7 @@ func TestInvalidatedRunningProbeIsNeverReused(t *testing.T) {
 			waitStarted(t, started, 1)
 			invalidate(a)
 			release <- nil
-			if result := <-first; result.Status != "connected" {
+			if result := <-first; result.Status != "unknown" {
 				t.Fatalf("the waiting request got %+v", result)
 			}
 			// The next diagnostics observe again rather than reuse the
@@ -515,5 +515,24 @@ func TestWordPressDBProbeSlotWaitIsSeparateFromTheCheckDeadline(t *testing.T) {
 	result = a.siteWordPressDatabaseCheck(context.Background(), "shop", true)
 	if result.Status != "unknown" || !strings.Contains(result.Detail, "says nothing about the database") {
 		t.Fatalf("without a free slot: %+v", result)
+	}
+}
+
+func TestWordPressProbeAdmissionRejectsSaturation(t *testing.T) {
+	a, _, _ := wordpressProbeFixture(t, "0")
+	for i := 0; i < cap(wordpressDBProbeAdmission); i++ {
+		wordpressDBProbeAdmission <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < cap(wordpressDBProbeAdmission); i++ {
+			<-wordpressDBProbeAdmission
+		}
+	}()
+	result := a.siteWordPressDatabaseCheck(context.Background(), "shop", false)
+	if result.Status != "unknown" {
+		t.Fatalf("saturated probe = %+v", result)
+	}
+	if len(a.wordpressDBProbeFlights) != 0 {
+		t.Fatal("saturated admission created a flight")
 	}
 }

@@ -19,6 +19,13 @@
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo 'must run as root' >&2; exit 1; }
+# Isolate cleanup from mounts propagated by other host processes. Existing
+# mounts remain visible and are rejected by the topology checks below.
+if [[ ${1:-} == --private-mounts ]]; then
+  shift
+elif [[ ${1:-} == account-delete || ${1:-} == account-ensure ]]; then
+  exec unshare --mount --propagation private -- "$0" --private-mounts "$@"
+fi
 cd /
 location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
@@ -74,7 +81,9 @@ begin_account_creation() {
   install -d -m 0700 -o root -g root "$account_creation_markers"
   [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
   if [[ ${2:-} == delete ]]; then
-    printf 'delete\n' > "$marker"
+    { printf 'delete\n'; getent passwd "$1" || :; } > "$marker.tmp"
+    sync -- "$marker.tmp"
+    mv -f -- "$marker.tmp" "$marker"
   else
     : > "$marker"
   fi
@@ -115,7 +124,12 @@ partial_account_removable() {
   IFS=: read -r _ _ uid gid _ home shell <<<"$entry"
   [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || return 1
   (( uid >= $(login_defs_min UID_MIN 1000) )) || return 1
-  [[ $home == "$stepanel_home_root/$user" && $shell == /usr/sbin/nologin ]] || return 1
+  [[ $home == "$stepanel_home_root/$user" ]] || return 1
+  if account_deletion_marker "$user" && [[ $(wc -l < "$account_creation_markers/$user") -gt 1 ]]; then
+    [[ $(sed -n '2p' "$account_creation_markers/$user") == "$entry" ]] || return 1
+  else
+    [[ $shell == /usr/sbin/nologin ]] || return 1
+  fi
   group=$(getent group "$gid" | cut -d: -f1) || return 1
   [[ $group == "$user" ]] || return 1
   if [[ -e $home || -L $home ]]; then
@@ -166,7 +180,10 @@ home_mounts() {
 # unmounts it first.
 refuse_mounted() {
   local mounts
-  mounts=$(home_mounts "$1")
+  if ! mounts=$(home_mounts "$1"); then
+    echo "Unable to verify mount topology for $1" >&2
+    return 1
+  fi
   [[ -n $mounts ]] || return 0
   echo "refusing to remove $1: storage is mounted at $(tr '\n' ' ' <<<"$mounts")- unmount it, then run the operation again" >&2
   return 1
@@ -231,7 +248,7 @@ repair_interrupted_creation() {
     groupdel "$user"
   fi
   if account_deletion_marker "$user" && ! getent passwd "$user" >/dev/null; then
-    remove_deleted_home "$user"
+    remove_deleted_home "$user" || return 1
     if [[ -z $(account_deletion_remains "$user") ]]; then
       complete_account_deletion "$user"
     fi
@@ -249,7 +266,7 @@ remove_deleted_home() {
   [[ -d $home && ! -L $home ]] || return 0
   owner=$(stat -c %u -- "$home") || return 0
   [[ $owner == 0 ]] || ! getent passwd "$owner" >/dev/null || return 0
-  [[ -z $(home_mounts "$home") ]] || return 0
+  refuse_mounted "$home" || return 1
   echo "removing home $home left by an interrupted deletion of $1" >&2
   rm -rf --one-file-system -- "$home" || echo "could not fully remove $home" >&2
 }
@@ -300,7 +317,6 @@ case "$action" in
       if account_creation_marker "$user"; then
         # Creation stopped after useradd completed; finish it.
         usermod --lock "$user" >/dev/null
-        finish_account_creation "$user"
       fi
     else
       ! account_deletion_marker "$user" || complete_account_deletion "$user" || exit 1
@@ -327,7 +343,6 @@ case "$action" in
       fi
       stepanel_account_user_valid "$user" || { echo "could not create hosting account $user" >&2; exit 1; }
       usermod --lock "$user" >/dev/null
-      finish_account_creation "$user"
     fi
     command -v setfacl >/dev/null 2>&1 || { echo 'setfacl is required for account isolation' >&2; exit 1; }
     # 0711: the web server and PHP-FPM reach document roots without being
@@ -339,6 +354,8 @@ case "$action" in
     # The account controls its home, so root never resolves a path below it
     # with install -d, which follows a planted link and re-owns the target.
     stepanel_install_dir 0711 "$user" "$user" "$home" "$home/.stepanel" "$home/.stepanel/sites" || exit 1
+    stepanel_account_user_valid "$user" || exit 1
+    finish_account_creation "$user"
     printf '%s\n' "$user"
     ;;
   account-delete)

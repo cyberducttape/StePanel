@@ -226,6 +226,12 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 			flight = nil
 		}
 		if flight == nil {
+			select {
+			case wordpressDBProbeAdmission <- struct{}{}:
+			default:
+				a.wordpressDBProbeMu.Unlock()
+				return siteWordPressDBProbe{Status: "unknown", CollectedAt: requested, Detail: "Application database checks are busy. Retry shortly."}
+			}
 			flight = &wordpressDBProbeFlight{done: make(chan struct{}), started: time.Now().UTC(), generation: a.wordpressDBProbeGenerationLocked(site)}
 			if a.wordpressDBProbeFlights == nil {
 				a.wordpressDBProbeFlights = make(map[string]*wordpressDBProbeFlight)
@@ -246,6 +252,12 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 			// predate the repair; wait for one that starts after.
 			continue
 		}
+		a.wordpressDBProbeMu.Lock()
+		current := a.wordpressDBProbeGenerationLocked(site)
+		a.wordpressDBProbeMu.Unlock()
+		if current != flight.generation {
+			return siteWordPressDBProbe{Status: "unknown", CollectedAt: requested, Detail: "The database changed during this observation. Retry the check."}
+		}
 		return flight.result
 	}
 }
@@ -253,6 +265,9 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 // wordpressDBProbeSlots bounds concurrent WP-CLI database probes across all
 // sites; each bootstraps WordPress and opens a database connection.
 var wordpressDBProbeSlots = make(chan struct{}, 4)
+
+// Bound running and waiting flights before creating their goroutines.
+var wordpressDBProbeAdmission = make(chan struct{}, 32)
 
 type wordpressDBProbeFlight struct {
 	done    chan struct{}
@@ -324,6 +339,7 @@ func (a *App) invalidateAllWordPressDBProbes() {
 }
 
 func (a *App) runWordPressDBProbeFlight(ctx context.Context, site string, flight *wordpressDBProbeFlight) {
+	defer func() { <-wordpressDBProbeAdmission }()
 	config := a.wordpressConfigStamp(site)
 	probe := a.runWordPressDBProbe(ctx, site, flight.started)
 	probe.configStamp = config

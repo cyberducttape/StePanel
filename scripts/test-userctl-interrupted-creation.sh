@@ -190,7 +190,7 @@ for owner in 4242 0; do
   reset; begin_account_creation acct delete; mkdir -p "$stepanel_home_root/acct/public_html"
   stub_owner=$owner
   stat() { echo "$stub_owner"; }
-  repair_interrupted_creation acct 2>/dev/null
+  (repair_interrupted_creation acct) 2>/dev/null || : # Pending deletion may report failure; verify preserved state below.
   unset -f stat
   [[ ! -e $stepanel_home_root/acct ]] || fail "the home an interrupted deletion left (owner $owner) was kept"
   ! account_creation_marker acct || fail "the deletion marker was cleared with the home owned by $owner"
@@ -238,7 +238,7 @@ for case in home nested bind; do
     bind) mount_at "$stepanel_home_root/acct/public_html/data" /srv/shared ;;
   esac
   stat() { echo 0; }
-  repair_interrupted_creation acct 2>/dev/null
+  (repair_interrupted_creation acct) 2>/dev/null || : # Pending deletion may report failure; verify preserved state below.
   unset -f stat
   [[ -e $stepanel_home_root/acct/public_html/data/keep ]] || fail "a residual home with a $case mount was removed"
   account_deletion_marker acct || fail "the deletion marker was cleared with a $case mount in the home"
@@ -335,3 +335,15 @@ grep -q '^stepanel_mountinfo=/proc/self/mountinfo$' "$helper" || fail 'the mount
 
 
 echo 'userctl interrupted-creation contract passed'
+
+# A committed deletion records the identity even when shell access is enabled.
+reset; partial acct
+sed -i 's@/usr/sbin/nologin@/bin/bash@' "$passwd_db"
+begin_account_creation acct delete
+partial_account_removable acct || fail 'journaled shell-enabled account cannot recover'
+sed -i 's@/bin/bash@/bin/sh@' "$passwd_db"
+! partial_account_removable acct || fail 'journal accepted a changed identity'
+
+# Mount inspection errors must never be treated as an empty mount list.
+home_mounts() { return 1; }
+if refuse_mounted "$stepanel_home_root/acct" 2>/dev/null; then fail 'mount inspection failed open'; fi

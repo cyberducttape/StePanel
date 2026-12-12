@@ -156,9 +156,10 @@ type WordPressResponse struct {
 
 // Response is the top-level RPC response sent back to the app.
 type Response struct {
-	OK      bool            `json:"ok"`
-	Error   string          `json:"error,omitempty"`
-	Details json.RawMessage `json:"details,omitempty"` // Operation-specific response
+	ErrorCategory string          `json:"error_category,omitempty"`
+	OK            bool            `json:"ok"`
+	Error         string          `json:"error,omitempty"`
+	Details       json.RawMessage `json:"details,omitempty"` // Operation-specific response
 }
 
 // --- Site Operations ---

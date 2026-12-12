@@ -36,12 +36,15 @@ func runWordPress(ctx context.Context, cfg Config, request rootbroker.WordPressR
 			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %w", errWordPressBrokerUnavailable, err)
 		}
 		if !response.OK {
-			return rootbroker.WordPressResponse{}, errors.New(response.Error)
+			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %s", errWordPressBrokerUnavailable, response.Error)
+		}
+		if len(response.Details) == 0 {
+			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: missing WordPress response", errWordPressBrokerUnavailable)
 		}
 		var result rootbroker.WordPressResponse
 		if len(response.Details) > 0 {
 			if err := json.Unmarshal(response.Details, &result); err != nil {
-				return rootbroker.WordPressResponse{}, fmt.Errorf("decode WordPress response: %w", err)
+				return rootbroker.WordPressResponse{}, fmt.Errorf("%w: decode WordPress response: %w", errWordPressBrokerUnavailable, err)
 			}
 		}
 		return result, nil

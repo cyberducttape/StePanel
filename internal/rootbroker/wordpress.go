@@ -237,23 +237,23 @@ func WordPressMaintenanceActive(err error) (bool, error) {
 // PHP never runs with panel or root privileges.
 func (b *Broker) handleWordPressRequest(ctx context.Context, req *WordPressRequest) (*Response, error) {
 	if req == nil {
-		return &Response{OK: false, Error: "wordpress request is nil"}, nil
+		return &Response{OK: false, ErrorCategory: "validation", Error: "wordpress request is nil"}, nil
 	}
 	args, err := WordPressArgs(req)
 	if err != nil {
-		return &Response{OK: false, Error: err.Error()}, nil
+		return &Response{OK: false, ErrorCategory: "validation", Error: err.Error()}, nil
 	}
 	switch req.Action {
 	case "status", "db-check", "core-download", "core-install", "admin-password-reset", "core-update", "plugin-update-all", "theme-update-all", "cron-run-due", "maintenance-activate", "maintenance-deactivate", "maintenance-status", "option-get", "recovery-probe-write", "recovery-probe-read", "config-get", "option-update", "search-replace", "rewrite-flush", "cache-flush", "config-create", "config-set", "config-set-password":
 	default:
-		return &Response{OK: false, Error: "unsupported WordPress action"}, nil
+		return &Response{OK: false, ErrorCategory: "validation", Error: "unsupported WordPress action"}, nil
 	}
 	// stepanel-appctl requires the persisted site Unix account as argv[3]
 	// for every site action; resolve it from the broker's identity authority
 	// rather than deriving it from request text.
 	siteUser, err := b.resolveSiteUser(&SiteRequest{Site: req.Site}, false)
 	if err != nil {
-		return &Response{OK: false, Error: err.Error()}, nil
+		return &Response{OK: false, ErrorCategory: "validation", Error: err.Error()}, nil
 	}
 	cmd := stepanelhelper.NewCommand(ctx, b.appctlPath, append([]string{"wp", req.Site, siteUser}, args...)...)
 	cmd.Stdin = strings.NewReader(req.Secret + "\n")
@@ -262,11 +262,11 @@ func (b *Broker) handleWordPressRequest(ctx context.Context, req *WordPressReque
 	if req.Action == "maintenance-status" {
 		active, statusErr := WordPressMaintenanceActive(runErr)
 		if statusErr != nil {
-			return &Response{OK: false, Error: fmt.Sprintf("WordPress maintenance-status failed: %v: %s", statusErr, strings.TrimSpace(string(stderr)))}, nil
+			return &Response{OK: false, ErrorCategory: "execution", Error: fmt.Sprintf("WordPress maintenance-status failed: %v: %s", statusErr, strings.TrimSpace(string(stderr)))}, nil
 		}
 		result.Active = active
 	} else if runErr != nil {
-		return &Response{OK: false, Error: fmt.Sprintf("WordPress %s failed: %v: %s", req.Action, runErr, strings.TrimSpace(string(stderr)))}, nil
+		return &Response{OK: false, ErrorCategory: "execution", Error: fmt.Sprintf("WordPress %s failed: %v: %s", req.Action, runErr, strings.TrimSpace(string(stderr)))}, nil
 	}
 	details, err := json.Marshal(result)
 	if err != nil {

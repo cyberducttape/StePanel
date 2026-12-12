@@ -33,7 +33,7 @@ set -Eeuo pipefail
 helper=${STEPANEL_USERCTL:-/usr/local/sbin/stepanel-userctl}
 [[ -x $helper ]] || { echo "userctl interruption smoke requires $helper" >&2; exit 77; }
 for tool in useradd groupadd userdel groupdel getent getfacl passwd flock pgrep stat timeout mount umount mountpoint; do
-  command -v "$tool" >/dev/null || { echo "userctl interruption smoke requires $tool" >&2; exit 77; }
+  command -v "$tool" >/dev/null || { echo "MISSING PREREQUISITE (exit 77): userctl interruption smoke requires $tool" >&2; exit 77; }
 done
 getent group stepanel-users >/dev/null || { echo 'the stepanel-users group is missing; is StePanel installed?' >&2; exit 77; }
 
@@ -49,7 +49,20 @@ sites=()
 registry=/etc/stepanel/sites
 work=$(mktemp -d)
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2
+  local account
+  for account in "${names[@]}"; do
+    echo "--- lifecycle evidence: $account ---" >&2
+    cat "$markers/$account" >&2 2>/dev/null || :
+    getent passwd "$account" >&2 || :
+    getent group "$account" >&2 || :
+    id "$account" >&2 || :
+    stat -- "$home_root/$account" >&2 2>/dev/null || :
+    getfacl -p -- "$home_root/$account" >&2 2>/dev/null || :
+  done
+  exit 1
+}
 pass() { echo "ok: $*"; }
 
 # name N sets REPLY to a fresh account name and registers it for cleanup.

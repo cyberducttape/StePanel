@@ -801,7 +801,7 @@ func TestDatabaseCredentialIsolation(t *testing.T) {
 }
 
 // TestRootBrokerNamespacePolicy keeps production and lab broker units aligned
-// and verifies that namespace access remains denied in the privileged broker.
+// and permits only mount namespaces for isolated account cleanup.
 func TestRootBrokerNamespacePolicy(t *testing.T) {
 	for _, path := range []string{"deploy/stepanel-root-broker.service", "deploy/lab/stepanel-root-broker.service"} {
 		unit, err := os.ReadFile(path)
@@ -811,8 +811,8 @@ func TestRootBrokerNamespacePolicy(t *testing.T) {
 		if !bytes.Contains(unit, []byte("NoNewPrivileges=true\n")) {
 			t.Errorf("%s must prevent privilege gain in the root broker", path)
 		}
-		if !bytes.Contains(unit, []byte("RestrictNamespaces=true\n")) {
-			t.Errorf("%s must prevent namespace creation in the root broker", path)
+		if !bytes.Contains(unit, []byte("RestrictNamespaces=mnt\n")) {
+			t.Errorf("%s must permit only mount namespace creation in the root broker", path)
 		}
 	}
 }

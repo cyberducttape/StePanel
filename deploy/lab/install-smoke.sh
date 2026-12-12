@@ -67,7 +67,7 @@ if command -v apt-get >/dev/null 2>&1; then
   apt-get -o Acquire::Retries=3 install -y rclone iproute2
 else
   dnf install -y epel-release
-  dnf install -y rclone iproute
+  dnf install -y rclone iproute passwd
 fi
 
 # The post-install readiness probe now verifies offsite write/read/delete, so
@@ -291,7 +291,7 @@ grep -Fxq 'DevicePolicy=closed' <<<"$root_broker_props"
 if grep -Eq '(^| )cap_(mknod|sys_rawio)( |$)' <<<"$root_broker_caps"; then echo "root broker keeps raw device capabilities: $root_broker_caps" >&2; exit 1; fi
 grep -Fxq 'PrivateTmp=yes' <<<"$root_broker_props"
 grep -Fxq 'ProtectSystem=strict' <<<"$root_broker_props"
-grep -Fxq 'RestrictNamespaces=yes' <<<"$root_broker_props"
+grep -Fxq 'RestrictNamespaces=mnt' <<<"$root_broker_props"
 grep -Eq '(^| )/etc( |$)' <<<"$root_broker_rw_paths"
 grep -Eq '^ReadWritePaths=.* /etc/\.pwd\.lock' /etc/systemd/system/stepanel-root-broker.service
 systemctl restart stepanel.service stepanel-worker.service

@@ -20,6 +20,7 @@ UNSAFE_LAB=0
 DRY_RUN=0
 PACKAGE_PREFLIGHT_ONLY=0
 TAKE_OVER_HOST=0
+MIGRATE_WEB_SERVER=0
 # --guided runs `stepanel setup` to collect and verify every setting, then
 # installs after an explicit confirmation. --config FILE reads settings saved
 # by `stepanel setup` (or written by hand in the same KEY="value" format).
@@ -36,7 +37,7 @@ CONFIRM_PLAN=0
 PRINT_INSTALL_PROFILE=0
 INSTALL_PROFILE_OPTION=""
 CONFIG_FILE=""
-INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--confirm-plan] [--dry-run] [--take-over-host] [--staging-only] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
+INSTALL_USAGE=$'usage: sudo ./install.sh [--guided | --config FILE] [--confirm-plan] [--dry-run] [--take-over-host] [--migrate-web-server] [--staging-only] [--caddy-cache | --no-caddy-cache] [--unsafe-lab]\n       ./install.sh --help'
 CADDY_CACHE_OPTION=""
 while (( $# > 0 )); do
   case $1 in
@@ -45,6 +46,7 @@ while (( $# > 0 )); do
     --dry-run) DRY_RUN=1 ;;
     --package-preflight-only) PACKAGE_PREFLIGHT_ONLY=1 ;;
     --take-over-host) TAKE_OVER_HOST=1 ;;
+    --migrate-web-server) MIGRATE_WEB_SERVER=1 ;;
     --caddy-cache)
       [[ $CADDY_CACHE_OPTION != 0 ]] || { echo "--caddy-cache and --no-caddy-cache cannot be combined ($INSTALL_USAGE)" >&2; exit 64; }
       CADDY_CACHE_OPTION=1; STEPANEL_CADDY_CACHE=1 ;;
@@ -474,6 +476,7 @@ web_package_available() {
   fi
 }
 PREEXISTING_WEB_SERVICES=()
+MIGRATING_WEB_SERVICES=()
 preflight_blockers=()
 . "$ROOT_DIR/deploy/lib/install-service-state.sh"
 . "$ROOT_DIR/deploy/lib/install-support-tier.sh"
@@ -569,9 +572,17 @@ for web_service in apache2 httpd caddy lsws; do
     managed_web_service=0
     if [[ -f $ENV_FILE && ! -L $ENV_FILE ]] && grep -Fxq "STEPANEL_WEB_SERVER_MANAGED=\"$web_service\"" "$ENV_FILE"; then
       managed_web_service=1
+    elif install_legacy_web_service_managed "$web_service" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then
+      managed_web_service=1
+      echo "  verified legacy StePanel ownership of $web_service; ownership marker will be migrated on commit"
     fi
-    if (( managed_web_service == 0 )) || [[ "$web_service" != "$SELECTED_WEB_SERVICE" ]]; then
+    if (( managed_web_service == 0 )); then
       PREEXISTING_WEB_SERVICES+=("$web_service")
+    elif [[ "$web_service" != "$SELECTED_WEB_SERVICE" ]]; then
+      MIGRATING_WEB_SERVICES+=("$web_service")
+      if (( MIGRATE_WEB_SERVER == 0 )); then
+        preflight_blockers+=("changing the managed web server from $web_service to $SELECTED_WEB_SERVICE requires --migrate-web-server")
+      fi
     fi
   fi
 done
@@ -589,7 +600,7 @@ if command -v ss >/dev/null 2>&1; then
       *caddy*) listener_service=caddy ;;
       *) preflight_blockers+=("unknown process is listening on a required web port: $listener; stop it and rerun the installer"); continue ;;
     esac
-    if [[ " ${PREEXISTING_WEB_SERVICES[*]} " != *" $listener_service "* ]] && [[ $listener_service != "$SELECTED_WEB_SERVICE" || ! -f $ENV_FILE ]]; then
+    if [[ " ${PREEXISTING_WEB_SERVICES[*]} " != *" $listener_service "* && " ${MIGRATING_WEB_SERVICES[*]} " != *" $listener_service "* ]] && [[ $listener_service != "$SELECTED_WEB_SERVICE" || ! -f $ENV_FILE ]]; then
       preflight_blockers+=("port listener $listener is not verified as a StePanel-managed web server; inspect it and rerun with --take-over-host if it is safe to adopt")
     fi
   done < <(ss -H -ltnp '( sport = :80 or sport = :443 )' 2>/dev/null | awk '{print $4 "\t" $6}')
@@ -896,6 +907,10 @@ install_phase "selected web server package installed: $WEB_SERVER"
 install_journal_record activation started manual "normalizing web service activation after package install; package post-install service state may be changed"
 for web_service in apache2 httpd caddy lsws; do
   [[ "$web_service" == "$APACHE_SERVICE" ]] && continue
+  if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *" $web_service "* ]]; then
+    (( MIGRATE_WEB_SERVER == 1 )) || { echo 'Web server migration was not authorized.' >&2; exit 1; }
+    install_journal_record activation started manual "migrating managed web service $web_service to $APACHE_SERVICE"
+  fi
   if [[ " ${PREEXISTING_WEB_SERVICES[*]} " == *" $web_service "* ]]; then
     (( TAKE_OVER_HOST == 1 )) || { echo "Refusing to stop pre-existing $web_service without --take-over-host." >&2; exit 1; }
     install_journal_record activation started manual "taking over pre-existing web service $web_service; its prior configuration is not transactionally restored"
