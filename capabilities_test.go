@@ -282,6 +282,7 @@ func TestDatabaseRestorationRequiresTheManagedHelper(t *testing.T) {
 
 func TestDatabaseRestorationRequiresExecutableRegularHelper(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("PATH", root)
 	helper := filepath.Join(root, "db-helper")
 	if err := os.WriteFile(helper, []byte("#!/bin/sh\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -292,6 +293,14 @@ func TestDatabaseRestorationRequiresExecutableRegularHelper(t *testing.T) {
 		t.Fatalf("database restoration must not be Available for a non-executable helper, got Mode=%s", c.Mode)
 	}
 	if err := os.Chmod(helper, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c = app.ProbeCapabilities().Capabilities["archive.import.database_restore"]
+	if c.Available || c.Mode != CapabilityDegraded {
+		t.Fatalf("missing database client must remain degraded: %+v", c)
+	}
+	// This capability checks presence, not a live database connection.
+	if err := os.WriteFile(filepath.Join(root, "mysql"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	c = app.ProbeCapabilities().Capabilities["archive.import.database_restore"]

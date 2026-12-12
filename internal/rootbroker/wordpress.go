@@ -266,11 +266,37 @@ func (b *Broker) handleWordPressRequest(ctx context.Context, req *WordPressReque
 		}
 		result.Active = active
 	} else if runErr != nil {
-		return &Response{OK: false, ErrorCategory: "execution", Error: fmt.Sprintf("WordPress %s failed: %v: %s", req.Action, runErr, strings.TrimSpace(string(stderr)))}, nil
+		return &Response{OK: false, ErrorCategory: wordPressDBErrorCategory(ctx, req.Action, runErr, string(stderr)), Error: fmt.Sprintf("WordPress %s failed: %v: %s", req.Action, runErr, strings.TrimSpace(string(stderr)))}, nil
 	}
 	details, err := json.Marshal(result)
 	if err != nil {
 		return nil, err
 	}
 	return &Response{OK: true, Details: details}, nil
+}
+
+// Only known database client error codes from a completed db-check are
+// database failures. Helper refusals and inability to execute stay unknown.
+var wordPressDBErrorCode = regexp.MustCompile(`(?m)^ERROR (1045|1049|2002|2003|2005|2006|2013) (?:\([0-9A-Z]+\))?:?`)
+
+func wordPressDBErrorCategory(ctx context.Context, action string, err error, stderr string) string {
+	if ctx.Err() != nil {
+		return "timeout"
+	}
+	var exit *exec.ExitError
+	if action != "db-check" || !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return "execution"
+	}
+	match := wordPressDBErrorCode.FindStringSubmatch(stderr)
+	if len(match) == 0 {
+		return "execution"
+	}
+	switch match[1] {
+	case "1045":
+		return "database_authentication"
+	case "1049":
+		return "database_missing"
+	default:
+		return "database_unavailable"
+	}
 }

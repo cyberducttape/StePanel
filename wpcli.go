@@ -36,18 +36,30 @@ func runWordPress(ctx context.Context, cfg Config, request rootbroker.WordPressR
 			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %w", errWordPressBrokerUnavailable, err)
 		}
 		if !response.OK {
-			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %s", errWordPressBrokerUnavailable, response.Error)
+			switch response.ErrorCategory {
+			case "database_authentication":
+				return rootbroker.WordPressResponse{}, errors.New("WordPress database authentication failed")
+			case "database_missing":
+				return rootbroker.WordPressResponse{}, errors.New("WordPress database does not exist")
+			case "database_unavailable":
+				return rootbroker.WordPressResponse{}, errors.New("WordPress database could not connect")
+			default:
+				return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %s", errWordPressBrokerUnavailable, response.Error)
+			}
 		}
 		if len(response.Details) == 0 {
 			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: missing WordPress response", errWordPressBrokerUnavailable)
 		}
-		var result rootbroker.WordPressResponse
+		var result *rootbroker.WordPressResponse
 		if len(response.Details) > 0 {
 			if err := json.Unmarshal(response.Details, &result); err != nil {
 				return rootbroker.WordPressResponse{}, fmt.Errorf("%w: decode WordPress response: %w", errWordPressBrokerUnavailable, err)
 			}
 		}
-		return result, nil
+		if result == nil {
+			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: null WordPress response", errWordPressBrokerUnavailable)
+		}
+		return *result, nil
 	}
 	root, err := siteDocRoot(cfg, request.Site)
 	if err != nil {

@@ -3,6 +3,7 @@ package rootbroker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -209,5 +210,42 @@ func TestBrokerWordPressRunsThroughAppctl(t *testing.T) {
 	}
 	if strings.Contains(log, "wp demo "+user+" stepanel-password-reset siteadmin "+resetPassword) {
 		t.Fatalf("reset password leaked into appctl arguments:\n%s", log)
+	}
+}
+
+func TestBrokerWordPressDatabaseErrorResponses(t *testing.T) {
+	for _, tc := range []struct {
+		output, category string
+		status           int
+	}{
+		{"ERROR 1045 (28000): Access denied for user", "database_authentication", 1},
+		{"ERROR 1049 (42000): Unknown database 'demo'", "database_missing", 1},
+		{"ERROR 2002 (HY000): Can't connect to local server", "database_unavailable", 1},
+		{"ERROR 2003 (HY000): Connection refused", "database_unavailable", 1},
+		{"permission denied", "execution", 1},
+		{"mysql: command not found", "execution", 127},
+		{"refusing: invalid site", "execution", 1},
+	} {
+		t.Run(tc.category+tc.output, func(t *testing.T) {
+			root := t.TempDir()
+			broker, err := newTestBroker(t, root, log.New(io.Discard, "", 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			helper := filepath.Join(root, "appctl")
+			t.Setenv("WP_TEST_STDERR", tc.output)
+			script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$WP_TEST_STDERR\" >&2\nexit %d\n", tc.status)
+			if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			broker.appctlPath = helper
+			response, err := broker.Execute(context.Background(), &Request{RequestType: "wordpress", WordPress: &WordPressRequest{Action: "db-check", Site: "demo"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.OK || response.ErrorCategory != tc.category {
+				t.Fatalf("response = %+v, want %s", response, tc.category)
+			}
+		})
 	}
 }

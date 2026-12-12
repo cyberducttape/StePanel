@@ -24,6 +24,11 @@ set -Eeuo pipefail
 if [[ ${1:-} == --private-mounts ]]; then
   shift
 elif [[ ${1:-} == account-delete || ${1:-} == account-ensure ]]; then
+  command -v unshare >/dev/null 2>&1 || { echo 'Account operations require unshare (util-linux); install it and retry.' >&2; exit 78; }
+  if ! unshare --mount --propagation private -- true; then
+    echo 'Account operations require a private mount namespace. This host or container denies mount namespace creation; enable mount namespace support (CAP_SYS_ADMIN and systemd RestrictNamespaces=mnt), or use a supported KVM guest. No account changes were made.' >&2
+    exit 78
+  fi
   exec unshare --mount --propagation private -- "$0" --private-mounts "$@"
 fi
 cd /
