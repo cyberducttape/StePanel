@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyberducttape/StePanel/internal/diagnostics"
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
 )
 
@@ -15,9 +16,9 @@ import (
 func TestWordPressBrokerResponseClassification(t *testing.T) {
 	for _, tc := range []struct{ category, want string }{
 		{"database_authentication", "failed"}, {"database_missing", "failed"},
-		{"database_unavailable", "failed"}, {"execution", "unknown"},
+		{"database_tables", "failed"}, {"database_permissions", "failed"}, {"database_unavailable", "failed"}, {"execution", "unknown"},
 		{"validation", "unknown"}, {"timeout", "unknown"}, {"", "unknown"},
-		{"future_category", "unknown"}, {"invalid_response", "unknown"}, {"missing_response", "unknown"},
+		{"future_category", "unknown"}, {"invalid_response", "unknown"}, {"missing_response", "unknown"}, {"missing_provenance", "unknown"}, {"future_version", "unknown"},
 	} {
 		t.Run(tc.category, func(t *testing.T) {
 			socket := filepath.Join(t.TempDir(), "broker.sock")
@@ -42,7 +43,16 @@ func TestWordPressBrokerResponseClassification(t *testing.T) {
 					done <- err
 					return
 				}
-				response := rootbroker.Response{OK: false, ErrorCategory: tc.category, Error: "raw private helper output"}
+				response := rootbroker.Response{OK: false, ErrorCategory: tc.category, Observation: diagnostics.TenantWordPress(tc.category), Error: "raw private helper output"}
+				if tc.category == "missing_provenance" {
+					response.ErrorCategory = "database_authentication"
+					response.Observation = nil
+				}
+				if tc.category == "future_version" {
+					response.ErrorCategory = "database_authentication"
+					response.Observation = diagnostics.TenantWordPress(response.ErrorCategory)
+					response.Observation.Version = 2
+				}
 				if tc.category == "invalid_response" {
 					response = rootbroker.Response{OK: true, Details: json.RawMessage("null")}
 				}

@@ -5,7 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # Run only the pre-mutation namespace gate, without requiring root or touching
 # installed account databases. These assertions also run in restricted CI.
-awk '/^# Isolate cleanup/{copy=1} copy && /^cd /{exit} copy{print}' "$root/deploy/integrations/stepanel-userctl" > "$work/gate"
+awk '/^account_enter_namespace\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-userctl" > "$work/gate"
+printf '\naccount_enter_namespace\n' >> "$work/gate"
 printf '#!/bin/sh\necho "Operation not permitted" >&2\nexit 1\n' > "$work/unshare"
 chmod 755 "$work/unshare"
 for scenario in missing denied; do

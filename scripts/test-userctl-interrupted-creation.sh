@@ -34,6 +34,22 @@ done
 # shellcheck source=/dev/null
 . "$work/functions.sh"
 
+# Model trusted root-owned registry metadata while keeping these tests
+# unprivileged. Real content, type, link and mode checks still run.
+install_registry_stat() {
+  stat() {
+    if [[ ${2:-} == '%u:%a' && ${*: -1} == "$stepanel_site_registry"* ]]; then
+      printf '0:%s\n' "$(command stat -c %a -- "${*: -1}")"
+    else command stat "$@"; fi
+  }
+}
+install_registry_stat
+stub_stat() {
+  local owner=$1; shift
+  if [[ ${2:-} == '%u:%a' && ${*: -1} == "$stepanel_site_registry"* ]]; then
+    printf '0:%s\n' "$(command stat -c %a -- "${*: -1}")"
+  else echo "$owner"; fi
+}
 uid=$(id -u)
 stepanel_home_root=$work/home
 stepanel_site_registry=$work/registry
@@ -106,7 +122,7 @@ repair_interrupted_creation acct
 [[ ! -s $calls ]] || fail "a valid account was changed: $(cat "$calls")"
 
 # A site record naming the user keeps it.
-reset; partial acct; marker acct; mkdir -p "$stepanel_site_registry/shop"; printf 'user=acct\n' > "$stepanel_site_registry/shop/location"
+reset; partial acct; marker acct; mkdir -p "$stepanel_site_registry/shop"; printf 'user=acct\ndirectory=public_html\n' > "$stepanel_site_registry/shop/location"
 ! partial_account_removable acct || fail 'a user named by a site record was removable'
 
 # The entry must be exactly what account-ensure's useradd writes.
@@ -124,9 +140,10 @@ reset; partial acct; marker acct; printf 'UID_MIN %s\nGID_MIN %s\n' "$((uid + 1)
 reset; partial acct; marker acct; mkdir "$work/elsewhere"; ln -s "$work/elsewhere" "$stepanel_home_root/acct"
 ! partial_account_removable acct || fail 'a user whose home is a link was removable'
 reset; partial acct; marker acct; mkdir "$stepanel_home_root/acct"
-stat() { echo 4242; }
+stat() { stub_stat 4242 "$@"; }
 ! partial_account_removable acct || fail 'a user whose home belongs to another user was removable'
 unset -f stat
+install_registry_stat
 
 # A marker that is a link proves nothing.
 reset; partial acct; mkdir -p "$account_creation_markers"; ln -s "$work/passwd" "$account_creation_markers/acct"
@@ -189,9 +206,10 @@ repair_interrupted_creation acct
 for owner in 4242 0; do
   reset; begin_account_creation acct delete; mkdir -p "$stepanel_home_root/acct/public_html"
   stub_owner=$owner
-  stat() { echo "$stub_owner"; }
+  stat() { stub_stat "$stub_owner" "$@"; }
   (repair_interrupted_creation acct) 2>/dev/null || : # Pending deletion may report failure; verify preserved state below.
   unset -f stat
+install_registry_stat
   [[ ! -e $stepanel_home_root/acct ]] || fail "the home an interrupted deletion left (owner $owner) was kept"
   ! account_creation_marker acct || fail "the deletion marker was cleared with the home owned by $owner"
 done
@@ -209,9 +227,10 @@ repair_interrupted_creation acct 2>/dev/null
 [[ -f $stepanel_home_root/acct ]] && account_deletion_marker acct || fail 'a home that is a file was removed or its marker cleared'
 reset; begin_account_creation acct delete; mkdir "$stepanel_home_root/acct"
 printf 'other:x:4242:4242::/home/other:/bin/sh\n' > "$passwd_db"
-stat() { echo 4242; }
+stat() { stub_stat 4242 "$@"; }
 repair_interrupted_creation acct 2>/dev/null
 unset -f stat
+install_registry_stat
 [[ -d $stepanel_home_root/acct ]] || fail 'repair removed a home that a live user owns'
 account_deletion_marker acct || fail 'the deletion marker was cleared while a home a live user owns remained'
 if message=$(complete_account_deletion acct 2>&1); then fail 'a deletion with a remaining home reported completion'; fi
@@ -237,9 +256,10 @@ for case in home nested bind; do
     nested) mount_at "$stepanel_home_root/acct/public_html/data" ;;
     bind) mount_at "$stepanel_home_root/acct/public_html/data" /srv/shared ;;
   esac
-  stat() { echo 0; }
+  stat() { stub_stat 0 "$@"; }
   (repair_interrupted_creation acct) 2>/dev/null || : # Pending deletion may report failure; verify preserved state below.
   unset -f stat
+install_registry_stat
   [[ -e $stepanel_home_root/acct/public_html/data/keep ]] || fail "a residual home with a $case mount was removed"
   account_deletion_marker acct || fail "the deletion marker was cleared with a $case mount in the home"
   if message=$(complete_account_deletion acct 2>&1); then fail "a deletion with a $case mount in the home reported completion"; fi
@@ -259,9 +279,10 @@ stepanel_mountinfo=$saved_mountinfo
 # and repair fails rather than removing them.
 reset; : > "$stepanel_mountinfo"; partial acct; marker acct; mkdir -p "$stepanel_home_root/acct"
 mount_at "$stepanel_home_root/acct"
-stat() { echo 0; }
+stat() { stub_stat 0 "$@"; }
 if (repair_interrupted_creation acct) 2>/dev/null; then fail 'repair reported success with a mount in an interrupted creation'"'"'s home'; fi
 unset -f stat
+install_registry_stat
 grep -q '^acct:' "$passwd_db" && [[ -d $stepanel_home_root/acct ]] || fail 'repair removed an interrupted creation with a mount in its home'
 : > "$stepanel_mountinfo"
 
@@ -273,7 +294,7 @@ grep -q '^acct:' "$passwd_db" || fail 'a creation marker removed a complete acco
 valid_account=
 # A deletion marker still never removes an account with sites.
 reset; partial acct; begin_account_creation acct delete; valid_account=acct
-mkdir -p "$stepanel_site_registry/shop"; printf 'user=acct\n' > "$stepanel_site_registry/shop/location"
+mkdir -p "$stepanel_site_registry/shop"; printf 'user=acct\ndirectory=public_html\n' > "$stepanel_site_registry/shop/location"
 repair_interrupted_creation acct
 grep -q '^acct:' "$passwd_db" || fail 'a deletion marker removed an account that has sites'
 valid_account=
@@ -347,3 +368,30 @@ sed -i 's@/bin/bash@/bin/sh@' "$passwd_db"
 # Mount inspection errors must never be treated as an empty mount list.
 home_mounts() { return 1; }
 if refuse_mounted "$stepanel_home_root/acct" 2>/dev/null; then fail 'mount inspection failed open'; fi
+
+# Inventory uncertainty must stop recovery before any Unix or home mutation.
+for broken in missing linked malformed duplicate unsafe unreadable; do
+  reset; partial acct; marker acct; mkdir -p "$stepanel_home_root/acct"
+  printf keep > "$stepanel_home_root/acct/customer-data"
+  mkdir -p "$stepanel_site_registry/shop"
+  printf 'user=acct\ndirectory=public_html\n' > "$stepanel_site_registry/shop/location"
+  case $broken in
+    missing) mv "$stepanel_site_registry" "$work/registry-away" ;;
+    linked) mv "$stepanel_site_registry/shop/location" "$work/location"; ln -s "$work/location" "$stepanel_site_registry/shop/location" ;;
+    malformed) printf 'user=acct\nforeign=data\n' > "$stepanel_site_registry/shop/location" ;;
+    duplicate) printf 'user=acct\nuser=foreign\ndirectory=public_html\n' > "$stepanel_site_registry/shop/location" ;;
+    unsafe) chmod 777 "$stepanel_site_registry/shop" ;;
+    unreadable) chmod 000 "$stepanel_site_registry/shop/location" ;;
+  esac
+  if repair_interrupted_creation acct 2>/dev/null; then fail "$broken inventory accepted by recovery"; fi
+  [[ ! -s $calls && $(cat "$stepanel_home_root/acct/customer-data") == keep ]] || fail "$broken inventory caused destructive changes"
+  getent passwd acct >/dev/null || fail "$broken inventory removed Unix identity"
+  rm -rf "$work/registry-away" "$work/location"
+done
+reset
+mkdir -p "$stepanel_home_root/acct"
+[[ -n $(account_deletion_remains acct) ]] || fail 'unjournaled residual home reported complete'
+rmdir "$stepanel_home_root/acct"
+printf 'acct:x:%s:\n' "$uid" > "$group_db"
+[[ -n $(account_deletion_remains acct) ]] || fail 'unjournaled orphan group reported complete'
+echo 'account inventory fail-closed and residual-artifact tests passed'

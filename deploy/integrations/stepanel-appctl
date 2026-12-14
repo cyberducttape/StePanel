@@ -544,6 +544,31 @@ site_units() { owned_site_units /etc/systemd/system "$site"; }
 # activating counts: systemctl start on it is a no-op that keeps the command
 # it was started with, so an apply racing a boot-time start (startup recovery
 # does) must restart it to pick up the new unit file.
+# Require the listening socket to belong to this unit, rather than treating
+# systemd's transient active state as proof that Gunicorn bound its port.
+python_listener_owned() {
+  local unit=$1 port=$2 group listeners pid found=0
+  group=$(systemctl show "$unit" -p ControlGroup --value) || return 1
+  [[ $group == /* && $group != / ]] || return 1
+  listeners=$(ss -H -ltnp "sport = :$port") || return 1
+  for pid in $(grep -o 'pid=[0-9]*' <<<"$listeners" | cut -d= -f2); do
+    [[ -r /proc/$pid/cgroup ]] || return 1
+    awk -F: -v group="$group" '$3 == group || index($3, group "/") == 1 { found=1 } END { exit !found }' "/proc/$pid/cgroup" || return 1
+    found=1
+  done
+  (( found == 1 ))
+}
+
+wait_python_listener() {
+  local attempt
+  for (( attempt=0; attempt<50; attempt++ )); do
+    python_listener_owned "$1" "$2" && return 0
+    sleep 0.2
+  done
+  echo "Python application did not acquire port $2 in $1; check for an occupied port and inspect journalctl -u $1. The previous release will be restored." >&2
+  return 1
+}
+
 unit_running() {
   local state
   state=$(systemctl show "$1" --property=ActiveState --value 2>/dev/null || true)
@@ -1001,8 +1026,8 @@ EOF
     else
       if ! enable_units "$unit" || ! systemctl start "$unit"; then rollback_python_deployment; rm -f "$unit_backup"; exit 1; fi
     fi
-    # Verify the service is active
-    if ! systemctl is-active --quiet "$unit"; then rollback_python_deployment; rm -f "$unit_backup"; exit 1; fi
+    # Verify that this unit actually owns the requested listening socket.
+    if ! systemctl is-active --quiet "$unit" || ! wait_python_listener "$unit" "$port"; then rollback_python_deployment; rm -f "$unit_backup"; exit 1; fi
     rm -f "$unit_backup"
     [[ -z ${venv_backup:-} ]] || as_site_user rm -rf -- "$venv_backup" || echo "could not remove the previous virtualenv $venv_backup" >&2
     if [[ -d $legacy_venv && ! -L $legacy_venv ]]; then as_site_user rm -rf -- "$legacy_venv" || echo "could not remove the legacy virtualenv $legacy_venv" >&2; fi

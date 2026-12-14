@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/deployment"
+	"github.com/cyberducttape/StePanel/internal/diagnostics"
 	"github.com/cyberducttape/StePanel/internal/migration"
 	"github.com/cyberducttape/StePanel/internal/recovery"
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
@@ -774,6 +775,9 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 		_, err := tx.Exec(`ALTER TABLE desired_routes ADD COLUMN origin_transport TEXT NOT NULL DEFAULT ''`)
 		return err
 	}),
+	migration.NewMigrationWithCheck(52, "share diagnostic invalidations across processes", func(tx *sql.Tx) (bool, error) {
+		return controlPlaneColumnExists(tx, "diagnostic_generation", "generation")
+	}, func(tx *sql.Tx) error { _, err := tx.Exec(diagnostics.GenerationSchema); return err }),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

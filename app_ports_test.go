@@ -856,3 +856,41 @@ func TestSiteServiceRemovalSurvivesAnotherSitesCorruptManifest(t *testing.T) {
 		t.Fatalf("the deleted site's manifest remains: %v", err)
 	}
 }
+
+// A real occupied port must be rejected before publishing pending desired
+// state, so a failed replacement cannot replace the last working manifest.
+func TestPythonOccupiedPortPreservesWorkingRelease(t *testing.T) {
+	previousProbe := appPortListening
+	t.Cleanup(func() { appPortListening = previousProbe })
+	appPortListening = realAppPortListening
+	app, access := newPythonPortLockFixture(t, "exit 99")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	previous := PythonApp{Site: "shop", Version: "3.13", EntryPoint: "working:app", Port: 8000, Workers: 1, State: "running"}
+	if err := savePythonApp(app.Config.AppRoot, previous); err != nil {
+		t.Fatal(err)
+	}
+	path, err := pythonManifestPath(app.Config.AppRoot, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = app.applyPythonDeployment(context.Background(), "admin", access, PythonApp{Site: "shop", Version: "3.13", EntryPoint: "replacement:app", Port: port, Workers: 1})
+	if pythonDeploymentStatus(err) != http.StatusConflict {
+		t.Fatalf("occupied port deployment: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("occupied-port replacement changed the working release")
+	}
+}

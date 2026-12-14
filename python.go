@@ -323,7 +323,7 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 	}
 	if err := appPortConflict(a.Config, app.Site, appPortKindPython, app.Port); err != nil {
 		if errors.Is(err, errAppPortTaken) {
-			return PythonApp{}, &pythonDeploymentFailure{http.StatusConflict, "the application port is not available"}
+			return PythonApp{}, &pythonDeploymentFailure{http.StatusConflict, "the application port is already in use; stop the conflicting service or choose another port before retrying"}
 		}
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusInternalServerError, "unable to check the application port"}
 	}

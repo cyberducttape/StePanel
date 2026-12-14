@@ -477,6 +477,7 @@ web_package_available() {
 }
 PREEXISTING_WEB_SERVICES=()
 MIGRATING_WEB_SERVICES=()
+PRESERVED_INACTIVE_WEB_SERVICES=()
 preflight_blockers=()
 . "$ROOT_DIR/deploy/lib/install-service-state.sh"
 . "$ROOT_DIR/deploy/lib/install-support-tier.sh"
@@ -497,6 +498,11 @@ if systemd_preflight=$(install_preflight_systemd); then
   echo "HOST REQUIREMENT: $systemd_preflight"
 else
   preflight_blockers+=("$systemd_preflight")
+fi
+if namespace_preflight=$(install_preflight_mount_namespace); then
+  echo "HOST REQUIREMENT: $namespace_preflight"
+else
+  preflight_blockers+=("$namespace_preflight")
 fi
 if (( UNSAFE_LAB == 0 )); then
   if quota_preflight=$(install_preflight_user_quotas /var/www /home); then
@@ -565,19 +571,23 @@ else
   echo '  Production profile: verified offsite backups are required.'
 fi
 [[ -f "$ENV_FILE" ]] && echo "  existing StePanel installation ($ENV_FILE); this run is an upgrade"
+selected_service_managed=0
+if install_web_service_managed "$SELECTED_WEB_SERVICE" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then selected_service_managed=1; fi
 for web_service in apache2 httpd caddy lsws; do
   install_capture_service_state "$web_service"
   if state=$(web_service_state "$web_service"); then
     echo "  web server $state"
     managed_web_service=0
-    if [[ -f $ENV_FILE && ! -L $ENV_FILE ]] && grep -Fxq "STEPANEL_WEB_SERVER_MANAGED=\"$web_service\"" "$ENV_FILE"; then
+    if install_web_service_managed "$web_service" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then
       managed_web_service=1
-    elif install_legacy_web_service_managed "$web_service" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then
-      managed_web_service=1
-      echo "  verified legacy StePanel ownership of $web_service; ownership marker will be migrated on commit"
     fi
     if (( managed_web_service == 0 )); then
-      PREEXISTING_WEB_SERVICES+=("$web_service")
+      if (( selected_service_managed == 1 )) && [[ $web_service != "$SELECTED_WEB_SERVICE" ]] && ! systemctl is-active --quiet "$web_service"; then
+        PRESERVED_INACTIVE_WEB_SERVICES+=("$web_service")
+        echo "  preserve unrelated inactive service $web_service (activation unchanged)"
+      else
+        PREEXISTING_WEB_SERVICES+=("$web_service")
+      fi
     elif [[ "$web_service" != "$SELECTED_WEB_SERVICE" ]]; then
       MIGRATING_WEB_SERVICES+=("$web_service")
       if (( MIGRATE_WEB_SERVER == 0 )); then
@@ -745,6 +755,29 @@ fi
 # Keep an append-only record outside the rollback directory. Package-manager
 # and host-service changes are not safely reversible, so a failed run must
 # leave operators a durable account of its phase and recovery boundary.
+upgrade_cli() {
+  local tool_dir status=0 stale
+  # Copies left by an installer that was killed.
+  for stale in "$APP_DIR".upgrade-cli.*; do
+    if [[ -d $stale && ! -L $stale ]]; then rm -rf -- "$stale"; fi
+  done
+  tool_dir=$(mktemp -d "$APP_DIR.upgrade-cli.XXXXXX")
+  chmod 0755 "$tool_dir"
+  install -m 0755 "$ROOT_DIR/stepanel" "$tool_dir/stepanel"
+  runuser -u "$APP_USER" -- "$tool_dir/stepanel" "$@" || status=$?
+  rm -rf -- "$tool_dir"
+  return "$status"
+}
+# Refuse a busy upgrade before package scripts or service changes can run.
+# Always clear the temporary drain; the transactional phase drains again
+# immediately before stopping the services to close the admission race.
+if [[ -f "$DATA_DIR/stepanel-control.db" ]] && systemctl is-active --quiet stepanel.service stepanel-worker.service; then
+  upgrade_cli upgrade-preflight "$DATA_DIR/stepanel-control.db" || exit 1
+  admission_status=0
+  upgrade_cli upgrade-drain begin "$DATA_DIR/stepanel-control.db" "${STEPANEL_UPGRADE_DRAIN_SECONDS:-900}" || admission_status=$?
+  upgrade_cli upgrade-drain end "$DATA_DIR/stepanel-control.db" || exit 1
+  (( admission_status == 0 )) || exit "$admission_status"
+fi
 INSTALL_JOURNAL_DIR=/var/lib/stepanel/install-journal
 if [[ -L /var/lib/stepanel || -L "$INSTALL_JOURNAL_DIR" ]]; then
   echo 'Refusing a symlinked installer journal path.' >&2
@@ -907,6 +940,7 @@ install_phase "selected web server package installed: $WEB_SERVER"
 install_journal_record activation started manual "normalizing web service activation after package install; package post-install service state may be changed"
 for web_service in apache2 httpd caddy lsws; do
   [[ "$web_service" == "$APACHE_SERVICE" ]] && continue
+  [[ " ${PRESERVED_INACTIVE_WEB_SERVICES[*]} " != *" $web_service "* ]] || continue
   if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *" $web_service "* ]]; then
     (( MIGRATE_WEB_SERVER == 1 )) || { echo 'Web server migration was not authorized.' >&2; exit 1; }
     install_journal_record activation started manual "migrating managed web service $web_service to $APACHE_SERVICE"
@@ -1241,19 +1275,7 @@ STEPANEL_SERVICES_STOPPED=0
 # tree need not be readable by that user. The copy sits beside the installed
 # release, whose filesystem must allow execution; /run and /tmp are often
 # mounted noexec.
-upgrade_cli() {
-  local tool_dir status=0 stale
-  # Copies left by an installer that was killed.
-  for stale in "$APP_DIR".upgrade-cli.*; do
-    if [[ -d $stale && ! -L $stale ]]; then rm -rf -- "$stale"; fi
-  done
-  tool_dir=$(mktemp -d "$APP_DIR.upgrade-cli.XXXXXX")
-  chmod 0755 "$tool_dir"
-  install -m 0755 "$ROOT_DIR/stepanel" "$tool_dir/stepanel"
-  runuser -u "$APP_USER" -- "$tool_dir/stepanel" "$@" || status=$?
-  rm -rf -- "$tool_dir"
-  return "$status"
-}
+
 
 backup_managed_target() {
   local target=$1 index backup existing=0

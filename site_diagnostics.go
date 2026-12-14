@@ -11,7 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cyberducttape/StePanel/internal/diagnostics"
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
+	"github.com/cyberducttape/StePanel/internal/state"
 )
 
 type siteTLSDiagnostic struct {
@@ -35,6 +37,7 @@ type siteWordPressDBProbe struct {
 	CollectedAt time.Time `json:"collected_at"`
 	Detail      string    `json:"detail"`
 	expiresAt   time.Time
+	generation  wordpressDBProbeGeneration
 	// configStamp is the wp-config.php the probe ran against.
 	configStamp string
 	// uncacheable marks a result that says nothing about the site (no
@@ -213,14 +216,19 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 	for {
 		config := a.wordpressConfigStamp(site)
 		a.wordpressDBProbeMu.Lock()
+		generation := a.wordpressDBProbeGenerationLocked(site)
+		if !generation.valid {
+			a.wordpressDBProbeMu.Unlock()
+			return siteWordPressDBProbe{Status: "unknown", CollectedAt: requested, Detail: "Shared database observation state is unavailable; retry after control-plane storage recovers."}
+		}
 		if !refresh {
-			if cached, ok := a.wordpressDBProbeCache[site]; ok && requested.Before(cached.expiresAt) && cached.configStamp == config {
+			if cached, ok := a.wordpressDBProbeCache[site]; ok && requested.Before(cached.expiresAt) && cached.configStamp == config && cached.generation == generation {
 				a.wordpressDBProbeMu.Unlock()
 				return cached
 			}
 		}
 		flight := a.wordpressDBProbeFlights[site]
-		if flight != nil && flight.generation != a.wordpressDBProbeGenerationLocked(site) {
+		if flight != nil && flight.generation != generation {
 			// Started before an invalidation: it may describe the database
 			// as it was. It finishes for the requests already waiting on it.
 			flight = nil
@@ -232,7 +240,7 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 				a.wordpressDBProbeMu.Unlock()
 				return siteWordPressDBProbe{Status: "unknown", CollectedAt: requested, Detail: "Application database checks are busy. Retry shortly."}
 			}
-			flight = &wordpressDBProbeFlight{done: make(chan struct{}), started: time.Now().UTC(), generation: a.wordpressDBProbeGenerationLocked(site)}
+			flight = &wordpressDBProbeFlight{done: make(chan struct{}), started: time.Now().UTC(), generation: generation}
 			if a.wordpressDBProbeFlights == nil {
 				a.wordpressDBProbeFlights = make(map[string]*wordpressDBProbeFlight)
 			}
@@ -255,7 +263,7 @@ func (a *App) siteWordPressDatabaseCheck(parent context.Context, site string, re
 		a.wordpressDBProbeMu.Lock()
 		current := a.wordpressDBProbeGenerationLocked(site)
 		a.wordpressDBProbeMu.Unlock()
-		if current != flight.generation {
+		if !current.valid || current != flight.generation {
 			return siteWordPressDBProbe{Status: "unknown", CollectedAt: requested, Detail: "The database changed during this observation. Retry the check."}
 		}
 		return flight.result
@@ -282,12 +290,25 @@ type wordpressDBProbeFlight struct {
 // of that site finishes.
 type wordpressDBProbeGeneration struct {
 	global, site uint64
+	shared       int64
+	valid        bool
 }
 
 // wordpressDBProbeGenerationLocked returns site's current generation.
 // Caller holds wordpressDBProbeMu.
 func (a *App) wordpressDBProbeGenerationLocked(site string) wordpressDBProbeGeneration {
-	return wordpressDBProbeGeneration{global: a.wordpressDBProbeGlobalGen, site: a.wordpressDBProbeSiteGen[site]}
+	generation := wordpressDBProbeGeneration{global: a.wordpressDBProbeGlobalGen, site: a.wordpressDBProbeSiteGen[site], valid: true}
+	if a.Jobs != nil && a.Jobs.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		value, err := diagnostics.Generation(ctx, a.Jobs.db)
+		if err != nil {
+			generation.valid = false
+		} else {
+			generation.shared = value
+		}
+	}
+	return generation
 }
 
 // wordpressConfigStamp identifies the site's current wp-config.php (inode,
@@ -316,6 +337,7 @@ func (a *App) wordpressConfigStamp(site string) string {
 // invalidateWordPressDBProbe drops the cached probe of site, and any probe
 // of it already running.
 func (a *App) invalidateWordPressDBProbe(site string) {
+	a.persistWordPressDBInvalidation()
 	a.wordpressDBProbeMu.Lock()
 	defer a.wordpressDBProbeMu.Unlock()
 	if a.wordpressDBProbeSiteGen == nil {
@@ -332,6 +354,7 @@ func (a *App) invalidateWordPressDBProbe(site string) {
 // invalidateAllWordPressDBProbes drops every cached probe, and every probe
 // already running.
 func (a *App) invalidateAllWordPressDBProbes() {
+	a.persistWordPressDBInvalidation()
 	a.wordpressDBProbeMu.Lock()
 	defer a.wordpressDBProbeMu.Unlock()
 	a.wordpressDBProbeGlobalGen++
@@ -343,6 +366,7 @@ func (a *App) runWordPressDBProbeFlight(ctx context.Context, site string, flight
 	config := a.wordpressConfigStamp(site)
 	probe := a.runWordPressDBProbe(ctx, site, flight.started)
 	probe.configStamp = config
+	probe.generation = flight.generation
 	probe.expiresAt = flight.started.Add(wordpressDBProbeCacheTTL)
 	a.wordpressDBProbeMu.Lock()
 	defer a.wordpressDBProbeMu.Unlock()
@@ -439,7 +463,7 @@ var runWordPressDBCheck = runWordPress
 func classifyWordPressDBProbe(ctx context.Context, err error) (string, string) {
 	switch {
 	case err == nil:
-		return "connected", "WP-CLI db check succeeded using this site's configured WordPress database credentials; this proves connectivity and a successful table check at the sample time."
+		return "connected", "Tenant WP-CLI reported a successful connection and table check using this site's database configuration; this observation is not independent database verification."
 	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
 		return "unknown", "The application database check did not finish in time, so it is inconclusive: this does not mean the database or its credentials are wrong. The server may be busy; retry the check in a moment."
 	case errors.Is(err, errWordPressBrokerUnavailable):
@@ -539,4 +563,15 @@ func (a *App) inspectSiteCertificate(ctx context.Context, site, domain, routeSta
 		status = rootbroker.InspectCertificate(rootbroker.CertbotStoreRoot, domain, time.Now())
 	}
 	return siteTLSDiagnostic{Domain: domain, RouteState: routeState, Status: status.Status, NotAfter: status.NotAfter, DaysLeft: status.DaysLeft, Detail: status.Detail, Fingerprint: status.SHA256}
+}
+
+func (a *App) persistWordPressDBInvalidation() {
+	if a.Jobs == nil || a.Jobs.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := diagnostics.Invalidate(ctx, a.Jobs.db); err != nil {
+		a.observeStateError(state.NewPersistenceError("diagnostic_generation", err, "database observations may be stale until shared invalidation can be persisted"))
+	}
 }

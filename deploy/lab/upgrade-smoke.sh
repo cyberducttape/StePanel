@@ -220,6 +220,7 @@ interrupt_candidate_install() {
     echo "installer committed before it was killed; the interruption was not exercised" >&2
     return 1
   fi
+  interrupted_journal=$journal
   echo "candidate installer killed at phase $phase; journal $journal:"
   cut -f2-4 "$journal"
 }
@@ -258,6 +259,23 @@ if (( resume )); then
   # The previous or partly upgraded panel may or may not be running; the
   # rerun below must converge either way.
   systemctl --no-pager --plain list-units 'stepanel*' || true
+fi
+
+# A hard kill requires the documented operator-reviewed recovery flow.
+# First prove that the guard refuses a plain retry, then verify the seeded
+# customer data and control-plane integrity before acknowledging this exact
+# deliberately interrupted transaction. Never acknowledge an unknown journal.
+if [[ -n $interrupt_at ]] || (( resume )); then
+  [[ -n ${interrupted_journal:-} && -f $interrupted_journal && ! -L $interrupted_journal ]] || { echo 'missing interrupted journal; operator investigation required' >&2; exit 1; }
+  ! grep -q $'\tcommit\tcomplete\t' "$interrupted_journal" || { echo 'cannot recover a committed interruption fixture' >&2; exit 1; }
+  if (cd "$candidate_root" && ./install.sh --unsafe-lab --dry-run) > /tmp/stepanel-interruption-refusal.log 2>&1; then
+    echo 'unreviewed interrupted transaction was incorrectly accepted' >&2; exit 1
+  fi
+  grep -Fq 'Installation state is ambiguous' /tmp/stepanel-interruption-refusal.log || { cat /tmp/stepanel-interruption-refusal.log >&2; exit 1; }
+  assert_populated_upgrade_fixture
+  "$candidate_root/stepanel" restore-control-plane /var/lib/ste-panel/stepanel-control.db --dry-run
+  printf 'ACKNOWLEDGE %s\ny\n' "$(basename -- "$interrupted_journal")" | "$candidate_root/stepanelctl" install acknowledge-recovery
+  grep -q $'\trecovery\tacknowledged\t' "$interrupted_journal" || { echo 'recovery review was not recorded' >&2; exit 1; }
 fi
 
 cd "$candidate_root"

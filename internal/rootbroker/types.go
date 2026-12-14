@@ -2,6 +2,7 @@ package rootbroker
 
 import (
 	"encoding/json"
+	"github.com/cyberducttape/StePanel/internal/diagnostics"
 
 	"github.com/cyberducttape/StePanel/internal/operations"
 )
@@ -156,10 +157,11 @@ type WordPressResponse struct {
 
 // Response is the top-level RPC response sent back to the app.
 type Response struct {
-	ErrorCategory string          `json:"error_category,omitempty"`
-	OK            bool            `json:"ok"`
-	Error         string          `json:"error,omitempty"`
-	Details       json.RawMessage `json:"details,omitempty"` // Operation-specific response
+	Observation   *diagnostics.WordPressObservation `json:"observation,omitempty"`
+	ErrorCategory string                            `json:"error_category,omitempty"`
+	OK            bool                              `json:"ok"`
+	Error         string                            `json:"error,omitempty"`
+	Details       json.RawMessage                   `json:"details,omitempty"` // Operation-specific response
 }
 
 // --- Site Operations ---

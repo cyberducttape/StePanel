@@ -36,7 +36,14 @@ func runWordPress(ctx context.Context, cfg Config, request rootbroker.WordPressR
 			return rootbroker.WordPressResponse{}, fmt.Errorf("%w: %w", errWordPressBrokerUnavailable, err)
 		}
 		if !response.OK {
+			if !response.Observation.ValidFor(response.ErrorCategory) {
+				return rootbroker.WordPressResponse{}, fmt.Errorf("%w: unverified diagnostic response", errWordPressBrokerUnavailable)
+			}
 			switch response.ErrorCategory {
+			case "database_permissions":
+				return rootbroker.WordPressResponse{}, errors.New("Tenant WP-CLI reported database permissions failure; independently verify before changing privileges")
+			case "database_tables":
+				return rootbroker.WordPressResponse{}, errors.New("Tenant WP-CLI reported table check failure; independently verify before any repair")
 			case "database_authentication":
 				return rootbroker.WordPressResponse{}, errors.New("WordPress database authentication failed")
 			case "database_missing":

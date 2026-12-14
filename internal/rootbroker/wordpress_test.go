@@ -222,6 +222,9 @@ func TestBrokerWordPressDatabaseErrorResponses(t *testing.T) {
 		{"ERROR 1049 (42000): Unknown database 'demo'", "database_missing", 1},
 		{"ERROR 2002 (HY000): Can't connect to local server", "database_unavailable", 1},
 		{"ERROR 2003 (HY000): Connection refused", "database_unavailable", 1},
+		{"ERROR 1044 (42000): Access denied to database", "database_permissions", 1},
+		{"ERROR 1194 (HY000): Table is marked as crashed", "database_tables", 1},
+		{"unexpected subprocess output", "execution", 1},
 		{"permission denied", "execution", 1},
 		{"mysql: command not found", "execution", 127},
 		{"refusing: invalid site", "execution", 1},
@@ -243,7 +246,7 @@ func TestBrokerWordPressDatabaseErrorResponses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if response.OK || response.ErrorCategory != tc.category {
+			if response.OK || response.ErrorCategory != tc.category || !response.Observation.ValidFor(tc.category) {
 				t.Fatalf("response = %+v, want %s", response, tc.category)
 			}
 		})

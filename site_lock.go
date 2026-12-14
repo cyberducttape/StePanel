@@ -241,7 +241,7 @@ func (a *App) acquireSiteMutationLocksContext(ctx context.Context, keys ...strin
 // is done. Keys that are not site names drop nothing.
 func (a *App) releaseDroppingSiteProbes(release func(), keys ...string) func() {
 	return func() {
-		release()
+		defer release()
 		for _, key := range keys {
 			a.invalidateWordPressDBProbe(key)
 		}

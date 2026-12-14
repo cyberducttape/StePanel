@@ -19,18 +19,11 @@
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo 'must run as root' >&2; exit 1; }
-# Isolate cleanup from mounts propagated by other host processes. Existing
-# mounts remain visible and are rejected by the topology checks below.
-if [[ ${1:-} == --private-mounts ]]; then
-  shift
-elif [[ ${1:-} == account-delete || ${1:-} == account-ensure ]]; then
-  command -v unshare >/dev/null 2>&1 || { echo 'Account operations require unshare (util-linux); install it and retry.' >&2; exit 78; }
-  if ! unshare --mount --propagation private -- true; then
-    echo 'Account operations require a private mount namespace. This host or container denies mount namespace creation; enable mount namespace support (CAP_SYS_ADMIN and systemd RestrictNamespaces=mnt), or use a supported KVM guest. No account changes were made.' >&2
-    exit 78
-  fi
-  exec unshare --mount --propagation private -- "$0" --private-mounts "$@"
-fi
+# The namespace is entered only after acquiring the lifecycle lock. The
+# inherited descriptor keeps that lock held across unshare and exec.
+account_private_mounts=0
+if [[ ${1:-} == --private-mounts ]]; then account_private_mounts=1; shift; fi
+account_original_args=("$@")
 cd /
 location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
@@ -49,14 +42,28 @@ valid_name() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ && $1 != root && $1 != sp-* && 
 
 # account_sites USER lists the sites whose location record names USER.
 account_sites() {
-  local user=$1 record
-  [[ -d $stepanel_site_registry ]] || return 0
-  for record in "$stepanel_site_registry"/*/location; do
-    [[ -f $record && ! -L $record ]] || continue
-    if grep -Fxq -- "user=$user" "$record"; then
-      basename "$(dirname "$record")"
-    fi
-  done
+  local user=$1 record site entries content key value owner directory
+  [[ -d $stepanel_site_registry && ! -L $stepanel_site_registry && -r $stepanel_site_registry && -x $stepanel_site_registry && $(stat -c '%u:%a' -- "$stepanel_site_registry") == 0:755 ]] || { echo 'Cannot verify account sites: registry missing or unsafe' >&2; return 1; }
+  entries=$(find "$stepanel_site_registry" -mindepth 1 -maxdepth 1 -printf '%f\n') || return 1
+  [[ -n $entries ]] || return 0
+  while IFS= read -r site; do
+    [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'Malformed site registry entry' >&2; return 1; }
+    record="$stepanel_site_registry/$site/location"
+    [[ -d $stepanel_site_registry/$site && ! -L $stepanel_site_registry/$site && $(stat -c '%u:%a' -- "$stepanel_site_registry/$site") == 0:755 && -f $record && ! -L $record && -r $record && $(stat -c '%u:%a' -- "$record") == 0:644 ]] || { echo "Cannot verify site record $site" >&2; return 1; }
+    content=$(cat -- "$record") || return 1
+    owner= directory=
+    while IFS='=' read -r key value; do
+      case $key in
+        user) [[ -z $owner && $value =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || return 1; owner=$value ;;
+        directory) [[ -z $directory && $value =~ ^[a-z0-9._-]+$ && $value != .* && $value != *..* ]] || return 1; directory=$value ;;
+        *) echo "Malformed site record $site" >&2; return 1 ;;
+      esac
+    done <<<"$content"
+    [[ -n $owner && -n $directory && $owner != root && $owner != sp-* && $owner != stepanel* && $owner != systemd-* ]] || { echo "Incomplete or foreign site record $site" >&2; return 1; }
+    (( ${#directory} <= 253 )) || return 1
+    [[ $directory == public_html || $directory =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || return 1
+    [[ $owner != "$user" ]] || printf '%s\n' "$site"
+  done <<<"$entries"
 }
 
 ensure_registry() {
@@ -122,9 +129,10 @@ login_defs_min() {
 # the nologin shell). A home, if present, is a real directory owned by the
 # user or by root (useradd creates it as root before handing it over).
 partial_account_removable() {
-  local user=$1 entry uid gid home shell group owner
+  local user=$1 entry uid gid home shell group owner sites
   account_creation_marker "$user" || return 1
-  [[ -z $(account_sites "$user") ]] || return 1
+  sites=$(account_sites "$user") || return 1
+  [[ -z $sites ]] || return 1
   entry=$(getent passwd "$user") || return 1
   IFS=: read -r _ _ uid gid _ home shell <<<"$entry"
   [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || return 1
@@ -167,15 +175,15 @@ stepanel_mountinfo=/proc/self/mountinfo
 # other mount, whether or not they share DIR's filesystem. An unreadable
 # mount table is reported as a mount, so nothing is removed on a guess.
 home_mounts() {
-  local dir=$1 escaped
-  [[ -r $stepanel_mountinfo ]] || { echo "$dir (the mount table could not be read)"; return 0; }
+  local dir=$1 escaped table=${2:-$stepanel_mountinfo}
+  [[ -r $table ]] || { echo "$dir (the mount table could not be read)"; return 0; }
   # /proc/self/mountinfo escapes space, tab, newline and backslash in octal.
   escaped=${dir//\\/\\134}
   escaped=${escaped// /\\040}
   escaped=${escaped//$'\t'/\\011}
   escaped=${escaped//$'\n'/\\012}
   # Passed through the environment: awk -v would undo the escapes.
-  STEPANEL_MOUNT_DIR=$escaped awk '{ dir = ENVIRON["STEPANEL_MOUNT_DIR"] } $5 == dir || index($5, dir "/") == 1 { print $5 }' "$stepanel_mountinfo"
+  STEPANEL_MOUNT_DIR=$escaped awk '{ dir = ENVIRON["STEPANEL_MOUNT_DIR"] } $5 == dir || $5 == dir "\\040(deleted)" || index($5, dir "/") == 1 { print $5 }' "$table"
 }
 
 # refuse_mounted DIR fails, naming the mounts, while storage is mounted at
@@ -189,6 +197,14 @@ refuse_mounted() {
     echo "Unable to verify mount topology for $1" >&2
     return 1
   fi
+  # PID 1 represents the host-visible topology, including a mount that
+  # appeared after this operation entered its private namespace.
+  local host_mounts
+  if ! host_mounts=$(home_mounts "$1" /proc/1/mountinfo); then
+    echo "Unable to verify host mount topology for $1" >&2
+    return 1
+  fi
+  mounts+=$host_mounts
   [[ -n $mounts ]] || return 0
   echo "refusing to remove $1: storage is mounted at $(tr '\n' ' ' <<<"$mounts")- unmount it, then run the operation again" >&2
   return 1
@@ -204,6 +220,7 @@ remove_partial_account() {
   pkill -KILL -u "$user" 2>/dev/null || true
   if [[ -d $home && ! -L $home ]]; then
     rm -rf --one-file-system -- "$home"
+    refuse_mounted "$home" || return 1
   fi
   userdel "$user"
   if getent group "$user" >/dev/null && partial_group_removable "$user"; then
@@ -231,10 +248,21 @@ remove_partial_account() {
 account_lock_file=/run/stepanel-userctl.lock
 account_lock_wait=30
 account_placement_lock_wait=12
+account_enter_namespace() {
+  command -v unshare >/dev/null 2>&1 || { echo 'Account operations require unshare (util-linux); install it and retry.' >&2; exit 78; }
+  if ! unshare --mount --propagation private -- true; then
+    echo 'Account operations require a private mount namespace. This host or container denies mount namespace creation; enable mount namespace support (CAP_SYS_ADMIN and systemd RestrictNamespaces=mnt). No account changes were made.' >&2
+    exit 78
+  fi
+  exec unshare --mount --propagation private -- "$0" --private-mounts "${account_original_args[@]}"
+}
+
 account_lock() {
+  (( account_private_mounts == 0 )) || return 0
   [[ ! -L $account_lock_file ]] || { echo 'the account lock file is unsafe' >&2; exit 1; }
   exec 9>>"$account_lock_file"
   flock -w "${1:-$account_lock_wait}" 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
+  if [[ $action == account-ensure || $action == account-delete ]]; then account_enter_namespace; fi
 }
 
 # repair_interrupted_creation USER removes what an interrupted account-ensure
@@ -243,7 +271,9 @@ account_lock() {
 # may be partly removed); an interrupted creation is removed only while the
 # account is incomplete.
 repair_interrupted_creation() {
-  local user=$1
+  local user=$1 inventory remains
+  inventory=$(account_sites "$user") || return 1
+  [[ -z $inventory ]] || return 0
   if getent passwd "$user" >/dev/null; then
     if { account_deletion_marker "$user" || ! stepanel_account_user_valid "$user"; } && partial_account_removable "$user"; then
       remove_partial_account "$user" || exit 1
@@ -254,9 +284,8 @@ repair_interrupted_creation() {
   fi
   if account_deletion_marker "$user" && ! getent passwd "$user" >/dev/null; then
     remove_deleted_home "$user" || return 1
-    if [[ -z $(account_deletion_remains "$user") ]]; then
-      complete_account_deletion "$user"
-    fi
+    remains=$(account_deletion_remains "$user") || return 1
+    if [[ -z $remains ]]; then complete_account_deletion "$user"; fi
   fi
 }
 
@@ -280,8 +309,11 @@ remove_deleted_home() {
 # or nothing once its Unix user, its private group and its home are all
 # gone. It is the single definition of a finished deletion.
 account_deletion_remains() {
-  local user=$1 home="$stepanel_home_root/$1"
-  if getent passwd "$user" >/dev/null; then
+  local user=$1 home="$stepanel_home_root/$1" inventory
+  inventory=$(account_sites "$user") || return 1
+  if [[ -n $inventory ]]; then
+    echo "account $user still has site placement records; verify and remove its sites first"
+  elif getent passwd "$user" >/dev/null; then
     echo "account $user was not fully removed: Unix user $user still exists; run account-delete again"
   elif getent group "$user" >/dev/null; then
     echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again"
@@ -300,7 +332,7 @@ account_deletion_remains() {
 # Every deletion and recovery path finishes through it.
 complete_account_deletion() {
   local remains
-  remains=$(account_deletion_remains "$1")
+  remains=$(account_deletion_remains "$1") || return 1
   if [[ -n $remains ]]; then
     printf '%s\n' "$remains" >&2
     return 1
@@ -372,13 +404,16 @@ case "$action" in
     if ! getent passwd "$user" >/dev/null; then
       if account_deletion_marker "$user"; then
         complete_account_deletion "$user" || exit 1
-      elif ! getent group "$user" >/dev/null; then
+      else
+        # Never adopt or remove unjournaled residual storage or groups.
+        remains=$(account_deletion_remains "$user") || exit 1
+        [[ -z $remains ]] || { echo "Incomplete account cleanup requires ownership verification: $remains" >&2; exit 1; }
         finish_account_creation "$user"
       fi
       exit 0
     fi
     stepanel_account_user_valid "$user" || { echo "refusing to delete $user: not a StePanel hosting account" >&2; exit 1; }
-    remaining=$(account_sites "$user")
+    remaining=$(account_sites "$user") || exit 1
     [[ -z $remaining ]] || { echo "account $user still has sites: $(tr '\n' ' ' <<<"$remaining")" >&2; exit 1; }
     home="$stepanel_home_root/$user"
     # Refused before the deletion is committed, so the account stays whole.
@@ -391,6 +426,7 @@ case "$action" in
       # Checked again: a mount made since keeps the home and the marker.
       refuse_mounted "$home" || exit 1
       rm -rf --one-file-system -- "$home"
+      refuse_mounted "$home" || exit 1
     fi
     # userdel can report a failure after removing the user (for example a
     # private group it had to keep); what counts is the state checked below.

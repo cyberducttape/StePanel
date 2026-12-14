@@ -15,3 +15,12 @@ install_preflight_systemd() {
   fi
   printf '%s' 'systemd manager detected'
 }
+
+install_preflight_mount_namespace() {
+  command -v unshare >/dev/null 2>&1 || { printf '%s' 'Account provisioning requires unshare; install util-linux.'; return 1; }
+  unshare --mount --propagation private -- true 2>/dev/null || {
+    printf '%s' 'Account provisioning requires private mount namespaces. This host denies them; ask the VPS provider to enable CAP_SYS_ADMIN/mount namespaces or use a compatible guest.'
+    return 1
+  }
+  printf '%s' 'private mount namespace creation supported'
+}

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/cyberducttape/StePanel/internal/diagnostics"
 	"github.com/cyberducttape/StePanel/internal/domainname"
 	stepanelhelper "github.com/cyberducttape/StePanel/internal/helper"
 	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
@@ -266,7 +267,8 @@ func (b *Broker) handleWordPressRequest(ctx context.Context, req *WordPressReque
 		}
 		result.Active = active
 	} else if runErr != nil {
-		return &Response{OK: false, ErrorCategory: wordPressDBErrorCategory(ctx, req.Action, runErr, string(stderr)), Error: fmt.Sprintf("WordPress %s failed: %v: %s", req.Action, runErr, strings.TrimSpace(string(stderr)))}, nil
+		category := wordPressDBErrorCategory(ctx, req.Action, runErr, string(stderr))
+		return &Response{OK: false, ErrorCategory: category, Observation: diagnostics.TenantWordPress(category), Error: fmt.Sprintf("WordPress %s failed: %v: %s", req.Action, runErr, strings.TrimSpace(string(stderr)))}, nil
 	}
 	details, err := json.Marshal(result)
 	if err != nil {
@@ -277,7 +279,7 @@ func (b *Broker) handleWordPressRequest(ctx context.Context, req *WordPressReque
 
 // Only known database client error codes from a completed db-check are
 // database failures. Helper refusals and inability to execute stay unknown.
-var wordPressDBErrorCode = regexp.MustCompile(`(?m)^ERROR (1045|1049|2002|2003|2005|2006|2013) (?:\([0-9A-Z]+\))?:?`)
+var wordPressDBErrorCode = regexp.MustCompile(`(?m)^ERROR (1044|1045|1049|1142|1143|1194|145|1034|2002|2003|2005|2006|2013) (?:\([0-9A-Z]+\))?:?`)
 
 func wordPressDBErrorCategory(ctx context.Context, action string, err error, stderr string) string {
 	if ctx.Err() != nil {
@@ -292,6 +294,10 @@ func wordPressDBErrorCategory(ctx context.Context, action string, err error, std
 		return "execution"
 	}
 	switch match[1] {
+	case "1044", "1142", "1143":
+		return "database_permissions"
+	case "1194", "145", "1034":
+		return "database_tables"
 	case "1045":
 		return "database_authentication"
 	case "1049":

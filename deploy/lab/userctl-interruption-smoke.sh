@@ -125,6 +125,7 @@ unmount_under() {
 cleanup() {
   local status=$? user i site
   set +e
+  if [[ -n ${registry_saved:-} && -d $registry_saved ]]; then mv -- "$registry_saved" "$registry"; fi
   # Newest first: a fixture user goes before the group it uses.
   for (( i = ${#names[@]} - 1; i >= 0; i-- )); do
     user=${names[i]}
@@ -336,6 +337,42 @@ blocked_in_flock() {
   done
   return 1
 }
+# Inventory disappearance must preserve an account and its site data.
+name 14; u=$REPLY; ensure "$u"
+site="uiinventory-$suffix"; sites+=("$site")
+"$helper" place "$site" "$u" main public_html >/dev/null
+printf 'keep\n' > "$home_root/$u/customer-data"
+before=$(fingerprint "$u")
+registry_saved="$registry.unavailable-$suffix"
+mv -- "$registry" "$registry_saved"
+status=0
+"$helper" account-delete "$u" >"$work/inventory.out" 2>&1 || status=$?
+mv -- "$registry_saved" "$registry"; registry_saved=
+(( status != 0 )) || fail 'missing registry allowed account deletion'
+[[ $(fingerprint "$u") == "$before" && $(cat "$home_root/$u/customer-data") == keep ]] || fail 'missing registry changed the account or customer data'
+"$helper" unplace "$site" "$u" >/dev/null
+delete "$u"; assert_absent "$u"
+pass 'missing site inventory fails closed without changing identity, home or data'
+
+# A bind mount created while deletion waits must be visible once its lock
+# is acquired. This exercises the real kernel and installed helper.
+name 15; u=$REPLY; ensure "$u"
+mkdir -p "$work/late-mount-source" "$home_root/$u/late-mount"
+printf 'keep\n' > "$work/late-mount-source/keep"
+exec 8>>"$account_lock_file"; flock -w 30 8 || fail 'could not lock for late-mount drill'
+"$helper" account-delete "$u" >"$work/late-mount.out" 2>&1 8>&- & late_pid=$!
+blocked_in_flock "$late_pid" || fail 'late-mount deletion did not wait for lifecycle lock'
+mount --bind "$work/late-mount-source" "$home_root/$u/late-mount"
+exec 8>&-
+status=0; wait "$late_pid" || status=$?
+(( status != 0 )) || fail 'deletion succeeded with a host-visible late bind mount'
+getent passwd "$u" >/dev/null || fail 'late bind mount did not preserve Unix identity'
+[[ $(cat "$work/late-mount-source/keep") == keep ]] || fail 'late bind mount lost source data'
+mountpoint -q "$home_root/$u/late-mount" || fail 'late bind mount disappeared from host topology'
+umount "$home_root/$u/late-mount"
+delete "$u"; assert_absent "$u"
+pass 'mount created while waiting is preserved and deletion is refused'
+
 placed=0 refused=0 contended=0
 for (( round = 1; round <= 6; round++ )); do
   name "$(( 20 + round ))"; u=$REPLY

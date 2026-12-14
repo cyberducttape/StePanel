@@ -52,6 +52,26 @@ for release in v0.6.0 v0.7.0; do
       fi
     done
   done
+  # Loaded-unit evidence is mandatory for marked and unmarked installs.
+  loaded_unit="$base/etc/systemd/system/caddy.service"
+  printf '[Service]\nExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile\n' > "$loaded_unit"
+  printf 'import /etc/caddy/stepanel.d/*.caddy\n' > "$base/etc/caddy/Caddyfile"
+  systemctl() {
+    case $4 in
+      FragmentPath) printf '%s\n' "$loaded_unit" ;;
+      DropInPaths) printf '\n' ;;
+      ExecStart) printf '/usr/bin/caddy run --config /etc/caddy/Caddyfile\n' ;;
+      *) return 1 ;;
+    esac
+  }
+  install_web_service_managed caddy "$base/env" "$app" "$fixture_data" "$base"
+  printf 'STEPANEL_WEB_SERVER_MANAGED="caddy"\n' >> "$base/env"
+  install_web_service_managed caddy "$base/env" "$app" "$fixture_data" "$base"
+  foreign_path=$loaded_unit; foreign_uid=4242
+  if install_web_service_managed caddy "$base/env" "$app" "$fixture_data" "$base"; then exit 1; fi
+  foreign_path=
+  sed -i 's@stepanel.d/\*.caddy@foreign/*.caddy@' "$base/etc/caddy/Caddyfile"
+  if install_web_service_managed caddy "$base/env" "$app" "$fixture_data" "$base"; then exit 1; fi
   for path in "$app/stepanel" "$base/etc/systemd/system/stepanel.service" "$base/etc/caddy/stepanel.d/panel.caddy" "$fixture_data"; do
     foreign_path=$path; foreign_uid=4242
     if install_legacy_web_service_managed caddy "$base/env" "$app" "$fixture_data" "$base"; then
