@@ -1301,3 +1301,31 @@ func TestOriginCertificateEvidenceFollowsTheTransport(t *testing.T) {
 		t.Fatalf("over verified HTTPS an uninspected certificate did not block: %q", block)
 	}
 }
+
+func TestDatabaseAndSpoolFailureCannotReviveConfirmationAfterRestart(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	blocker := filepath.Join(t.TempDir(), "unavailable-storage")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.Config.RecoveryRoot = blocker
+	failVisitorWithdrawalSaves(t)
+	stubDomainLookup(t, "198.51.100.8")
+	getDomainConnection(t, app, "customer")
+	if storedRoute(t, app).VisitorAccessVerifiedAt.IsZero() {
+		t.Fatal("database failure was not exercised")
+	}
+	// New application instance loses the entire in-memory withdrawal ledger.
+	// The persisted route still carries its old confirmation; spool reads and
+	// writes remain unavailable, as after a restart during a storage outage.
+	restarted := &App{Config: app.Config, Routes: app.Routes, Metrics: &Metrics{}}
+	count, err := restarted.loadPendingVisitorWithdrawals()
+	if err == nil || count == 0 {
+		t.Fatalf("unavailable ledger: count=%d error=%v", count, err)
+	}
+	stubDomainLookup(t, "203.0.113.20")
+	result := restarted.observeDomainConnection(context.Background(), storedRoute(t, app), domainNetworkDirect)
+	if result.Readiness.Ready || result.Readiness.VisitorAccess != "stale" {
+		t.Fatalf("restart revived an untrusted confirmation: %+v", result.Readiness)
+	}
+}

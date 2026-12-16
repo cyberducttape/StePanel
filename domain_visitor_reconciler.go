@@ -322,15 +322,34 @@ func (a *App) loadPendingVisitorWithdrawals() (int, error) {
 		return 0, nil
 	}
 	dir, err := safePath(a.Config.RecoveryRoot, visitorWithdrawalSpoolDir)
-	if err != nil {
-		return 0, err
+	var entries []os.DirEntry
+	if err == nil {
+		entries, err = os.ReadDir(dir)
 	}
-	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("read visitor withdrawal spool: %w", err)
+		// Missing access to the whole ledger is broader than an unreadable
+		// record: any persisted confirmation may have been withdrawn.
+		now := time.Now().UTC()
+		a.visitorPending.mu.Lock()
+		if a.visitorPending.pending == nil {
+			a.visitorPending.pending = map[string]*pendingVisitorWithdrawal{}
+		}
+		if a.Routes != nil {
+			for _, route := range a.Routes.list() {
+				if route.VisitorAccessVerifiedAt.IsZero() {
+					continue
+				}
+				c := visitorContradiction{Route: route.Name, Site: route.Site, Domain: route.Domain, VerifiedAt: route.VisitorAccessVerifiedAt, ConfirmedEvidence: route.VisitorAccessEvidence, ObservedAt: now, Reason: "the withdrawal ledger could not be inspected after restart, so this confirmation cannot be trusted."}
+				a.visitorPending.pending[c.Route] = &pendingVisitorWithdrawal{c: c, heldAt: now}
+			}
+		}
+		a.publishVisitorWithdrawalMetricsLocked()
+		count := len(a.visitorPending.pending)
+		a.visitorPending.mu.Unlock()
+		return count, fmt.Errorf("read visitor withdrawal spool: %w", err)
 	}
 	var routesByFile map[string]RouteDesired
 	routeForFile := func(name string) (RouteDesired, bool) {
