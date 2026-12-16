@@ -225,6 +225,7 @@ jobs:
           bash scripts/test-userctl-namespace-prerequisite.sh
           bash scripts/test-python-listener-ownership.sh
           bash scripts/test-upgrade-admission.sh
+          bash scripts/test-upgrade-rclone-source.sh
           bash scripts/test-userctl-interrupted-creation.sh
       - run: bash scripts/test-env-exec.sh
       - name: Lint shell scripts
