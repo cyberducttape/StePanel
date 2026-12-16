@@ -54,6 +54,12 @@ fail() {
   local account
   for account in "${names[@]}"; do
     echo "--- lifecycle evidence: $account ---" >&2
+    if [[ -e $markers/$account || -L $markers/$account ]]; then
+      stat -c 'marker type=%F mode=%a uid=%u gid=%g size=%s' -- "$markers/$account" >&2 2>/dev/null || :
+      od -An -tx1 -- "$markers/$account" >&2 2>/dev/null || :
+    else
+      echo 'marker absent' >&2
+    fi
     cat "$markers/$account" >&2 2>/dev/null || :
     getent passwd "$account" >&2 || :
     getent group "$account" >&2 || :
@@ -265,6 +271,20 @@ delete "$u"; assert_absent "$u"
 [[ -e $shared/keep ]] || fail 'the bind-mount source lost its data during recovery'
 pass 'storage mounted in a home: delete refused at the home, inside it and for a same-filesystem bind mount, normal and interrupted; mounted data kept; deletion finished once unmounted'
 
+# A kill inside shadow-utils can remove the account's private group while
+# leaving its passwd entry. The creation token must still prove the identity
+# after the home is gone; a simple group-membership check cannot recover it.
+name 18; u=$REPLY
+ensure "$u"; assert_complete "$u"
+comment=$(getent passwd "$u" | cut -d: -f5)
+[[ $comment =~ ^StePanel\ hosting\ account\ ([0-9a-f]{32})$ ]] || fail 'new account has no creation identity token'
+printf 'create %s\n' "${BASH_REMATCH[1]}" > "$markers/$u"
+groupdel -f "$u"
+[[ -z $(getent group "$u" || true) ]] || fail 'could not stage a missing private group'
+rm -rf --one-file-system -- "$home_root/$u"
+delete "$u"; assert_absent "$u"
+pass 'journaled creation recovered a passwd entry after its private group and home disappeared'
+
 # 8. Random SIGKILL of the real helper during ensure, then during delete.
 # Kill delays are drawn from the measured duration of an uninterrupted run,
 # and every attempt's exit status is classified: completed (0), killed
@@ -278,10 +298,23 @@ interrupted=0 completed=0
 # attempt ACTION MAX_MS: run ACTION under a SIGKILL timer drawn from
 # [5 ms, MAX_MS) and classify the outcome.
 attempt() {
-  local action=$1 max_ms=$2 delay status=0
+  local action=$1 max_ms=$2 delay status=0 marker_state user_state group_state home_state
+  random_state() {
+    marker_state=absent
+    if [[ -f $markers/$u && ! -L $markers/$u ]]; then
+      marker_state=creation
+      [[ $(head -c 7 -- "$markers/$u") != delete ]] || marker_state=deletion
+    fi
+    user_state=absent; getent passwd "$u" >/dev/null && user_state=present
+    group_state=absent; getent group "$u" >/dev/null && group_state=present
+    home_state=absent; [[ ! -e $home_root/$u && ! -L $home_root/$u ]] || home_state=present
+    printf 'marker=%s user=%s group=%s home=%s' "$marker_state" "$user_state" "$group_state" "$home_state"
+  }
   (( max_ms > 10 )) || max_ms=10
   delay=$(awk -v r="$RANDOM" -v m="$max_ms" 'BEGIN { printf "%.3f", (5 + (r % (m - 5))) / 1000 }')
+  printf 'random before account-%s %s\n' "$action" "$(random_state)"
   timeout -s KILL "$delay" "$helper" "account-$action" "$u" >"$work/attempt.out" 2>&1 || status=$?
+  printf 'random after account-%s delay=%ss status=%s %s\n' "$action" "$delay" "$status" "$(random_state)"
   case $status in
     0) completed=$(( completed + 1 )) ;;
     124|137) interrupted=$(( interrupted + 1 )) ;;

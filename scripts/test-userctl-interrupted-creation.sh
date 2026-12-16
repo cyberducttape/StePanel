@@ -15,6 +15,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_creation_marker\(\) \{/,/^\}/
      /^begin_account_creation\(\) \{/,/^\}/
      /^account_deletion_marker\(\) \{/,/^\}/
+     /^account_journal_identity_valid\(\) \{/,/^\}/
      /^finish_account_creation\(\) \{/,/^\}/
      /^login_defs_min\(\) \{/,/^\}/
      /^partial_account_removable\(\) \{/,/^\}/
@@ -26,7 +27,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
-for name in account_sites account_creation_marker begin_account_creation account_deletion_marker finish_account_creation login_defs_min \
+for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_journal_identity_valid finish_account_creation login_defs_min \
   partial_account_removable partial_group_removable home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
   remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
@@ -75,7 +76,16 @@ getent() {
   if [[ -z $key ]]; then cat "$file"; return 0; fi
   awk -F: -v key="$key" '$1 == key || $3 == key { print; found = 1; exit } END { exit !found }' "$file"
 }
-userdel() { echo "userdel $1" >> "$calls"; awk -F: -v u="$1" '$1 != u' "$passwd_db" > "$passwd_db.new" && mv "$passwd_db.new" "$passwd_db"; }
+userdel() {
+  echo "userdel $1" >> "$calls"
+  if [[ ${interrupt_userdel:-0} == 1 ]]; then
+    # A real SIGKILL can land after shadow-utils removed the private group
+    # while its passwd entry still exists (Rocky KVM recovery drill).
+    awk -F: -v u="$1" '$1 != u' "$group_db" > "$group_db.new" && mv "$group_db.new" "$group_db"
+    return 137
+  fi
+  awk -F: -v u="$1" '$1 != u' "$passwd_db" > "$passwd_db.new" && mv "$passwd_db.new" "$passwd_db"
+}
 groupdel() { echo "groupdel $1" >> "$calls"; awk -F: -v g="$1" '$1 != g' "$group_db" > "$group_db.new" && mv "$group_db.new" "$group_db"; }
 pkill() { :; }
 sync() { :; }
@@ -96,6 +106,7 @@ partial() {
   printf '%s:x:%s:\n' "$1" "$uid" >> "$group_db"
 }
 marker() { mkdir -p "$account_creation_markers"; : > "$account_creation_markers/$1"; }
+stage_legacy_delete_marker() { mkdir -p "$account_creation_markers"; printf 'delete\n' > "$account_creation_markers/$1"; }
 
 # The interrupted-creation case from the recovery cohort: user and group
 # written, no home, marker present. Both are removed.
@@ -109,6 +120,49 @@ reset; partial acct; marker acct; mkdir "$stepanel_home_root/acct"; touch "$step
 repair_interrupted_creation acct 2>/dev/null
 [[ ! -e $stepanel_home_root/acct ]] || fail 'the partial home was kept'
 grep -qx 'userdel acct' "$calls" || fail 'the user with a partial home was kept'
+
+# Kill during cleanup of a partially created account, after userdel removes
+# its private group but before it removes the passwd entry. The recovery
+# journal must retain the exact identity and permit a second, safe cleanup.
+reset; partial acct; marker acct; interrupt_userdel=1
+if (repair_interrupted_creation acct 2>/dev/null); then fail 'interrupted userdel was reported as recovered'; fi
+unset interrupt_userdel
+[[ -s $passwd_db && ! -s $group_db ]] || fail 'interrupted userdel did not leave the intended partial identity'
+account_deletion_marker acct || fail 'cleanup did not persist the deletion phase before userdel'
+grep -Fxq "$(cat "$passwd_db")" "$account_creation_markers/acct" || fail 'deletion journal lost the Unix identity'
+partial_account_removable acct || fail 'journaled cleanup cannot resume after its private group vanished'
+repair_interrupted_creation acct 2>/dev/null
+[[ ! -s $passwd_db && ! -s $group_db ]] || fail 'resumed cleanup left Unix identity behind'
+! account_creation_marker acct || fail 'resumed cleanup left its journal'
+
+# A missing private group alone is never permission to delete a foreign user.
+reset; partial acct; marker acct; : > "$group_db"
+! partial_account_removable acct || fail 'creation marker adopted a user with no private group'
+begin_account_creation acct delete
+printf 'delete\nacct:x:99999:99999::/home/foreign:/bin/bash\n' > "$account_creation_markers/acct"
+! partial_account_removable acct || fail 'mismatched deletion snapshot adopted a foreign user'
+
+# The current creation journal carries a random token also written into the
+# Unix account comment. If useradd or userdel leaves a passwd entry without
+# its private group, that exact pair proves which account this helper began.
+reset; begin_account_creation acct
+token=$(sed -n 's/^create \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/acct")
+[[ $token =~ ^[0-9a-f]{32}$ ]] || fail 'creation journal has no identity token'
+begin_account_creation acct
+[[ $(sed -n 's/^create //p' "$account_creation_markers/acct") == "$token" ]] || fail 'retry changed a live creation token'
+printf 'acct:x:%s:%s:StePanel hosting account %s:%s/acct:/usr/sbin/nologin\n' \
+  "$uid" "$uid" "$token" "$stepanel_home_root" > "$passwd_db"
+partial_account_removable acct || fail 'tokened creation cannot recover after its private group vanished'
+repair_interrupted_creation acct 2>/dev/null
+[[ ! -s $passwd_db && ! -e $account_creation_markers/acct ]] || fail 'tokened partial account was not removed'
+reset; begin_account_creation acct
+printf 'acct:x:%s:%s:StePanel hosting account %s:%s/acct:/usr/sbin/nologin\n' \
+  "$uid" "$uid" 00000000000000000000000000000000 "$stepanel_home_root" > "$passwd_db"
+! partial_account_removable acct || fail 'creation journal adopted a mismatched account comment'
+! account_journal_identity_valid acct || fail 'creation journal accepted a different complete Unix identity'
+reset; partial acct; begin_account_creation acct delete
+printf 'acct:x:%s:%s::%s/acct:/bin/bash\n' "$uid" "$uid" "$stepanel_home_root" > "$passwd_db"
+! account_journal_identity_valid acct || fail 'deletion journal accepted a substituted Unix identity'
 
 # Without the marker nothing is touched: existing users are never adopted.
 reset; partial acct
@@ -172,6 +226,9 @@ finish_account_creation acct
 finish_account_creation acct || fail 'finishing without a marker failed'
 reset; mkdir -p "$account_creation_markers"; ln -s "$work/passwd" "$account_creation_markers/acct"
 if (begin_account_creation acct) 2>/dev/null; then fail 'begin wrote through a symlinked marker'; fi
+reset
+if begin_account_creation acct delete 2>/dev/null; then fail 'deletion began without an identity to snapshot'; fi
+[[ ! -e $account_creation_markers/acct ]] || fail 'failed deletion snapshot left an ownership journal'
 
 # Interrupted deletion: account-delete records a "delete" marker before it
 # removes anything. The next run completes the deletion even while the
@@ -191,12 +248,12 @@ repair_interrupted_creation acct
 ! account_creation_marker acct || fail 'the deletion marker survived its completion'
 # Killed inside userdel, after the passwd entry went and before the group
 # did (seen on a real host): the group is removed and the marker cleared.
-reset; printf 'acct:x:%s:\n' "$uid" > "$group_db"; begin_account_creation acct delete
+reset; printf 'acct:x:%s:\n' "$uid" > "$group_db"; stage_legacy_delete_marker acct
 repair_interrupted_creation acct
 ! grep -q '^acct:' "$group_db" || fail 'a group left inside an interrupted userdel was kept'
 ! account_creation_marker acct || fail 'the deletion marker survived removing the leftover group'
 # Killed after userdel: only the marker remains.
-reset; begin_account_creation acct delete
+reset; stage_legacy_delete_marker acct
 repair_interrupted_creation acct
 ! account_creation_marker acct || fail 'a deletion marker with nothing left was kept'
 # Killed after userdel with the home still there (STP-1211-010): user and
@@ -204,7 +261,7 @@ repair_interrupted_creation acct
 # real directory owned by a UID no account has, or by root, is removed and
 # the marker cleared.
 for owner in 4242 0; do
-  reset; begin_account_creation acct delete; mkdir -p "$stepanel_home_root/acct/public_html"
+  reset; stage_legacy_delete_marker acct; mkdir -p "$stepanel_home_root/acct/public_html"
   stub_owner=$owner
   stat() { stub_stat "$stub_owner" "$@"; }
   (repair_interrupted_creation acct) 2>/dev/null || : # Pending deletion may report failure; verify preserved state below.
@@ -215,17 +272,17 @@ install_registry_stat
 done
 # A home that is a link, a file, or a directory a live user owns stays, and
 # so does the marker: the deletion is reported unfinished, never complete.
-reset; begin_account_creation acct delete; mkdir "$work/target"; ln -s "$work/target" "$stepanel_home_root/acct"
+reset; stage_legacy_delete_marker acct; mkdir "$work/target"; ln -s "$work/target" "$stepanel_home_root/acct"
 repair_interrupted_creation acct 2>/dev/null
 [[ -L $stepanel_home_root/acct && -d $work/target ]] || fail 'repair removed a home that is a link, or followed it'
 account_deletion_marker acct || fail 'the deletion marker was cleared while a linked home remained'
 if message=$(complete_account_deletion acct 2>&1); then fail 'a deletion with a linked home left reported completion'; fi
 [[ $message == *'is not a directory'* ]] || fail "the linked-home message does not say what remains: $message"
 account_deletion_marker acct || fail 'complete_account_deletion cleared the marker while the home remained'
-reset; begin_account_creation acct delete; : > "$stepanel_home_root/acct"
+reset; stage_legacy_delete_marker acct; : > "$stepanel_home_root/acct"
 repair_interrupted_creation acct 2>/dev/null
 [[ -f $stepanel_home_root/acct ]] && account_deletion_marker acct || fail 'a home that is a file was removed or its marker cleared'
-reset; begin_account_creation acct delete; mkdir "$stepanel_home_root/acct"
+reset; stage_legacy_delete_marker acct; mkdir "$stepanel_home_root/acct"
 printf 'other:x:4242:4242::/home/other:/bin/sh\n' > "$passwd_db"
 stat() { stub_stat 4242 "$@"; }
 repair_interrupted_creation acct 2>/dev/null
@@ -236,11 +293,11 @@ account_deletion_marker acct || fail 'the deletion marker was cleared while a ho
 if message=$(complete_account_deletion acct 2>&1); then fail 'a deletion with a remaining home reported completion'; fi
 [[ $message == *"its home $stepanel_home_root/acct is still there"* ]] || fail "the remaining-home message does not name the home: $message"
 # Each piece left is reported; with nothing left the marker is cleared.
-reset; begin_account_creation acct delete; partial acct
+reset; stage_legacy_delete_marker acct; partial acct
 [[ $(account_deletion_remains acct) == *'Unix user acct still exists'* ]] || fail 'a remaining user was not reported'
-reset; begin_account_creation acct delete; printf 'acct:x:%s:\n' "$uid" > "$group_db"
+reset; stage_legacy_delete_marker acct; printf 'acct:x:%s:\n' "$uid" > "$group_db"
 [[ $(account_deletion_remains acct) == *'group acct is still in use'* ]] || fail 'a remaining group was not reported'
-reset; begin_account_creation acct delete
+reset; stage_legacy_delete_marker acct
 [[ -z $(account_deletion_remains acct) ]] || fail 'a finished deletion reported something left'
 complete_account_deletion acct && ! account_creation_marker acct || fail 'a finished deletion kept its marker'
 
@@ -250,7 +307,7 @@ complete_account_deletion acct && ! account_creation_marker acct || fail 'a fini
 # home that is itself a mount point, or a same-filesystem bind mount.
 for case in home nested bind; do
   reset; : > "$stepanel_mountinfo"
-  begin_account_creation acct delete; mkdir -p "$stepanel_home_root/acct/public_html/data"; : > "$stepanel_home_root/acct/public_html/data/keep"
+  stage_legacy_delete_marker acct; mkdir -p "$stepanel_home_root/acct/public_html/data"; : > "$stepanel_home_root/acct/public_html/data/keep"
   case $case in
     home) mount_at "$stepanel_home_root/acct" ;;
     nested) mount_at "$stepanel_home_root/acct/public_html/data" ;;

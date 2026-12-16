@@ -70,12 +70,11 @@ ensure_registry() {
   install -d -m 0755 -o root -g root "$stepanel_site_registry"
 }
 
-# A root-only marker records that account-ensure is creating a user. It is
-# written and synced before useradd and removed once the account is
-# complete, or when useradd fails without creating anything, so only a crash
-# inside useradd leaves it behind. It is the proof that lets a later run
-# remove the half-created user or group instead of refusing it forever as an
-# account it must not adopt.
+# A root-only lifecycle record is written and synced before useradd or
+# userdel. Creation records carry an identity token that useradd also writes
+# to the Unix account comment; deletion records snapshot the passwd entry.
+# This lets recovery verify an interrupted operation even after shadow-utils
+# has removed the private group or home.
 account_creation_markers=/etc/stepanel/account-creation
 login_defs_file=/etc/login.defs
 
@@ -84,20 +83,31 @@ account_creation_marker() {
   [[ -f $marker && ! -L $marker && ! -L $account_creation_markers ]]
 }
 
-# begin_account_creation USER [delete] records durably that an account
-# operation is under way: an empty marker for a creation, "delete" for a
-# deletion. A run interrupted after this point is finished by the next run.
+# begin_account_creation USER [delete] records the current lifecycle phase
+# durably before any change to the Unix identity or home.
 begin_account_creation() {
-  local marker="$account_creation_markers/$1"
+  local marker="$account_creation_markers/$1" nonce current entry
   [[ ! -L $account_creation_markers ]] || { echo 'the account creation marker directory is unsafe' >&2; exit 1; }
   install -d -m 0700 -o root -g root "$account_creation_markers"
   [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
+  [[ ! -e $marker || -f $marker ]] || { echo "the lifecycle journal for $1 is not a regular file" >&2; exit 1; }
   if [[ ${2:-} == delete ]]; then
-    { printf 'delete\n'; getent passwd "$1" || :; } > "$marker.tmp"
+    entry=$(getent passwd "$1") || { echo "cannot snapshot Unix identity for $1 before deletion" >&2; return 1; }
+    printf 'delete\n%s\n' "$entry" > "$marker.tmp"
     sync -- "$marker.tmp"
     mv -f -- "$marker.tmp" "$marker"
   else
-    : > "$marker"
+    current=
+    [[ ! -f $marker ]] || current=$(cat -- "$marker") || exit 1
+    if [[ $current =~ ^create\ [0-9a-f]{32}$ ]]; then
+      return 0
+    fi
+    [[ -z $current ]] || { echo "unexpected account lifecycle journal for $1" >&2; exit 1; }
+    nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    [[ $nonce =~ ^[0-9a-f]{32}$ ]] || { echo 'could not generate account identity token' >&2; exit 1; }
+    printf 'create %s\n' "$nonce" > "$marker.tmp"
+    sync -- "$marker.tmp"
+    mv -f -- "$marker.tmp" "$marker"
   fi
   sync -- "$marker" "$account_creation_markers"
 }
@@ -106,6 +116,32 @@ begin_account_creation() {
 # deletion that was begun and never finished.
 account_deletion_marker() {
   account_creation_marker "$1" && [[ $(head -c 7 -- "$account_creation_markers/$1") == delete ]]
+}
+
+# A root-owned lifecycle record must never be used to adopt or delete a
+# different Unix identity that appeared under the same name. The creation
+# token lives in the account's GECOS field; a deletion record snapshots its
+# complete passwd entry. Older empty markers retain their stricter group and
+# home checks in partial_account_removable.
+account_journal_identity_valid() {
+  local user=$1 record entry comment token expected
+  account_creation_marker "$user" || return 0
+  record=$(cat -- "$account_creation_markers/$user") || return 1
+  if [[ $record =~ ^create\ ([0-9a-f]{32})$ ]]; then
+    token=${BASH_REMATCH[1]}
+    if entry=$(getent passwd "$user"); then
+      IFS=: read -r _ _ _ _ comment _ _ <<<"$entry"
+      [[ $comment == "StePanel hosting account $token" ]] || { echo "account $user does not match its creation journal" >&2; return 1; }
+    fi
+  elif [[ $record == delete$'\n'* ]]; then
+    expected=${record#*$'\n'}
+    [[ $expected == *:* && $expected != *$'\n'* ]] || return 1
+    if entry=$(getent passwd "$user"); then
+      [[ $entry == "$expected" ]] || { echo "account $user does not match its deletion journal" >&2; return 1; }
+    fi
+  else
+    [[ -z $record || $record == delete ]] || { echo "account $user has an invalid lifecycle journal" >&2; return 1; }
+  fi
 }
 
 finish_account_creation() {
@@ -129,22 +165,42 @@ login_defs_min() {
 # the nologin shell). A home, if present, is a real directory owned by the
 # user or by root (useradd creates it as root before handing it over).
 partial_account_removable() {
-  local user=$1 entry uid gid home shell group owner sites
+  local user=$1 entry uid gid comment home shell group groups owner sites marker_content token journaled_delete=0 journaled_create=0
   account_creation_marker "$user" || return 1
   sites=$(account_sites "$user") || return 1
   [[ -z $sites ]] || return 1
   entry=$(getent passwd "$user") || return 1
-  IFS=: read -r _ _ uid gid _ home shell <<<"$entry"
+  IFS=: read -r _ _ uid gid comment home shell <<<"$entry"
   [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || return 1
   (( uid >= $(login_defs_min UID_MIN 1000) )) || return 1
+  (( gid >= $(login_defs_min GID_MIN 1000) )) || return 1
   [[ $home == "$stepanel_home_root/$user" ]] || return 1
   if account_deletion_marker "$user" && [[ $(wc -l < "$account_creation_markers/$user") -gt 1 ]]; then
     [[ $(sed -n '2p' "$account_creation_markers/$user") == "$entry" ]] || return 1
+    journaled_delete=1
   else
     [[ $shell == /usr/sbin/nologin ]] || return 1
+    marker_content=$(cat -- "$account_creation_markers/$user") || return 1
+    if [[ $marker_content =~ ^create\ ([0-9a-f]{32})$ ]]; then
+      token=${BASH_REMATCH[1]}
+      [[ $comment == "StePanel hosting account $token" ]] || return 1
+      journaled_create=1
+    else
+      # Older interrupted operations used an empty creation marker or a
+      # deletion marker with no identity snapshot. They still require the
+      # private group; only the new token or exact snapshot permits its loss.
+      [[ -z $marker_content || $marker_content == delete ]] || return 1
+    fi
   fi
-  group=$(getent group "$gid" | cut -d: -f1) || return 1
-  [[ $group == "$user" ]] || return 1
+  groups=$(getent group) || return 1
+  group=$(awk -F: -v gid="$gid" '$3 == gid { print $1; exit }' <<<"$groups")
+  if [[ $group != "$user" ]]; then
+    # userdel may be killed after removing the private group but before
+    # removing the passwd entry. An exact durable deletion snapshot proves
+    # this is our operation; a creation marker alone cannot prove it.
+    (( journaled_delete || journaled_create )) && [[ -z $group ]] || return 1
+    ! awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$groups" || return 1
+  fi
   if [[ -e $home || -L $home ]]; then
     [[ -d $home && ! -L $home ]] || return 1
     owner=$(stat -c %u -- "$home") || return 1
@@ -216,13 +272,20 @@ remove_partial_account() {
   if [[ -d $home && ! -L $home ]]; then
     refuse_mounted "$home" || return 1
   fi
+  # A creation marker proves why this user may be removed, but it does not
+  # identify the Unix entry after userdel has removed its private group.
+  # Persist the exact identity before the first destructive step so a kill
+  # inside userdel remains distinguishable from a foreign account.
+  begin_account_creation "$user" delete
   echo "removing hosting account user $user left by an interrupted $operation" >&2
   pkill -KILL -u "$user" 2>/dev/null || true
   if [[ -d $home && ! -L $home ]]; then
     rm -rf --one-file-system -- "$home"
     refuse_mounted "$home" || return 1
   fi
-  userdel "$user"
+  if ! userdel "$user"; then
+    ! getent passwd "$user" >/dev/null || { echo "could not delete interrupted Unix user $user" >&2; return 1; }
+  fi
   if getent group "$user" >/dev/null && partial_group_removable "$user"; then
     groupdel "$user"
   fi
@@ -347,6 +410,7 @@ case "$action" in
     valid_name "$user" || { echo 'invalid account name' >&2; exit 1; }
     home="$stepanel_home_root/$user"
     account_lock
+    account_journal_identity_valid "$user" || exit 1
     repair_interrupted_creation "$user"
     if getent passwd "$user" >/dev/null; then
       stepanel_account_user_valid "$user" || { echo "Unix user $user already exists and is not a StePanel hosting account" >&2; exit 1; }
@@ -360,8 +424,10 @@ case "$action" in
       [[ ! -e $home && ! -L $home ]] || { echo "$home already exists; refusing to adopt it" >&2; exit 1; }
       ! getent group "$user" >/dev/null || { echo "group $user already exists; refusing to adopt it" >&2; exit 1; }
       begin_account_creation "$user"
+      creation_token=$(sed -n 's/^create \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/$user")
+      [[ $creation_token =~ ^[0-9a-f]{32}$ ]] || { echo "account creation journal for $user is invalid" >&2; exit 1; }
       for (( attempt = 1; attempt <= 20; attempt++ )); do
-        if output=$(useradd --create-home --home-dir "$home" --shell /usr/sbin/nologin --user-group --groups "$stepanel_managed_group" -K UMASK=0077 "$user" 2>&1); then
+        if output=$(useradd --create-home --home-dir "$home" --shell /usr/sbin/nologin --comment "StePanel hosting account $creation_token" --user-group --groups "$stepanel_managed_group" -K UMASK=0077 "$user" 2>&1); then
           break
         fi
         # useradd serializes through the account database; retry only the
@@ -400,6 +466,7 @@ case "$action" in
     user=$2
     valid_name "$user" || { echo 'invalid account name' >&2; exit 1; }
     account_lock
+    account_journal_identity_valid "$user" || exit 1
     repair_interrupted_creation "$user"
     if ! getent passwd "$user" >/dev/null; then
       if account_deletion_marker "$user"; then
