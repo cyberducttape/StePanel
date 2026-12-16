@@ -553,7 +553,9 @@ python_listener_owned() {
   listeners=$(ss -H -ltnp "sport = :$port") || return 1
   for pid in $(grep -o 'pid=[0-9]*' <<<"$listeners" | cut -d= -f2); do
     [[ -r /proc/$pid/cgroup ]] || return 1
-    awk -F: -v group="$group" '$3 == group || index($3, group "/") == 1 { found=1 } END { exit !found }' "/proc/$pid/cgroup" || return 1
+    # awk -v decodes systemd's literal \xNN path escapes. Transport the
+    # cgroup through the environment to compare the kernel path verbatim.
+    STEPANEL_LISTENER_GROUP=$group awk -F: 'BEGIN { group=ENVIRON["STEPANEL_LISTENER_GROUP"] } $3 == group || index($3, group "/") == 1 { found=1 } END { exit !found }' "/proc/$pid/cgroup" || return 1
     found=1
   done
   (( found == 1 ))
