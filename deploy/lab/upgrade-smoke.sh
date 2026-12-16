@@ -77,6 +77,29 @@ export STEPANEL_INSTALL_SECURITY=0
 export STEPANEL_REQUIRE_OFFSITE_BACKUP=1
 export STEPANEL_OFFSITE_TARGET=local:/tmp/stepanel-offsite
 
+# The published releases require the administrator's MFA token for route
+# publication. Wait for a fresh counter each time: the later drain drill
+# signs in again and replay protection must still be exercised.
+admin_login_jar() {
+  local jar=$1 totp
+  sleep $((31 - $(date +%s) % 30))
+  totp=$(python3 -c '
+import base64, hashlib, hmac, struct, sys, time
+secret = sys.argv[1].strip().upper()
+secret += "=" * ((8 - len(secret) % 8) % 8)
+digest = hmac.new(base64.b32decode(secret), struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+offset = digest[-1] & 0x0f
+code = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000
+print("%06d" % code)
+' "$STEPANEL_ADMIN_TOTP_SECRET")
+  rm -f -- "$jar"
+  curl --fail --silent --show-error --max-time 10 -c "$jar" http://127.0.0.1:8090/login >/dev/null
+  curl --fail --silent --show-error --max-time 10 -L -b "$jar" -c "$jar" \
+    --data-urlencode "username=${STEPANEL_ADMIN_USERNAME:-admin}" \
+    --data-urlencode "password=$STEPANEL_ADMIN_PASSWORD" \
+    --data-urlencode "totp=$totp" http://127.0.0.1:8090/login >/dev/null
+}
+
 if (( ! resume )); then
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
@@ -138,10 +161,27 @@ fi
 legacy_site=upgrade-customer
 legacy_site_root="/var/www/sites/$legacy_site/public"
 legacy_site_marker=customer-content-survives-upgrade-and-rollback
+legacy_domain=upgrade.example.test
 legacy_db=stepanel_upgrade_customer
 if (( ! resume )); then
+# Create a site with the release's real identity/PHP helper, then publish its
+# route through the release API. A bare directory misses the route state and
+# web-server configuration that a customer upgrade must preserve.
+/usr/local/sbin/stepanel-sitectl prepare "$legacy_site"
 install -d -m 0755 "$legacy_site_root"
 printf '%s\n' "$legacy_site_marker" > "$legacy_site_root/index.html"
+/usr/local/sbin/stepanel-sitectl seal "$legacy_site"
+route_jar=$(mktemp)
+admin_login_jar "$route_jar"
+route_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$route_jar")
+[[ -n $route_csrf ]] || { echo 'previous release login did not issue a CSRF cookie' >&2; exit 1; }
+route_status=$(curl --silent --show-error --max-time 30 -o /tmp/stepanel-upgrade-route-response -w '%{http_code}' \
+  -X POST -b "$route_jar" -H "X-CSRF-Token: $route_csrf" \
+  -H 'Content-Type: application/json' \
+  --data "{\"site\":\"$legacy_site\",\"domain\":\"$legacy_domain\"}" \
+  http://127.0.0.1:8090/api/sites/deploy)
+rm -f -- "$route_jar"
+[[ $route_status == 202 ]] || { echo "previous release route publication returned HTTP $route_status" >&2; cat /tmp/stepanel-upgrade-route-response >&2; exit 1; }
 mariadb --protocol=socket --user=root --batch --skip-column-names <<SQL
 CREATE DATABASE $legacy_db;
 CREATE TABLE $legacy_db.recovery_fixture (value VARCHAR(128) NOT NULL);
@@ -161,6 +201,20 @@ assert_populated_upgrade_fixture() {
     return 1
   }
 }
+assert_served_upgrade_fixture() {
+  local response attempt
+  for attempt in {1..15}; do
+    if response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
+      --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
+      "http://$legacy_domain/") && [[ $response == "$legacy_site_marker" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "the installed $STEPANEL_WEBSERVER web server did not serve $legacy_domain after upgrade or rollback" >&2
+  return 1
+}
+if (( ! resume )); then assert_served_upgrade_fixture; fi
 
 web_service=apache2
 [[ $STEPANEL_WEBSERVER != caddy ]] || web_service=caddy
@@ -322,6 +376,7 @@ if exists and db.execute("SELECT 1 FROM upgrade_drain WHERE id=1").fetchone():
 PY
 assert_populated_upgrade_fixture
 test -s /var/lib/ste-panel/stepanel-control.db
+assert_served_upgrade_fixture
 grep -Fxq 'STEPANEL_GIT_ALLOWED_HOSTS="git.example.test,code.example.test"' /etc/ste-panel.env || {
   echo 'candidate upgrade dropped operator-managed Git host configuration' >&2
   exit 1
@@ -349,23 +404,7 @@ set +a
 # release serving and accepting changes, and the backup must still finish.
 drain_cookies=$(mktemp)
 drain_login() {
-  local totp
-  sleep $((31 - $(date +%s) % 30))
-  totp=$(python3 -c '
-import base64, hashlib, hmac, struct, sys, time
-secret = sys.argv[1].strip().upper()
-secret += "=" * ((8 - len(secret) % 8) % 8)
-digest = hmac.new(base64.b32decode(secret), struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
-offset = digest[-1] & 0x0f
-code = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000
-print("%06d" % code)
-' "$STEPANEL_ADMIN_TOTP_SECRET")
-  rm -f -- "$drain_cookies"
-  curl --fail --silent --show-error --max-time 10 -c "$drain_cookies" http://127.0.0.1:8090/login >/dev/null
-  curl --fail --silent --show-error --max-time 10 -L -b "$drain_cookies" -c "$drain_cookies" \
-    --data-urlencode "username=${STEPANEL_ADMIN_USERNAME:-admin}" \
-    --data-urlencode "password=$STEPANEL_ADMIN_PASSWORD" \
-    --data-urlencode "totp=$totp" http://127.0.0.1:8090/login >/dev/null
+  admin_login_jar "$drain_cookies"
 }
 drain_api() {
   local method=$1 path=$2 body=${3:-} csrf
@@ -426,6 +465,7 @@ done
 [[ $drain_state == completed ]] || { echo "backup $drain_job ended ${drain_state:-unknown} after the refused upgrade" >&2; exit 1; }
 rm -f -- "$drain_cookies"
 assert_populated_upgrade_fixture
+assert_served_upgrade_fixture
 echo 'upgrade drain refused while a job ran, and the job completed afterwards'
 
 # Exercise the installer's transaction rollback using a release tree whose
@@ -465,6 +505,7 @@ if [[ -n "$broken_root" ]]; then
     echo >&2
     exit 1
   fi
+  assert_served_upgrade_fixture
   # The broken candidate really did damage the database (its copy was kept
   # aside), and the database now in place is the sound pre-upgrade one.
   compgen -G "$control_db.failed-upgrade-*" >/dev/null || { echo 'broken candidate never reached the database; rollback was not exercised' >&2; exit 1; }
@@ -535,6 +576,7 @@ if (( post_upgrade_rollback )); then
   ! systemctl is-active --quiet stepanel-root-broker.service || { echo 'the root broker is still running under the previous release' >&2; exit 1; }
   wait_ready "release $previous_version after the post-upgrade rollback"
   assert_populated_upgrade_fixture
+  assert_served_upgrade_fixture
   # The previous release must still accept the audit log, including the
   # records the upgraded release appended.
   "$previous_root/stepanel" verify-audit /var/lib/ste-panel/audit.jsonl
@@ -557,6 +599,7 @@ if (( post_upgrade_rollback )); then
   systemctl is-active --quiet stepanel.service stepanel-worker.service
   wait_ready 'the candidate after upgrading the rolled-back host'
   assert_populated_upgrade_fixture
+  assert_served_upgrade_fixture
   /opt/stepanel/stepanel restore-control-plane "$control_db" --dry-run
   # The repeat upgrade moves the backups into per-site directories again,
   # and the candidate verifies each one, archive included.
