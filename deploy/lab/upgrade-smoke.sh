@@ -103,7 +103,17 @@ printf '[local]\ntype = local\n' > /etc/stepanel/rclone.conf
 chown root:root /etc/stepanel/rclone.conf
 chmod 0644 /etc/stepanel/rclone.conf
 fi
-export RCLONE_CONFIG=/etc/stepanel/rclone.conf
+# A verification-stage interruption happens after rclone credentials move.
+# Do not keep exporting the deleted legacy input over the installed setting.
+upgrade_rclone_source() {
+  local legacy=${1:-/etc/stepanel/rclone.conf} managed=${2:-/var/lib/ste-panel/credentials/rclone/rclone.conf}
+  if [[ -f $managed && ! -L $managed ]]; then printf '%s\n' "$managed"
+  elif [[ -f $legacy && ! -L $legacy ]]; then printf '%s\n' "$legacy"
+  else echo 'upgrade rclone credential source is missing or unsafe' >&2; return 1
+  fi
+}
+RCLONE_CONFIG=$(upgrade_rclone_source) || exit 1
+export RCLONE_CONFIG
 if (( ! resume )); then
 # Avoid taking the running daemon's process lock just to verify the immutable
 # previous-release build identity; the release version is compiled into the executable.
@@ -278,6 +288,8 @@ if [[ -n $interrupt_at ]] || (( resume )); then
   grep -q $'\trecovery\tacknowledged\t' "$interrupted_journal" || { echo 'recovery review was not recorded' >&2; exit 1; }
 fi
 
+RCLONE_CONFIG=$(upgrade_rclone_source) || exit 1
+export RCLONE_CONFIG
 cd "$candidate_root"
 if ! ./install.sh --unsafe-lab; then
   # Key names only: the environment holds the session, audit and account
