@@ -566,6 +566,17 @@ wait_python_listener() {
     sleep 0.2
   done
   echo "Python application did not acquire port $2 in $1; check for an occupied port and inspect journalctl -u $1. The previous release will be restored." >&2
+  # Capture the failed generation before rollback replaces its unit and
+  # virtualenv. Post-rollback logs otherwise describe the working release.
+  systemctl show "$1" -p ActiveState -p SubState -p MainPID -p ControlGroup --no-pager >&2 || true
+  ss -H -ltnp "sport = :$2" >&2 || true
+  local diagnostic_pid diagnostic_listeners
+  diagnostic_listeners=$(ss -H -ltnp "sport = :$2" 2>/dev/null) || diagnostic_listeners=
+  for diagnostic_pid in $(grep -o 'pid=[0-9]*' <<<"$diagnostic_listeners" | cut -d= -f2); do
+    printf 'listener PID %s cgroup:\n' "$diagnostic_pid" >&2
+    cat "/proc/$diagnostic_pid/cgroup" >&2 || true
+  done
+  journalctl -u "$1" -n 40 --no-pager >&2 || true
   return 1
 }
 
