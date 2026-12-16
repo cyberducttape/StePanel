@@ -285,3 +285,28 @@ func TestUpgradeSmokeWaitsForReadinessAfterRollback(t *testing.T) {
 		t.Fatal("upgrade smoke must wait for bounded readiness convergence after the rollback before declaring failure")
 	}
 }
+
+func TestUpgradeSmokeReviewsFailedCandidateBeforeLegacyReinstall(t *testing.T) {
+	data, err := os.ReadFile("deploy/lab/upgrade-smoke.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	start := strings.Index(text, `if [[ -n "$broken_root" ]]; then`)
+	end := strings.Index(text[start:], "# Undo the committed upgrade")
+	if start < 0 || end < 0 {
+		t.Fatal("rollback exercise missing")
+	}
+	block := text[start : start+end]
+	integrity := strings.Index(block, `restore-control-plane "$control_db" --dry-run`)
+	review := strings.Index(block, `install acknowledge-recovery`)
+	for _, assertion := range []string{`assert_populated_upgrade_fixture`, `ready_after_rollback != 1`, `broken candidate never reached the database`, `failed candidate did not record its recovery requirement`, `broken candidate incorrectly committed`} {
+		pos := strings.Index(block, assertion)
+		if pos < 0 || review < pos {
+			t.Fatalf("recovery acknowledgement must follow %q", assertion)
+		}
+	}
+	if integrity < 0 || review < integrity {
+		t.Fatal("recovery acknowledged before integrity verification")
+	}
+}

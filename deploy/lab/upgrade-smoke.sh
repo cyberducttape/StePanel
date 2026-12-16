@@ -457,6 +457,15 @@ if [[ -n "$broken_root" ]]; then
   # aside), and the database now in place is the sound pre-upgrade one.
   compgen -G "$control_db.failed-upgrade-*" >/dev/null || { echo 'broken candidate never reached the database; rollback was not exercised' >&2; exit 1; }
   /opt/stepanel/stepanel restore-control-plane "$control_db" --dry-run
+  # The expected failed candidate deliberately leaves a manual recovery
+  # journal. Record review only after the assertions above proved restored
+  # service state, readiness, customer data and database integrity. A legacy
+  # reinstall cannot acknowledge journals introduced by the newer release.
+  recovery_journal=$(find /var/lib/stepanel/install-journal -maxdepth 1 -type f -name '*.tsv' -printf '%f\n' | LC_ALL=C sort | tail -n 1)
+  [[ -n $recovery_journal ]] || { echo 'missing failed-candidate recovery journal' >&2; exit 1; }
+  grep -q $'\trecovery\trequired\t' "/var/lib/stepanel/install-journal/$recovery_journal" || { echo 'failed candidate did not record its recovery requirement' >&2; exit 1; }
+  ! grep -q $'\tcommit\tcomplete\t' "/var/lib/stepanel/install-journal/$recovery_journal" || { echo 'broken candidate incorrectly committed' >&2; exit 1; }
+  printf 'ACKNOWLEDGE %s\ny\n' "$recovery_journal" | "$candidate_root/stepanelctl" install acknowledge-recovery
 fi
 
 # Undo the committed upgrade as docs/COMPATIBILITY.md instructs: restore the
