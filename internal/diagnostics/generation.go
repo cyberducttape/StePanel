@@ -4,6 +4,7 @@ package diagnostics
 import (
 	"context"
 	"database/sql"
+	"fmt"
 )
 
 const GenerationSchema = `CREATE TABLE IF NOT EXISTS diagnostic_generation (
@@ -18,6 +19,16 @@ func Generation(ctx context.Context, db *sql.DB) (int64, error) {
 
 // Invalidate advances the epoch atomically across HTTP and worker processes.
 func Invalidate(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, "UPDATE diagnostic_generation SET generation=generation+1 WHERE id=1")
-	return err
+	result, err := db.ExecContext(ctx, "UPDATE diagnostic_generation SET generation=generation+1 WHERE id=1")
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("diagnostic generation missing: updated %d rows", rows)
+	}
+	return nil
 }
