@@ -166,7 +166,8 @@ fi
 # A verification-stage interruption happens after rclone credentials move.
 # Do not keep exporting the deleted legacy input over the installed setting.
 upgrade_rclone_source() {
-  local legacy=/etc/stepanel/rclone.conf managed=/var/lib/ste-panel/credentials/rclone/rclone.conf
+  local legacy=${1:-/etc/stepanel/rclone.conf}
+  local managed=${2:-/var/lib/ste-panel/credentials/rclone/rclone.conf}
   if [[ -f $managed && ! -L $managed ]]; then printf '%s\n' "$managed"
   elif [[ -f $legacy && ! -L $legacy ]]; then printf '%s\n' "$legacy"
   else echo 'upgrade rclone credential source is missing or unsafe' >&2; return 1
