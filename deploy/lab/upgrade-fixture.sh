@@ -46,6 +46,14 @@ replace "$tree/sites.go" \
 replace "$tree/deploy/integrations/stepanel-sitectl" \
   's#"$validator" -tt >/dev/null 2>&1 ||#"$validator" -tt >/dev/null ||#' \
   'historical PHP-FPM pool validation diagnostics are visible'
+# v0.7 writes numeric values to php_admin_flag. PHP-FPM 8.3 requires the
+# textual boolean spellings, so normalize these two default settings in the
+# disposable previous-release fixture while preserving their values.
+if grep -Fq 'php_admin_flag[opcache.enable] = $opcache_enabled' "$tree/deploy/integrations/stepanel-sitectl"; then
+  replace "$tree/deploy/integrations/stepanel-sitectl" \
+    's#php_admin_flag\[opcache.enable\] = \$opcache_enabled#php_admin_flag[opcache.enable] = on#; s#php_admin_flag\[display_errors\] = \$display_errors#php_admin_flag[display_errors] = off#' \
+    'PHP-FPM 8.3 accepts the historical default boolean settings'
+fi
 if [[ $mode == container ]]; then
   replace "$tree/deploy/stepanel.service" \
     '/^LoadCredential=db-password:/d; s#Environment=STEPANEL_DB_PASSWORD_FILE=%d/db-password#Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password#' \

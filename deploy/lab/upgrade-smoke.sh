@@ -190,17 +190,17 @@ PHP
 install -m 0644 -o "$legacy_site_user" -g "$(id -gn "$legacy_site_user")" \
   /tmp/stepanel-upgrade-database-check.php "$legacy_site_root/database-check.php"
 rm -f -- /tmp/stepanel-upgrade-database-check.php
-route_jar=$(mktemp)
-admin_login_jar "$route_jar"
-route_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$route_jar")
-[[ -n $route_csrf ]] || { echo 'previous release login did not issue a CSRF cookie' >&2; exit 1; }
-route_status=$(curl --silent --show-error --max-time 30 -o /tmp/stepanel-upgrade-route-response -w '%{http_code}' \
-  -X POST -b "$route_jar" -H "X-CSRF-Token: $route_csrf" \
-  -H 'Content-Type: application/json' \
-  --data "{\"site\":\"$legacy_site\",\"domain\":\"$legacy_domain\"}" \
-  http://127.0.0.1:8090/api/sites/deploy)
-rm -f -- "$route_jar"
-[[ $route_status == 202 ]] || { echo "previous release route publication returned HTTP $route_status" >&2; cat /tmp/stepanel-upgrade-route-response >&2; exit 1; }
+# The v0.6/v0.7 systemd unit sets RestrictSUIDSGID=true, which prevents its
+# unprivileged API process from invoking its allow-listed root helper through
+# sudo on current systemd. Seed the historical route by calling that exact
+# installed helper as the root smoke harness; this preserves the release's
+# generated routing configuration without changing its service sandbox.
+legacy_vhostctl=/usr/local/sbin/stepanel-vhostctl
+[[ -f $legacy_vhostctl && ! -L $legacy_vhostctl && -x $legacy_vhostctl && $(stat -c '%u' -- "$legacy_vhostctl") == 0 ]] || {
+  echo 'previous release route helper is missing or unsafe' >&2
+  exit 1
+}
+"$legacy_vhostctl" apply "$legacy_site" "$legacy_domain"
 mariadb --protocol=socket --user=root --batch --skip-column-names <<SQL
 CREATE DATABASE $legacy_db;
 CREATE TABLE $legacy_db.recovery_fixture (value VARCHAR(128) NOT NULL);

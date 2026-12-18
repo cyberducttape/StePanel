@@ -45,7 +45,8 @@ virtualization providers, or a release archive.
 | N-1 upgrade matrix on c33 | [50252075096](https://github.com/cyberducttape/StePanel/actions/runs/50252075096) | Completed failed: all eight scenarios failed while the historical release published the pre-upgrade route; no candidate upgrade was tested |
 | N-1 diagnostic rerun on 4f | [50258514203](https://github.com/cyberducttape/StePanel/actions/runs/50258514203) | Cancelled before scenarios started when the newer source was pushed |
 | N-1 application-coverage run on 8f | [50259853183](https://github.com/cyberducttape/StePanel/actions/runs/50259853183) | Cancelled before scenarios started when the newer source was pushed |
-| N-1 application-coverage run on f4 | [50260988063](https://github.com/cyberducttape/StePanel/actions/runs/50260988063) | Queued; includes restricted-database PHP request and site-identity check |
+| N-1 application-coverage run on f4 | [50260988063](https://github.com/cyberducttape/StePanel/actions/runs/50260988063) | Cancelled after partial execution; v0.7.0 fixtures failed before candidate upgrade because PHP-FPM 8.3 rejected `display_errors = 0`, and v0.6.0 container setup could not invoke its sudo helper under `RestrictSUIDSGID=true` |
+| Diagnostic N-1 run on a5896e4 | [50263418209](https://github.com/cyberducttape/StePanel/actions/runs/50263418209) | In progress; logs confirmed the PHP-FPM boolean incompatibility and the container-only sudo restriction before candidate upgrade |
 | Ubuntu 24.04 Caddy/MariaDB installation smoke on c33 | [50251967633](https://github.com/cyberducttape/StePanel/actions/runs/50251967633) | Passed |
 | CI integration on c33 | [50251967581](https://github.com/cyberducttape/StePanel/actions/runs/50251967581) | Failed container vulnerability scan on high-severity shadow-utils CVE-2026-150246; f4 upgrades the affected `login` and `passwd` packages |
 | CI integration on f4 | [50260958481](https://github.com/cyberducttape/StePanel/actions/runs/50260958481) | Queued |
@@ -53,9 +54,14 @@ virtualization providers, or a release archive.
 | CodeQL on c33, 8f, and f4 | [50251967434](https://github.com/cyberducttape/StePanel/actions/runs/50251967434), [50259825297](https://github.com/cyberducttape/StePanel/actions/runs/50259825297), [50260958659](https://github.com/cyberducttape/StePanel/actions/runs/50260958659) | c33 and 8f passed; f4 queued |
 
 The c33 matrix reproduced the same HTTP 503 in every scenario before candidate
-upgrade began. The helper's stderr was hidden by the historical application, so
-the 4f fixture adds test-only logging to capture its concrete error. The QEMU
-cleanup path now includes root-broker and PHP-FPM journals and kernel
+upgrade began. Later logs showed two fixture setup failures before any candidate
+upgrade: v0.7 emits numeric PHP-FPM boolean flags rejected by PHP-FPM 8.3, and
+the historical systemd unit blocks its own sudo-based route helper. The updated
+fixture preserves the historical PHP settings with PHP-FPM-compatible boolean
+spelling and seeds the existing route through the installed historical
+root-owned helper, without changing the service sandbox. The candidate still
+must preserve the served PHP/database site through upgrade and rollback. The
+QEMU cleanup path includes root-broker and PHP-FPM journals and kernel
 namespace/mount messages. Neither matrix result counts as upgrade evidence
 until a full run passes on one exact source.
 
