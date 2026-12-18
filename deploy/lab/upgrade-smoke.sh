@@ -167,10 +167,29 @@ if (( ! resume )); then
 # Create a site with the release's real identity/PHP helper, then publish its
 # route through the release API. A bare directory misses the route state and
 # web-server configuration that a customer upgrade must preserve.
-/usr/local/sbin/stepanel-sitectl prepare "$legacy_site"
+legacy_site_user=$(/usr/local/sbin/stepanel-sitectl prepare "$legacy_site")
+[[ $legacy_site_user =~ ^sp-[a-z0-9-]+$ ]] || { echo 'previous release did not create an isolated site identity' >&2; exit 1; }
 install -d -m 0755 "$legacy_site_root"
 printf '%s\n' "$legacy_site_marker" > "$legacy_site_root/index.html"
 /usr/local/sbin/stepanel-sitectl seal "$legacy_site"
+cat > /tmp/stepanel-upgrade-database-check.php <<'PHP'
+<?php
+$db = @new mysqli('localhost', 'stepanel_upgrade_site', 'ci-upgrade-site-db-password', 'stepanel_upgrade_customer');
+if ($db->connect_errno) {
+    http_response_code(500);
+    exit('database connection failed');
+}
+$result = $db->query('SELECT value FROM recovery_fixture LIMIT 1');
+$row = $result ? $result->fetch_assoc() : null;
+if (!$row) {
+    http_response_code(500);
+    exit('database query failed');
+}
+echo $row['value'];
+PHP
+install -m 0644 -o "$legacy_site_user" -g "$(id -gn "$legacy_site_user")" \
+  /tmp/stepanel-upgrade-database-check.php "$legacy_site_root/database-check.php"
+rm -f -- /tmp/stepanel-upgrade-database-check.php
 route_jar=$(mktemp)
 admin_login_jar "$route_jar"
 route_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$route_jar")
@@ -186,6 +205,9 @@ mariadb --protocol=socket --user=root --batch --skip-column-names <<SQL
 CREATE DATABASE $legacy_db;
 CREATE TABLE $legacy_db.recovery_fixture (value VARCHAR(128) NOT NULL);
 INSERT INTO $legacy_db.recovery_fixture VALUES ('customer-database-survives-upgrade-and-rollback');
+DROP USER IF EXISTS 'stepanel_upgrade_site'@'localhost';
+CREATE USER 'stepanel_upgrade_site'@'localhost' IDENTIFIED BY 'ci-upgrade-site-db-password';
+GRANT SELECT ON $legacy_db.* TO 'stepanel_upgrade_site'@'localhost';
 SQL
 fi
 assert_populated_upgrade_fixture() {
@@ -202,16 +224,26 @@ assert_populated_upgrade_fixture() {
   }
 }
 assert_served_upgrade_fixture() {
-  local response attempt
+  local response database_response attempt
   for attempt in {1..15}; do
     if response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
       --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
       "http://$legacy_domain/") && [[ $response == "$legacy_site_marker" ]]; then
-      return 0
+      if database_response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
+        --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
+        "http://$legacy_domain/database-check.php") &&
+        [[ $database_response == customer-database-survives-upgrade-and-rollback ]]; then
+        [[ $(stat -c %U "$legacy_site_root/database-check.php") == "$legacy_site_user" ]] || {
+          echo 'PHP database fixture lost its isolated site ownership' >&2
+          return 1
+        }
+        return 0
+      fi
     fi
     sleep 1
   done
-  echo "the installed $STEPANEL_WEBSERVER web server did not serve $legacy_domain after upgrade or rollback" >&2
+  echo "the installed $STEPANEL_WEBSERVER web server did not serve the static and restricted-database PHP fixtures for $legacy_domain after upgrade or rollback" >&2
+  printf 'PHP response: %s\n' "${database_response:-unavailable}" >&2
   return 1
 }
 if (( ! resume )); then assert_served_upgrade_fixture; fi
@@ -225,7 +257,8 @@ if (( resume )); then
 else
   web_active_before_candidate=$(systemctl is-active "$web_service")
   web_enabled_before_candidate=$(systemctl is-enabled "$web_service")
-  printf 'web_active_before_candidate=%q\nweb_enabled_before_candidate=%q\n' "$web_active_before_candidate" "$web_enabled_before_candidate" > "$smoke_state"
+  printf 'web_active_before_candidate=%q\nweb_enabled_before_candidate=%q\nlegacy_site_user=%q\n' \
+    "$web_active_before_candidate" "$web_enabled_before_candidate" "$legacy_site_user" > "$smoke_state"
 fi
 
 # Operators configure these runtime values in /etc/ste-panel.env. The
