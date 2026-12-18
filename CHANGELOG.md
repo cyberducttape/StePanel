@@ -191,6 +191,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Audit verification and event reads now hold the same cross-process lock as
+  appends, so they validate a stable chain and do not race the panel or worker.
+  Checkpoint creation uses the already-locked verifier to avoid nested locking.
+- The N-1 rollback smoke verifies a historical audit chain with both legacy
+  writers stopped, then restarts them and confirms readiness. This avoids
+  treating a concurrent legacy append as a stable verification snapshot.
+- Historical PHP-FPM numeric boolean migration now checks every staging and
+  replacement operation explicitly, preserves and verifies ownership, mode
+  and SELinux context, validates the full configuration before package
+  scripts can restart PHP-FPM, and retains rollback snapshots. Regression
+  tests inject failures into each filesystem command and reject empty,
+  unsafe, duplicate or partially migrated pool fixtures.
 - The installer's trusted-HTTPS check now follows only same-host HTTPS
   redirects and verifies that the final page is StePanel's sign-in form.
   Unrelated 2xx pages served by a CDN or reverse proxy remain pending instead
