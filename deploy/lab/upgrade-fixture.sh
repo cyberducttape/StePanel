@@ -40,6 +40,12 @@ replace "$tree/install.sh" \
 replace "$tree/sites.go" \
   '/http.Error(w, "site helper rejected the route or webserver reload failed", http.StatusServiceUnavailable)/i\\		log.Printf("upgrade smoke route helper failure: %v", err)' \
   'historical route-helper errors are visible in the smoke log'
+# Keep PHP-FPM's validation diagnostics in the job log when a historical pool
+# fails. The release helper still rejects the same pool; only stderr redirection
+# changes, so this cannot turn a failed setup into a passing fixture.
+replace "$tree/deploy/integrations/stepanel-sitectl" \
+  's#"$validator" -tt >/dev/null 2>&1 ||#"$validator" -tt >/dev/null ||#' \
+  'historical PHP-FPM pool validation diagnostics are visible'
 if [[ $mode == container ]]; then
   replace "$tree/deploy/stepanel.service" \
     '/^LoadCredential=db-password:/d; s#Environment=STEPANEL_DB_PASSWORD_FILE=%d/db-password#Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password#' \

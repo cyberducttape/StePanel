@@ -36,18 +36,21 @@ virtualization providers, or a release archive.
 | SP-003: ShellCheck warnings block CI | Fixed in `fc4c6a85` | Both reported warnings were corrected; the current repository static checks pass. |
 | SP-004: bootstrap APT updates lack strict retries | Fixed in `fc4c6a85` | Bootstrap uses strict update error handling and bounded retries; bootstrap tests pass. |
 | SP-005: visitor withdrawal may be lost on combined outage and restart | Fixed in `39c0937d` | Unclean startup invalidates persisted confirmations; child-process failure/restart tests cover a readable empty spool after DB and spool write failures. |
-| SP-006: historical site fixture lacks application-level coverage | Open | The current fixture still does not prove a restricted database user through PHP, trusted HTTPS, SFTP/login, and scheduled backup behavior across rollback. |
+| SP-006: historical site fixture lacks application-level coverage | Partially addressed in `8f3be140` | The fixture now requests a PHP endpoint using a SELECT-only database user and checks site identity. The test is not verified by a passing N-1 run; trusted HTTPS, SFTP/login, and scheduled backup behavior across rollback remain open. |
 
 ## Current hosted evidence
 
 | Check | Run | State when recorded |
 | --- | --- | --- |
 | N-1 upgrade matrix on c33 | [50252075096](https://github.com/cyberducttape/StePanel/actions/runs/50252075096) | Completed failed: all eight scenarios failed while the historical release published the pre-upgrade route; no candidate upgrade was tested |
-| N-1 diagnostic rerun on 4f | [50258514203](https://github.com/cyberducttape/StePanel/actions/runs/50258514203) | In progress; fixture now logs historical route-helper stderr |
-| N-1 application-coverage run on 8f | [50259853183](https://github.com/cyberducttape/StePanel/actions/runs/50259853183) | Queued; includes restricted-database PHP request and site-identity check |
+| N-1 diagnostic rerun on 4f | [50258514203](https://github.com/cyberducttape/StePanel/actions/runs/50258514203) | Cancelled before scenarios started when the newer source was pushed |
+| N-1 application-coverage run on 8f | [50259853183](https://github.com/cyberducttape/StePanel/actions/runs/50259853183) | Cancelled before scenarios started when the newer source was pushed |
+| N-1 application-coverage run on f4 | [50260988063](https://github.com/cyberducttape/StePanel/actions/runs/50260988063) | Queued; includes restricted-database PHP request and site-identity check |
 | Ubuntu 24.04 Caddy/MariaDB installation smoke on c33 | [50251967633](https://github.com/cyberducttape/StePanel/actions/runs/50251967633) | Passed |
-| CI integration on c33 | [50251967581](https://github.com/cyberducttape/StePanel/actions/runs/50251967581) | Failed container vulnerability scan on high-severity shadow-utils CVE-2026-150246; 8f upgrades the affected `login` and `passwd` packages |
-| CodeQL on c33 and follow-up sources | [50251967434](https://github.com/cyberducttape/StePanel/actions/runs/50251967434), [50259825297](https://github.com/cyberducttape/StePanel/actions/runs/50259825297) | Passed |
+| CI integration on c33 | [50251967581](https://github.com/cyberducttape/StePanel/actions/runs/50251967581) | Failed container vulnerability scan on high-severity shadow-utils CVE-2026-150246; f4 upgrades the affected `login` and `passwd` packages |
+| CI integration on f4 | [50260958481](https://github.com/cyberducttape/StePanel/actions/runs/50260958481) | Queued |
+| Installation smoke on f4 | [50260958629](https://github.com/cyberducttape/StePanel/actions/runs/50260958629) | Queued |
+| CodeQL on c33, 8f, and f4 | [50251967434](https://github.com/cyberducttape/StePanel/actions/runs/50251967434), [50259825297](https://github.com/cyberducttape/StePanel/actions/runs/50259825297), [50260958659](https://github.com/cyberducttape/StePanel/actions/runs/50260958659) | c33 and 8f passed; f4 queued |
 
 The c33 matrix reproduced the same HTTP 503 in every scenario before candidate
 upgrade began. The helper's stderr was hidden by the historical application, so
@@ -62,9 +65,9 @@ until a full run passes on one exact source.
    including interrupted filesystem migration, QEMU guest loss, and rollback.
 2. Complete the current installation and CI workflows; run the full supported
    OS/web-server installation matrix on one exact source.
-3. Add application-level upgrade coverage for a PHP site using restricted
-   database credentials, trusted HTTPS, SFTP/login, and scheduled backups.
-   The existing historical fixture does not yet prove all of these paths.
+3. Pass the new application-level PHP request with restricted database
+   credentials; add trusted HTTPS, SFTP/login, and scheduled-backup checks
+   across rollback. The fixture change is not verified until the N-1 run passes.
 4. Finish repeated installed-host recovery and mount-topology certification,
    including restricted container providers and production filesystem
    behavior. The Rocky KVM account-interruption pass is useful evidence but
