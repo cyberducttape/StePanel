@@ -736,6 +736,20 @@ if (( post_upgrade_rollback )); then
   marker=$(grep -lFx "replaced_by_sha256=$installed_sha" /var/lib/stepanel/upgrade-rollback/*/upgrade 2>/dev/null | sort | tail -n 1 || true)
   [[ -n $marker ]] || { echo 'the upgrade kept no copy of the previous release configuration' >&2; exit 1; }
   echo "restoring the previous release configuration from $(dirname "$marker")"
+  retained_upgrade_dir=$(dirname "$marker")
+  if [[ -d $retained_upgrade_dir/caddy-sites ]]; then
+    install -d -o root -g root -m 0755 /etc/caddy/stepanel.d
+    for retained_route in "$retained_upgrade_dir"/caddy-sites/site-*.caddy; do
+      [[ -e $retained_route || -L $retained_route ]] || continue
+      [[ -f $retained_route && ! -L $retained_route ]] || { echo "unsafe retained Caddy route: $retained_route" >&2; exit 1; }
+      route_target="/etc/caddy/stepanel.d/${retained_route##*/}"
+      [[ ! -e $route_target && ! -L $route_target || -f $route_target && ! -L $route_target ]] || {
+        echo "refusing unsafe Caddy route destination during rollback: $route_target" >&2
+        exit 1
+      }
+      cp -a -- "$retained_route" "$route_target"
+    done
+  fi
   systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service
   install -m 0600 -o root -g root "$(dirname "$marker")/ste-panel.env" /etc/ste-panel.env
   aside=/var/lib/ste-panel/post-upgrade-$(date -u +%Y%m%dT%H%M%SZ)

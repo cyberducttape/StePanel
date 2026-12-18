@@ -234,6 +234,10 @@ jobs:
       - run: bash scripts/test-env-exec.sh
       - name: Test historical PHP-FPM pool boolean migration
         run: bash scripts/test-php-pool-boolean-migration.sh
+      - name: Test upgrade rollback retention
+        run: bash scripts/test-upgrade-retention.sh
+      - name: Lint upgrade rollback retention test
+        run: shellcheck -S warning scripts/test-upgrade-retention.sh
       - name: Test historical PHP-FPM upgrade assertions
         run: bash scripts/test-upgrade-php-pool-check.sh
       - name: Lint shell scripts

@@ -361,6 +361,50 @@ func TestOpenDBMigratesLegacyFile(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("migrated row count = %d, err=%v", count, err)
 	}
+	legacyData, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rollbackCompatible map[string]int64
+	if err := json.Unmarshal(legacyData, &rollbackCompatible); err != nil {
+		t.Fatalf("legacy release cannot read the retained session state: %v", err)
+	}
+	if len(rollbackCompatible) != 0 {
+		t.Fatalf("legacy session file retained stale sessions after DB migration: %#v", rollbackCompatible)
+	}
+}
+
+func TestOpenDBClearsObjectShapedLegacyFileForOlderRollback(t *testing.T) {
+	db := openTestSessionDB(t)
+	path := filepath.Join(t.TempDir(), "legacy.json")
+	expiry := time.Now().Add(time.Hour).Unix()
+	data, err := json.Marshal(map[string]Entry{
+		"legacy-id": {Username: "admin", Expiry: expiry},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := OpenDB(db, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !registry.Valid("legacy-id", "admin", expiry) {
+		t.Fatalf("DB migration did not preserve the object-shaped legacy session: %#v", registry.Entries)
+	}
+	legacyData, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rollbackCompatible map[string]int64
+	if err := json.Unmarshal(legacyData, &rollbackCompatible); err != nil {
+		t.Fatalf("v0.6 session decoder would reject legacy file after migration: %v", err)
+	}
+	if len(rollbackCompatible) != 0 {
+		t.Fatalf("older rollback would inherit sessions not present in the DB snapshot: %#v", rollbackCompatible)
+	}
 }
 
 func TestDBMutationFailuresRollBackMemory(t *testing.T) {

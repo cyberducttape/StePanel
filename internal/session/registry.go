@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -182,7 +183,30 @@ func OpenDB(db *sql.DB, legacyPath ...string) (*Registry, error) {
 	if err := registry.persistFullSyncLocked(); err != nil {
 		return nil, err
 	}
+	// The JSON file is a legacy import source for releases that predate the
+	// control-plane database. Keep it parseable by those releases, but empty:
+	// the database is now authoritative and old binaries must not be handed a
+	// newer JSON shape or stale sessions if an operator rolls back.
+	if len(legacyPath) > 0 && legacyPath[0] != "" {
+		if err := clearLegacySessionFile(legacyPath[0]); err != nil {
+			return nil, fmt.Errorf("clear legacy session state after database migration: %w", err)
+		}
+	}
 	return registry, nil
+}
+
+func clearLegacySessionFile(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("legacy session state is not a regular file")
+	}
+	return statefile.WriteAtomic(path, []byte("{}\n"), 0600)
 }
 
 // New creates an empty registry. It is useful when the caller needs to build

@@ -130,7 +130,12 @@ the replaced release's `/etc/ste-panel.env` in
 and prints `Kept the replaced release's configuration in …`. An older
 installer may refuse the newer environment file (v0.6.0 and v0.7.0 reject the
 `RCLONE_CONFIG` entry the current installer writes), so the downgrade restores
-that copy. To return to the previous version:
+that copy. Managed Caddy site routes that existed before the upgrade are kept
+beside it in `caddy-sites/`; restore them before starting the older installer,
+or the old Caddy setup may continue pointing at newer isolated-view paths.
+The session registry is migrated into the control-plane database and its
+legacy JSON file is cleared, so an older release will require users to sign in
+again after rollback. To return to the previous version:
 
 1. Find the copy made when the installed release replaced the previous one:
 
@@ -141,6 +146,18 @@ that copy. To return to the previous version:
 
    Its directory holds `ste-panel.env`. After an interrupted upgrade this is
    still the copy of the previous release's file, made by the first attempt.
+   Restore its previous managed Caddy site routes before reinstalling the
+   older release:
+
+   ```sh
+   rollback_marker=$(grep -lFx "replaced_by_sha256=$(sha256sum /opt/stepanel/stepanel | cut -d' ' -f1)" \
+     /var/lib/stepanel/upgrade-rollback/*/upgrade | sort | tail -n 1)
+   rollback_dir=$(dirname "$rollback_marker")
+   if [ -d "$rollback_dir/caddy-sites" ]; then
+     sudo install -d -o root -g root -m 0755 /etc/caddy/stepanel.d
+     sudo cp -a "$rollback_dir"/caddy-sites/. /etc/caddy/stepanel.d/
+   fi
+   ```
 2. Stop `stepanel`, `stepanel-worker` and `stepanel-root-broker`.
 3. Take a copy of the current control-plane database and its `-wal` and
    `-shm` files.
