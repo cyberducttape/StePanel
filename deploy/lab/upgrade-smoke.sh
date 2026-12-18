@@ -270,7 +270,7 @@ assert_populated_upgrade_fixture() {
   }
 }
 assert_served_upgrade_fixture() {
-  local response database_response attempt
+  local response database_response
   for _ in {1..15}; do
     if response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
       --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
