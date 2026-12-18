@@ -58,9 +58,14 @@ if [[ $mode == container ]]; then
   replace "$tree/deploy/stepanel.service" \
     '/^LoadCredential=db-password:/d; s#Environment=STEPANEL_DB_PASSWORD_FILE=%d/db-password#Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password#' \
     'service reads the credential file directly'
-  replace "$tree/deploy/stepanel-worker.service" \
-    '/^LoadCredential=db-password:/d; s#Environment=STEPANEL_DB_PASSWORD_FILE=%d/db-password#Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password#' \
-    'worker reads the credential file directly'
+  # v0.6.0 shipped a single panel service; only v0.7.0 has a separate worker.
+  # Adapt every service present in that historical release without inventing
+  # a service that the installed host never had.
+  if [[ -f $tree/deploy/stepanel-worker.service ]]; then
+    replace "$tree/deploy/stepanel-worker.service" \
+      '/^LoadCredential=db-password:/d; s#Environment=STEPANEL_DB_PASSWORD_FILE=%d/db-password#Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password#' \
+      'worker reads the credential file directly'
+  fi
   replace "$tree/install.sh" \
     's/install -m 0600 -o root -g root "\$INSTALL_TXN\/stepanel-db.password"/install -m 0640 -o root -g "\$APP_USER" "\$INSTALL_TXN\/stepanel-db.password"/' \
     'credential file is readable by the service group'
