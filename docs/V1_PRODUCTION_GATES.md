@@ -206,15 +206,14 @@ completed, because it used stale source
 toward current-source certification.
 
 The latest local repository-level production-gate run is recorded in
+[`2026-12-18-stabilization-followup-c33afe5b.md`](./lab-results/2026-12-18-stabilization-followup-c33afe5b.md)
+on exact source `c33afe5b`. Vet, full Go tests, package coverage floors, all
+race shards, workflow interruption races, benchmarks, mixed load, shell syntax,
+and repository script checks passed. This remains software-gate evidence, not
+installed-host certification; the report lists the active installation and
+N-1 runs and remaining P0 gates. Earlier local gate evidence is recorded in
 [`2026-10-30-repository-production-gate-cab5cd4.md`](./lab-results/2026-10-30-repository-production-gate-cab5cd4.md)
-on exact source `cab5cd41b861cd90681a04752ad260cfe8ed1419`. It passed the full
-software gate, including race detection, coverage floors, recovery drills,
-benchmarks, and mixed load. Its quota-state test used mocked command responses
-and is contract evidence only; it does not establish real mount enforcement.
-An earlier run recorded inactive local enforcement in
-[`2026-10-30-repository-production-gate-1ad78a6.md`](./lab-results/2026-10-30-repository-production-gate-1ad78a6.md).
-Neither repository run is installed-host certification or closes host-level
-P0 gates.
+and [`2026-10-30-repository-production-gate-1ad78a6.md`](./lab-results/2026-10-30-repository-production-gate-1ad78a6.md).
 
 ## Executive Summary
 
