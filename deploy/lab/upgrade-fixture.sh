@@ -34,6 +34,12 @@ replace() {
 replace "$tree/install.sh" \
   's|^  if \[\[ "\$DB_LOCAL_HELPER" == "1" \]\]; then write_env STEPANEL_DBCTL|  if false; then write_env STEPANEL_DBCTL|' \
   'local database helper entry is not written'
+# The historical application returned a generic 503 for route-helper errors
+# and discarded the helper's bounded stderr. Preserve behavior while making
+# failed pre-upgrade route setup diagnosable in the N-1 fixture logs.
+replace "$tree/sites.go" \
+  '/http.Error(w, "site helper rejected the route or webserver reload failed", http.StatusServiceUnavailable)/i\\		log.Printf("upgrade smoke route helper failure: %v", err)' \
+  'historical route-helper errors are visible in the smoke log'
 if [[ $mode == container ]]; then
   replace "$tree/deploy/stepanel.service" \
     '/^LoadCredential=db-password:/d; s#Environment=STEPANEL_DB_PASSWORD_FILE=%d/db-password#Environment=STEPANEL_DB_PASSWORD_FILE=/etc/stepanel-db.password#' \

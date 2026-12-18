@@ -406,6 +406,29 @@ mv -- "$registry_saved" "$registry"; registry_saved=
 delete "$u"; assert_absent "$u"
 pass 'missing site inventory fails closed without changing identity, home or data'
 
+# A failed NSS enumeration is unknown, never proof that the account is absent.
+# Keep the user's group and home intact when getent cannot enumerate passwd.
+name 16; u=$REPLY; ensure "$u"
+before=$(fingerprint "$u")
+getent_wrapper="$work/getent-fail-enumeration"
+install -d -m 0700 "$getent_wrapper"
+cat > "$getent_wrapper/getent" <<'EOF'
+#!/bin/sh
+if [ "$#" -eq 1 ] && [ "$1" = passwd ]; then
+  echo 'mocked NSS enumeration outage' >&2
+  exit 2
+fi
+exec /usr/bin/getent "$@"
+EOF
+chmod 0700 "$getent_wrapper/getent"
+status=0
+PATH="$getent_wrapper:$PATH" "$helper" account-delete "$u" >"$work/nss.out" 2>&1 || status=$?
+(( status != 0 )) || fail 'passwd enumeration failure allowed account deletion'
+grep -q 'passwd enumeration failed' "$work/nss.out" || fail "NSS failure was not identified: $(cat "$work/nss.out")"
+[[ $(fingerprint "$u") == "$before" ]] || fail 'passwd enumeration failure changed identity or home'
+delete "$u"; assert_absent "$u"
+pass 'incomplete NSS inventory fails closed without changing identity or home'
+
 # A bind mount created while deletion waits must be visible once its lock
 # is acquired. This exercises the real kernel and installed helper.
 name 15; u=$REPLY; ensure "$u"

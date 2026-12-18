@@ -86,16 +86,20 @@ account_creation_marker() {
 # begin_account_creation USER [delete] records the current lifecycle phase
 # durably before any change to the Unix identity or home.
 begin_account_creation() {
-  local marker="$account_creation_markers/$1" nonce current entry group home_identity
+  local marker="$account_creation_markers/$1" nonce current entry group home_identity passwd_entries group_entries
   [[ ! -L $account_creation_markers ]] || { echo 'the account creation marker directory is unsafe' >&2; exit 1; }
   install -d -m 0700 -o root -g root "$account_creation_markers"
   [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
   [[ ! -e $marker || -f $marker ]] || { echo "the lifecycle journal for $1 is not a regular file" >&2; exit 1; }
   if [[ ${2:-} == delete ]]; then
-    entry=$(getent passwd "$1") || { echo "cannot snapshot Unix identity for $1 before deletion" >&2; return 1; }
+    passwd_entries=$(account_passwd_inventory) || return 1
+    entry=$(awk -F: -v user="$1" '$1 == user { print; exit }' <<<"$passwd_entries")
+    [[ -n $entry ]] || { echo "cannot snapshot Unix identity for $1 before deletion" >&2; return 1; }
     local -a passwd_fields group_fields
     IFS=: read -r -a passwd_fields <<<"$entry"
-    if group=$(getent group "$1"); then
+    group_entries=$(account_group_inventory) || return 1
+    group=$(awk -F: -v user="$1" '$1 == user { print; exit }' <<<"$group_entries")
+    if [[ -n $group ]]; then
       IFS=: read -r -a group_fields <<<"$group"
       [[ ${passwd_fields[3]:-} == "${group_fields[2]:-}" ]] || { echo "private group identity for $1 changed before deletion" >&2; return 1; }
     else
@@ -144,7 +148,9 @@ account_journal_identity_valid() {
   record=$(cat -- "$account_creation_markers/$user") || return 1
   if [[ $record =~ ^create\ ([0-9a-f]{32})$ ]]; then
     token=${BASH_REMATCH[1]}
-    if entry=$(getent passwd "$user"); then
+    passwd_entries=$(account_passwd_inventory) || return 1
+    entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
+    if [[ -n $entry ]]; then
       IFS=: read -r _ _ _ _ comment _ _ <<<"$entry"
       [[ $comment == "StePanel hosting account $token" ]] || { echo "account $user does not match its creation journal" >&2; return 1; }
     fi
@@ -264,11 +270,12 @@ partial_group_removable() {
   fi
   passwd_entries=$(account_passwd_inventory) || return 1
   ! awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$passwd_entries" || return 1
-  entry=$(getent group "$user") || return 1
+  group_entries=$(account_group_inventory) || return 1
+  entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
+  [[ -n $entry ]] || return 1
   IFS=: read -r _ _ gid members <<<"$entry"
   [[ $gid =~ ^[0-9]+$ && -z $members ]] || return 1
   (( gid >= $(login_defs_min GID_MIN 1000) )) || return 1
-  group_entries=$(account_group_inventory) || return 1
   if [[ $(awk -F: -v user="$user" '$1 == user { print $3; exit }' <<<"$group_entries") != "$gid" ]]; then
     echo "group $user changed during account recovery" >&2
     return 1
@@ -418,21 +425,25 @@ account_lock() {
 # may be partly removed); an interrupted creation is removed only while the
 # account is incomplete.
 repair_interrupted_creation() {
-  local user=$1 inventory remains
-  account_passwd_inventory >/dev/null || return 1
-  account_group_inventory >/dev/null || return 1
+  local user=$1 inventory remains passwd_entries group_entries user_entry group_entry
+  passwd_entries=$(account_passwd_inventory) || return 1
+  group_entries=$(account_group_inventory) || return 1
   account_journal_identity_valid "$user" || return 1
   inventory=$(account_sites "$user") || return 1
   [[ -z $inventory ]] || return 0
-  if getent passwd "$user" >/dev/null; then
+  user_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
+  group_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
+  if [[ -n $user_entry ]]; then
     if { account_deletion_marker "$user" || ! stepanel_account_user_valid "$user"; } && partial_account_removable "$user"; then
       remove_partial_account "$user" || exit 1
     fi
-  elif getent group "$user" >/dev/null && partial_group_removable "$user"; then
+  elif [[ -n $group_entry ]] && partial_group_removable "$user"; then
     echo "removing group $user left by an interrupted hosting account operation" >&2
     groupdel "$user"
   fi
-  if account_deletion_marker "$user" && ! getent passwd "$user" >/dev/null; then
+  passwd_entries=$(account_passwd_inventory) || return 1
+  user_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
+  if account_deletion_marker "$user" && [[ -z $user_entry ]]; then
     remove_deleted_home "$user" || return 1
     remains=$(account_deletion_remains "$user") || return 1
     if [[ -z $remains ]]; then complete_account_deletion "$user"; fi
@@ -473,13 +484,17 @@ remove_deleted_home() {
 # or nothing once its Unix user, its private group and its home are all
 # gone. It is the single definition of a finished deletion.
 account_deletion_remains() {
-  local user=$1 home="$stepanel_home_root/$1" inventory
+  local user=$1 home="$stepanel_home_root/$1" inventory passwd_entries group_entries user_entry group_entry
   inventory=$(account_sites "$user") || return 1
+  passwd_entries=$(account_passwd_inventory) || return 1
+  group_entries=$(account_group_inventory) || return 1
+  user_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
+  group_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
   if [[ -n $inventory ]]; then
     echo "account $user still has site placement records; verify and remove its sites first"
-  elif getent passwd "$user" >/dev/null; then
+  elif [[ -n $user_entry ]]; then
     echo "account $user was not fully removed: Unix user $user still exists; run account-delete again"
-  elif getent group "$user" >/dev/null; then
+  elif [[ -n $group_entry ]]; then
     echo "account $user was deleted, but group $user is still in use (it has members or is another user's primary group); remove that use, then run account-delete again"
   elif [[ -L $home || ( -e $home && ! -d $home ) ]]; then
     echo "account $user was deleted, but $home is still there and is not a directory; inspect it, remove it by hand, then run account-delete again"
