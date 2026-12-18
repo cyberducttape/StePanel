@@ -18,10 +18,10 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
 # shellcheck source=stepanel-site-location.sh
 . "$location_lib"
-# shellcheck source=../lib/caddy-legacy-permissions.sh
 permissions_lib="$(dirname -- "$0")/../lib/caddy-legacy-permissions.sh"
 if [[ ! -f $permissions_lib ]]; then permissions_lib=/usr/local/lib/stepanel/caddy-legacy-permissions.sh; fi
 [[ -f $permissions_lib && ! -L $permissions_lib && $(stat -c '%u' -- "$permissions_lib") == 0 && $(( 8#$(stat -c '%a' -- "$permissions_lib") & 022 )) == 0 ]] || { echo 'Caddy legacy permission library is missing or unsafe' >&2; exit 1; }
+# shellcheck source=../lib/caddy-legacy-permissions.sh
 . "$permissions_lib"
 
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
