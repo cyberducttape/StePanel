@@ -103,6 +103,40 @@ print("%06d" % code)
     --data-urlencode "totp=$totp" http://127.0.0.1:8090/login >/dev/null
 }
 
+upgrade_backup_schedule_cookies=$(mktemp)
+upgrade_backup_schedule_api() {
+  local method=$1 path=$2 body=${3:-} csrf
+  local -a data=()
+  csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$upgrade_backup_schedule_cookies")
+  [[ -z $body ]] || data=(-H 'Content-Type: application/json' --data "$body")
+  curl --fail --silent --show-error --max-time 30 -X "$method" -b "$upgrade_backup_schedule_cookies" \
+    -H "X-CSRF-Token: $csrf" "${data[@]}" "http://127.0.0.1:8090$path"
+}
+assert_legacy_backup_schedule() {
+  local response
+  if ! response=$(upgrade_backup_schedule_api GET /api/backup-schedules); then
+    # A release transition may invalidate the cookie. Reauthentication with
+    # the existing administrator credentials remains part of the proof.
+    admin_login_jar "$upgrade_backup_schedule_cookies"
+    response=$(upgrade_backup_schedule_api GET /api/backup-schedules) || {
+      echo 'could not read the customer backup schedule after the release transition' >&2
+      return 1
+    }
+  fi
+  python3 - "$legacy_site" "$response" <<'PY'
+import json
+import sys
+
+site = sys.argv[1]
+payload = json.loads(sys.argv[2])
+schedule = next((item for item in payload.get("schedules", []) if item.get("site") == site), None)
+if schedule is None:
+    raise SystemExit(f"customer backup schedule for {site} was lost")
+if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("include_databases"), schedule.get("enabled")) != (1440, 11, False, True):
+    raise SystemExit(f"customer backup schedule for {site} changed: {schedule}")
+PY
+}
+
 if (( ! resume )); then
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
@@ -212,6 +246,15 @@ DROP USER IF EXISTS 'stepanel_upgrade_site'@'localhost';
 CREATE USER 'stepanel_upgrade_site'@'localhost' IDENTIFIED BY 'ci-upgrade-site-db-password';
 GRANT SELECT ON $legacy_db.* TO 'stepanel_upgrade_site'@'localhost';
 SQL
+# Persist an actual customer schedule through the historical API before the
+# candidate upgrade. The daily interval avoids racing the disposable smoke.
+admin_login_jar "$upgrade_backup_schedule_cookies"
+upgrade_backup_schedule_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$upgrade_backup_schedule_cookies")
+curl --fail --silent --show-error --max-time 30 -X PUT \
+  -b "$upgrade_backup_schedule_cookies" -H "X-CSRF-Token: $upgrade_backup_schedule_csrf" \
+  -H 'Content-Type: application/json' \
+  --data "{\"site\":\"$legacy_site\",\"interval_minutes\":1440,\"keep_last\":11,\"include_databases\":false}" \
+  http://127.0.0.1:8090/api/backup-schedules >/dev/null
 fi
 assert_populated_upgrade_fixture() {
   [[ $(<"$legacy_site_root/index.html") == "$legacy_site_marker" ]] || {
@@ -451,6 +494,7 @@ PY
 assert_populated_upgrade_fixture
 test -s /var/lib/ste-panel/stepanel-control.db
 assert_served_upgrade_fixture
+assert_legacy_backup_schedule
 assert_legacy_php_pool_flags_migrated
 grep -Fxq 'STEPANEL_GIT_ALLOWED_HOSTS="git.example.test,code.example.test"' /etc/ste-panel.env || {
   echo 'candidate upgrade dropped operator-managed Git host configuration' >&2
@@ -541,6 +585,7 @@ done
 rm -f -- "$drain_cookies"
 assert_populated_upgrade_fixture
 assert_served_upgrade_fixture
+assert_legacy_backup_schedule
 assert_legacy_php_pool_flags_migrated
 echo 'upgrade drain refused while a job ran, and the job completed afterwards'
 
@@ -582,6 +627,7 @@ if [[ -n "$broken_root" ]]; then
     exit 1
   fi
   assert_served_upgrade_fixture
+  assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
   # The broken candidate really did damage the database (its copy was kept
   # aside), and the database now in place is the sound pre-upgrade one.
@@ -654,6 +700,7 @@ if (( post_upgrade_rollback )); then
   wait_ready "release $previous_version after the post-upgrade rollback"
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
   # The previous release must still accept the audit log, including the
   # records the upgraded release appended.
@@ -678,6 +725,7 @@ if (( post_upgrade_rollback )); then
   wait_ready 'the candidate after upgrading the rolled-back host'
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
   /opt/stepanel/stepanel restore-control-plane "$control_db" --dry-run
   # The repeat upgrade moves the backups into per-site directories again,
