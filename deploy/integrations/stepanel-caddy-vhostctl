@@ -25,8 +25,9 @@ view_mount_changed=0
 migrate_legacy_routes() {
   local route site route_root staged backup view new_root
   local -a migrated=() backups=()
-  local work changed=0
+  local work changed=0 inspected=0
   work=$(mktemp -d /run/stepanel-caddy-migrate.XXXXXX) || return 1
+  echo 'Scanning managed Caddy site routes for historical document roots.' >&2
   rollback_legacy_routes() {
     local index
     for (( index=${#migrated[@]}-1; index>=0; index-- )); do
@@ -41,6 +42,7 @@ migrate_legacy_routes() {
     [[ -e $route || -L $route ]] || continue
     [[ -f $route && ! -L $route ]] || { echo "refusing unsafe managed Caddy route $route" >&2; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     grep -Fxq '# Managed by StePanel. Manual changes will be replaced.' "$route" || continue
+    inspected=$((inspected + 1))
     [[ $(stat -c '%u' -- "$route") == 0 ]] || { echo "refusing non-root-owned managed Caddy route $route" >&2; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     route_root=$(awk '$1 == "root" && $2 == "*" { print $3; n++ } END { if (n != 1) exit 1 }' "$route") || {
       # Current routes already point at the isolated view; leave them intact.
@@ -111,6 +113,7 @@ migrate_legacy_routes() {
       return 1
     fi
   fi
+  echo "Caddy route migration inspected $inspected managed route(s) and migrated ${#migrated[@]}." >&2
   rm -rf -- "$work"
 }
 
