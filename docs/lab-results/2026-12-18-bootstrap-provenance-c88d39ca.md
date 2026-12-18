@@ -27,7 +27,7 @@ On this exact source:
 - [Push installation smoke 50405976205](https://github.com/cyberducttape/StePanel/actions/runs/50405976205) is testing Ubuntu 24.04, Caddy, and MariaDB.
 - [Six-host installation matrix 50409189155](https://github.com/cyberducttape/StePanel/actions/runs/50409189155) was dispatched for all Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 Apache/Caddy combinations; its host-selection job is queued.
 - [Exact-head N-1 matrix 50406017753](https://github.com/cyberducttape/StePanel/actions/runs/50406017753) is queued behind the previous N-1 run.
-- At 23:20 UTC, the prior N-1 run [50400755066](https://github.com/cyberducttape/StePanel/actions/runs/50400755066), on `9eb7fa7e`, had passed six of eight scenarios, with two QEMU filesystem-migration scenarios active. The run is continuing; those results are not exact-head certification for this commit.
+- At 23:20 UTC, prior N-1 run [50400755066](https://github.com/cyberducttape/StePanel/actions/runs/50400755066), on `9eb7fa7e`, had passed six of eight scenarios, with two QEMU filesystem-migration scenarios active. It was cancelled at 23:28 UTC after the exact-source c88d39ca matrix was dispatched. This partial run is not certification.
 
 ## Release limits
 
