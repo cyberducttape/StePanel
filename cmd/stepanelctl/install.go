@@ -1492,7 +1492,7 @@ func verifyInstallation(state installationState) []installationCheck {
 	}
 	loginOK, loginStatus, err := probeTrustedHTTPSLogin(newTrustedHTTPSClient(state.PanelHostname), "https://"+state.PanelHostname+"/login")
 	if err != nil {
-		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetail(state, err.Error())})
+		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetailForError(state, err.Error(), err)})
 	} else {
 		if !loginOK {
 			detail := fmt.Sprintf("login route did not return StePanel's sign-in page (HTTP %d); check CDN/reverse-proxy routing and the panel web service", loginStatus)
@@ -1557,20 +1557,67 @@ func trustedHTTPSRedirect(request *http.Request, hostname string) bool {
 }
 
 func trustedHTTPSFailureDetail(state installationState, reason string) string {
+	return trustedHTTPSFailureDetailForError(state, reason, errors.New(reason))
+}
+
+func trustedHTTPSFailureDetailForError(state installationState, reason string, cause error) string {
 	nextStep := "Check that public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
+	switch {
+	case isCertificateVerificationFailure(cause):
+		nextStep = "The certificate is untrusted, expired, or does not match this hostname. Issue or renew a certificate for the panel hostname, then run `sudo stepanelctl install resume` again."
+	case isPublicDNSFailure(cause):
+		nextStep = "Check the hostname's public A and AAAA records and ensure DNS queries can reach a public resolver; correct the records, then run `sudo stepanelctl install resume` again."
+	case isConnectionRefused(cause):
+		nextStep = "The host refused HTTPS on port 443. Check that the selected web server is listening and that host/provider firewall rules allow inbound TCP 443, then run `sudo stepanelctl install resume` again."
+	case isConnectionTimeout(cause):
+		nextStep = "The HTTPS connection timed out. Check inbound TCP 443 at the host and provider firewall, CDN/reverse-proxy forwarding, and whether an advertised IPv6 address reaches this server; then retry."
+	case isPanelRouteFailure(cause):
+		nextStep = "HTTPS connected, but the panel login route did not return StePanel's sign-in page. Check CDN/reverse-proxy host, upstream, and redirect settings, then run `sudo stepanelctl install resume` again."
+	}
 	switch strings.ToLower(state.Profile["web_server"]) {
 	case "caddy":
-		nextStep = "Caddy requests and renews certificates automatically after public DNS points to this server and inbound ports 80 and 443 are reachable. Fix DNS or firewall access, then retry; if both are correct, inspect `sudo journalctl -u caddy --since -30m`."
+		if !isCertificateVerificationFailure(cause) && !isPublicDNSFailure(cause) && !isConnectionRefused(cause) && !isConnectionTimeout(cause) && !isPanelRouteFailure(cause) {
+			nextStep = "Caddy requests and renews certificates automatically after public DNS points to this server and inbound ports 80 and 443 are reachable. Fix DNS or firewall access, then retry; if both are correct, inspect `sudo journalctl -u caddy --since -30m`."
+		}
 	case "apache":
-		if info, err := os.Lstat("/usr/local/sbin/stepanel-certbot"); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+		if isCertificateVerificationFailure(cause) {
+			// The certificate-specific remediation above is more useful than
+			// repeating the generic Certbot command.
+		} else if info, err := os.Lstat("/usr/local/sbin/stepanel-certbot"); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 && !isConnectionRefused(cause) && !isConnectionTimeout(cause) && !isPublicDNSFailure(cause) && !isPanelRouteFailure(cause) {
 			nextStep = fmt.Sprintf("After public DNS points to this server and inbound ports 80 and 443 are reachable, issue the Apache certificate with `sudo stepanel-certbot %s CERTIFICATE_CONTACT_EMAIL`, then run `sudo stepanelctl install resume` again.", shellQuote(state.PanelHostname))
-		} else {
+		} else if !isConnectionRefused(cause) && !isConnectionTimeout(cause) && !isPublicDNSFailure(cause) && !isPanelRouteFailure(cause) {
 			nextStep = "Configure trusted TLS for the Apache panel route after public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
 		}
 	case "openlitespeed":
-		nextStep = "Configure and verify trusted TLS and the reverse-proxy route for OpenLiteSpeed after public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
+		if !isCertificateVerificationFailure(cause) && !isPublicDNSFailure(cause) && !isConnectionRefused(cause) && !isConnectionTimeout(cause) && !isPanelRouteFailure(cause) {
+			nextStep = "Configure and verify trusted TLS and the reverse-proxy route for OpenLiteSpeed after public DNS points to this server and inbound ports 80 and 443 are reachable, then run `sudo stepanelctl install resume` again."
+		}
 	}
 	return reason + "; " + nextStep
+}
+
+func isCertificateVerificationFailure(err error) bool {
+	var verificationErr *tls.CertificateVerificationError
+	return errors.As(err, &verificationErr)
+}
+
+func isPublicDNSFailure(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr)
+}
+
+func isConnectionRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
+
+func isConnectionTimeout(err error) bool {
+	var networkErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkErr) && networkErr.Timeout())
+}
+
+func isPanelRouteFailure(err error) bool {
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "redirect") || strings.Contains(lower, "login route")
 }
 
 func externalLoginCheck(state installationState) installationCheck {

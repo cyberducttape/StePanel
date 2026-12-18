@@ -19,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   separate network. The hostname-bound confirmation is recorded in the
   installer journal and must be repeated if the panel hostname changes.
 
+- **Actionable panel-access diagnostics.** Installation status now explains
+  whether public DNS, certificate validation, a refused HTTPS port, a timed-out
+  route (including an advertised IPv6 path), or CDN/reverse-proxy routing
+  needs attention, with a matching remediation step.
+
 - **Simpler customer account setup.** The administrator can create an account
   using only a generated temporary password. The customer chooses a permanent
   password and enrolls their own authenticator at first sign-in; site

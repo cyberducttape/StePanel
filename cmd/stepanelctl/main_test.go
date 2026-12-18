@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -343,6 +346,29 @@ func TestProbeTrustedHTTPSLoginChecksFinalResponse(t *testing.T) {
 			ok, _, err := probeTrustedHTTPSLogin(client, server.URL+"/login")
 			if (err != nil) != test.wantErr || ok != test.wantOK {
 				t.Fatalf("probeTrustedHTTPSLogin() = (%v, %v), want (%v, err=%v)", ok, err, test.wantOK, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestTrustedHTTPSFailureGuidanceClassifiesInfrastructureCauses(t *testing.T) {
+	state := installationState{PanelHostname: "panel.example.test", Profile: map[string]string{"web_server": "caddy"}}
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "certificate verification", err: &tls.CertificateVerificationError{Err: errors.New("unknown authority")}, want: "certificate is untrusted"},
+		{name: "public DNS", err: &net.DNSError{Err: "no such host", Name: state.PanelHostname, IsNotFound: true}, want: "public A and AAAA records"},
+		{name: "refused port", err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, want: "inbound TCP 443"},
+		{name: "timeout including IPv6 path", err: context.DeadlineExceeded, want: "advertised IPv6 address"},
+		{name: "proxy redirect", err: errors.New("panel login route redirected away from the same-host HTTPS origin"), want: "CDN/reverse-proxy"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := trustedHTTPSFailureDetailForError(state, test.err.Error(), test.err)
+			if !strings.Contains(got, test.want) {
+				t.Fatalf("trustedHTTPSFailureDetailForError() = %q, want guidance containing %q", got, test.want)
 			}
 		})
 	}
