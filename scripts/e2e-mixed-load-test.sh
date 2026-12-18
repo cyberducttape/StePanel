@@ -195,13 +195,19 @@ cat "$TEST_ROOT"/results.* > "$TEST_ROOT/all-results"
 if awk '$1 !~ /^2[0-9][0-9]$/ { bad++ } END { exit bad ? 0 : 1 }' "$TEST_ROOT/all-results"; then
   echo "non-2xx responses under load:" >&2
   awk '$1 !~ /^2[0-9][0-9]$/ { printf "  HTTP %-3s %7ss %s\n", $1, $2, $3 }' "$TEST_ROOT/all-results" >&2
-  for response in "$TEST_ROOT"/readyz.*.json; do
-    [[ -f $response ]] || continue
-    if ! jq -e '.operational == true' "$response" >/dev/null 2>&1; then
-      echo "readiness response ($response, first 2 KiB):" >&2
-      head -c 2048 "$response" >&2
-      echo >&2
-    fi
+  for worker in $(seq 1 "$WORKERS"); do
+    result="$TEST_ROOT/results.$worker"
+    for request in $(seq 1 "$REQUESTS"); do
+      row=$(sed -n "${request}p" "$result")
+      read -r code _ endpoint <<< "$row"
+      [[ $endpoint == /readyz && $code != 2?? ]] || continue
+      response="$TEST_ROOT/readyz.$worker.$request.json"
+      if [[ -f $response ]]; then
+        echo "readiness response ($response, first 2 KiB):" >&2
+        head -c 2048 "$response" >&2
+        echo >&2
+      fi
+    done
   done
   exit 1
 fi
