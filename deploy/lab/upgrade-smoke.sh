@@ -290,6 +290,23 @@ assert_served_upgrade_fixture() {
   done
   echo "the installed $STEPANEL_WEBSERVER web server did not serve the static and restricted-database PHP fixtures for $legacy_domain after upgrade or rollback" >&2
   printf 'PHP response: %s\n' "${database_response:-unavailable}" >&2
+  if [[ $STEPANEL_WEBSERVER == caddy ]]; then
+    local route_file="/etc/caddy/stepanel.d/site-${legacy_site}-${legacy_domain//./_}.caddy"
+    echo '--- Caddy upgrade fixture diagnostics ---' >&2
+    printf 'Caddyfile imports:\n' >&2
+    grep -nE '^[[:space:]]*import ' /etc/caddy/Caddyfile >&2 || true
+    if [[ -f $route_file && ! -L $route_file ]]; then
+      sed -n '1,180p' "$route_file" >&2
+    else
+      echo "expected route is missing or unsafe: $route_file" >&2
+    fi
+    namei -l "$legacy_site_root" >&2 || true
+    stat -c '%A %U:%G %n' "$legacy_site_root" "$legacy_site_root/index.html" \
+      /var/www/.stepanel-caddy-views/"$legacy_site"/public 2>&1 >&2 || true
+    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --pretty >&2 || true
+    curl --noproxy '*' -k -sS -v --max-time 10 --resolve "$legacy_domain:443:127.0.0.1" \
+      "https://$legacy_domain/" >&2 || true
+  fi
   return 1
 }
 stage_legacy_php_pool_flags() {
