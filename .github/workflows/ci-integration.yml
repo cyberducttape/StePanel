@@ -111,7 +111,11 @@ jobs:
           lab_ensure_admin_test_credentials
           smoke_root=$(mktemp -d)
           printf '[local]\ntype = local\n' > "$smoke_root/rclone.conf"
-          cleanup() { kill "$smoke_pid" 2>/dev/null || true; rm -rf "$smoke_root"; }
+          cleanup() {
+            kill "$smoke_pid" 2>/dev/null || true
+            wait "$smoke_pid" 2>/dev/null || true
+            rm -rf -- "${smoke_root:?}"
+          }
           trap cleanup EXIT
           # This process uses throwaway paths, so it must not claim to be a
           # production installation: production mode intentionally requires
