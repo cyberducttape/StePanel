@@ -77,9 +77,9 @@ export STEPANEL_INSTALL_SECURITY=0
 export STEPANEL_REQUIRE_OFFSITE_BACKUP=1
 export STEPANEL_OFFSITE_TARGET=local:/tmp/stepanel-offsite
 
-# The published releases require the administrator's MFA token for route
-# publication. Wait for a fresh counter each time: the later drain drill
-# signs in again and replay protection must still be exercised.
+# The published releases require the administrator's MFA token for the later
+# worker-drain exercise. Wait for a fresh counter each time so replay
+# protection remains part of that test.
 admin_login_jar() {
   local jar=$1 totp
   sleep $((31 - $(date +%s) % 30))
@@ -107,7 +107,7 @@ if command -v apt-get >/dev/null 2>&1; then
   # errors (for example HTTP 520) before the upgrade exercise starts. Let
   # apt retry individual index and package downloads rather than recording
   # an infrastructure outage as a product failure.
-  apt-get -o Acquire::Retries=3 update
+  apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
   apt-get -o Acquire::Retries=3 install -y rclone
 else
   dnf install -y epel-release
@@ -171,17 +171,12 @@ if (( ! resume )); then
 install -d -m 0755 "$legacy_site_root"
 printf '%s\n' "$legacy_site_marker" > "$legacy_site_root/index.html"
 /usr/local/sbin/stepanel-sitectl seal "$legacy_site"
-route_jar=$(mktemp)
-admin_login_jar "$route_jar"
-route_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$route_jar")
-[[ -n $route_csrf ]] || { echo 'previous release login did not issue a CSRF cookie' >&2; exit 1; }
-route_status=$(curl --silent --show-error --max-time 30 -o /tmp/stepanel-upgrade-route-response -w '%{http_code}' \
-  -X POST -b "$route_jar" -H "X-CSRF-Token: $route_csrf" \
-  -H 'Content-Type: application/json' \
-  --data "{\"site\":\"$legacy_site\",\"domain\":\"$legacy_domain\"}" \
-  http://127.0.0.1:8090/api/sites/deploy)
-rm -f -- "$route_jar"
-[[ $route_status == 202 ]] || { echo "previous release route publication returned HTTP $route_status" >&2; cat /tmp/stepanel-upgrade-route-response >&2; exit 1; }
+# Exercise the exact route generator shipped by the previous release. Its old
+# API can enqueue a route publication that depends on a worker service the
+# release did not install, so use the root helper just as that API did. This
+# keeps the upgrade assertion tied to historical on-disk configuration while
+# avoiding a false failure from a harness-only worker mismatch.
+/usr/local/sbin/stepanel-vhostctl apply "$legacy_site" "$legacy_domain"
 mariadb --protocol=socket --user=root --batch --skip-column-names <<SQL
 CREATE DATABASE $legacy_db;
 CREATE TABLE $legacy_db.recovery_fixture (value VARCHAR(128) NOT NULL);

@@ -9,11 +9,11 @@ echo ""
 
 # Check that assets.go embeds every production view and the complete static tree.
 echo "1️⃣  Checking assets.go embed directive..."
-if grep -Eq '^//go:embed web/index\.html web/panel\.html web/partials\.html web/static/\*$' assets.go; then
+if grep -Eq '^//go:embed web/index\.html web/panel\.html web/invite\.html web/partials\.html web/static/\*$' assets.go; then
     echo "   ✅ Embed pattern correct"
 else
     echo "   ❌ Embed pattern incorrect or missing"
-    echo "   Expected: //go:embed web/index.html web/panel.html web/partials.html web/static/*"
+    echo "   Expected: //go:embed web/index.html web/panel.html web/invite.html web/partials.html web/static/*"
     exit 1
 fi
 
@@ -22,6 +22,7 @@ echo "2️⃣  Verifying embedded files exist..."
 required_files=(
     "web/index.html"
     "web/panel.html"
+    "web/invite.html"
     "web/partials.html"
     "web/static/app.css"
     "web/static/import.css"

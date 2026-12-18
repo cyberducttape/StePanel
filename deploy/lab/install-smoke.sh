@@ -60,7 +60,7 @@ if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   # Retry transient mirror/proxy errors so a disposable-host prerequisite
   # outage does not masquerade as an installer regression.
-  apt-get -o Acquire::Retries=3 update
+  apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
   # The real host preflight requires `ss` from iproute2. Minimal base images
   # intentionally omit it, so install the documented host prerequisite in
   # the disposable guest before exercising takeover and install behavior.

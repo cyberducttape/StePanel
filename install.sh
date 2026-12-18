@@ -854,7 +854,11 @@ install_phase "installing base PHP and host utility packages"
 apt_update() {
   local attempt
   for attempt in 1 2 3 4; do
-    apt-get -o Acquire::Retries=3 update && return 0
+    # APT can return success when one mirror index failed and then retain an
+    # incomplete package index set. Treat any failed source as an update
+    # failure so a subsequent install cannot report misleading dependency
+    # conflicts from stale metadata.
+    apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update && return 0
     (( attempt < 4 )) || break
     echo "apt-get update failed (attempt $attempt of 4); retrying in $((attempt * 30)) seconds" >&2
     sleep $((attempt * 30))
