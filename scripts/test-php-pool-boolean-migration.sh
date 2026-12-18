@@ -112,4 +112,27 @@ fi
 [[ $status != 0 && $(cat "$work/parent-sync.err") == *'durability is unconfirmed'* ]] || fail 'parent sync failure was not actionable'
 grep -Fxq 'php_admin_flag[display_errors] = off' "$candidate" || fail 'the replaced pool is incomplete after directory-sync failure'
 
+# Ubuntu runners do not have SELinux xattrs, and stat -c %C returns an error
+# there. ls -Z reports an unknown label with success; migration must still work.
+no_label_bin="$work/no-label-bin"
+mkdir -p "$no_label_bin"
+cat > "$no_label_bin/ls" <<'EOF'
+#!/usr/bin/env bash
+if [[ ${1:-} == -Zd ]]; then
+  printf '? %s\n' "${@: -1}"
+  exit 0
+fi
+exec /usr/bin/ls "$@"
+EOF
+chmod 0700 "$no_label_bin/ls"
+candidate="$work/no-selinux-label.conf"
+cat > "$candidate" <<'EOF'
+; Managed by StePanel. Manual changes will be replaced.
+[stepanel-no-label]
+php_admin_flag[display_errors] = 0
+EOF
+PATH="$no_label_bin:$PATH" bash -c '. "$1"; install_php_pool_normalize_legacy_flags "$2"' _ \
+  "$root/deploy/lib/install-php-pool-migration.sh" "$candidate"
+grep -Fxq 'php_admin_flag[display_errors] = off' "$candidate" || fail 'an unavailable SELinux label prevented migration'
+
 echo 'legacy PHP-FPM booleans migrate atomically, preserve settings and metadata, and leave foreign files unchanged'

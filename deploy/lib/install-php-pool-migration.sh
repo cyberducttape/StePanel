@@ -5,7 +5,7 @@
 # It preserves the file metadata and replaces the file atomically. The caller
 # validates ownership and the StePanel marker before invoking this function.
 install_php_pool_normalize_legacy_flags() {
-  local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context
+  local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context source_context_record staged_context staged_context_record
   INSTALL_PHP_POOL_FLAGS_CHANGED=0
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Unsafe PHP-FPM pool path: $pool_path" >&2; return 1; }
   if grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path"; then
@@ -25,12 +25,17 @@ install_php_pool_normalize_legacy_flags() {
     return 1
   fi
 
-  source_metadata=$(stat -c '%u:%g:%a:%C' -- "$pool_path") || {
-    echo "Could not inspect PHP-FPM pool ownership, permissions, and security context: $pool_path" >&2
+  source_metadata=$(stat -c '%u:%g:%a' -- "$pool_path") || {
+    echo "Could not inspect PHP-FPM pool ownership and permissions: $pool_path" >&2
     return 1
   }
-  source_context=$(stat -c '%C' -- "$pool_path") || {
+  source_context_record=$(ls -Zd -- "$pool_path") || {
     echo "Could not inspect PHP-FPM pool security context: $pool_path" >&2
+    return 1
+  }
+  source_context=${source_context_record%% *}
+  [[ -n $source_context ]] || {
+    echo "Could not parse PHP-FPM pool security context: $pool_path" >&2
     return 1
   }
   parent=$(dirname -- "$pool_path") || return 1
@@ -43,12 +48,18 @@ install_php_pool_normalize_legacy_flags() {
     rm -f -- "$temp" || true
     return 1
   fi
-  staged_metadata=$(stat -c '%u:%g:%a:%C' -- "$temp") || {
+  staged_metadata=$(stat -c '%u:%g:%a' -- "$temp") || {
     echo "Could not inspect staged PHP-FPM pool metadata: $pool_path" >&2
     rm -f -- "$temp" || true
     return 1
   }
-  if [[ $source_metadata != "$staged_metadata" ]]; then
+  staged_context_record=$(ls -Zd -- "$temp") || {
+    echo "Could not inspect staged PHP-FPM pool security context: $pool_path" >&2
+    rm -f -- "$temp" || true
+    return 1
+  }
+  staged_context=${staged_context_record%% *}
+  if [[ $source_metadata != "$staged_metadata" || $source_context != "$staged_context" ]]; then
     echo "Staging changed PHP-FPM pool ownership, permissions, or security context: $pool_path" >&2
     rm -f -- "$temp" || true
     return 1
@@ -70,12 +81,18 @@ install_php_pool_normalize_legacy_flags() {
       return 1
     fi
   fi
-  staged_metadata=$(stat -c '%u:%g:%a:%C' -- "$temp") || {
+  staged_metadata=$(stat -c '%u:%g:%a' -- "$temp") || {
     echo "Could not verify normalized PHP-FPM pool metadata: $pool_path" >&2
     rm -f -- "$temp" || true
     return 1
   }
-  if [[ $source_metadata != "$staged_metadata" ]]; then
+  staged_context_record=$(ls -Zd -- "$temp") || {
+    echo "Could not verify normalized PHP-FPM pool security context: $pool_path" >&2
+    rm -f -- "$temp" || true
+    return 1
+  }
+  staged_context=${staged_context_record%% *}
+  if [[ $source_metadata != "$staged_metadata" || $source_context != "$staged_context" ]]; then
     echo "Normalization changed PHP-FPM pool ownership, permissions, or security context: $pool_path" >&2
     rm -f -- "$temp" || true
     return 1
