@@ -290,6 +290,20 @@ assert_served_upgrade_fixture() {
   done
   echo "the installed $STEPANEL_WEBSERVER web server did not serve the static and restricted-database PHP fixtures for $legacy_domain after upgrade or rollback" >&2
   printf 'PHP response: %s\n' "${database_response:-unavailable}" >&2
+  stat -c '%A %U:%G %n' "$legacy_site_root/index.html" \
+    "$legacy_site_root/database-check.php" 2>&1 >&2 || true
+  if [[ $STEPANEL_WEBSERVER == apache ]]; then
+    echo '--- Apache upgrade fixture diagnostics ---' >&2
+    apachectl -S >&2 || true
+    find /etc/apache2/stepanel-sites /etc/httpd/conf.d/stepanel-sites \
+      -maxdepth 1 -type f -name "*${legacy_site}*" -print -exec sed -n '1,180p' {} \; 2>/dev/null >&2 || true
+    tail -n 100 "/var/log/apache2/stepanel-${legacy_site}-error.log" \
+      "/var/log/apache2/stepanel-${legacy_site}-access.log" \
+      /var/log/apache2/error.log 2>&1 >&2 || true
+    curl --noproxy '*' -i -sS -v --max-time 10 \
+      --resolve "$legacy_domain:80:127.0.0.1" \
+      "http://$legacy_domain/database-check.php" >&2 || true
+  fi
   if [[ $STEPANEL_WEBSERVER == caddy ]]; then
     local route_file="/etc/caddy/stepanel.d/site-${legacy_site}-${legacy_domain//./_}.caddy"
     echo '--- Caddy upgrade fixture diagnostics ---' >&2
@@ -304,8 +318,8 @@ assert_served_upgrade_fixture() {
     stat -c '%A %U:%G %n' "$legacy_site_root" "$legacy_site_root/index.html" \
       /var/www/.stepanel-caddy-views/"$legacy_site"/public 2>&1 >&2 || true
     caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --pretty >&2 || true
-    curl --noproxy '*' -k -sS -v --max-time 10 --resolve "$legacy_domain:443:127.0.0.1" \
-      "https://$legacy_domain/" >&2 || true
+    curl --noproxy '*' -k -i -sS -v --max-time 10 --resolve "$legacy_domain:443:127.0.0.1" \
+      "https://$legacy_domain/database-check.php" >&2 || true
   fi
   return 1
 }
