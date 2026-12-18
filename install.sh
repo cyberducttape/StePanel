@@ -823,11 +823,18 @@ for package in "$WEB_PACKAGE" "$DB_PACKAGE" php-fpm; do install_journal_package 
 install_journal_record preflight complete retained "take_over_host=$TAKE_OVER_HOST modsecurity=$INSTALL_MODSEC mail=$INSTALL_MAIL ftp=$INSTALL_FTP install_profile=$INSTALL_PROFILE panel_hostname=$PANEL_HOSTNAME offsite_target=${STEPANEL_OFFSITE_TARGET:-}"
 install_journal_record dependency_installation started manual "package and repository changes are retained if this run fails"
 install_journal_record configuration started partial "package scripts and subsequent host configuration may change services before the file transaction"
+declare -A EARLY_PHP_POOL_BACKUPS=()
 install_journal_on_exit() {
   local status=$? service recovery_detail
   local -a service_restore_failures=()
   trap - EXIT
   if (( status != 0 && INSTALL_JOURNAL_TERMINAL == 0 )); then
+    if ((${#EARLY_PHP_POOL_BACKUPS[@]})) && ! restore_early_php_pool_snapshots; then
+      service_restore_failures+=(php-fpm-pool-rollback)
+      echo "Historical PHP-FPM pool rollback failed; snapshots remain in $EARLY_PHP_POOL_BACKUP_DIR" >&2
+    elif ((${#EARLY_PHP_POOL_BACKUPS[@]})); then
+      rm -rf -- "$EARLY_PHP_POOL_BACKUP_DIR" || echo "Could not remove PHP-FPM rollback snapshots: $EARLY_PHP_POOL_BACKUP_DIR" >&2
+    fi
     for service in "${INSTALL_HOST_SERVICES[@]}"; do
       if ! install_restore_service_state "$service"; then
         service_restore_failures+=("$service")
@@ -855,6 +862,47 @@ trap install_journal_on_exit EXIT
 PHP_POOL_MIGRATION_CHANGED=0
 LEGACY_PHP_POOL_CHANGED_COUNT=0
 declare -A EARLY_PHP_POOL_VALIDATORS=()
+EARLY_PHP_POOL_BACKUP_DIR="$INSTALL_JOURNAL_DIR/php-pool-migration-$$"
+snapshot_early_php_pool() {
+  local pool_path=$1 backup_path
+  [[ -n ${EARLY_PHP_POOL_BACKUPS[$pool_path]:-} ]] && return 0
+  install -d -o root -g root -m 0700 -- "$EARLY_PHP_POOL_BACKUP_DIR" || {
+    echo "Could not create private PHP-FPM rollback snapshot directory: $EARLY_PHP_POOL_BACKUP_DIR" >&2
+    return 1
+  }
+  backup_path="$EARLY_PHP_POOL_BACKUP_DIR/${#EARLY_PHP_POOL_BACKUPS[@]}"
+  if ! cp -a -- "$pool_path" "$backup_path"; then
+    echo "Could not snapshot historical PHP-FPM pool before migration: $pool_path" >&2
+    return 1
+  fi
+  if ! sync -- "$backup_path" || ! sync -- "$EARLY_PHP_POOL_BACKUP_DIR"; then
+    rm -f -- "$backup_path" || true
+    echo "Could not make the PHP-FPM rollback snapshot durable: $pool_path" >&2
+    return 1
+  fi
+  EARLY_PHP_POOL_BACKUPS[$pool_path]=$backup_path
+  install_journal_record configuration legacy_php_pool_snapshot reversible \
+    "target=$pool_path backup=$backup_path" || return 1
+}
+restore_early_php_pool_snapshots() {
+  local pool_path backup_path staged
+  for pool_path in "${!EARLY_PHP_POOL_BACKUPS[@]}"; do
+    backup_path=${EARLY_PHP_POOL_BACKUPS[$pool_path]}
+    staged=$(mktemp "$(dirname -- "$pool_path")/.stepanel-pool-rollback.XXXXXX") || {
+      echo "Could not stage rollback of PHP-FPM pool $pool_path from $backup_path" >&2
+      return 1
+    }
+    if ! cp -a -- "$backup_path" "$staged" || ! mv -fT -- "$staged" "$pool_path"; then
+      rm -f -- "$staged" || true
+      echo "Could not restore pre-upgrade PHP-FPM pool $pool_path from $backup_path" >&2
+      return 1
+    fi
+    sync -- "$(dirname -- "$pool_path")" || {
+      echo "Restored PHP-FPM pool $pool_path, but rollback durability is unconfirmed" >&2
+      return 1
+    }
+  done
+}
 normalize_legacy_php_pool_file() {
   local pool_path=$1 mode version validator
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Refusing an unsafe StePanel PHP-FPM pool path: $pool_path" >&2; return 1; }
@@ -864,6 +912,7 @@ normalize_legacy_php_pool_file() {
     echo "Refusing to migrate an unsafe StePanel PHP-FPM pool: $pool_path" >&2
     return 1
   }
+  snapshot_early_php_pool "$pool_path" || return 1
   install_php_pool_normalize_legacy_flags "$pool_path" || return 1
   (( INSTALL_PHP_POOL_FLAGS_CHANGED )) || return 0
   case "$pool_path" in
@@ -1366,7 +1415,13 @@ backup_managed_target() {
   for index in "${!TXN_TARGETS[@]}"; do [[ ${TXN_TARGETS[$index]} != "$target" ]] || return 0; done
   [[ ! -d $target || -L $target ]] || { echo "Refusing unexpected directory at managed file path $target." >&2; return 1; }
   backup="$INSTALL_TXN/${#TXN_TARGETS[@]}"
-  if [[ -e $target || -L $target ]]; then cp -a "$target" "$backup"; existing=1; fi
+  if [[ -n ${EARLY_PHP_POOL_BACKUPS[$target]:-} ]]; then
+    cp -a -- "${EARLY_PHP_POOL_BACKUPS[$target]}" "$backup"
+    existing=1
+  elif [[ -e $target || -L $target ]]; then
+    cp -a "$target" "$backup"
+    existing=1
+  fi
   TXN_TARGETS+=("$target")
   TXN_BACKUPS+=("$backup")
   TXN_EXISTED+=("$existing")
@@ -1420,6 +1475,9 @@ rollback_install() {
     fi
   fi
   rm -rf "$INSTALL_TXN"
+  if (( ${#EARLY_PHP_POOL_BACKUPS[@]} )); then
+    rm -rf -- "$EARLY_PHP_POOL_BACKUP_DIR" || echo "Could not remove PHP-FPM rollback snapshots: $EARLY_PHP_POOL_BACKUP_DIR" >&2
+  fi
   if (( ${#HOST_SERVICE_RESTORE_FAILURES[@]} )); then
     install_journal_record recovery required manual "registered files restored where possible; host service state restoration failed for ${HOST_SERVICE_RESTORE_FAILURES[*]}; packages and unregistered host configuration may remain" || echo 'Could not append installer recovery result; operator inspection is required.' >&2
   else
@@ -1476,6 +1534,9 @@ managed_targets=(
   /etc/systemd/system/stepanel-config-drift.timer
   /etc/stepanel/managed-files.manifest
 )
+for pool_path in "${!EARLY_PHP_POOL_BACKUPS[@]}"; do
+  managed_targets+=("$pool_path")
+done
 declare -a legacy_php_pool_targets=()
 for pool_path in /etc/php/*/fpm/pool.d/stepanel-*.conf /etc/php-fpm.d/stepanel-*.conf; do
   [[ -e $pool_path || -L $pool_path ]] || continue
@@ -2209,6 +2270,16 @@ if command -v getfacl >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1; the
     find "$site_root" -type d -exec setfacl -m d:u:stepanel:rwx {} +
   done
 fi
+# Site accounts run PHP-FPM under their own Unix identities. Keep the shared
+# parent execute-only for them so they can traverse to their own private site
+# directory without being able to list sibling tenant names. Legacy helpers
+# may have left this directory at 2750, which makes every site's PHP files
+# unreachable to its isolated FPM identity.
+chmod 2711 /var/www/sites || { echo 'Could not enable private site traversal on /var/www/sites' >&2; exit 1; }
+[[ $(stat -c '%a' -- /var/www/sites) == 2711 ]] || {
+  echo 'Shared site root must be mode 2711 before PHP-FPM services can serve isolated sites' >&2
+  exit 1
+}
 install_journal_record filesystem_migration complete manual "existing app/data ownership and site ACL changes may remain after a failed install"
 # An earlier build bind-mounted /var/www with nosymfollow. That also blocks the
 # symlinks Python virtualenvs and node_modules rely on, so retire it. Symlink
@@ -2355,6 +2426,9 @@ for temporary in "${TXN_TEMPS[@]}"; do
   if ! rm -f "$temporary"; then POST_COMMIT_CLEANUP_PENDING+=("$temporary"); fi
 done
 if ! rm -rf "$INSTALL_TXN"; then POST_COMMIT_CLEANUP_PENDING+=("$INSTALL_TXN"); fi
+if (( ${#EARLY_PHP_POOL_BACKUPS[@]} )) && ! rm -rf -- "$EARLY_PHP_POOL_BACKUP_DIR"; then
+  POST_COMMIT_CLEANUP_PENDING+=("$EARLY_PHP_POOL_BACKUP_DIR")
+fi
 if (( ${#POST_COMMIT_CLEANUP_PENDING[@]} )); then
   echo 'Core installation is committed, but private installer transaction files could not all be removed:' >&2
   printf '  %s\n' "${POST_COMMIT_CLEANUP_PENDING[@]}" >&2

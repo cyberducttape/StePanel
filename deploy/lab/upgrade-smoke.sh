@@ -173,7 +173,7 @@ upgrade_rclone_source() {
   else echo 'upgrade rclone credential source is missing or unsafe' >&2; return 1
   fi
 }
-RCLONE_CONFIG=$(upgrade_rclone_source) || exit 1
+RCLONE_CONFIG=$(upgrade_rclone_source /etc/stepanel/rclone.conf /var/lib/ste-panel/credentials/rclone/rclone.conf) || exit 1
 export RCLONE_CONFIG
 if (( ! resume )); then
 # Avoid taking the running daemon's process lock just to verify the immutable
@@ -271,7 +271,12 @@ assert_populated_upgrade_fixture() {
   }
 }
 assert_served_upgrade_fixture() {
-  local response database_response
+  local response database_response site_root_mode
+  site_root_mode=$(stat -c '%a' -- /var/www/sites)
+  [[ $site_root_mode == 2711 ]] || {
+    echo "shared site root mode is $site_root_mode; isolated PHP-FPM accounts require execute-only mode 2711" >&2
+    return 1
+  }
   for _ in {1..15}; do
     if response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
       --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
@@ -503,7 +508,7 @@ if [[ -n $interrupt_at ]] || (( resume )); then
   grep -q $'\trecovery\tacknowledged\t' "$interrupted_journal" || { echo 'recovery review was not recorded' >&2; exit 1; }
 fi
 
-RCLONE_CONFIG=$(upgrade_rclone_source) || exit 1
+RCLONE_CONFIG=$(upgrade_rclone_source /etc/stepanel/rclone.conf /var/lib/ste-panel/credentials/rclone/rclone.conf) || exit 1
 export RCLONE_CONFIG
 cd "$candidate_root"
 if ! ./install.sh --unsafe-lab; then
