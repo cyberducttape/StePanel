@@ -69,8 +69,10 @@ migrate_legacy_routes() {
     fi
     if ! awk -v old="$public_root" -v new="$new_root" -v canonical="$public_root" '
       $1 == "root" && $2 == "*" {
-        if ($3 != old || ++n != 1) exit 1
-        sub($3, new)
+        if (NF != 3 || $3 != old || ++n != 1) exit 1
+        match($0, /[^[:space:]]/)
+        print substr($0, 1, RSTART - 1) "root * " new
+        next
       }
       $1 == "php_fastcgi" {
         if (NF != 2 || $2 !~ /^unix\/[^[:space:]]+$/ || ++p != 1) exit 1
