@@ -1383,7 +1383,7 @@ fi
 # shellcheck source=deploy/lib/install-upgrade-retention.sh
 . "$ROOT_DIR/deploy/lib/install-upgrade-retention.sh"
 upgrade_release=$("$ROOT_DIR/stepanel" version 2>/dev/null | awk 'NR == 1 { print $2 }') || upgrade_release=
-if ! retained_configuration=$(install_retain_replaced_configuration /var/lib/stepanel/upgrade-rollback "$ENV_FILE" "$APP_DIR/stepanel" "$ROOT_DIR/stepanel" "${upgrade_release:-unknown}" /etc/caddy/stepanel.d); then
+if ! retained_configuration=$(install_retain_replaced_configuration /var/lib/stepanel/upgrade-rollback "$ENV_FILE" "$APP_DIR/stepanel" "$ROOT_DIR/stepanel" "${upgrade_release:-unknown}" 5 /etc/caddy/stepanel.d); then
   echo "Could not keep a copy of $ENV_FILE for a later downgrade; nothing has been changed by the StePanel file transaction." >&2
   exit 1
 fi

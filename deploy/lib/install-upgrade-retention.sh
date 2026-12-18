@@ -7,7 +7,7 @@
 # restores the file kept here before reinstalling the older release. Copies
 # are private to the installing user (root), like the file itself.
 #
-#   install_retain_replaced_configuration ROOT ENV_FILE INSTALLED_BINARY NEW_BINARY LABEL [CADDY_ROUTE_DIR] [KEEP]
+#   install_retain_replaced_configuration ROOT ENV_FILE INSTALLED_BINARY NEW_BINARY LABEL [KEEP] [CADDY_ROUTE_DIR]
 #
 # It runs before the installer changes anything, and keeps ENV_FILE only when
 # this run replaces the installed release: nothing is kept for a fresh
@@ -19,7 +19,7 @@
 # prints the directory holding a new copy, or nothing.
 install_retain_replaced_configuration() {
   local root=$1 env_file=$2 installed_binary=$3 new_binary=$4 label=$5
-  local caddy_route_dir=${6:-/etc/caddy/stepanel.d} keep=${7:-5}
+  local keep=${6:-5} caddy_route_dir=${7:-/etc/caddy/stepanel.d}
   local owner stamp target name newest new_sha installed_sha=none route caddy_snapshot=none
   local -a expired caddy_routes=()
   [[ -f $env_file && ! -L $env_file ]] || return 0
