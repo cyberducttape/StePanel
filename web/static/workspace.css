@@ -889,6 +889,17 @@ body[data-theme] {
   --appearance-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --appearance-radius: 10px;
   --appearance-shadow: 0 12px 30px rgba(0, 0, 0, .32);
+  /* Keep the original workspace component tokens in sync with the selected
+     appearance. Many dashboard components still consume these tokens, so
+     changing only the shell colors leaves dark text on light surfaces. */
+  --panel-bg: var(--appearance-bg);
+  --panel-surface: var(--appearance-surface);
+  --panel-surface-raised: var(--appearance-raised);
+  --panel-line: var(--appearance-line);
+  --panel-text: var(--appearance-text);
+  --panel-muted: var(--appearance-muted);
+  --panel-accent: var(--appearance-accent);
+  --panel-blue: var(--appearance-link);
   background: var(--appearance-bg) !important;
   color: var(--appearance-text) !important;
   font-family: var(--appearance-font) !important;
