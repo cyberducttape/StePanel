@@ -872,6 +872,7 @@ snapshot_early_php_pool() {
   }
   backup_path="$EARLY_PHP_POOL_BACKUP_DIR/${#EARLY_PHP_POOL_BACKUPS[@]}"
   if ! cp -a -- "$pool_path" "$backup_path"; then
+    rm -f -- "$backup_path" || true
     echo "Could not snapshot historical PHP-FPM pool before migration: $pool_path" >&2
     return 1
   fi
@@ -1474,8 +1475,12 @@ rollback_install() {
     elif command -v httpd >/dev/null 2>&1 && httpd -t >/dev/null 2>&1; then systemctl reload "$APACHE_SERVICE" 2>/dev/null || true
     fi
   fi
+  if ((${#EARLY_PHP_POOL_BACKUPS[@]})) && ! restore_early_php_pool_snapshots; then
+    HOST_SERVICE_RESTORE_FAILURES+=(php-fpm-pool-rollback)
+    echo "Historical PHP-FPM pool rollback failed; snapshots remain in $EARLY_PHP_POOL_BACKUP_DIR" >&2
+  fi
   rm -rf "$INSTALL_TXN"
-  if (( ${#EARLY_PHP_POOL_BACKUPS[@]} )); then
+  if (( ${#EARLY_PHP_POOL_BACKUPS[@]} )) && ((${#HOST_SERVICE_RESTORE_FAILURES[@]} == 0)); then
     rm -rf -- "$EARLY_PHP_POOL_BACKUP_DIR" || echo "Could not remove PHP-FPM rollback snapshots: $EARLY_PHP_POOL_BACKUP_DIR" >&2
   fi
   if (( ${#HOST_SERVICE_RESTORE_FAILURES[@]} )); then
