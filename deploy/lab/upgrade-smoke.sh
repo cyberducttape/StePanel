@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-trap 'status=$?; trap - ERR; echo "upgrade smoke failed at line $LINENO (status $status)" >&2; exit "$status"' ERR
+upgrade_smoke_error() {
+  local status=$1 line=$2
+  trap - ERR
+  echo "upgrade smoke failed at line $line (status $status)" >&2
+  exit "$status"
+}
+trap 'upgrade_smoke_error "$?" "$LINENO"' ERR
 
 # shellcheck source=upgrade-php-pool-check.sh
 . "$(dirname "${BASH_SOURCE[0]}")/upgrade-php-pool-check.sh"
