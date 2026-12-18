@@ -95,6 +95,34 @@ func (s *RouteStore) save(route RouteDesired) error {
 	return persistMapKeyChange(s.values, route.Name, &route, s.persistLocked)
 }
 
+// invalidateVisitorConfirmations clears every browser confirmation as one
+// durable store transaction. It is used after an unclean panel exit, when a
+// contradictory observation may have failed both the database and spool.
+func (s *RouteStore) invalidateVisitorConfirmations() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := make(map[string]RouteDesired, len(s.values))
+	count := 0
+	for name, route := range s.values {
+		before[name] = route
+		if route.VisitorAccessVerifiedAt.IsZero() && route.VisitorAccessEvidence == "" {
+			continue
+		}
+		count++
+		route.VisitorAccessVerifiedAt = time.Time{}
+		route.VisitorAccessEvidence = ""
+		s.values[name] = route
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	if err := s.persistLocked(); err != nil {
+		s.values = before
+		return 0, err
+	}
+	return count, nil
+}
+
 func (s *RouteStore) remove(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

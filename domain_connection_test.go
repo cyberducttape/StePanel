@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1318,7 +1320,7 @@ func TestDatabaseAndSpoolFailureCannotReviveConfirmationAfterRestart(t *testing.
 	// New application instance loses the entire in-memory withdrawal ledger.
 	// The persisted route still carries its old confirmation; spool reads and
 	// writes remain unavailable, as after a restart during a storage outage.
-	restarted := &App{Config: app.Config, Routes: app.Routes, Metrics: &Metrics{}}
+	restarted := &App{Config: app.Config, Routes: app.Routes, Accounts: app.Accounts, Metrics: &Metrics{}}
 	count, err := restarted.loadPendingVisitorWithdrawals()
 	if err == nil || count == 0 {
 		t.Fatalf("unavailable ledger: count=%d error=%v", count, err)
@@ -1327,5 +1329,140 @@ func TestDatabaseAndSpoolFailureCannotReviveConfirmationAfterRestart(t *testing.
 	result := restarted.observeDomainConnection(context.Background(), storedRoute(t, app), domainNetworkDirect)
 	if result.Readiness.Ready || result.Readiness.VisitorAccess != "stale" {
 		t.Fatalf("restart revived an untrusted confirmation: %+v", result.Readiness)
+	}
+}
+
+func TestUncleanRestartInvalidatesConfirmationWhenReadableSpoolHasNoRecord(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.Config.RecoveryRoot = t.TempDir()
+	processState, err := newVisitorConfirmationProcessState(app.Config.RecoveryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean, err := processState.begin(); err != nil || clean {
+		t.Fatalf("first process state clean=%v err=%v, want ambiguous", clean, err)
+	}
+	if err := os.MkdirAll(filepath.Join(app.Config.RecoveryRoot, visitorWithdrawalSpoolDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	readyFile := filepath.Join(app.Config.RecoveryRoot, "withdrawal-process-ready")
+	command := exec.Command(os.Args[0], "-test.run=^TestVisitorWithdrawalCrashHelper$")
+	command.Env = append(os.Environ(),
+		"STEPANEL_VISITOR_WITHDRAWAL_CRASH_HELPER=1",
+		"STEPANEL_VISITOR_WITHDRAWAL_RECOVERY_ROOT="+app.Config.RecoveryRoot,
+		"STEPANEL_VISITOR_WITHDRAWAL_READY_FILE="+readyFile,
+	)
+	command.Stdout, command.Stderr = io.Discard, io.Discard
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if command.ProcessState == nil {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			t.Fatalf("child did not reach the in-memory-only withdrawal state: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Wait(); err == nil {
+		t.Fatal("withdrawal child exited cleanly; wanted process termination")
+	}
+	if entries, err := os.ReadDir(filepath.Join(app.Config.RecoveryRoot, visitorWithdrawalSpoolDir)); err != nil || len(entries) != 0 {
+		t.Fatalf("spool should be readable and empty after injected write failure: entries=%v err=%v", entries, err)
+	}
+
+	// SIGKILL leaves the process marker as running. The restarted panel sees a
+	// readable but empty spool, so the lifecycle marker must invalidate every
+	// pre-restart visitor confirmation before readiness is reported.
+	restarted := &App{Config: app.Config, Routes: app.Routes, Accounts: app.Accounts, Metrics: &Metrics{}}
+	restartedState, err := newVisitorConfirmationProcessState(app.Config.RecoveryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean, err := restartedState.begin()
+	if err != nil || clean {
+		t.Fatalf("unclean restart state clean=%v err=%v, want unclean", clean, err)
+	}
+	if count, err := restarted.Routes.invalidateVisitorConfirmations(); err != nil || count != 1 {
+		t.Fatalf("invalidated %d confirmations: %v", count, err)
+	}
+	if count, err := restarted.loadPendingVisitorWithdrawals(); err != nil || count != 0 {
+		t.Fatalf("readable empty spool loaded count=%d err=%v", count, err)
+	}
+	stubDomainLookup(t, "203.0.113.20") // DNS rolls back to its original state.
+	if readiness := getDomainConnection(t, restarted, "customer").Readiness; readiness.Ready || readiness.VisitorAccess == "confirmed" {
+		t.Fatalf("readable empty spool revived pre-restart confirmation: %+v", readiness)
+	}
+}
+
+func TestVisitorWithdrawalCrashHelper(t *testing.T) {
+	if os.Getenv("STEPANEL_VISITOR_WITHDRAWAL_CRASH_HELPER") != "1" {
+		return
+	}
+	recoveryRoot := os.Getenv("STEPANEL_VISITOR_WITHDRAWAL_RECOVERY_ROOT")
+	app := &App{Config: Config{RecoveryRoot: recoveryRoot}, Routes: &RouteStore{}, Metrics: &Metrics{}}
+	previousSave := saveVisitorWithdrawal
+	previousWrite := writeVisitorWithdrawalRecord
+	saveVisitorWithdrawal = func(context.Context, *App, visitorContradiction, func(*RouteDesired) error) error {
+		return errors.New("injected control-plane database outage")
+	}
+	writeVisitorWithdrawalRecord = func(string, []byte, os.FileMode) error {
+		return errors.New("injected visitor withdrawal spool write failure")
+	}
+	c := visitorContradiction{
+		Route: "site-demo-example_com.caddy", Site: "demo", Domain: "example.com",
+		VerifiedAt: time.Unix(1_800_000_000, 0).UTC(), ConfirmedEvidence: "confirmed-before-crash",
+		ObservedAt: time.Now().UTC(), ObservedEvidence: "contradictory-dns", Reason: "fault-injection test",
+	}
+	app.enforceVisitorContradiction(context.Background(), c)
+	saveVisitorWithdrawal, writeVisitorWithdrawalRecord = previousSave, previousWrite
+	if !app.hasUndurableVisitorWithdrawal() {
+		t.Fatal("combined persistence failure did not leave an undurable withdrawal")
+	}
+	if err := os.WriteFile(os.Getenv("STEPANEL_VISITOR_WITHDRAWAL_READY_FILE"), []byte("ready\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {}
+}
+
+func TestCleanVisitorConfirmationRestartPreservesEvidence(t *testing.T) {
+	app := newConfirmedDomainApp(t)
+	app.Config.RecoveryRoot = t.TempDir()
+	first, err := newVisitorConfirmationProcessState(app.Config.RecoveryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean, err := first.begin(); err != nil || clean {
+		t.Fatalf("initial process state clean=%v err=%v, want ambiguous", clean, err)
+	}
+	if _, err := app.Routes.invalidateVisitorConfirmations(); err != nil {
+		t.Fatal(err)
+	}
+	confirmVisitorAccess(t, app)
+	confirmed := storedRoute(t, app)
+	if err := first.finishClean(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := newVisitorConfirmationProcessState(app.Config.RecoveryRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean, err := second.begin(); err != nil || !clean {
+		t.Fatalf("graceful restart state clean=%v err=%v, want clean", clean, err)
+	}
+	if got := storedRoute(t, app); !got.VisitorAccessVerifiedAt.Equal(confirmed.VisitorAccessVerifiedAt) || got.VisitorAccessEvidence != confirmed.VisitorAccessEvidence {
+		t.Fatalf("clean restart changed visitor confirmation: got %+v want %+v", got, confirmed)
 	}
 }

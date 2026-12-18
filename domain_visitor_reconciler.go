@@ -252,6 +252,7 @@ func (a *App) holdVisitorWithdrawal(c visitorContradiction) bool {
 // visitorWithdrawalSpoolHook runs before every spool write ("write") and
 // removal ("remove"). Tests replace it to interleave ledger operations.
 var visitorWithdrawalSpoolHook = func(op string) {}
+var writeVisitorWithdrawalRecord = writeAtomic
 
 func (a *App) writeVisitorWithdrawalSpool(c visitorContradiction) error {
 	visitorWithdrawalSpoolHook("write")
@@ -263,7 +264,7 @@ func (a *App) writeVisitorWithdrawalSpool(c visitorContradiction) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, data, 0600)
+	return writeVisitorWithdrawalRecord(path, data, 0600)
 }
 
 // releaseVisitorWithdrawal drops the pending withdrawal of c's

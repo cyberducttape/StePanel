@@ -789,6 +789,22 @@ func Main() {
 	// Categorized state errors feed stepanel_state_errors_total and the logs.
 	jobs.SetStateErrorObserver(app.observeStateError)
 	var startupAuditErr error
+	var visitorLifecycleErr error
+	var visitorProcessState *visitorConfirmationProcessState
+	visitorPreviousProcessClean := false
+	if !workerMode {
+		visitorProcessState, visitorLifecycleErr = newVisitorConfirmationProcessState(cfg.RecoveryRoot)
+		if visitorLifecycleErr == nil {
+			visitorPreviousProcessClean, visitorLifecycleErr = visitorProcessState.begin()
+		}
+		if visitorLifecycleErr == nil && !visitorPreviousProcessClean {
+			var invalidated int
+			invalidated, visitorLifecycleErr = app.Routes.invalidateVisitorConfirmations()
+			if visitorLifecycleErr == nil && invalidated > 0 {
+				log.Printf("invalidated %d visitor confirmation(s) after an unclean or ambiguous panel shutdown", invalidated)
+			}
+		}
+	}
 	runStartup := func(ctx context.Context) {
 		var failures []error
 		if pruned, err := domains.pruneExpired(time.Now().UTC(), domainClaimPruneBatch); err != nil {
@@ -799,6 +815,9 @@ func Main() {
 		}
 		if startupAuditErr != nil {
 			failures = append(failures, fmt.Errorf("initialize audit chain: %w", startupAuditErr))
+		}
+		if visitorLifecycleErr != nil {
+			failures = append(failures, fmt.Errorf("recover visitor confirmations after panel shutdown: %w", visitorLifecycleErr))
 		}
 		if err := auditOutbox.flush(context.Background(), cfg.AuditLog); err != nil {
 			failures = append(failures, fmt.Errorf("flush audit outbox during startup: %w", err))
@@ -908,7 +927,11 @@ func Main() {
 	go app.runOperatorNotificationLoop(runCtx)
 	go app.runOffsiteStagingSweepLoop(runCtx)
 	go app.runSiteRuntimeMetricsLoop(runCtx)
-	go app.runVisitorConfirmationReconciler(runCtx)
+	visitorReconcilerDone := make(chan struct{})
+	go func() {
+		defer close(visitorReconcilerDone)
+		app.runVisitorConfirmationReconciler(runCtx)
+	}()
 	go func() {
 		scheduleTicker := time.NewTicker(time.Minute)
 		cleanupTicker := time.NewTicker(15 * time.Minute)
@@ -1032,17 +1055,36 @@ func Main() {
 	<-runCtx.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	cleanShutdown := true
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("graceful shutdown: %v", err)
+		cleanShutdown = false
+	}
+	select {
+	case <-visitorReconcilerDone:
+	case <-time.After(10 * time.Second):
+		log.Printf("visitor confirmation reconciler did not stop before shutdown deadline")
+		cleanShutdown = false
 	}
 	jobCtx, jobCancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer jobCancel()
 	if err := app.Jobs.Wait(jobCtx); err != nil {
 		log.Printf("timed out waiting for active jobs: %v", err)
+		cleanShutdown = false
 	}
 	auditCtx, auditCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	auditOutbox.closePending(auditCtx, app.Config.AuditLog)
 	auditCancel()
+	if visitorProcessState != nil {
+		startupOpen, _ := app.startup.mutationsOpen()
+		if cleanShutdown && startupOpen && !app.hasUndurableVisitorWithdrawal() {
+			if err := visitorProcessState.finishClean(); err != nil {
+				log.Printf("could not record clean visitor-confirmation shutdown: %v", err)
+			}
+		} else if app.hasUndurableVisitorWithdrawal() {
+			log.Printf("leaving visitor-confirmation process state unclean because a withdrawal is not durable")
+		}
+	}
 }
 
 // initializeControlPlaneDatabase lets the installer create the shared SQLite
