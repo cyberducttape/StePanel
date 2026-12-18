@@ -54,9 +54,10 @@ for fixture in 'ubuntu 24.04 PASS' 'debian 12 PASS' 'ubuntu 22.04 UNVALIDATED' '
     echo "guided installer rejected package-manager fixture $fixture_id $fixture_version" >&2
     exit 1
   fi
-  fixture_rc=0
-  PATH="$doctor_stubs:$PATH" STEPANEL_GET_OS_RELEASE="$release" bash "$get" --doctor --json >"$tmp/policy.json" || fixture_rc=$?
-  [[ $fixture_rc -ne 3 ]] || { echo "bootstrap doctor classified installer-admitted fixture $fixture_id $fixture_version as unsupported" >&2; exit 1; }
+  PATH="$doctor_stubs:$PATH" STEPANEL_GET_OS_RELEASE="$release" bash "$get" --doctor --json >"$tmp/policy.json" || [[ $? -le 4 ]]
+  # Overall host readiness also inspects the real test runner's filesystems;
+  # that may be unsupported even when the supplied OS fixture is admitted.
+  # Compare the distribution check itself, which is the policy under test.
   python3 - "$tmp/policy.json" "$expected" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as report_file:
@@ -290,6 +291,7 @@ grep -Fq '(( dry_run == 0 )) || fail "--dry-run needs an existing sudo account.'
 # whichever newer source commit happens to be at the tip of main.
 out=$(run_get "$log" "$ubuntu" 2>&1)
 grep -Fq 'sudo env DEBIAN_FRONTEND=noninteractive apt-get -q install -y git curl tar coreutils python3 util-linux iproute2 sudo rclone' "$log"
+grep -Fq 'apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 -q update' "$log" || { echo 'bootstrap package setup did not use strict, retried APT metadata updates' >&2; exit 1; }
 grep -Fq "git -C $tmp/home/StePanel checkout --quiet --detach 1111111111111111111111111111111111111111" "$log"
 ! grep -Fq 'git clone' "$log"
 grep -Fxq 'install-guided ' "$log"

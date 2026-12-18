@@ -320,7 +320,7 @@ bootstrap_doctor() {
   if ((${#missing[@]} == 0)); then doctor_add 'Bootstrap prerequisites' PASS 'Git, HTTPS download, archive, Python, locking, socket, and sudo are present.' ''
   else
     local manager remediation_text
-    if [[ $family == apt ]]; then manager='sudo apt-get update && sudo apt-get install -y'; remediation_text="$manager ${missing[*]}"
+    if [[ $family == apt ]]; then manager='sudo apt-get -o APT::Update::Error-Mode=any update && sudo apt-get install -y'; remediation_text="$manager ${missing[*]}"
     elif [[ $family == dnf ]]; then manager='sudo dnf install -y'; remediation_text="$manager ${missing[*]}"
     else remediation_text='Install the missing commands using your distribution package manager.'; fi
     doctor_add 'Bootstrap prerequisites' ACTION_REQUIRED "Missing: ${missing[*]}." "$remediation_text"
@@ -831,8 +831,21 @@ install_packages() {
   local -a run=()
   [[ -z $runner ]] || run=("$runner")
   if [[ $family == apt ]]; then
+    apt_update() {
+      local attempt
+      for attempt in 1 2 3 4; do
+        if "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get \
+          -o APT::Update::Error-Mode=any -o Acquire::Retries=3 -q update </dev/null; then
+          return 0
+        fi
+        (( attempt < 4 )) || break
+        step "APT repository metadata was incomplete; retrying update (attempt $((attempt + 1)) of 4)"
+        sleep $((attempt * 5))
+      done
+      fail 'APT could not refresh every configured repository index after four attempts. Check repository URLs, proxy settings and system time, then rerun the installer.'
+    }
     if (( need_gh )); then
-      "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q update </dev/null
+      apt_update
       "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${base_packages[@]}" </dev/null
     fi
     if (( need_gh )); then
@@ -866,7 +879,7 @@ install_packages() {
       rm -f -- "$gh_repo_tmp" "$gh_key_tmp"
       trap - RETURN
     fi
-    "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q update </dev/null
+    apt_update
     "${run[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -q install -y "${packages[@]}" </dev/null
   else
     if (( need_gh )); then
@@ -965,7 +978,7 @@ offer_quotas() {
 sudo_account_usable() {
   local user=$1
   runuser -u "$user" -- sudo -v || return 1
-  runuser -u "$user" -- sudo -n /usr/bin/id -u 2>/dev/null | grep -qx '0'
+  [[ $(runuser -u "$user" -- sudo -n /usr/bin/id -u 2>/dev/null) == 0 ]]
 }
 
 root_handoff() {

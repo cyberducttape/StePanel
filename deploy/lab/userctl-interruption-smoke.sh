@@ -74,6 +74,22 @@ pass() { echo "ok: $*"; }
 # name N sets REPLY to a fresh account name and registers it for cleanup.
 name() { REPLY="ui$1-$suffix"; names+=("$REPLY"); }
 marker() { install -d -m 0700 -o root -g root "$markers"; : > "$markers/$1"; }
+deletion_marker() {
+  local user=$1 entry group home_identity
+  entry=$(getent passwd "$user") || fail "cannot snapshot $user before staging interrupted deletion"
+  if group=$(getent group "$user"); then
+    :
+  else
+    group=missing
+  fi
+  if [[ -d $home_root/$user && ! -L $home_root/$user ]]; then
+    home_identity=$(stat -c '%d:%i' -- "$home_root/$user") || fail "cannot snapshot $user home"
+  else
+    home_identity=absent
+  fi
+  install -d -m 0700 -o root -g root "$markers"
+  printf 'delete\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" > "$markers/$user"
+}
 # password_state USER prints L (locked) or P (usable); EL prints LK and PS.
 password_state() { passwd -S "$1" | awk '{ print substr($2, 1, 1) }'; }
 uid_min() { awk '$1 == "UID_MIN" { print $2; exit }' /etc/login.defs 2>/dev/null || echo 1000; }
@@ -201,33 +217,35 @@ pass 'during cleanup: both partial cleanup states recover (ensure and delete)'
 # home.
 name 14; u=$REPLY
 ensure "$u"; assert_complete "$u"
-printf 'delete\n' > "$markers/$u"; rm -rf --one-file-system -- "${home_root:?}/$u/.stepanel"
+deletion_marker "$u"; rm -rf --one-file-system -- "${home_root:?}/$u/.stepanel"
 delete "$u"; assert_absent "$u"
 ensure "$u"; assert_complete "$u"
-printf 'delete\n' > "$markers/$u"; rm -rf --one-file-system -- "${home_root:?}/$u"
+deletion_marker "$u"; rm -rf --one-file-system -- "${home_root:?}/$u"
 ensure "$u"; assert_complete "$u"
 [[ ! -e $markers/$u ]] || fail "ensure after an interrupted deletion left the marker for $u"
 delete "$u"; assert_absent "$u"
-# Killed inside userdel after the passwd entry went, before the group did
-# (installation smoke 48724745409).
+# An old marker without the original identity snapshot is ambiguous. It must
+# not authorize cleanup of a recreated group; an operator verifies and clears
+# this legacy state before a new account is created.
 groupadd "$u"; printf 'delete\n' > "$markers/$u"
-ensure "$u"; assert_complete "$u"
-delete "$u"; assert_absent "$u"
-groupadd "$u"; printf 'delete\n' > "$markers/$u"
-delete "$u"; assert_absent "$u"
+if "$helper" account-ensure "$u" >"$work/out" 2>&1; then fail 'ensure adopted an ambiguous legacy deletion marker'; fi
+grep -q 'operator verification is required' "$work/out" || fail "legacy group journal did not request operator verification: $(cat "$work/out")"
+rm -f -- "$markers/$u"; groupdel "$u"
+ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
 # Killed after userdel with the home still there (STP-1211-010): the next
 # delete removes a home whose owner no longer has an account before it
 # clears the marker. A home that is a link stays, the marker stays and the
 # deletion is reported unfinished until an operator removes it.
-ensure "$u"; printf 'delete\n' > "$markers/$u"; userdel "$u" 2>/dev/null || true
+ensure "$u"; deletion_marker "$u"; userdel "$u" 2>/dev/null || true
 [[ -d $home_root/$u ]] || fail "userdel removed the home of $u, so the residual-home case was not staged"
 delete "$u"; assert_absent "$u"
 install -d -m 0700 "$work/target"; : > "$work/target/keep"
 printf 'delete\n' > "$markers/$u"; ln -s "$work/target" "$home_root/$u"
 if "$helper" account-delete "$u" >"$work/out" 2>&1; then fail "account-delete reported success with $home_root/$u still a link"; fi
-grep -q 'is not a directory' "$work/out" || fail "account-delete did not say what remains: $(cat "$work/out")"
+grep -q 'operator verification is required' "$work/out" || fail "account-delete did not request operator review for an ambiguous legacy marker: $(cat "$work/out")"
 [[ -L $home_root/$u && -e $work/target/keep && -f $markers/$u ]] || fail "account-delete removed the linked home, followed it or cleared the marker of $u"
 rm -f -- "${home_root:?}/$u"
+rm -f -- "$markers/$u"
 delete "$u"; assert_absent "$u"
 pass 'during deletion: the next delete or ensure finished it; a residual home is removed or reported, never left behind with the marker cleared'
 
@@ -262,7 +280,7 @@ for what in 'a tmpfs mounted at the home' 'a tmpfs mounted inside the home' 'a s
 done
 [[ -e $shared/keep ]] || fail 'the bind-mount source lost its data'
 # Interrupted after userdel, with storage mounted in the residual home.
-ensure "$u"; printf 'delete\n' > "$markers/$u"; userdel "$u" 2>/dev/null || true
+ensure "$u"; deletion_marker "$u"; userdel "$u" 2>/dev/null || true
 install -d "$home_root/$u/data"; mount --bind "$shared" "$home_root/$u/data"
 refused_delete "$u" 'a bind mount in a residual home' "$home_root/$u/data/keep"
 [[ -f $markers/$u && -d $home_root/$u ]] || fail "an interrupted deletion of $u with a mount in its home cleared the marker or removed the home"
@@ -281,7 +299,8 @@ comment=$(getent passwd "$u" | cut -d: -f5)
 printf 'create %s\n' "${BASH_REMATCH[1]}" > "$markers/$u"
 groupdel -f "$u"
 [[ -z $(getent group "$u" || true) ]] || fail 'could not stage a missing private group'
-rm -rf --one-file-system -- "$home_root/$u"
+[[ $home_root == /home && $u =~ ^ui[0-9]+-[a-zA-Z0-9]+$ ]] || fail 'refusing cleanup outside a generated disposable account home'
+rm -rf --one-file-system -- "${home_root:?}/${u:?}"
 delete "$u"; assert_absent "$u"
 pass 'journaled creation recovered a passwd entry after its private group and home disappeared'
 
