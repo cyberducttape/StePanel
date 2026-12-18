@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# shellcheck source=upgrade-php-pool-check.sh
+. "$(dirname "${BASH_SOURCE[0]}")/upgrade-php-pool-check.sh"
+
 [[ $EUID -eq 0 ]] || { echo 'upgrade smoke must run as root' >&2; exit 1; }
 previous_root=${1:?previous release tree is required}
 candidate_root=${2:?candidate release tree is required}
@@ -273,24 +276,13 @@ stage_legacy_php_pool_flags() {
 }
 assert_legacy_php_pool_flags_migrated() {
   local pool
+  local -a pools=()
   for pool in /etc/php/*/fpm/pool.d/stepanel-"$legacy_site".conf /etc/php-fpm.d/stepanel-"$legacy_site".conf; do
-    [[ -f $pool && ! -L $pool ]] || continue
-    if grep -Eq '^php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool"; then
-      echo "candidate upgrade left a PHP-FPM numeric boolean in $pool" >&2
-      return 1
-    fi
-    if [[ $STEPANEL_PREVIOUS_VERSION == 0.7.0 ]] &&
-      grep -Fq 'php_admin_flag[display_errors]' "$pool"; then
-      grep -Eq '^php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*off[[:space:]]*$' "$pool" || {
-        echo "candidate upgrade changed the historical display_errors value in $pool" >&2
-        return 1
-      }
-      grep -Eq '^php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*on[[:space:]]*$' "$pool" || {
-        echo "candidate upgrade changed the historical opcache value in $pool" >&2
-        return 1
-      }
-    fi
+    [[ -e $pool || -L $pool ]] || continue
+    pools+=("$pool")
   done
+  upgrade_assert_legacy_php_pool_migrated \
+    "$legacy_site" "$STEPANEL_PREVIOUS_VERSION" "${pools[@]}"
 }
 if (( ! resume )); then
   assert_served_upgrade_fixture
