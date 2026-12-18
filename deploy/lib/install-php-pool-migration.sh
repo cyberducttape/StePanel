@@ -5,11 +5,25 @@
 # It preserves the file metadata and replaces the file atomically. The caller
 # validates ownership and the StePanel marker before invoking this function.
 install_php_pool_normalize_legacy_flags() {
-  local pool_path=$1 parent temp cmp_status source_metadata staged_metadata source_context
+  local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context
   INSTALL_PHP_POOL_FLAGS_CHANGED=0
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Unsafe PHP-FPM pool path: $pool_path" >&2; return 1; }
-  grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path" || return 0
-  grep -Eq '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path" || return 0
+  if grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path"; then
+    :
+  else
+    grep_status=$?
+    (( grep_status == 1 )) && return 0
+    echo "Could not inspect PHP-FPM pool ownership marker: $pool_path" >&2
+    return 1
+  fi
+  if grep -Eq '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path"; then
+    :
+  else
+    grep_status=$?
+    (( grep_status == 1 )) && return 0
+    echo "Could not inspect PHP-FPM boolean settings: $pool_path" >&2
+    return 1
+  fi
 
   source_metadata=$(stat -c '%u:%g:%a:%C' -- "$pool_path") || {
     echo "Could not inspect PHP-FPM pool ownership, permissions, and security context: $pool_path" >&2

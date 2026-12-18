@@ -51,7 +51,7 @@ fi
 # original byte-for-byte intact and remove its temporary file.
 failbin="$work/failbin"
 mkdir -p "$failbin"
-for command in mktemp cp sed sync mv; do
+for command in grep mktemp cp sed sync mv; do
   cat > "$failbin/$command" <<'EOF'
 #!/usr/bin/env bash
 name=${0##*/}
@@ -65,7 +65,7 @@ exec "/usr/bin/$name" "$@"
 EOF
   chmod 0700 "$failbin/$command"
 done
-for command in mktemp cp sed sync mv; do
+for command in grep mktemp cp sed sync mv; do
   candidate="$work/failure-$command.conf"
   cat > "$candidate" <<'EOF'
 ; Managed by StePanel. Manual changes will be replaced.
