@@ -1087,11 +1087,11 @@ func TestBackupRehearsalReservesExpandedSpaceBeforeExtraction(t *testing.T) {
 		t.Fatalf("test filesystem has insufficient free space for reservation scenario: %d", free)
 	}
 	ledger := &capacityLedger{}
-	// Leave a 16 MiB safety margin above the reserve. The rehearsal's larger
-	// configured minimum-free requirement must still be rejected, without
-	// depending on the host filesystem reporting identical free bytes between
-	// this sample and the subsequent admission check.
-	_, err = ledger.reserve(Config{MinFreeBytes: minFreeBytes}, "competing-operation", importRoot, []capacityDemand{{Path: importRoot, Bytes: free - minFreeBytes - admissionMargin}})
+	// Leave only half the margin as available headroom. The rehearsal's larger
+	// configured minimum-free requirement must be rejected even if its archive
+	// expands to zero bytes, without relying on equality at the admission
+	// boundary or on identical free-byte samples.
+	_, err = ledger.reserve(Config{MinFreeBytes: minFreeBytes}, "competing-operation", importRoot, []capacityDemand{{Path: importRoot, Bytes: free - minFreeBytes - admissionMargin/2}})
 	if err != nil {
 		t.Fatal(err)
 	}
