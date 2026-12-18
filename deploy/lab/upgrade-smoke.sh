@@ -800,8 +800,11 @@ if (( post_upgrade_rollback )); then
   assert_isolated_site_parent
   assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
-  # The previous release must still accept the audit log, including the
-  # records the upgraded release appended.
+  # Take a quiescent audit snapshot: v0.6/v0.7 do not coordinate writes from
+  # the panel and worker across processes, and the verifier itself does not
+  # lock the log. Checking while those legacy writers are active can observe
+  # an append in progress instead of validating a stable on-disk chain.
+  systemctl stop stepanel.service stepanel-worker.service
   if ! "$previous_root/stepanel" verify-audit /var/lib/ste-panel/audit.jsonl; then
     echo 'previous-release audit verification failed; nearby chain metadata follows (event details omitted):' >&2
     python3 - /var/lib/ste-panel/audit.jsonl <<'PY' >&2 || true
@@ -842,6 +845,8 @@ except Exception as exc:
 PY
     exit 1
   fi
+  systemctl start stepanel.service stepanel-worker.service
+  wait_ready "release $previous_version after audit verification"
   # Every backup is back where the previous release reads backups. Backups
   # the candidate encrypted cannot be read by a release without backup
   # encryption (docs/COMPATIBILITY.md); any others must still verify.
