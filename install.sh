@@ -862,14 +862,29 @@ trap install_journal_on_exit EXIT
 PHP_POOL_MIGRATION_CHANGED=0
 LEGACY_PHP_POOL_CHANGED_COUNT=0
 declare -A EARLY_PHP_POOL_VALIDATORS=()
-EARLY_PHP_POOL_BACKUP_DIR="$INSTALL_JOURNAL_DIR/php-pool-migration-$$"
+EARLY_PHP_POOL_BACKUP_ROOT=/var/lib/stepanel/install-rollback
+EARLY_PHP_POOL_BACKUP_DIR=
 snapshot_early_php_pool() {
   local pool_path=$1 backup_path
   [[ -n ${EARLY_PHP_POOL_BACKUPS[$pool_path]:-} ]] && return 0
-  install -d -o root -g root -m 0700 -- "$EARLY_PHP_POOL_BACKUP_DIR" || {
-    echo "Could not create private PHP-FPM rollback snapshot directory: $EARLY_PHP_POOL_BACKUP_DIR" >&2
+  if [[ -L $EARLY_PHP_POOL_BACKUP_ROOT || ( -e $EARLY_PHP_POOL_BACKUP_ROOT && ! -d $EARLY_PHP_POOL_BACKUP_ROOT ) ]]; then
+    echo "Refusing an unsafe PHP-FPM rollback snapshot root: $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+    return 1
+  fi
+  install -d -o root -g root -m 0700 -- "$EARLY_PHP_POOL_BACKUP_ROOT" || {
+    echo "Could not create private PHP-FPM rollback snapshot root: $EARLY_PHP_POOL_BACKUP_ROOT" >&2
     return 1
   }
+  [[ ! -L $EARLY_PHP_POOL_BACKUP_ROOT && $(stat -c '%u:%a' -- "$EARLY_PHP_POOL_BACKUP_ROOT") == 0:700 ]] || {
+    echo "PHP-FPM rollback snapshot root has unsafe ownership or permissions: $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+    return 1
+  }
+  if [[ -z $EARLY_PHP_POOL_BACKUP_DIR ]]; then
+    EARLY_PHP_POOL_BACKUP_DIR=$(mktemp -d "$EARLY_PHP_POOL_BACKUP_ROOT/php-pool-migration.XXXXXX") || {
+      echo "Could not create private PHP-FPM rollback snapshot directory under $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+      return 1
+    }
+  fi
   backup_path="$EARLY_PHP_POOL_BACKUP_DIR/${#EARLY_PHP_POOL_BACKUPS[@]}"
   if ! cp -a -- "$pool_path" "$backup_path"; then
     rm -f -- "$backup_path" || true
