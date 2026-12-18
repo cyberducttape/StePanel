@@ -179,6 +179,15 @@ again after rollback. To return to the previous version:
    `systemctl disable stepanel-root-broker.service` so it does not start at
    the next boot.
 8. Re-run the previous release's `install.sh`.
+   v0.6.0 and v0.7.0 reset `/var/www/sites` to mode `2750`, which prevents
+   isolated per-site PHP-FPM users from traversing to their own site trees.
+   Restore the execute-only shared parent required by those pools before
+   checking the site:
+
+   ```sh
+   sudo chmod 2711 /var/www/sites
+   ```
+
 9. Check `/readyz` and verify the audit log with the previous release's
    `stepanel verify-audit`.
 

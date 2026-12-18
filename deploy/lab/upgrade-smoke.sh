@@ -780,12 +780,17 @@ if (( post_upgrade_rollback )); then
     systemctl disable stepanel-root-broker.service
   fi
   (cd "$previous_root" && ./install.sh --unsafe-lab)
+  # Published v0.6.0/v0.7.0 installers reset this shared parent to 2750,
+  # which blocks per-site PHP-FPM users from traversing to their own trees.
+  # This is the documented compatibility repair required after downgrading.
+  chmod 2711 /var/www/sites
   systemctl is-active --quiet stepanel.service
   grep -aFq "$previous_version" /opt/stepanel/stepanel || { echo "rollback did not reinstall release $previous_version" >&2; exit 1; }
   ! systemctl is-active --quiet stepanel-root-broker.service || { echo 'the root broker is still running under the previous release' >&2; exit 1; }
   wait_ready "release $previous_version after the post-upgrade rollback"
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_isolated_site_parent
   assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
   # The previous release must still accept the audit log, including the
