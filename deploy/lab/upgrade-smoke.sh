@@ -388,7 +388,15 @@ assert_legacy_php_pool_flags_migrated() {
     "$legacy_site" "$STEPANEL_PREVIOUS_VERSION" "${pools[@]}"
 }
 if (( ! resume )); then
-  assert_served_upgrade_fixture
+  if [[ $STEPANEL_WEBSERVER == caddy ]]; then
+    # Historical Caddy routes point directly into tenant storage, which the
+    # old systemd sandbox may not be able to traverse. The candidate migrates
+    # these routes to its isolated read-only view; verify persistence now and
+    # require the complete HTTP/PHP check immediately after that upgrade.
+    assert_populated_upgrade_fixture
+  else
+    assert_served_upgrade_fixture
+  fi
   stage_legacy_php_pool_flags
 fi
 
