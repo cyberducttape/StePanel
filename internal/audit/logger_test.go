@@ -1005,6 +1005,35 @@ func preserveAuditHooks(t *testing.T) {
 	})
 }
 
+func TestAuditReadersWaitForAppendLock(t *testing.T) {
+	logger, _ := newTestLogger(t)
+	if err := logger.Log(context.Background(), "site.read", "site-a", "ok"); err != nil {
+		t.Fatal(err)
+	}
+	_, unlock, err := logger.acquireLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTries, oldSleep := auditLockTries, auditLockSleep
+	auditLockTries = 1
+	auditLockSleep = func(time.Duration) {}
+	t.Cleanup(func() {
+		auditLockTries, auditLockSleep = oldTries, oldSleep
+	})
+	if err := logger.Verify(logger.path); err == nil || !strings.Contains(err.Error(), "timeout acquiring audit lock") {
+		t.Fatalf("Verify while append lock is held = %v, want lock timeout", err)
+	}
+	if _, err := logger.readVerifiedEvents("", "", 10); err == nil || !strings.Contains(err.Error(), "timeout acquiring audit lock") {
+		t.Fatalf("readVerifiedEvents while append lock is held = %v, want lock timeout", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := logger.Verify(logger.path); err != nil {
+		t.Fatalf("Verify after releasing append lock: %v", err)
+	}
+}
+
 func TestAuditStateWriteAndLockFailureBranches(t *testing.T) {
 	logger, root := newTestLogger(t)
 	keyCheck, err := auditKeyCheck()

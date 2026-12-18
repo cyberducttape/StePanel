@@ -82,7 +82,7 @@ func CreateCheckpointWithKey(path, operationID, keyID, signingKey string) (Check
 		return Checkpoint{}, fmt.Errorf("lock audit chain for checkpoint: %w", err)
 	}
 	defer unlock()
-	if err := logger.Verify(path); err != nil {
+	if err := logger.verifyLocked(path); err != nil {
 		return Checkpoint{}, fmt.Errorf("verify audit chain before checkpoint: %w", err)
 	}
 	chainState, err := logger.loadState(path + ".state")

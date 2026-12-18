@@ -679,7 +679,21 @@ func (l *defaultLogger) writeState(path string, s state) error {
 	return err
 }
 
-func (l *defaultLogger) Verify(path string) error {
+func (l *defaultLogger) Verify(path string) (resultErr error) {
+	reader := &defaultLogger{path: path}
+	_, unlock, err := reader.acquireLock()
+	if err != nil {
+		return fmt.Errorf("audit lock: %w", err)
+	}
+	defer func() {
+		if err := unlock(); resultErr == nil && err != nil {
+			resultErr = fmt.Errorf("release audit lock: %w", err)
+		}
+	}()
+	return reader.verifyLocked(path)
+}
+
+func (l *defaultLogger) verifyLocked(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err

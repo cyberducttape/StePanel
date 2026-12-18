@@ -132,7 +132,17 @@ func (l *defaultLogger) SecurityChecks(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (l *defaultLogger) readVerifiedEvents(target, action string, limit int) ([]Event, error) {
+func (l *defaultLogger) readVerifiedEvents(target, action string, limit int) (result []Event, resultErr error) {
+	_, unlock, err := l.acquireLock()
+	if err != nil {
+		return nil, fmt.Errorf("audit lock: %w", err)
+	}
+	defer func() {
+		if err := unlock(); resultErr == nil && err != nil {
+			resultErr = fmt.Errorf("release audit lock: %w", err)
+		}
+	}()
+
 	file, err := os.Open(l.path)
 	if err != nil {
 		return nil, err
