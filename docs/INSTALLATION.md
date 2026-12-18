@@ -29,6 +29,45 @@ documented baseline for normal installation, or reserve unvalidated systems
 for disposable staging. Exit statuses are 0 ready, 1 changes needed, 2
 required checks incomplete, 3 unsupported, and 4 unvalidated distribution.
 
+### Verify the bootstrap before running it
+
+The one-command examples below fetch the bootstrap from mutable `main`. For
+an independently verifiable Edge bootstrap, download the commit-specific
+artifact and verify its GitHub provenance before executing the script. This
+requires `curl`, `tar`, `sha256sum`, and the GitHub CLI (`gh`) to be installed
+already:
+
+```sh
+set -eu
+base=https://github.com/cyberducttape/StePanel/releases/download/edge-builds
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+curl -fsSL "$base/edge-latest.txt" -o "$work/edge-latest.txt"
+commit=$(sed -n 's/^commit=\([0-9a-f]\{40\}\)$/\1/p' "$work/edge-latest.txt")
+test "${#commit}" = 40
+archive="stepanel-bootstrap-$commit.tar.gz"
+curl -fsSL "$base/$archive" -o "$work/$archive"
+curl -fsSL "$base/$archive.sha256" -o "$work/$archive.sha256"
+(cd "$work" && sha256sum --check "$archive.sha256")
+gh attestation verify "$work/$archive" --repo cyberducttape/StePanel \
+  --cert-identity 'https://github.com/cyberducttape/StePanel/.github/workflows/edge-binaries.yml@refs/heads/main' \
+  --source-ref refs/heads/main
+test "$(tar -tzf "$work/$archive")" = "commit.txt
+scripts/get-stepanel.sh"
+test "$(tar -xOf "$work/$archive" commit.txt)" = "commit=$commit"
+tar -xzf "$work/$archive" -C "$work" --no-same-owner --no-same-permissions
+STEPANEL_GET_PINNED_COMMIT="$commit" bash "$work/scripts/get-stepanel.sh" --edge --staging-only
+```
+
+The archive contains only the bootstrap script and its full source commit.
+The Edge workflow creates it from the exact commit that passed CI, then
+checksums and attests it. The bootstrap pins the checkout and required binary
+bundle to that commit, even if a newer commit is published before setup
+finishes. The normal Edge bundle still verifies its own provenance before
+installation. The versioned v0.7.0 release predates this bootstrap artifact
+and does not support a fresh install; production remains blocked by the
+release gates below.
+
 On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
 
 ```sh

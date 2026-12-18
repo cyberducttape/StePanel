@@ -106,6 +106,7 @@ for archive in "${archives[@]}"; do
     done
 
     for required_path in \
+        scripts/get-stepanel.sh \
         docs/INSTALLATION.md \
         docs/V1_PRODUCTION_GATES.md \
         docs/PRODUCTION_READINESS.md \
@@ -117,6 +118,13 @@ for archive in "${archives[@]}"; do
             exit 1
         fi
     done
+
+    if tar -xOf "$archive" scripts/get-stepanel.sh | bash -n; then
+        echo "  ✓ versioned bootstrap syntax is valid"
+    else
+        echo "  ✗ FAIL: scripts/get-stepanel.sh is missing or has invalid shell syntax" >&2
+        exit 1
+    fi
 
     if grep -Eq '(^|/)deploy/lib/install-postcommit\.sh$' "$archive_listing"; then
         echo "  ✓ installer post-commit recovery helper present"

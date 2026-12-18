@@ -71,6 +71,7 @@ archives:
       - CONTRIBUTING.md
       - PROGRESS.md
       - install.sh
+      - scripts/get-stepanel.sh
       - deploy/**
       - docs/**
       - observability/README.md

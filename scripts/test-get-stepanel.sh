@@ -285,6 +285,36 @@ grep -Fxq 'enable-quotas --check' "$log"
 grep -Fq 'Starting the guided installer' <<<"$out"
 grep -Fq -- 'System packages and bootstrap sudo account: no changes (--dry-run)' <<<"$out"
 grep -Fq 'Ubuntu 24.04' <<<"$out" && { echo 'recommended host was warned about' >&2; exit 1; }
+
+# An attested bootstrap archive may pin its own tested commit instead of
+# trusting the mutable latest pointer.
+pinned_commit=1111111111111111111111111111111111111111
+rm -rf -- "$tmp/home/StePanel"
+out=$(env STEPANEL_GET_PREBUILT=1 STEPANEL_GET_PINNED_COMMIT="$pinned_commit" HOME="$tmp/home" PATH="$stubs:$base" \
+  GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+  bash "$get" --edge --dry-run 2>&1)
+grep -Fq "verified bootstrap artifact's pinned commit ${pinned_commit:0:12}" <<<"$out"
+grep -Fq "git clone --quiet --depth 100 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
+grep -Fq "checkout --quiet --detach $pinned_commit" "$log"
+: > "$log"
+if out=$(env STEPANEL_GET_PINNED_COMMIT=not-a-commit HOME="$tmp/home" PATH="$stubs:$base" \
+  GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+  bash "$get" --edge 2>&1); then
+  echo 'malformed pinned bootstrap commit was accepted' >&2
+  exit 1
+fi
+grep -Fq 'must be a full lowercase commit SHA' <<<"$out"
+[[ ! -s $log ]] || { echo 'malformed pinned commit changed the host' >&2; exit 1; }
+if out=$(env STEPANEL_GET_PINNED_COMMIT="$pinned_commit" HOME="$tmp/home" PATH="$stubs:$base" \
+  GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+  bash "$get" --stable 2>&1); then
+  echo 'pinned commit was accepted outside the Edge channel' >&2
+  exit 1
+fi
+grep -Fq 'accepted only with the --edge install channel' <<<"$out"
+[[ ! -s $log ]] || { echo 'pinned non-Edge channel changed the host' >&2; exit 1; }
+printf 'yes\n' > "$tmp/answers"
+
 grep -Fq '(( dry_run == 0 )) || fail "--dry-run needs an existing sudo account.' "$get"
 
 # Rerun: a clean checkout is moved to the published tested commit, never to

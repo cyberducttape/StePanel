@@ -178,7 +178,9 @@ jobs:
         run: bash scripts/e2e-mixed-load-test.sh ./stepanel
       - run: bash -n install.sh deploy/lib/*.sh scripts/test-install-lock-concurrency.sh
       - run: python3 scripts/test_install_state.py
-      - run: bash -n scripts/install-guided.sh scripts/install-build-preflight.sh scripts/install-host-preflight.sh scripts/test-install-guided.sh scripts/test-install-leftovers.sh scripts/test-install-db-admin-caddy.sh scripts/test-install-confirm-plan.sh scripts/test-enable-quotas.sh scripts/test-install-build-preflight.sh scripts/test-install-doctor.sh scripts/test-install-first-login.sh scripts/prebuilt-binaries.sh scripts/test-prebuilt-binaries.sh scripts/package-edge-binaries.sh
+      - run: bash -n scripts/install-guided.sh scripts/install-build-preflight.sh scripts/install-host-preflight.sh scripts/test-install-guided.sh scripts/test-install-leftovers.sh scripts/test-install-db-admin-caddy.sh scripts/test-install-confirm-plan.sh scripts/test-enable-quotas.sh scripts/test-install-build-preflight.sh scripts/test-install-doctor.sh scripts/test-install-first-login.sh scripts/prebuilt-binaries.sh scripts/test-prebuilt-binaries.sh scripts/package-edge-binaries.sh scripts/package-edge-bootstrap.sh scripts/test-package-edge-bootstrap.sh
+      - name: Verify the versioned Edge bootstrap artifact contract
+        run: bash scripts/test-package-edge-bootstrap.sh
       - name: Verify guided preflight ordering and accessibility report
         run: bash scripts/test-install-guided-preflight-order.sh && bash scripts/test-install-first-login.sh
       - name: Verify early installer locking across independent checkouts
@@ -287,7 +289,7 @@ jobs:
       - name: Verify clean Python dependency deployment
         run: bash deploy/lab/python-dependencies-smoke.sh
       - name: Lint release and smoke scripts
-        run: shellcheck -S warning scripts/check-docs-links.sh scripts/check-action-pins.sh scripts/e2e-smoke-test.sh scripts/e2e-mixed-load-test.sh scripts/e2e-ui-test.sh scripts/verify-release-artifacts.sh
+        run: shellcheck -S warning scripts/check-docs-links.sh scripts/check-action-pins.sh scripts/e2e-smoke-test.sh scripts/e2e-mixed-load-test.sh scripts/e2e-ui-test.sh scripts/verify-release-artifacts.sh scripts/package-edge-bootstrap.sh scripts/test-package-edge-bootstrap.sh
       - name: Verify immutable GitHub Action references
         run: bash scripts/check-action-pins.sh
       - name: Check documentation links

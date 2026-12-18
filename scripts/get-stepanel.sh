@@ -69,6 +69,9 @@ main() {
     esac
     shift
   done
+  if [[ -n ${STEPANEL_GET_PINNED_COMMIT:-} && ( $mode != install || $channel != edge ) ]]; then
+    fail 'STEPANEL_GET_PINNED_COMMIT is accepted only with the --edge install channel.'
+  fi
   if [[ $mode == plan ]]; then
     (( dir_set == 0 && ${#passthrough[@]} == 0 && doctor_json == 0 )) || usage_error
     bootstrap_plan_only "$channel"
@@ -137,7 +140,12 @@ main() {
     [[ $branch == main ]] || fail 'The --edge channel always uses the tested main-branch publication; STEPANEL_GET_BRANCH must be unset or main.'
     local host_arch=${STEPANEL_GET_ARCH:-$(uname -m)}
     export STEPANEL_REQUIRE_PREBUILT=1
-    if command -v curl >/dev/null 2>&1; then
+    if [[ -n ${STEPANEL_GET_PINNED_COMMIT:-} ]]; then
+      [[ $STEPANEL_GET_PINNED_COMMIT =~ ^[0-9a-f]{40}$ ]] ||
+        fail 'STEPANEL_GET_PINNED_COMMIT must be a full lowercase commit SHA.'
+      edge_commit=$STEPANEL_GET_PINNED_COMMIT
+      note "Using the verified bootstrap artifact's pinned commit ${edge_commit:0:12}."
+    elif command -v curl >/dev/null 2>&1; then
       edge_commit=$(resolve_edge_commit "$repo_url" "$host_arch") ||
         fail 'Could not resolve a tested Edge binary publication. Retry after CI publishes it, or explicitly choose --nightly --staging-only or --source --staging-only.'
     else

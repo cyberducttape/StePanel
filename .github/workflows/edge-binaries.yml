@@ -63,6 +63,7 @@ jobs:
           for arch in amd64 arm64; do
             bash scripts/package-edge-binaries.sh "$arch" "$DIST"
           done
+          bash scripts/package-edge-bootstrap.sh "$DIST"
           printf 'commit=%s\narch=amd64\narch=arm64\n' "$COMMIT" > "$DIST/edge-latest.txt"
           ls -l "$DIST"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -112,12 +113,15 @@ jobs:
           fi
           gh release upload edge-builds --clobber dist/*.tar.gz dist/*.sha256
           # Move the consumer pointer only after both tested architecture
-          # bundles and their checksums are present in the release.
+          # bundles, the commit-pinned bootstrap, and their checksums are
+          # present in the release.
           gh release upload edge-builds --clobber dist/edge-latest.txt
           # Keep the 30 newest commits' bundles.
           gh release view edge-builds --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[].name' |
             sed -n 's/^stepanel-edge-\([0-9a-f]\{40\}\)-linux-.*/\1/p' | awk '!seen[$0]++' | tail -n +31 |
             while read -r old; do
               gh release view edge-builds --json assets --jq ".assets[].name | select(startswith(\"stepanel-edge-$old-\"))" |
+                while read -r asset; do gh release delete-asset edge-builds "$asset" --yes; done
+              gh release view edge-builds --json assets --jq ".assets[].name | select(startswith(\"stepanel-bootstrap-$old.\"))" |
                 while read -r asset; do gh release delete-asset edge-builds "$asset" --yes; done
             done

@@ -30,9 +30,29 @@ if ! grep -Eq '^[[:space:]]+write_env STEPANEL_BACKUP_ENCRYPTION_KEY "\$BACKUP_E
 fi
 if ! grep -Fqx '      - docs/**' .goreleaser.yaml ||
    ! grep -Fqx '      - deploy/**' .goreleaser.yaml ||
+   ! grep -Fqx '      - scripts/get-stepanel.sh' .goreleaser.yaml ||
    ! grep -Fqx '      - PROGRESS.md' .goreleaser.yaml ||
-   ! grep -Fqx '      - stepanelctl' .goreleaser.yaml; then
+   ! grep -Fqx '      - stepanelctl' .goreleaser.yaml ||
+   ! grep -Fq 'scripts/get-stepanel.sh' scripts/verify-release-artifacts.sh; then
   echo "release archive does not package the setup/support documentation and installer assets" >&2
+  exit 1
+fi
+if ! grep -Fq 'bash scripts/package-edge-bootstrap.sh "$DIST"' .github/workflows/edge-binaries.yml ||
+   ! grep -Fq 'subject-path: dist/*.tar.gz' .github/workflows/edge-binaries.yml ||
+   ! grep -Fq 'STEPANEL_GET_PINNED_COMMIT' scripts/get-stepanel.sh ||
+   ! grep -Fq 'scripts/get-stepanel.sh' scripts/verify-release-artifacts.sh; then
+  echo 'versioned and tested-source bootstrap artifacts are not packaged and attested' >&2
+  exit 1
+fi
+bootstrap_package_line=$(grep -nF 'bash scripts/package-edge-bootstrap.sh "$DIST"' .github/workflows/edge-binaries.yml | cut -d: -f1)
+bootstrap_attestation_line=$(grep -nF 'subject-path: dist/*.tar.gz' .github/workflows/edge-binaries.yml | cut -d: -f1)
+bootstrap_upload_line=$(grep -nF 'gh release upload edge-builds --clobber dist/*.tar.gz dist/*.sha256' .github/workflows/edge-binaries.yml | cut -d: -f1)
+bootstrap_pointer_line=$(grep -nF 'gh release upload edge-builds --clobber dist/edge-latest.txt' .github/workflows/edge-binaries.yml | cut -d: -f1)
+if (( bootstrap_package_line >= bootstrap_attestation_line ||
+      bootstrap_attestation_line >= bootstrap_upload_line ||
+      bootstrap_upload_line >= bootstrap_pointer_line )) ||
+   ! grep -Fq 'stepanel-bootstrap-$old.' .github/workflows/edge-binaries.yml; then
+  echo 'Edge bootstrap must be packaged, attested, and uploaded before the pointer moves, with old archives pruned' >&2
   exit 1
 fi
 if ! grep -Fqx '    main: ./cmd/stepanelctl' .goreleaser.yaml ||

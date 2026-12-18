@@ -1034,6 +1034,22 @@ func TestAuditReadersWaitForAppendLock(t *testing.T) {
 	}
 }
 
+func TestAuditVerifyReportsLockReleaseFailure(t *testing.T) {
+	logger, _ := newTestLogger(t)
+	if err := logger.Log(context.Background(), "site.read", "site-a", "ok"); err != nil {
+		t.Fatal(err)
+	}
+	originalClose := auditClose
+	auditClose = func(file *os.File) error {
+		_ = file.Close()
+		return errors.New("injected lock close failure")
+	}
+	t.Cleanup(func() { auditClose = originalClose })
+	if err := logger.Verify(logger.path); err == nil || !strings.Contains(err.Error(), "release audit lock") {
+		t.Fatalf("Verify() error = %v, want lock release failure", err)
+	}
+}
+
 func TestAuditStateWriteAndLockFailureBranches(t *testing.T) {
 	logger, root := newTestLogger(t)
 	keyCheck, err := auditKeyCheck()
