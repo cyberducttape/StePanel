@@ -802,7 +802,46 @@ if (( post_upgrade_rollback )); then
   assert_legacy_php_pool_flags_migrated
   # The previous release must still accept the audit log, including the
   # records the upgraded release appended.
-  "$previous_root/stepanel" verify-audit /var/lib/ste-panel/audit.jsonl
+  if ! "$previous_root/stepanel" verify-audit /var/lib/ste-panel/audit.jsonl; then
+    echo 'previous-release audit verification failed; nearby chain metadata follows (event details omitted):' >&2
+    python3 - /var/lib/ste-panel/audit.jsonl <<'PY' >&2 || true
+import json
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as audit:
+        events = [json.loads(line) for line in audit if line.strip()]
+except Exception as exc:
+    print(f"unable to read audit events: {type(exc).__name__}: {exc}")
+    raise SystemExit(0)
+
+for index, event in enumerate(events):
+    if event.get("sequence") == 29:
+        for item in events[max(0, index - 2):index + 3]:
+            print(json.dumps({key: item.get(key) for key in (
+                "sequence", "actor", "action", "target", "previous_hash", "hash"
+            )}, sort_keys=True))
+        break
+else:
+    print(f"event 29 not present; total events={len(events)}")
+PY
+    echo 'audit state metadata:' >&2
+    python3 - /var/lib/ste-panel/audit.jsonl.state <<'PY' >&2 || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as state_file:
+        state = json.load(state_file)
+    print(json.dumps({key: state.get(key) for key in (
+        "version", "sequence", "hash", "first_sequence", "first_previous_hash"
+    )}, sort_keys=True))
+except Exception as exc:
+    print(f"unable to read audit state: {type(exc).__name__}: {exc}")
+PY
+    exit 1
+  fi
   # Every backup is back where the previous release reads backups. Backups
   # the candidate encrypted cannot be read by a release without backup
   # encryption (docs/COMPATIBILITY.md); any others must still verify.
