@@ -135,4 +135,28 @@ PATH="$no_label_bin:$PATH" bash -c '. "$1"; install_php_pool_normalize_legacy_fl
   "$root/deploy/lib/install-php-pool-migration.sh" "$candidate"
 grep -Fxq 'php_admin_flag[display_errors] = off' "$candidate" || fail 'an unavailable SELinux label prevented migration'
 
-echo 'legacy PHP-FPM booleans migrate atomically, preserve settings and metadata, and leave foreign files unchanged'
+# Full PHP-FPM configuration validation must fail closed and retain the
+# validator's diagnostic. The same contract is used before and after package
+# installation by install.sh.
+validator="$work/php-fpm-validator"
+cat > "$validator" <<'EOF'
+#!/usr/bin/env bash
+printf 'injected complete configuration diagnostic\n' >&2
+exit "${VALIDATOR_STATUS:-0}"
+EOF
+chmod 0700 "$validator"
+validation_log="$work/php-fpm-validation.log"
+install_php_pool_validate_config "$validator" "$validation_log" 'before package installation'
+[[ ! -e $validation_log ]] || fail 'successful PHP-FPM validation retained its temporary log'
+if VALIDATOR_STATUS=42 install_php_pool_validate_config "$validator" "$validation_log" 'before package installation' 2>"$work/php-fpm-validation.err"; then
+  fail 'failed PHP-FPM configuration validation was ignored'
+fi
+grep -Fq 'injected complete configuration diagnostic' "$work/php-fpm-validation.err" || fail 'PHP-FPM validation failure omitted the validator diagnostic'
+grep -Fq 'before package installation' "$work/php-fpm-validation.err" || fail 'PHP-FPM validation failure omitted its phase'
+
+preflight_validation_line=$(grep -n "'before package scripts can restart the service'" "$root/install.sh" | head -n 1 | cut -d: -f1)
+package_phase_line=$(grep -n '^install_phase "installing base PHP and host utility packages"' "$root/install.sh" | cut -d: -f1)
+[[ -n $preflight_validation_line && -n $package_phase_line && $preflight_validation_line -lt $package_phase_line ]] || \
+  fail 'complete PHP-FPM configuration validation does not precede package scripts'
+
+echo 'legacy PHP-FPM migration is atomic, validated before package restarts, metadata-preserving, and fail-closed'

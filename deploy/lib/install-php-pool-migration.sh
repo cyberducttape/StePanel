@@ -4,6 +4,19 @@
 # emitted by historical StePanel releases to PHP-FPM's textual boolean syntax.
 # It preserves the file metadata and replaces the file atomically. The caller
 # validates ownership and the StePanel marker before invoking this function.
+install_php_pool_validate_config() {
+  local validator=$1 validation_log=$2 phase=${3:-}
+  if ! "$validator" -tt >/dev/null 2>"$validation_log"; then
+    cat "$validation_log" >&2 || true
+    echo "$validator rejected the PHP-FPM configuration${phase:+ $phase}" >&2
+    return 1
+  fi
+  rm -f -- "$validation_log" || {
+    echo "Could not remove PHP-FPM validation log: $validation_log" >&2
+    return 1
+  }
+}
+
 install_php_pool_normalize_legacy_flags() {
   local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context source_context_record staged_context staged_context_record
   INSTALL_PHP_POOL_FLAGS_CHANGED=0
