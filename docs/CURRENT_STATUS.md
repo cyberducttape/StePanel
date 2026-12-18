@@ -43,6 +43,12 @@ capacity gates. The complete results and limits are in the
 and the [authoritative gate tracker](./V1_PRODUCTION_GATES.md); production
 remains **NO-GO**.
 
+On `c88d39ca`, exact-head CI, CodeQL, and documentation checks passed. The
+commit adds a commit-pinned, checksummed and attested Edge bootstrap artifact.
+The installed-host smoke and exact-head N-1 matrix are still running or
+queued; they do not yet add current-source installation or upgrade evidence.
+See the [current-source report](./lab-results/2026-12-18-bootstrap-provenance-c88d39ca.md).
+
 Since 2026-11-20 the tenant isolation model changed substantially: one
 systemd sandbox for every unit that runs tenant code, account-nested
 resource slices, dedicated PHP-FPM masters for hard-limit plans, root-only

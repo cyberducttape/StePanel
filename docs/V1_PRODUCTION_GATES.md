@@ -29,6 +29,16 @@ is recorded separately in the [09ca1886 report](./lab-results/2026-12-18-reposit
 and predates this source. These results improve upgrade confidence but do not
 change the production **NO-GO** decision.
 
+**Current-head bootstrap validation (2026-12-18):** Exact-source CI, CodeQL,
+and documentation checks passed on `c88d39ca`. The CI run includes the
+repository Go, race, recovery, ENOSPC, coverage, UI, and static checks. The
+Ubuntu 24.04 installed-host smoke, six-host install matrix, and exact-head
+N-1 matrix are not yet complete; see the
+[current-source report](./lab-results/2026-12-18-bootstrap-provenance-c88d39ca.md).
+The prior-source N-1 run is still active and has not certified all scenarios.
+This does not close an installation, upgrade, external access, recovery, or
+capacity gate. Production remains **NO-GO**.
+
 **Current-source first-customer smoke (2026-12-09):** The six-host install
 matrix and quota-enabled Ubuntu/ext4 run passed on exact source
 `30b3517c6424273b47f432d0dbd1e92f7680abba`. This adds current-source evidence
