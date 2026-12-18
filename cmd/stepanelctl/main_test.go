@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -252,6 +253,98 @@ func TestExternalLoginMustBeConfirmedForFirstLoginPhase(t *testing.T) {
 	}
 	if check := externalLoginCheck(verified); check.Status != "PASS" {
 		t.Fatalf("verified external login check = %+v", check)
+	}
+}
+
+func TestTrustedHTTPSLoginCheckRequiresStePanelLoginPage(t *testing.T) {
+	validPage := "<!doctype html><title>Sign in · StePanel</title><input id=\"username\" name=\"username\">"
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{name: "StePanel login page", status: http.StatusOK, body: validPage, want: true},
+		{name: "unrelated 200 page", status: http.StatusOK, body: "<title>Default proxy page</title>", want: false},
+		{name: "login form without StePanel identity", status: http.StatusOK, body: `<input id="username" name="username">`, want: false},
+		{name: "redirect not followed", status: http.StatusFound, body: validPage, want: false},
+		{name: "no content", status: http.StatusNoContent, body: "", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			response := &http.Response{StatusCode: test.status, Body: io.NopCloser(strings.NewReader(test.body))}
+			if got := trustedHTTPSLoginResponse(response); got != test.want {
+				t.Fatalf("trustedHTTPSLoginResponse() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestTrustedHTTPSRedirectStaysOnPanelOrigin(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{name: "same host", url: "https://panel.example.test/login/", want: true},
+		{name: "same host explicit TLS port", url: "https://panel.example.test:443/login/", want: true},
+		{name: "HTTP downgrade", url: "http://panel.example.test/login/", want: false},
+		{name: "foreign host", url: "https://login.example.test/login/", want: false},
+		{name: "nonstandard port", url: "https://panel.example.test:8443/login/", want: false},
+		{name: "userinfo", url: "https://panel.example.test@evil.example/login/", want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, test.url, nil)
+			if got := trustedHTTPSRedirect(request, "panel.example.test"); got != test.want {
+				t.Fatalf("trustedHTTPSRedirect(%q) = %v, want %v", test.url, got, test.want)
+			}
+		})
+	}
+}
+
+func TestProbeTrustedHTTPSLoginChecksFinalResponse(t *testing.T) {
+	validPage := "<!doctype html><title>Sign in · StePanel</title><input id=\"username\" name=\"username\">"
+	mode := "valid"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "valid":
+			_, _ = io.WriteString(w, validPage)
+		case "wrong-page":
+			_, _ = io.WriteString(w, "<title>Default proxy page</title>")
+		case "foreign-redirect":
+			http.Redirect(w, r, "https://elsewhere.invalid/login", http.StatusFound)
+		}
+	}))
+	defer server.Close()
+
+	client := server.Client()
+	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if !trustedHTTPSRedirect(request, "127.0.0.1") {
+			return errors.New("redirect left panel origin")
+		}
+		return nil
+	}
+
+	for _, test := range []struct {
+		name    string
+		mode    string
+		wantOK  bool
+		wantErr bool
+	}{
+		{name: "sign-in page", mode: "valid", wantOK: true},
+		{name: "unrelated 200 page", mode: "wrong-page"},
+		{name: "foreign redirect", mode: "foreign-redirect", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mode = test.mode
+			ok, _, err := probeTrustedHTTPSLogin(client, server.URL+"/login")
+			if (err != nil) != test.wantErr || ok != test.wantOK {
+				t.Fatalf("probeTrustedHTTPSLogin() = (%v, %v), want (%v, err=%v)", ok, err, test.wantOK, test.wantErr)
+			}
+		})
 	}
 }
 

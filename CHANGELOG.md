@@ -191,6 +191,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The installer's trusted-HTTPS check now follows only same-host HTTPS
+  redirects and verifies that the final page is StePanel's sign-in form.
+  Unrelated 2xx pages served by a CDN or reverse proxy remain pending instead
+  of being reported as a successful panel route.
 - Backup retention has failure-path tests of its own: concurrent pruning
   beside an active backup, a deletion interrupted after retirement,
   unreadable and read-only storage, a randomized check that the verified

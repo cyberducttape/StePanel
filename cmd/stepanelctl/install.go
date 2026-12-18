@@ -1490,18 +1490,15 @@ func verifyInstallation(state installationState) []installationCheck {
 	} else {
 		checks = append(checks, installationCheck{Name: "public DNS", Status: "PASS", Detail: fmt.Sprintf("public resolver returned %s; confirm these addresses point to this server", strings.Join(addresses, ", "))})
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err = client.Get("https://" + state.PanelHostname + "/login")
+	loginOK, loginStatus, err := probeTrustedHTTPSLogin(newTrustedHTTPSClient(state.PanelHostname), "https://"+state.PanelHostname+"/login")
 	if err != nil {
 		checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetail(state, err.Error())})
 	} else {
-		response.Body.Close()
-		if !trustedHTTPSLoginResponse(response, state.PanelHostname) {
-			detail := fmt.Sprintf("login route did not return a page or same-host HTTPS redirect (HTTP %d)", response.StatusCode)
+		if !loginOK {
+			detail := fmt.Sprintf("login route did not return StePanel's sign-in page (HTTP %d); check CDN/reverse-proxy routing and the panel web service", loginStatus)
 			checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PENDING", Detail: trustedHTTPSFailureDetail(state, detail)})
 		} else {
-			detail := fmt.Sprintf("trusted HTTPS login route returned HTTP %d", response.StatusCode)
+			detail := fmt.Sprintf("trusted HTTPS login route returned StePanel's sign-in page (HTTP %d)", loginStatus)
 			checks = append(checks, installationCheck{Name: "trusted HTTPS and reverse proxy", Status: "PASS", Detail: detail})
 		}
 	}
@@ -1509,25 +1506,54 @@ func verifyInstallation(state installationState) []installationCheck {
 	return checks
 }
 
-func trustedHTTPSLoginResponse(response *http.Response, hostname string) bool {
-	if response == nil {
+func newTrustedHTTPSClient(hostname string) *http.Client {
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	return &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(request *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects while checking the panel login route")
+		}
+		if !trustedHTTPSRedirect(request, hostname) {
+			return errors.New("panel login route redirected away from the same-host HTTPS origin")
+		}
+		return nil
+	}}
+}
+
+func probeTrustedHTTPSLogin(client *http.Client, loginURL string) (bool, int, error) {
+	response, err := client.Get(loginURL)
+	if err != nil {
+		return false, 0, err
+	}
+	defer response.Body.Close()
+	return trustedHTTPSLoginResponse(response), response.StatusCode, nil
+}
+
+func trustedHTTPSLoginResponse(response *http.Response) bool {
+	if response == nil || response.StatusCode != http.StatusOK || response.Body == nil {
 		return false
 	}
-	if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
-		return true
-	}
-	if response.StatusCode < http.StatusMultipleChoices || response.StatusCode >= http.StatusBadRequest {
+	const maxLoginPageBytes = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxLoginPageBytes+1))
+	if err != nil || len(body) > maxLoginPageBytes {
 		return false
 	}
-	location, err := response.Location()
-	if err != nil || location == nil || location.User != nil {
+	page := string(body)
+	return strings.Contains(page, "<title>Sign in · StePanel</title>") &&
+		strings.Contains(page, `<input id="username" name="username"`)
+}
+
+func trustedHTTPSRedirect(request *http.Request, hostname string) bool {
+	if request == nil || request.URL == nil || request.URL.User != nil {
 		return false
 	}
-	hostMatches := strings.EqualFold(strings.TrimSuffix(location.Hostname(), "."), strings.TrimSuffix(hostname, "."))
-	if !strings.EqualFold(location.Scheme, "https") || !hostMatches {
+	if !strings.EqualFold(request.URL.Scheme, "https") {
 		return false
 	}
-	return location.Port() == "" || location.Port() == "443"
+	hostMatches := strings.EqualFold(strings.TrimSuffix(request.URL.Hostname(), "."), strings.TrimSuffix(hostname, "."))
+	if !hostMatches {
+		return false
+	}
+	return request.URL.Port() == "" || request.URL.Port() == "443"
 }
 
 func trustedHTTPSFailureDetail(state installationState, reason string) string {
