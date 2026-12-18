@@ -22,6 +22,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_group_inventory\(\) \{/,/^\}/
      /^partial_account_removable\(\) \{/,/^\}/
      /^partial_group_removable\(\) \{/,/^\}/
+     /^account_primary_gid_exists\(\) \{/,/^\}/
      /^home_mounts\(\) \{/,/^\}/
      /^refuse_mounted\(\) \{/,/^\}/
      /^remove_partial_account\(\) \{/,/^\}/
@@ -30,7 +31,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
 for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_journal_identity_valid finish_account_creation login_defs_min account_passwd_inventory account_group_inventory \
-  partial_account_removable partial_group_removable home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
+  partial_account_removable partial_group_removable account_primary_gid_exists home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
   remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
 done
@@ -166,6 +167,17 @@ getent_passwd_inventory_fails=1
 getent_passwd_inventory_fails=0
 printf 'malformed passwd row\n' > "$passwd_db"
 ! partial_group_removable acct || fail 'malformed passwd enumeration authorized group cleanup'
+
+# Even with a previously validated snapshot, an inspection command error is
+# not evidence that the private group is unused.
+awk() { return 2; }
+if account_primary_gid_exists "$uid" 'acct:x:1:1:acct:/home/acct:/usr/sbin/nologin'; then
+  fail 'failed account ownership inspection reported a safe-to-delete state'
+else
+  status=$?
+  [[ $status == 2 ]] || fail "failed account ownership inspection returned $status instead of unknown"
+fi
+unset -f awk
 
 # A durable deletion snapshot binds cleanup to the original group and home
 # inode. Recreated objects with the same names are left for operator review.

@@ -156,6 +156,9 @@ again after rollback. To return to the previous version:
    if [ -d "$rollback_dir/caddy-sites" ]; then
      sudo install -d -o root -g root -m 0755 /etc/caddy/stepanel.d
      sudo cp -a "$rollback_dir"/caddy-sites/. /etc/caddy/stepanel.d/
+     # The upgrade's filesystem permissions remain in effect. Repoint any
+     # restored historical document roots through Caddy's isolated views.
+     sudo /usr/local/sbin/stepanel-caddy-vhostctl migrate-legacy
    fi
    ```
 2. Stop `stepanel`, `stepanel-worker` and `stepanel-root-broker`.

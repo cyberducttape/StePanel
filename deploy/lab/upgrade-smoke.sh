@@ -750,6 +750,13 @@ if (( post_upgrade_rollback )); then
       cp -a -- "$retained_route" "$route_target"
     done
   fi
+  # Filesystem migration survives the downgrade. A historical route restored
+  # from the retained release can therefore point at a directory which the
+  # current Caddy sandbox can no longer traverse. Reapply the isolated-view
+  # route before the older panel is installed and the website is verified.
+  if [[ $STEPANEL_WEBSERVER == caddy ]]; then
+    /usr/local/sbin/stepanel-caddy-vhostctl migrate-legacy
+  fi
   systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service
   install -m 0600 -o root -g root "$(dirname "$marker")/ste-panel.env" /etc/ste-panel.env
   aside=/var/lib/ste-panel/post-upgrade-$(date -u +%Y%m%dT%H%M%SZ)

@@ -1471,6 +1471,17 @@ rollback_install() {
   done
   for temporary in "${TXN_TEMPS[@]}"; do rm -f "$temporary"; done
   systemctl daemon-reload 2>/dev/null || true
+  # Filesystem migration is intentionally not rolled back. If this candidate
+  # installed the isolated Caddy views and the prior route snapshot points at
+  # a historical /var/www/sites root, migrate that restored route before
+  # returning Caddy to service. The document root may no longer be traversable
+  # by Caddy after the candidate applied tenant-only permissions.
+  if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
+    if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy; then
+      HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback)
+      echo 'Could not migrate restored historical Caddy routes to the isolated view; inspect Caddy routing before serving sites.' >&2
+    fi
+  fi
   for host_service in "${INSTALL_HOST_SERVICES[@]}"; do
     if ! install_restore_service_state "$host_service"; then
       HOST_SERVICE_RESTORE_FAILURES+=("$host_service")

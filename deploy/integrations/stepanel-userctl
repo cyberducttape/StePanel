@@ -263,7 +263,7 @@ partial_account_removable() {
 # exists, no passwd entry has the name, and the group has a regular GID, no
 # members and is nobody's primary group.
 partial_group_removable() {
-  local user=$1 entry gid members passwd_entries group_entries
+  local user=$1 entry gid members passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 1
   if account_deletion_marker "$user"; then
     account_journal_identity_valid "$user" || return 1
@@ -280,7 +280,29 @@ partial_group_removable() {
     echo "group $user changed during account recovery" >&2
     return 1
   fi
-  ! awk -F: -v gid="$gid" '$4 == gid { found = 1 } END { exit !found }' <<<"$passwd_entries"
+  if account_primary_gid_exists "$gid" "$passwd_entries"; then
+    return 1
+  else
+    inventory_status=$?
+    (( inventory_status == 1 )) || return 1
+  fi
+}
+
+# account_primary_gid_exists GID PASSWD_SNAPSHOT returns 0 when a passwd
+# record owns GID, 1 when no record does, and 2 when awk could not complete
+# the inspection. In particular, do not negate a pipeline here: with
+# pipefail, a failed enumeration or parser could otherwise look like an
+# empty account inventory and authorize group deletion.
+account_primary_gid_exists() {
+  local gid=$1 entries=$2 status
+  if awk -F: -v gid="$gid" '$4 == gid { found = 1 } END { exit found ? 0 : 1 }' <<<"$entries"; then
+    return 0
+  else
+    status=$?
+    (( status == 1 )) && return 1
+    echo 'Unable to verify Unix account ownership: passwd inspection failed' >&2
+    return 2
+  fi
 }
 
 # Enumeration errors are distinct from an empty result. Every destructive
