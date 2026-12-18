@@ -171,14 +171,19 @@ printf 'malformed passwd row\n' > "$passwd_db"
 
 # Even with a previously validated snapshot, an inspection command error is
 # not evidence that the private group is unused.
-awk() { return 2; }
-if account_primary_gid_exists "$uid" 'acct:x:1:1:acct:/home/acct:/usr/sbin/nologin'; then
+awk_failure_bin=$work/awk-failure
+mkdir -p "$awk_failure_bin"
+cat > "$awk_failure_bin/awk" <<'SH'
+#!/bin/sh
+exit 2
+SH
+chmod 0755 "$awk_failure_bin/awk"
+if PATH="$awk_failure_bin:$PATH" account_primary_gid_exists "$uid" 'acct:x:1:1:acct:/home/acct:/usr/sbin/nologin'; then
   fail 'failed account ownership inspection reported a safe-to-delete state'
 else
   status=$?
   [[ $status == 2 ]] || fail "failed account ownership inspection returned $status instead of unknown"
 fi
-unset -f awk
 
 # A durable deletion snapshot binds cleanup to the original group and home
 # inode. Recreated objects with the same names are left for operator review.
