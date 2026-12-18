@@ -755,7 +755,7 @@ if (( post_upgrade_rollback )); then
   # current Caddy sandbox can no longer traverse. Reapply the isolated-view
   # route before the older panel is installed and the website is verified.
   if [[ $STEPANEL_WEBSERVER == caddy ]]; then
-    /usr/local/sbin/stepanel-caddy-vhostctl migrate-legacy
+    bash "$candidate_root/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy
   fi
   systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service
   install -m 0600 -o root -g root "$(dirname "$marker")/ste-panel.env" /etc/ste-panel.env
