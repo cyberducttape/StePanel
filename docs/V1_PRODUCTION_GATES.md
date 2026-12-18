@@ -32,10 +32,12 @@ change the production **NO-GO** decision.
 **Current-head bootstrap validation (2026-12-18):** Exact-source CI, CodeQL,
 and documentation checks passed on `c88d39ca`. The CI run includes the
 repository Go, race, recovery, ENOSPC, coverage, UI, and static checks. The
-Ubuntu 24.04 installed-host smoke, six-host install matrix, and exact-head
-N-1 matrix are not yet complete; see the
+Edge workflow published the commit-pinned bootstrap; its checksum, provenance
+identity, two-file archive layout, and embedded commit were independently
+verified. The c88d39ca installed-host and N-1 runs were superseded before
+completion by the diagnostics update on `058a3f50`; current-source runs are
+tracked separately in CI. See the
 [current-source report](./lab-results/2026-12-18-bootstrap-provenance-c88d39ca.md).
-The prior-source N-1 run is still active and has not certified all scenarios.
 This does not close an installation, upgrade, external access, recovery, or
 capacity gate. Production remains **NO-GO**.
 

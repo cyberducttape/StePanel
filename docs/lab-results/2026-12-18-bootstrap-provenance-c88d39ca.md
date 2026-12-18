@@ -20,6 +20,7 @@ On this exact source:
 - [CodeQL run 50405976174](https://github.com/cyberducttape/StePanel/actions/runs/50405976174) passed.
 - [Documentation run 50405976186](https://github.com/cyberducttape/StePanel/actions/runs/50405976186) passed.
 - Local bootstrap packaging, deterministic archive, pinned checkout, release-contract, documentation-link, PHP-FPM migration failure-injection, and historical pool assertion tests passed.
+- [Edge publication run 50408759496](https://github.com/cyberducttape/StePanel/actions/runs/50408759496) published the c88d39ca bootstrap and both architecture bundles. I downloaded the published bootstrap, verified its SHA-256, ran `gh attestation verify` with the documented workflow identity and `refs/heads/main`, and checked its exact two archive members and embedded commit.
 
 ## Hosted tests still running
 
