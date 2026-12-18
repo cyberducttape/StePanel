@@ -10,6 +10,8 @@ trap 'upgrade_smoke_error "$?" "$LINENO"' ERR
 
 # shellcheck source=upgrade-php-pool-check.sh
 . "$(dirname "${BASH_SOURCE[0]}")/upgrade-php-pool-check.sh"
+# shellcheck source=upgrade-control-plane-check.sh
+. "$(dirname "${BASH_SOURCE[0]}")/upgrade-control-plane-check.sh"
 
 [[ $EUID -eq 0 ]] || { echo 'upgrade smoke must run as root' >&2; exit 1; }
 previous_root=${1:?previous release tree is required}
@@ -412,8 +414,12 @@ if (( resume )); then
 else
   web_active_before_candidate=$(systemctl is-active "$web_service")
   web_enabled_before_candidate=$(systemctl is-enabled "$web_service")
-  printf 'web_active_before_candidate=%q\nweb_enabled_before_candidate=%q\nlegacy_site_user=%q\n' \
-    "$web_active_before_candidate" "$web_enabled_before_candidate" "$legacy_site_user" > "$smoke_state"
+  legacy_control_plane_db=/var/lib/ste-panel/stepanel-control.db
+  legacy_control_plane_db_existed=0
+  [[ -f $legacy_control_plane_db && ! -L $legacy_control_plane_db ]] && legacy_control_plane_db_existed=1
+  printf 'web_active_before_candidate=%q\nweb_enabled_before_candidate=%q\nlegacy_site_user=%q\nlegacy_control_plane_db_existed=%q\n' \
+    "$web_active_before_candidate" "$web_enabled_before_candidate" "$legacy_site_user" \
+    "$legacy_control_plane_db_existed" > "$smoke_state"
 fi
 
 # Operators configure these runtime values in /etc/ste-panel.env. The
@@ -525,7 +531,10 @@ if [[ -n $interrupt_at ]] || (( resume )); then
   fi
   grep -Fq 'Installation state is ambiguous' /tmp/stepanel-interruption-refusal.log || { cat /tmp/stepanel-interruption-refusal.log >&2; exit 1; }
   assert_populated_upgrade_fixture
-  "$candidate_root/stepanel" restore-control-plane /var/lib/ste-panel/stepanel-control.db --dry-run
+  upgrade_verify_interrupted_control_plane \
+    /var/lib/ste-panel/stepanel-control.db \
+    "${legacy_control_plane_db_existed:-0}" \
+    "$candidate_root/stepanel"
   printf 'ACKNOWLEDGE %s\ny\n' "$(basename -- "$interrupted_journal")" | "$candidate_root/stepanelctl" install acknowledge-recovery
   grep -q $'\trecovery\tacknowledged\t' "$interrupted_journal" || { echo 'recovery review was not recorded' >&2; exit 1; }
 fi

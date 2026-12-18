@@ -243,6 +243,8 @@ jobs:
         run: shellcheck -S warning scripts/test-upgrade-retention.sh
       - name: Test historical PHP-FPM upgrade assertions
         run: bash scripts/test-upgrade-php-pool-check.sh
+      - name: Test interrupted control-plane upgrade checks
+        run: bash scripts/test-upgrade-control-plane-check.sh
       - name: Test legacy upgrade account-key persistence
         run: bash scripts/test-install-account-key-migration.sh
       - name: Lint shell scripts
