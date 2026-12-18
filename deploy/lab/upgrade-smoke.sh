@@ -132,7 +132,7 @@ fi
 # A verification-stage interruption happens after rclone credentials move.
 # Do not keep exporting the deleted legacy input over the installed setting.
 upgrade_rclone_source() {
-  local legacy=${1:-/etc/stepanel/rclone.conf} managed=${2:-/var/lib/ste-panel/credentials/rclone/rclone.conf}
+  local legacy=/etc/stepanel/rclone.conf managed=/var/lib/ste-panel/credentials/rclone/rclone.conf
   if [[ -f $managed && ! -L $managed ]]; then printf '%s\n' "$managed"
   elif [[ -f $legacy && ! -L $legacy ]]; then printf '%s\n' "$legacy"
   else echo 'upgrade rclone credential source is missing or unsafe' >&2; return 1
@@ -228,7 +228,7 @@ assert_populated_upgrade_fixture() {
 }
 assert_served_upgrade_fixture() {
   local response database_response attempt
-  for attempt in {1..15}; do
+  for _ in {1..15}; do
     if response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
       --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
       "http://$legacy_domain/") && [[ $response == "$legacy_site_marker" ]]; then
