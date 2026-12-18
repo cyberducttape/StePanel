@@ -1640,6 +1640,19 @@ control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"
 if [[ -d $BACKUP_ROOT_DIR && ! -L $BACKUP_ROOT_DIR && ! -e $BACKUP_ROOT_DIR/sites ]]; then BACKUP_LAYOUT_INTRODUCED=1; fi
 install_journal_record configuration transaction_ready reversible "registered file targets and control-plane database are snapshotted under $INSTALL_TXN"
 
+# v0.6.0 did not persist STEPANEL_ACCOUNT_KEY. Persist it after the environment
+# file has been snapshotted and before the candidate executable replaces the
+# running release, so a guest restart during migration can start the candidate
+# with its required key. The ordinary transaction rollback restores the old
+# environment file if this installation exits normally before commit.
+if [[ -f $ENV_FILE ]]; then
+  install_journal_record configuration account_key_migration_started reversible \
+    'persisting the account key required by the candidate release before replacing the installed binary'
+  install_env_ensure_account_key "$ENV_FILE" "$ACCOUNT_KEY" || exit 1
+  install_journal_record configuration account_key_migration_complete reversible \
+    'candidate account key is durable in the snapshotted environment file'
+fi
+
 # Historical v0.7 PHP-FPM pools wrote 0/1 to php_admin_flag. PHP-FPM 8.3
 # rejects those spellings, so normalize only root-owned, StePanel-marked pool
 # files. These targets were snapshotted above and are restored on rollback.
