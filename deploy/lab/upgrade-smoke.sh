@@ -161,7 +161,7 @@ fi
 legacy_site=upgrade-customer
 legacy_site_root="/var/www/sites/$legacy_site/public"
 legacy_site_marker=customer-content-survives-upgrade-and-rollback
-legacy_domain=upgrade.example.test
+legacy_domain=upgrade.example.localhost
 legacy_db=stepanel_upgrade_customer
 if (( ! resume )); then
 # Create a site with the release's real identity/PHP helper, then publish its
@@ -171,12 +171,17 @@ if (( ! resume )); then
 install -d -m 0755 "$legacy_site_root"
 printf '%s\n' "$legacy_site_marker" > "$legacy_site_root/index.html"
 /usr/local/sbin/stepanel-sitectl seal "$legacy_site"
-# Exercise the exact route generator shipped by the previous release. Its old
-# API can enqueue a route publication that depends on a worker service the
-# release did not install, so use the root helper just as that API did. This
-# keeps the upgrade assertion tied to historical on-disk configuration while
-# avoiding a false failure from a harness-only worker mismatch.
-/usr/local/sbin/stepanel-vhostctl apply "$legacy_site" "$legacy_domain"
+route_jar=$(mktemp)
+admin_login_jar "$route_jar"
+route_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$route_jar")
+[[ -n $route_csrf ]] || { echo 'previous release login did not issue a CSRF cookie' >&2; exit 1; }
+route_status=$(curl --silent --show-error --max-time 30 -o /tmp/stepanel-upgrade-route-response -w '%{http_code}' \
+  -X POST -b "$route_jar" -H "X-CSRF-Token: $route_csrf" \
+  -H 'Content-Type: application/json' \
+  --data "{\"site\":\"$legacy_site\",\"domain\":\"$legacy_domain\"}" \
+  http://127.0.0.1:8090/api/sites/deploy)
+rm -f -- "$route_jar"
+[[ $route_status == 202 ]] || { echo "previous release route publication returned HTTP $route_status" >&2; cat /tmp/stepanel-upgrade-route-response >&2; exit 1; }
 mariadb --protocol=socket --user=root --batch --skip-column-names <<SQL
 CREATE DATABASE $legacy_db;
 CREATE TABLE $legacy_db.recovery_fixture (value VARCHAR(128) NOT NULL);
