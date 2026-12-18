@@ -22,6 +22,93 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 view_mount_changed=0
 
+migrate_legacy_routes() {
+  local route site route_root staged backup view new_root
+  local -a migrated=() backups=()
+  local work changed=0
+  work=$(mktemp -d /run/stepanel-caddy-migrate.XXXXXX) || return 1
+  rollback_legacy_routes() {
+    local index
+    for (( index=${#migrated[@]}-1; index>=0; index-- )); do
+      cp -p -- "${backups[$index]}" "${migrated[$index]}" || echo "could not restore Caddy route ${migrated[$index]}" >&2
+      if command -v restorecon >/dev/null 2>&1; then restorecon -F -- "${migrated[$index]}" || true; fi
+    done
+    if (( changed )); then
+      if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then systemctl restart "$service" || true; fi
+    fi
+  }
+  for route in "$root"/site-*.caddy; do
+    [[ -e $route || -L $route ]] || continue
+    [[ -f $route && ! -L $route ]] || { echo "refusing unsafe managed Caddy route $route" >&2; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    grep -Fxq '# Managed by StePanel. Manual changes will be replaced.' "$route" || continue
+    [[ $(stat -c '%u' -- "$route") == 0 ]] || { echo "refusing non-root-owned managed Caddy route $route" >&2; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    route_root=$(awk '$1 == "root" && $2 == "*" { print $3; n++ } END { if (n != 1) exit 1 }' "$route") || {
+      # Current routes already point at the isolated view; leave them intact.
+      if grep -Eq '^[[:space:]]*root[[:space:]]+\*[[:space:]]+/var/www/\.stepanel-caddy-views/[a-z0-9_-]{1,32}/[a-z0-9._-]+[[:space:]]*$' "$route"; then continue; fi
+      echo "managed Caddy route has an ambiguous root directive: $route" >&2
+      rollback_legacy_routes; rm -rf -- "$work"; return 1
+    }
+    if [[ $route_root =~ ^/var/www/\.stepanel-caddy-views/[a-z0-9_-]{1,32}/[a-z0-9._-]+$ ]]; then continue; fi
+    if [[ $route_root =~ ^/var/www/sites/([a-z0-9_-]{1,32})/public$ ]]; then
+      site=${BASH_REMATCH[1]}
+    else
+      echo "managed Caddy route root is not a supported historical StePanel path: $route" >&2
+      rollback_legacy_routes; rm -rf -- "$work"; return 1
+    fi
+    stepanel_site_location "$site" || { rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    [[ $site_placed == 0 && $public_root == "$route_root" && -d $public_root && ! -L $public_root ]] || {
+      echo "legacy Caddy document root does not match the authoritative site location: $route" >&2
+      rollback_legacy_routes; rm -rf -- "$work"; return 1
+    }
+    view=$(view_path "$site")
+    new_root="$view/$site_directory"
+    backup="$work/${#migrated[@]}"
+    staged=$(mktemp "$root/.stepanel-route-migration.XXXXXX") || { rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    if ! cp -p -- "$route" "$backup" || ! cp -p -- "$route" "$staged"; then
+      rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1
+    fi
+    if ! awk -v old="$public_root" -v new="$new_root" -v canonical="$public_root" '
+      $1 == "root" && $2 == "*" {
+        if ($3 != old || ++n != 1) exit 1
+        sub($3, new)
+      }
+      $1 == "php_fastcgi" {
+        if (NF != 2 || $2 !~ /^unix\/[^[:space:]]+$/ || ++p != 1) exit 1
+        match($0, /[^[:space:]]/)
+        indent = substr($0, 1, RSTART - 1)
+        print indent "php_fastcgi " $2 " {"
+        print indent "\troot " canonical
+        print indent "}"
+        next
+      }
+      { print }
+      END { if (n != 1 || p != 1) exit 1 }
+    ' "$route" > "$staged"; then
+      rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1
+    fi
+    chmod --reference="$route" "$staged" && chown --reference="$route" "$staged" || {
+      rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
+    }
+    if command -v chcon >/dev/null 2>&1; then chcon --reference="$route" "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }; fi
+    sync -- "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    migrated+=("$route"); backups+=("$backup")
+    ensure_view "$site" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    mv -fT -- "$staged" "$route" && sync -- "$root" || {
+      rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
+    }
+    changed=1
+  done
+  if (( changed )); then
+    if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl restart "$service"; then
+      echo 'Caddy legacy route migration failed; restoring the previous route files.' >&2
+      rollback_legacy_routes
+      rm -rf -- "$work"
+      return 1
+    fi
+  fi
+  rm -rf -- "$work"
+}
+
 write_static_cache_block() {
   printf '%s\n' \
     '# BEGIN STEPANEL STATIC ASSET CACHE' \
@@ -282,6 +369,12 @@ ensure_view() {
     return 1
   fi
 }
+
+if [[ $action == migrate-legacy ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-legacy' >&2; exit 64; }
+  migrate_legacy_routes
+  exit $?
+fi
 
 if [[ $action == delete ]]; then
   (( $# == 2 || $# == 3 )) || { echo 'usage: stepanel-caddy-vhostctl delete NAME [DOMAIN]' >&2; exit 64; }

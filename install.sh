@@ -1509,6 +1509,10 @@ elif [[ "$WEB_SERVER" == "apache" ]]; then
   managed_targets+=(/etc/httpd/conf.d/stepanel.conf /etc/httpd/conf.d/stepanel-proxy.conf)
 elif [[ "$WEB_SERVER" == "caddy" ]]; then
   managed_targets+=(/etc/caddy/Caddyfile /etc/caddy/stepanel.d/panel.caddy /etc/caddy/stepanel-global.caddy /etc/caddy/stepanel-cache-disabled /etc/systemd/system/caddy.service.d/stepanel-admin.conf)
+  for caddy_route in /etc/caddy/stepanel.d/site-*.caddy; do
+    [[ -e $caddy_route || -L $caddy_route ]] || continue
+    managed_targets+=("$caddy_route")
+  done
 fi
 if [[ "$INSTALL_TLS" == "1" && "$WEB_SERVER" == "apache" ]]; then managed_targets+=(/usr/local/sbin/stepanel-certbot); fi
 if [[ -n "$FPM_LENS_BINARY" ]]; then managed_targets+=(/usr/local/bin/fpm-lens); fi
@@ -1861,6 +1865,7 @@ EOF
   elif ! grep -Fqx 'import /etc/caddy/stepanel.d/*.caddy' /etc/caddy/Caddyfile; then
     printf '\nimport /etc/caddy/stepanel.d/*.caddy\n' >> /etc/caddy/Caddyfile
   fi
+  /usr/local/sbin/stepanel-vhostctl migrate-legacy
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
   systemctl restart caddy
