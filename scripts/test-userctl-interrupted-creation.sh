@@ -15,6 +15,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_creation_marker\(\) \{/,/^\}/
      /^begin_account_creation\(\) \{/,/^\}/
      /^account_deletion_marker\(\) \{/,/^\}/
+     /^account_snapshot_contains\(\) \{/,/^\}/
      /^account_journal_identity_valid\(\) \{/,/^\}/
      /^finish_account_creation\(\) \{/,/^\}/
      /^login_defs_min\(\) \{/,/^\}/
@@ -30,7 +31,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
-for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_journal_identity_valid finish_account_creation login_defs_min account_passwd_inventory account_group_inventory \
+for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min account_passwd_inventory account_group_inventory \
   partial_account_removable partial_group_removable account_primary_gid_exists home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
   remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"

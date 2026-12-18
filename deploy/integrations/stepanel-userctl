@@ -137,13 +137,30 @@ account_deletion_marker() {
   account_creation_marker "$1" && [[ $(head -c 7 -- "$account_creation_markers/$1") == delete ]]
 }
 
+# account_snapshot_contains FIELD VALUE SNAPSHOT LABEL returns 0 when a
+# validated account-database snapshot contains VALUE in FIELD, 1 when absent,
+# and 2 when inspection failed. Destructive recovery callers must not
+# interpret a parser failure as an absent account.
+account_snapshot_contains() {
+  local field=$1 value=$2 entries=$3 label=$4 status
+  [[ $field =~ ^[1-7]$ ]] || { echo "Invalid $label inventory field" >&2; return 2; }
+  if awk -F: -v field="$field" -v value="$value" '$field == value { found=1 } END { exit found ? 0 : 1 }' <<<"$entries"; then
+    return 0
+  else
+    status=$?
+    (( status == 1 )) && return 1
+    echo "Unable to verify Unix account ownership: $label inspection failed" >&2
+    return 2
+  fi
+}
+
 # A root-owned lifecycle record must never be used to adopt or delete a
 # different Unix identity that appeared under the same name. The creation
 # token lives in the account's GECOS field; a deletion record snapshots its
 # complete passwd entry. Older empty markers retain their stricter group and
 # home checks in partial_account_removable.
 account_journal_identity_valid() {
-  local user=$1 record entry comment token expected expected_group home home_identity current_group passwd_entries group_entries
+  local user=$1 record entry comment token expected expected_group home home_identity current_group passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 0
   record=$(cat -- "$account_creation_markers/$user") || return 1
   if [[ $record =~ ^create\ ([0-9a-f]{32})$ ]]; then
@@ -181,8 +198,21 @@ account_journal_identity_valid() {
     home="$stepanel_home_root/$user"
     passwd_entries=$(account_passwd_inventory) || return 1
     group_entries=$(account_group_inventory) || return 1
-    if awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$passwd_entries" ||
-      awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$group_entries" || [[ -e $home || -L $home ]]; then
+    if account_snapshot_contains 1 "$user" "$passwd_entries" passwd; then
+      echo "account $user has an ambiguous legacy deletion journal; operator verification is required" >&2
+      return 1
+    else
+      inventory_status=$?
+      (( inventory_status == 1 )) || return 1
+    fi
+    if account_snapshot_contains 1 "$user" "$group_entries" group; then
+      echo "account $user has an ambiguous legacy deletion journal; operator verification is required" >&2
+      return 1
+    else
+      inventory_status=$?
+      (( inventory_status == 1 )) || return 1
+    fi
+    if [[ -e $home || -L $home ]]; then
       echo "account $user has an ambiguous legacy deletion journal; operator verification is required" >&2
       return 1
     fi
@@ -212,7 +242,7 @@ login_defs_min() {
 # the nologin shell). A home, if present, is a real directory owned by the
 # user or by root (useradd creates it as root before handing it over).
 partial_account_removable() {
-  local user=$1 entry uid gid comment home shell group groups owner sites marker_content token journaled_delete=0 journaled_create=0 passwd_entries group_entries
+  local user=$1 entry uid gid comment home shell group groups owner sites marker_content token journaled_delete=0 journaled_create=0 passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 1
   sites=$(account_sites "$user") || return 1
   [[ -z $sites ]] || return 1
@@ -249,7 +279,12 @@ partial_account_removable() {
     # removing the passwd entry. An exact durable deletion snapshot proves
     # this is our operation; a creation marker alone cannot prove it.
     (( journaled_delete || journaled_create )) && [[ -z $group ]] || return 1
-    ! awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$groups" || return 1
+    if account_snapshot_contains 1 "$user" "$groups" group; then
+      return 1
+    else
+      inventory_status=$?
+      (( inventory_status == 1 )) || return 1
+    fi
   fi
   if [[ -e $home || -L $home ]]; then
     [[ -d $home && ! -L $home ]] || return 1
@@ -258,27 +293,16 @@ partial_account_removable() {
   fi
 }
 
-# partial_group_removable USER succeeds for the group useradd --user-group
-# writes before its user, left without that user: the creation marker
-# exists, no passwd entry has the name, and the group has a regular GID, no
-# members and is nobody's primary group.
 # account_primary_gid_exists GID PASSWD_SNAPSHOT returns 0 when a passwd
-# record owns GID, 1 when no record does, and 2 when awk could not complete
-# the inspection. In particular, do not negate a pipeline here: with
-# pipefail, a failed enumeration or parser could otherwise look like an
-# empty account inventory and authorize group deletion.
+# record owns GID, 1 when no record does, and 2 when inspection fails.
 account_primary_gid_exists() {
-  local gid=$1 entries=$2 status
-  if awk -F: -v gid="$gid" '$4 == gid { found = 1 } END { exit found ? 0 : 1 }' <<<"$entries"; then
-    return 0
-  else
-    status=$?
-    (( status == 1 )) && return 1
-    echo 'Unable to verify Unix account ownership: passwd inspection failed' >&2
-    return 2
-  fi
+  account_snapshot_contains 4 "$1" "$2" passwd
 }
 
+# partial_group_removable USER succeeds for the group useradd --user-group
+# writes before its user, left without that user: the creation marker exists,
+# no passwd entry has the name, and the group has a regular GID, no members
+# and is nobody's primary group.
 partial_group_removable() {
   local user=$1 entry gid members passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 1
@@ -286,7 +310,12 @@ partial_group_removable() {
     account_journal_identity_valid "$user" || return 1
   fi
   passwd_entries=$(account_passwd_inventory) || return 1
-  ! awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$passwd_entries" || return 1
+  if account_snapshot_contains 1 "$user" "$passwd_entries" passwd; then
+    return 1
+  else
+    inventory_status=$?
+    (( inventory_status == 1 )) || return 1
+  fi
   group_entries=$(account_group_inventory) || return 1
   entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
   [[ -n $entry ]] || return 1
@@ -479,7 +508,7 @@ repair_interrupted_creation() {
 # mounted storage) is left for an operator, and account_deletion_remains
 # keeps reporting it.
 remove_deleted_home() {
-  local home="$stepanel_home_root/$1" owner record uid home_identity passwd_entries
+  local home="$stepanel_home_root/$1" owner record uid home_identity passwd_entries inventory_status
   [[ -d $home && ! -L $home ]] || return 0
   account_creation_marker "$1" || { echo "home $home has no deletion journal; operator verification is required" >&2; return 1; }
   record=$(cat -- "$account_creation_markers/$1") || return 1
@@ -493,10 +522,13 @@ remove_deleted_home() {
   owner=$(stat -c %u -- "$home") || return 1
   [[ $owner == 0 || $owner == "$uid" ]] || { echo "home $home ownership changed; operator verification is required" >&2; return 1; }
   passwd_entries=$(account_passwd_inventory) || return 1
-  ! awk -F: -v uid="$uid" '$3 == uid { found=1 } END { exit !found }' <<<"$passwd_entries" || {
+  if account_snapshot_contains 3 "$uid" "$passwd_entries" passwd; then
     echo "UID $uid was reassigned; leaving $home for operator review" >&2
     return 1
-  }
+  else
+    inventory_status=$?
+    (( inventory_status == 1 )) || return 1
+  fi
   refuse_mounted "$home" || return 1
   echo "removing home $home left by an interrupted deletion of $1" >&2
   rm -rf --one-file-system -- "$home" || echo "could not fully remove $home" >&2
