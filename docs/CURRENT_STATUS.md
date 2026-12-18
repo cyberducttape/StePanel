@@ -3,7 +3,7 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-12-05
+**Last reviewed:** 2026-12-18
 
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere.
@@ -31,6 +31,17 @@ open P0 work is repeated installed-host recovery cohorts, application
 recovery certification, proven alert delivery, a measured capacity envelope,
 and upgrade/rollback certification (milestones M1–M5 in the development
 plan).
+
+Exact-source N-1 testing on 2026-12-18 passed all eight v0.6.0/v0.7.0
+container and QEMU upgrade cases on `a2db4b17`, including interrupted
+filesystem migration, rollback to the prior release, and a second upgrade.
+The Ubuntu 24.04 Caddy installation smoke also passed its WordPress recovery
+proof. These improve upgrade evidence but do not close repeated recovery,
+public DNS/trusted HTTPS/external login, production backup and rollback, or
+capacity gates. The complete results and limits are in the
+[current-source follow-up](./lab-results/2026-12-18-stabilization-followup-a2db4b17.md)
+and the [authoritative gate tracker](./V1_PRODUCTION_GATES.md); production
+remains **NO-GO**.
 
 Since 2026-11-20 the tenant isolation model changed substantially: one
 systemd sandbox for every unit that runs tenant code, account-nested
