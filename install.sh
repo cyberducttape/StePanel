@@ -1539,6 +1539,7 @@ managed_targets=(
   /usr/local/sbin/stepanel-userctl
   /usr/local/sbin/stepanel-filectl
   /usr/local/lib/stepanel/site-location.sh
+  /usr/local/lib/stepanel/caddy-legacy-permissions.sh
   /usr/local/lib/stepanel/quota-state.sh
   /etc/stepanel/tenant-egress.units
   /usr/local/sbin/stepanel-quotaon-boot
@@ -1792,6 +1793,7 @@ install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-filectl" /usr/local/sbin
 # Root-owned and not writable: every privileged helper sources it.
 install -d -m 0755 -o root -g root /usr/local/lib/stepanel
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-site-location.sh" /usr/local/lib/stepanel/site-location.sh
+install -m 0644 -o root -g root "$ROOT_DIR/deploy/lib/caddy-legacy-permissions.sh" /usr/local/lib/stepanel/caddy-legacy-permissions.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh" /usr/local/lib/stepanel/quota-state.sh
 # The tenant egress policy that app and task units include (stepanel-appctl).
 install -d -m 0755 -o root -g root /etc/stepanel

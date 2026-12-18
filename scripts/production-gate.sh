@@ -37,6 +37,7 @@ run bash deploy/lab/quotaon-boot-contract-test.sh
 run bash scripts/check-action-pins.sh
 run bash scripts/test-check-action-pins.sh
 run bash scripts/test-app-rollback-drill-input.sh
+run bash scripts/test-caddy-legacy-permissions.sh
 run bash scripts/validate-assets.sh
 run bash -n install.sh deploy/lib/*.sh deploy/lab/*.sh scripts/*.sh
 
