@@ -36,7 +36,7 @@ virtualization providers, or a release archive.
 | SP-003: ShellCheck warnings block CI | Fixed in `fc4c6a85` | Both reported warnings were corrected; the current repository static checks pass. |
 | SP-004: bootstrap APT updates lack strict retries | Fixed in `fc4c6a85` | Bootstrap uses strict update error handling and bounded retries; bootstrap tests pass. |
 | SP-005: visitor withdrawal may be lost on combined outage and restart | Fixed in `39c0937d` | Unclean startup invalidates persisted confirmations; child-process failure/restart tests cover a readable empty spool after DB and spool write failures. |
-| SP-006: historical site fixture lacks application-level coverage | Partially addressed in `8f3be140` | The fixture now requests a PHP endpoint using a SELECT-only database user and checks site identity. The test is not verified by a passing N-1 run; trusted HTTPS, SFTP/login, and scheduled backup behavior across rollback remain open. |
+| SP-006: historical site fixture lacks application-level coverage | Partially addressed | The fixture requests a PHP endpoint using a SELECT-only database user and checks site identity. The N-1 run exposed v0.7's numeric PHP-FPM boolean flags, which PHP-FPM 8.3 rejects; the installer now converts only root-owned, StePanel-marked pools to equivalent textual booleans before package-triggered restarts. The N-1 fixture injects the historical numeric representation and checks the value and PHP/database behavior through upgrade and rollback. Trusted HTTPS, SFTP/login, and scheduled-backup behavior across rollback remain open. |
 
 ## Current hosted evidence
 
@@ -47,6 +47,7 @@ virtualization providers, or a release archive.
 | N-1 application-coverage run on 8f | [50259853183](https://github.com/cyberducttape/StePanel/actions/runs/50259853183) | Cancelled before scenarios started when the newer source was pushed |
 | N-1 application-coverage run on f4 | [50260988063](https://github.com/cyberducttape/StePanel/actions/runs/50260988063) | Cancelled after partial execution; v0.7.0 fixtures failed before candidate upgrade because PHP-FPM 8.3 rejected `display_errors = 0`, and v0.6.0 container setup could not invoke its sudo helper under `RestrictSUIDSGID=true` |
 | Diagnostic N-1 run on a5896e4 | [50263418209](https://github.com/cyberducttape/StePanel/actions/runs/50263418209) | In progress; logs confirmed the PHP-FPM boolean incompatibility and the container-only sudo restriction before candidate upgrade |
+| Current N-1 run | Pending next exact-source dispatch | The fixture now seeds the route through the historical installed root helper; the candidate installer migrates numeric PHP-FPM flags before package restarts, then validates and restarts FPM transactionally when needed |
 | Ubuntu 24.04 Caddy/MariaDB installation smoke on c33 | [50251967633](https://github.com/cyberducttape/StePanel/actions/runs/50251967633) | Passed |
 | CI integration on c33 | [50251967581](https://github.com/cyberducttape/StePanel/actions/runs/50251967581) | Failed container vulnerability scan on high-severity shadow-utils CVE-2026-150246; f4 upgrades the affected `login` and `passwd` packages |
 | CI integration on f4 | [50260958481](https://github.com/cyberducttape/StePanel/actions/runs/50260958481) | Queued |
@@ -56,14 +57,16 @@ virtualization providers, or a release archive.
 The c33 matrix reproduced the same HTTP 503 in every scenario before candidate
 upgrade began. Later logs showed two fixture setup failures before any candidate
 upgrade: v0.7 emits numeric PHP-FPM boolean flags rejected by PHP-FPM 8.3, and
-the historical systemd unit blocks its own sudo-based route helper. The updated
-fixture preserves the historical PHP settings with PHP-FPM-compatible boolean
-spelling and seeds the existing route through the installed historical
-root-owned helper, without changing the service sandbox. The candidate still
-must preserve the served PHP/database site through upgrade and rollback. The
-QEMU cleanup path includes root-broker and PHP-FPM journals and kernel
-namespace/mount messages. Neither matrix result counts as upgrade evidence
-until a full run passes on one exact source.
+the historical systemd unit blocks its own sudo-based route helper. The
+candidate now performs a semantics-preserving, root-owned pool migration before
+APT/DNF can restart PHP-FPM. The fixture normalizes the legacy helper's default
+flags only to get the old site running, then restores the exact historical 0/1
+values before candidate installation; the candidate must migrate them back and
+preserve the PHP/database site through upgrade and rollback. It seeds the route
+using the previous release's installed root helper rather than relaxing that
+release's systemd sandbox. The QEMU cleanup path includes root-broker and
+PHP-FPM journals and kernel namespace/mount messages. No matrix counts as
+upgrade evidence until a full run passes on one exact source.
 
 ## Remaining release gates
 

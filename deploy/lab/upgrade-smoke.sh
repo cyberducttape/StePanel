@@ -246,7 +246,56 @@ assert_served_upgrade_fixture() {
   printf 'PHP response: %s\n' "${database_response:-unavailable}" >&2
   return 1
 }
-if (( ! resume )); then assert_served_upgrade_fixture; fi
+stage_legacy_php_pool_flags() {
+  local pool found=0
+  for pool in /etc/php/*/fpm/pool.d/stepanel-"$legacy_site".conf /etc/php-fpm.d/stepanel-"$legacy_site".conf; do
+    [[ -f $pool && ! -L $pool ]] || continue
+    grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool" || continue
+    grep -Eq '^php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*(on|off)[[:space:]]*$' "$pool" || continue
+    sed -E -i \
+      -e 's/^(php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*)off$/\10/' \
+      -e 's/^(php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*)on$/\11/' \
+      -e 's/^(php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*)off$/\10/' \
+      -e 's/^(php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*)on$/\11/' \
+      -- "$pool"
+    if ! grep -Eq '^php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*0$' "$pool" ||
+      ! grep -Eq '^php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*1$' "$pool"; then
+      echo "could not stage the exact v0.7.0 PHP-FPM boolean values in $pool" >&2
+      return 1
+    fi
+    found=1
+  done
+  if [[ $STEPANEL_PREVIOUS_VERSION == 0.7.0 && $found != 1 ]]; then
+    echo 'v0.7.0 did not create the expected managed PHP-FPM boolean settings' >&2
+    return 1
+  fi
+  (( ! found )) || echo 'staged historical numeric PHP-FPM flags for candidate upgrade migration'
+}
+assert_legacy_php_pool_flags_migrated() {
+  local pool
+  for pool in /etc/php/*/fpm/pool.d/stepanel-"$legacy_site".conf /etc/php-fpm.d/stepanel-"$legacy_site".conf; do
+    [[ -f $pool && ! -L $pool ]] || continue
+    if grep -Eq '^php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool"; then
+      echo "candidate upgrade left a PHP-FPM numeric boolean in $pool" >&2
+      return 1
+    fi
+    if [[ $STEPANEL_PREVIOUS_VERSION == 0.7.0 ]] &&
+      grep -Fq 'php_admin_flag[display_errors]' "$pool"; then
+      grep -Eq '^php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*off[[:space:]]*$' "$pool" || {
+        echo "candidate upgrade changed the historical display_errors value in $pool" >&2
+        return 1
+      }
+      grep -Eq '^php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*on[[:space:]]*$' "$pool" || {
+        echo "candidate upgrade changed the historical opcache value in $pool" >&2
+        return 1
+      }
+    fi
+  done
+}
+if (( ! resume )); then
+  assert_served_upgrade_fixture
+  stage_legacy_php_pool_flags
+fi
 
 web_service=apache2
 [[ $STEPANEL_WEBSERVER != caddy ]] || web_service=caddy
@@ -410,6 +459,7 @@ PY
 assert_populated_upgrade_fixture
 test -s /var/lib/ste-panel/stepanel-control.db
 assert_served_upgrade_fixture
+assert_legacy_php_pool_flags_migrated
 grep -Fxq 'STEPANEL_GIT_ALLOWED_HOSTS="git.example.test,code.example.test"' /etc/ste-panel.env || {
   echo 'candidate upgrade dropped operator-managed Git host configuration' >&2
   exit 1
@@ -499,6 +549,7 @@ done
 rm -f -- "$drain_cookies"
 assert_populated_upgrade_fixture
 assert_served_upgrade_fixture
+assert_legacy_php_pool_flags_migrated
 echo 'upgrade drain refused while a job ran, and the job completed afterwards'
 
 # Exercise the installer's transaction rollback using a release tree whose
@@ -539,6 +590,7 @@ if [[ -n "$broken_root" ]]; then
     exit 1
   fi
   assert_served_upgrade_fixture
+  assert_legacy_php_pool_flags_migrated
   # The broken candidate really did damage the database (its copy was kept
   # aside), and the database now in place is the sound pre-upgrade one.
   compgen -G "$control_db.failed-upgrade-*" >/dev/null || { echo 'broken candidate never reached the database; rollback was not exercised' >&2; exit 1; }
@@ -610,6 +662,7 @@ if (( post_upgrade_rollback )); then
   wait_ready "release $previous_version after the post-upgrade rollback"
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_legacy_php_pool_flags_migrated
   # The previous release must still accept the audit log, including the
   # records the upgraded release appended.
   "$previous_root/stepanel" verify-audit /var/lib/ste-panel/audit.jsonl
@@ -633,6 +686,7 @@ if (( post_upgrade_rollback )); then
   wait_ready 'the candidate after upgrading the rolled-back host'
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_legacy_php_pool_flags_migrated
   /opt/stepanel/stepanel restore-control-plane "$control_db" --dry-run
   # The repeat upgrade moves the backups into per-site directories again,
   # and the candidate verifies each one, archive included.
