@@ -271,12 +271,7 @@ assert_populated_upgrade_fixture() {
   }
 }
 assert_served_upgrade_fixture() {
-  local response database_response site_root_mode
-  site_root_mode=$(stat -c '%a' -- /var/www/sites)
-  [[ $site_root_mode == 2711 ]] || {
-    echo "shared site root mode is $site_root_mode; isolated PHP-FPM accounts require execute-only mode 2711" >&2
-    return 1
-  }
+  local response database_response
   for _ in {1..15}; do
     if response=$(curl --fail --silent --show-error --max-time 5 -L -k --noproxy '*' \
       --resolve "$legacy_domain:80:127.0.0.1" --resolve "$legacy_domain:443:127.0.0.1" \
@@ -340,6 +335,22 @@ assert_served_upgrade_fixture() {
       "https://$legacy_domain/database-check.php" >&2 || true
   fi
   return 1
+}
+assert_isolated_site_parent() {
+  local site_root_mode
+  site_root_mode=$(stat -c '%a' -- /var/www/sites)
+  [[ $site_root_mode == 2711 ]] || {
+    echo "shared site root mode is $site_root_mode; isolated PHP-FPM accounts require execute-only mode 2711" >&2
+    return 1
+  }
+  runuser -u "$legacy_site_user" -- test -x /var/www/sites || {
+    echo "isolated site account $legacy_site_user cannot traverse /var/www/sites" >&2
+    return 1
+  }
+  runuser -u "$legacy_site_user" -- test -r "$legacy_site_root/database-check.php" || {
+    echo "PHP-FPM account $legacy_site_user cannot read its own historical PHP fixture" >&2
+    return 1
+  }
 }
 stage_legacy_php_pool_flags() {
   local pool found=0
@@ -543,6 +554,7 @@ PY
 assert_populated_upgrade_fixture
 test -s /var/lib/ste-panel/stepanel-control.db
 assert_served_upgrade_fixture
+assert_isolated_site_parent
 assert_legacy_backup_schedule
 assert_legacy_php_pool_flags_migrated
 grep -Fxq 'STEPANEL_GIT_ALLOWED_HOSTS="git.example.test,code.example.test"' /etc/ste-panel.env || {
@@ -774,6 +786,7 @@ if (( post_upgrade_rollback )); then
   wait_ready 'the candidate after upgrading the rolled-back host'
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_isolated_site_parent
   assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
   /opt/stepanel/stepanel restore-control-plane "$control_db" --dry-run
