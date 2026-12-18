@@ -186,33 +186,34 @@ load_env_file() {
   done < "$file"
 }
 
-# install_env_ensure_account_key FILE KEY [EXPECTED_UID] adds the account key
-# to a historical installation before a candidate binary can replace the
-# running release. In particular, v0.6.0 had no such setting. The caller must
-# have snapshotted FILE in the installer transaction before calling this.
-install_env_ensure_account_key() {
-  local file=$1 key=$2 expected_uid=${3:-0} owner mode count escaped temp parent
-  [[ -f $file && ! -L $file ]] || { echo "$file must be a regular file before account-key migration." >&2; return 1; }
+# install_env_ensure_runtime_key FILE NAME VALUE [EXPECTED_UID] adds one
+# generated runtime key to a historical installation before a candidate
+# binary can replace the running release. The caller must have snapshotted
+# FILE in the installer transaction before calling this.
+install_env_ensure_runtime_key() {
+  local file=$1 name=$2 key=$3 expected_uid=${4:-0} owner mode count escaped temp parent
+  [[ $name =~ ^STEPANEL_[A-Z0-9_]+$ ]] || { echo "Invalid runtime key name: $name" >&2; return 1; }
+  [[ -f $file && ! -L $file ]] || { echo "$file must be a regular file before runtime-key migration." >&2; return 1; }
   owner=$(stat -c %u -- "$file") && mode=$(stat -c %a -- "$file") || {
-    echo "Could not inspect $file before account-key migration." >&2
+    echo "Could not inspect $file before runtime-key migration." >&2
     return 1
   }
   [[ $owner == "$expected_uid" && $mode =~ ^[0-7]{3,4}$ && $(( 8#$mode & 077 )) == 0 ]] || {
-    echo "$file must be owned by uid $expected_uid and private before account-key migration." >&2
+    echo "$file must be owned by uid $expected_uid and private before runtime-key migration." >&2
     return 1
   }
   [[ ${#key} -ge 32 && $key != *$'\n'* && $key != *$'\r'* ]] || {
-    echo 'STEPANEL_ACCOUNT_KEY is invalid for early upgrade persistence.' >&2
+    echo "$name is invalid for early upgrade persistence." >&2
     return 1
   }
-  count=$(awk -F= '$1 == "STEPANEL_ACCOUNT_KEY" { n++ } END { print n+0 }' "$file") || {
-    echo "Could not inspect account-key settings in $file." >&2
+  count=$(awk -F= -v name="$name" '$1 == name { n++ } END { print n+0 }' "$file") || {
+    echo "Could not inspect $name in $file." >&2
     return 1
   }
   if (( count == 1 )); then
     return 0
   elif (( count > 1 )); then
-    echo "$file has duplicate STEPANEL_ACCOUNT_KEY entries; refusing upgrade." >&2
+    echo "$file has duplicate $name entries; refusing upgrade." >&2
     return 1
   fi
 
@@ -220,16 +221,16 @@ install_env_ensure_account_key() {
   escaped=${escaped//\"/\\\"}
   parent=$(dirname -- "$file") || return 1
   temp=$(mktemp "${file}.upgrade-key.XXXXXX") || {
-    echo "Could not stage account-key migration beside $file." >&2
+    echo "Could not stage runtime-key migration beside $file." >&2
     return 1
   }
   if ! cp --preserve=all -- "$file" "$temp"; then
-    echo "Could not preserve $file while staging account-key migration." >&2
+    echo "Could not preserve $file while staging runtime-key migration." >&2
     rm -f -- "$temp" || true
     return 1
   fi
-  if ! printf '\nSTEPANEL_ACCOUNT_KEY="%s"\n' "$escaped" >> "$temp"; then
-    echo "Could not write account-key migration to $file." >&2
+  if ! printf '\n%s="%s"\n' "$name" "$escaped" >> "$temp"; then
+    echo "Could not write $name migration to $file." >&2
     rm -f -- "$temp" || true
     return 1
   fi
@@ -239,12 +240,12 @@ install_env_ensure_account_key() {
     return 1
   fi
   if ! sync -- "$temp" || ! mv -fT -- "$temp" "$file"; then
-    echo "Could not atomically persist the account key in $file." >&2
+    echo "Could not atomically persist $name in $file." >&2
     rm -f -- "$temp" || true
     return 1
   fi
   if ! sync -- "$parent"; then
-    echo "Account key was persisted in $file, but directory durability is unconfirmed." >&2
+    echo "$name was persisted in $file, but directory durability is unconfirmed." >&2
     return 1
   fi
 }
