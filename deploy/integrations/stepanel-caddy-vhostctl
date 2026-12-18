@@ -91,7 +91,10 @@ migrate_legacy_routes() {
     chmod --reference="$route" "$staged" && chown --reference="$route" "$staged" || {
       rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
     }
-    if command -v chcon >/dev/null 2>&1; then chcon --reference="$route" "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }; fi
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+      command -v chcon >/dev/null 2>&1 || { echo 'chcon is required to preserve SELinux context during Caddy route migration' >&2; rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+      chcon --reference="$route" "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    fi
     sync -- "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     migrated+=("$route"); backups+=("$backup")
     ensure_view "$site" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
