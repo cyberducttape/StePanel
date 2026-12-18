@@ -90,7 +90,7 @@ cleanup() {
   local status=$?
   if (( status != 0 )); then
     tail -n 80 "$vm_root/console.log" >&2 2>/dev/null || true
-    guest 30s 'sudo systemctl status stepanel.service stepanel-worker.service caddy.service apache2.service --no-pager; sudo journalctl -u stepanel.service -u stepanel-worker.service -u caddy.service -u apache2.service --no-pager -n 200; sudo ss -ltnp' >&2 || true
+    guest 30s 'sudo systemctl status stepanel.service stepanel-worker.service stepanel-root-broker.service caddy.service apache2.service "php*-fpm.service" php-fpm.service --no-pager; sudo journalctl -u stepanel.service -u stepanel-worker.service -u stepanel-root-broker.service -u caddy.service -u apache2.service -u "php*-fpm.service" -u php-fpm.service --no-pager -n 300; sudo journalctl -k --no-pager -n 150 | grep -Ei "apparmor|denied|namespace|mount" || true; sudo ss -ltnp' >&2 || true
   fi
   if [[ -s $vm_root/qemu.pid ]]; then kill "$(<"$vm_root/qemu.pid")" 2>/dev/null || true; fi
 }
