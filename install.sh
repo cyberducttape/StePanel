@@ -1865,7 +1865,7 @@ EOF
   elif ! grep -Fqx 'import /etc/caddy/stepanel.d/*.caddy' /etc/caddy/Caddyfile; then
     printf '\nimport /etc/caddy/stepanel.d/*.caddy\n' >> /etc/caddy/Caddyfile
   fi
-  echo 'Migrating historical StePanel Caddy site routes before service restart.' >&2
+  echo 'Migrating historical StePanel Caddy site routes before service restart.'
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload

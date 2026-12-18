@@ -27,7 +27,7 @@ migrate_legacy_routes() {
   local -a migrated=() backups=()
   local work changed=0 inspected=0
   work=$(mktemp -d /run/stepanel-caddy-migrate.XXXXXX) || return 1
-  echo 'Scanning managed Caddy site routes for historical document roots.' >&2
+  echo 'Scanning managed Caddy site routes for historical document roots.'
   rollback_legacy_routes() {
     local index
     for (( index=${#migrated[@]}-1; index>=0; index-- )); do
@@ -113,7 +113,7 @@ migrate_legacy_routes() {
       return 1
     fi
   fi
-  echo "Caddy route migration inspected $inspected managed route(s) and migrated ${#migrated[@]}." >&2
+  echo "Caddy route migration inspected $inspected managed route(s) and migrated ${#migrated[@]}."
   rm -rf -- "$work"
 }
 
