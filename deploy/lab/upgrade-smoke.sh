@@ -445,6 +445,14 @@ if [[ $previous_version == 0.7.0 ]]; then
     install -d -m 0700 -o "$legacy_sftp_user" -g "$legacy_sftp_user" \
       "/var/www/sites/$legacy_site/.ssh"
     cat "$legacy_sftp_key.pub" | /usr/local/sbin/stepanel-sitectl access "$legacy_site" 1 0
+    # v0.7.0 writes the key policy but leaves the system account locked.
+    # Model a previously working key-only account whose password was unlocked
+    # administratively, using an unknown hash so the fixture creates no usable
+    # password credential of its own.
+    legacy_sftp_random_password=$(openssl rand -base64 48)
+    legacy_sftp_password_hash=$(openssl passwd -6 -stdin <<< "$legacy_sftp_random_password")
+    unset legacy_sftp_random_password
+    usermod --password "$legacy_sftp_password_hash" "$legacy_sftp_user"
     legacy_sftp_key_fingerprint=$(ssh-keygen -lf "$legacy_sftp_key.pub" | awk '{print $2}')
     [[ $legacy_sftp_key_fingerprint =~ ^SHA256:[A-Za-z0-9+/]+$ ]] || {
       echo 'could not record the historical SFTP client-key fingerprint' >&2
