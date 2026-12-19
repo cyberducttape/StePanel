@@ -19,7 +19,7 @@ chmod 0700 "$tmp/bin/systemctl"
 cat > "$tmp/bin/systemd-run" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" > "$SYSTEMD_RUN_ARGS"
-if [[ ${SYSTEMD_RUN_STATUS:-0} != 0 ]]; then
+if [ "${SYSTEMD_RUN_STATUS:-0}" != 0 ]; then
   printf '%s\n' "${SYSTEMD_RUN_ERROR:-systemd infrastructure failure}" >&2
 fi
 exit "${SYSTEMD_RUN_STATUS:-0}"
@@ -32,7 +32,7 @@ EOF
 chmod 0700 "$tmp/bin/unshare"
 cat > "$tmp/bin/timeout" <<'EOF'
 #!/bin/sh
-if [[ ${TIMEOUT_STATUS:-0} != 0 ]]; then
+if [ "${TIMEOUT_STATUS:-0}" != 0 ]; then
   printf '%s\n' 'namespace command exceeded the test deadline' >&2
   exit "$TIMEOUT_STATUS"
 fi
