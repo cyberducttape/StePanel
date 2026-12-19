@@ -804,8 +804,13 @@ else
     exit 1
   }
   /usr/local/sbin/stepanel-proxyctl cache-clear
-  other_cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
-    --resolve ci-cache-isolation.localhost:443:127.0.0.1 https://ci-cache-isolation.localhost/stepanel-cache-isolation.css)
+  if ! other_cache_response=$(curl --insecure --silent --show-error --max-time 10 \
+    --retry 3 --retry-delay 1 --retry-all-errors --write-out $'\n%{http_code}' \
+    --resolve ci-cache-isolation.localhost:443:127.0.0.1 https://ci-cache-isolation.localhost/stepanel-cache-isolation.css); then
+    echo 'Caddy cache-isolation request failed after the global cache purge' >&2
+    caddy_activation_diagnostics
+    exit 1
+  fi
   [[ ${other_cache_response##*$'\n'} == 200 && ${other_cache_response%$'\n'*} == isolated-version-two ]] || {
     echo "Global cache purge did not clear the second site's cache: $other_cache_response" >&2
     exit 1
