@@ -34,21 +34,31 @@ stepanel_install_journals_read_only() {
 # Succeeds when the newest journal moved beyond read-only inventory/preflight
 # but never recorded a completed commit. Read-only preflight remains retryable.
 stepanel_install_incomplete_mutation() {
-  local dir=$STEPANEL_INSTALL_JOURNAL_DIR entry latest=
+  local dir=$STEPANEL_INSTALL_JOURNAL_DIR entry state latest_mutation=incomplete found=0
   [[ -e $dir || -L $dir ]] || return 1
   [[ -d $dir && ! -L $dir ]] || return 0
   for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
     [[ -e $entry || -L $entry ]] || continue
     [[ $entry == *.tsv && -f $entry && ! -L $entry ]] || return 0
-    latest=$entry
+    state=$(awk -F '\t' '
+      NF && $2 != "inventory" && $2 != "preflight" { mutation = 1 }
+      $2 == "commit" && $3 == "complete" { committed = 1 }
+      $2 == "recovery" && $3 == "acknowledged" { acknowledged = 1 }
+      END {
+        if (!mutation) print "read-only"
+        else if (committed || acknowledged) print "resolved"
+        else print "incomplete"
+      }
+    ' "$entry") || return 0
+    case $state in
+      read-only) ;;
+      resolved) latest_mutation=resolved; found=1 ;;
+      incomplete) latest_mutation=incomplete; found=1 ;;
+      *) return 0 ;;
+    esac
   done
-  [[ -n $latest ]] || return 1
-  awk -F '\t' '
-    NF && $2 != "inventory" && $2 != "preflight" { mutation = 1 }
-    $2 == "commit" && $3 == "complete" { committed = 1 }
-    $2 == "recovery" && $3 == "acknowledged" { acknowledged = 1 }
-    END { exit !(mutation && !committed && !acknowledged) }
-  ' "$latest"
+  (( found )) || return 1
+  [[ $latest_mutation == incomplete ]]
 }
 
 stepanel_install_latest_recovery_acknowledged() {

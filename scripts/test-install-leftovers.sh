@@ -38,8 +38,11 @@ touch "$STEPANEL_INSTALL_ENV_FILE"
 expect none 'existing installation is handled as an upgrade'
 printf '2026-12-04T12:42:00Z\tdependency_installation\tstarted\tmanual\tpackages\n' > "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
 expect ambiguous 'environment file does not hide an interrupted mutation'
+printf '2026-12-04T12:42:00Z\tinventory\tstarted\tretained\tos=ubuntu:24.04\n2026-12-04T12:42:01Z\tpreflight\tcomplete\tretained\tread-only\n' > "$STEPANEL_INSTALL_JOURNAL_DIR/d.tsv"
+expect ambiguous 'a later read-only journal does not hide an interrupted mutation'
 printf '2026-12-04T12:42:01Z\tcommit\tcomplete\tretained\tinstallation committed\n' >> "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
-expect none 'committed installation remains an upgrade'
+expect none 'a later completed mutation resolves the interruption'
+rm "$STEPANEL_INSTALL_JOURNAL_DIR/d.tsv"
 rm "$STEPANEL_INSTALL_ENV_FILE"
 printf '2026-12-04T12:42:02Z\trecovery\tacknowledged\tmanual\toperator reviewed host recovery\n' >> "$STEPANEL_INSTALL_JOURNAL_DIR/c.tsv"
 expect recovered 'reviewed recovery can resume a fresh install'
