@@ -11,9 +11,9 @@ fail() { echo "interrupted control-plane check: $*" >&2; exit 1; }
 validator="$work/validator"
 cat > "$validator" <<'EOF'
 #!/usr/bin/env bash
-[[ ${STEPANEL_UNSAFE_LAB:-} == 1 ]] || exit 97
+[[ $1 == restore-control-plane && $2 == "$EXPECTED_DATABASE" && $3 == --dry-run ]] || exit 97
 [[ ${VALIDATOR_FAIL:-0} == 0 ]] || exit 42
-printf '%s\n' "$1 $2" >> "$VALIDATOR_LOG"
+printf '%s\n' "$1 $2 $3" >> "$VALIDATOR_LOG"
 EOF
 chmod 0700 "$validator"
 export VALIDATOR_LOG="$work/validator.log"
@@ -24,6 +24,7 @@ upgrade_verify_interrupted_control_plane "$work/not-created.db" 0 "$validator"
 [[ ! -e $VALIDATOR_LOG ]] || fail 'validator ran for a database that did not exist'
 
 database="$work/control.db"
+export EXPECTED_DATABASE="$database"
 printf 'SQLite fixture\n' > "$database"
 upgrade_verify_interrupted_control_plane "$database" 0 "$validator"
 upgrade_verify_interrupted_control_plane "$database" 1 "$validator"
