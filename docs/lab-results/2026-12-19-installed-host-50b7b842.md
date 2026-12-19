@@ -24,8 +24,9 @@ refused without changing the live site. This is one disposable-host run; it
 does not establish repeated recovery behavior, customer login from the public
 internet, or a production capacity envelope.
 
-The current `main` product code is unchanged from this source; commits after
-`50b7b842` contain documentation updates only. The exact-source N-1 rerun
+The current `main` product/runtime code is unchanged from this source; later
+commits update documentation and add diagnostics to the upgrade smoke
+harness. The exact-source N-1 rerun
 [50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883)
 and the 500-site capacity profiles are tracked separately and were still
 running when this report was prepared.
