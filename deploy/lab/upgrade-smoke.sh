@@ -209,8 +209,12 @@ curl --fail --silent --max-time 5 http://127.0.0.1:8090/readyz >/dev/null
 # an incompatible legacy state from state mutation during the upgrade. v0.6.0
 # and v0.7.0 serialize audit writes only within one process, so stop both legacy
 # writers before taking this verification snapshot.
+legacy_audit_services=(stepanel.service)
+if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+  legacy_audit_services+=(stepanel-worker.service)
+fi
 legacy_audit=/var/lib/ste-panel/audit.jsonl
-systemctl stop stepanel.service stepanel-worker.service
+systemctl stop "${legacy_audit_services[@]}"
 if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
   echo 'The previous release cannot verify its own audit chain; refusing to run the upgrade fixture.' >&2
   echo 'Non-secret audit file metadata and fingerprints:' >&2
@@ -224,11 +228,11 @@ if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
   else
     echo 'Candidate verifier also rejects the existing audit chain.' >&2
   fi
-  systemctl start stepanel.service stepanel-worker.service || \
+  systemctl start "${legacy_audit_services[@]}" || \
     echo 'Could not restart historical StePanel services after audit verification failed.' >&2
   exit 1
 fi
-systemctl start stepanel.service stepanel-worker.service
+systemctl start "${legacy_audit_services[@]}"
 wait_ready "release $previous_version after pre-upgrade audit verification"
 
 # Exercise the previous release's state path before the candidate opens the durable database.
