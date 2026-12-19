@@ -23,10 +23,11 @@ customer_secret=$(lab_new_test_totp_secret)
 site=ci-cust-main
 work=$(mktemp -d)
 inode_probe_dir="/home/$customer/.stepanel-inode-quota-probe"
+inode_probe_created=0
 inode_quota_override=0
 cleanup() {
   set +e
-  [[ ! -e $inode_probe_dir && ! -L $inode_probe_dir ]] || rm -rf -- "$inode_probe_dir"
+  if (( inode_probe_created )); then rm -rf -- "$inode_probe_dir"; fi
   if (( inode_quota_override )); then
     /usr/local/sbin/stepanel-userctl account-quota "$customer" 10240 200000 >/dev/null 2>&1
   fi
@@ -128,7 +129,9 @@ IFS=$'\t' read -r quota_record quota_mount _ _ _ inode_limit <<<"$quota_state"
 [[ ! -e $inode_probe_dir && ! -L $inode_probe_dir ]] || fail 'inode quota fixture path already exists'
 /usr/local/sbin/stepanel-userctl account-quota "$customer" 10240 1000 >/dev/null || fail 'could not apply the temporary inode quota'
 inode_quota_override=1
-install -d -o "$customer" -g "$customer" -m 0700 "$inode_probe_dir"
+mkdir -m 0700 -- "$inode_probe_dir" || fail 'could not create the inode quota fixture directory'
+inode_probe_created=1
+chown -- "$customer:$customer" "$inode_probe_dir" || fail 'could not assign the inode quota fixture to the customer'
 if ! runuser -u "$customer" -- python3 - "$inode_probe_dir" <<'PY'
 import errno
 import os
@@ -159,6 +162,7 @@ quota_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage "$customer") 
 IFS=$'\t' read -r quota_record quota_mount _ _ inodes_used inode_limit <<<"$quota_state"
 [[ $quota_record == quota_usage && $inode_limit == 1000 && $inodes_used -le 1000 ]] || fail "inode quota usage did not match the enforced limit: $quota_state"
 rm -rf -- "$inode_probe_dir"
+inode_probe_created=0
 /usr/local/sbin/stepanel-userctl account-quota "$customer" 10240 200000 >/dev/null || fail 'could not restore the Starter plan inode quota'
 inode_quota_override=0
 quota_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage "$customer") || fail 'could not verify restored inode quota'
