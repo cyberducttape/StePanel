@@ -426,6 +426,93 @@ PY
   /usr/local/sbin/stepanel-gitctl stage-clear "$site" "$site_user" "$quota_stage" "$project_id"
   rm -rf -- "$quota_stage"
 
+  # Two individually sub-limit writes must not both bypass the same project
+  # limit when they allocate blocks concurrently. A gate file releases both
+  # writers together; only an exact EDQUOT result counts as quota enforcement.
+  concurrent_stage="$stage_parent/.stepanel-release-$site-424241"
+  install -d -o stepanel -g stepanel -m 0700 "$concurrent_stage"
+  concurrent_project_id=$(/usr/local/sbin/stepanel-gitctl stage-limit "$site" "$site_user" "$concurrent_stage" 1048576)
+  [[ $concurrent_project_id =~ ^1[0-9]{9}$ ]] || { echo 'concurrent Git quota helper returned a nonnumeric project ID' >&2; exit 1; }
+  concurrent_output_a=$(mktemp /tmp/stepanel-quota-concurrent-a.XXXXXX)
+  concurrent_output_b=$(mktemp /tmp/stepanel-quota-concurrent-b.XXXXXX)
+  concurrent_file_a="$concurrent_stage/concurrent-a.bin"
+  concurrent_file_b="$concurrent_stage/concurrent-b.bin"
+  concurrent_ready_a="$concurrent_stage/ready-a"
+  concurrent_ready_b="$concurrent_stage/ready-b"
+  concurrent_gate="$concurrent_stage/start"
+  run_concurrent_quota_write() {
+    local path=$1 ready=$2
+    runuser -u "$site_user" -- python3 - "$path" "$ready" "$concurrent_gate" <<'PY'
+import errno
+import os
+import sys
+import time
+
+path, ready, gate = sys.argv[1:]
+open(ready, "x").close()
+deadline = time.monotonic() + 15
+while not os.path.exists(gate):
+    if time.monotonic() >= deadline:
+        print("writer timed out waiting for the concurrent start gate", file=sys.stderr)
+        raise SystemExit(2)
+    time.sleep(0.01)
+try:
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    remaining = 700 * 1024
+    block = b"q" * (64 * 1024)
+    while remaining:
+        count = os.write(fd, block[:min(len(block), remaining)])
+        if count <= 0:
+            raise OSError("write returned no progress")
+        remaining -= count
+    os.fsync(fd)
+    os.close(fd)
+except OSError as error:
+    try:
+        os.close(fd)
+    except (OSError, UnboundLocalError):
+        pass
+    if error.errno == errno.EDQUOT:
+        print("EDQUOT")
+        raise SystemExit(10)
+    print(f"concurrent quota write failed for another reason: errno={error.errno}: {error}", file=sys.stderr)
+    raise SystemExit(2)
+print("complete")
+PY
+  }
+  run_concurrent_quota_write "$concurrent_file_a" "$concurrent_ready_a" >"$concurrent_output_a" 2>&1 &
+  concurrent_pid_a=$!
+  run_concurrent_quota_write "$concurrent_file_b" "$concurrent_ready_b" >"$concurrent_output_b" 2>&1 &
+  concurrent_pid_b=$!
+  concurrent_ready=0
+  for _ in {1..150}; do
+    if [[ -f $concurrent_ready_a && -f $concurrent_ready_b ]]; then concurrent_ready=1; break; fi
+    sleep 0.1
+  done
+  if (( ! concurrent_ready )); then
+    kill "$concurrent_pid_a" "$concurrent_pid_b" 2>/dev/null || true
+    wait "$concurrent_pid_a" 2>/dev/null || true
+    wait "$concurrent_pid_b" 2>/dev/null || true
+    echo 'concurrent quota writers did not reach the start gate' >&2
+    cat "$concurrent_output_a" "$concurrent_output_b" >&2
+    exit 1
+  fi
+  touch -- "$concurrent_gate"
+  set +e
+  wait "$concurrent_pid_a"; concurrent_status_a=$?
+  wait "$concurrent_pid_b"; concurrent_status_b=$?
+  set -e
+  cat "$concurrent_output_a" "$concurrent_output_b"
+  [[ ( $concurrent_status_a == 0 || $concurrent_status_a == 10 ) &&
+     ( $concurrent_status_b == 0 || $concurrent_status_b == 10 ) &&
+     ( $concurrent_status_a == 10 || $concurrent_status_b == 10 ) ]] || {
+    echo "concurrent project quota results were unexpected: statuses $concurrent_status_a/$concurrent_status_b" >&2
+    exit 1
+  }
+  rm -f -- "$concurrent_output_a" "$concurrent_output_b"
+  /usr/local/sbin/stepanel-gitctl stage-clear "$site" "$site_user" "$concurrent_stage" "$concurrent_project_id"
+  rm -rf -- "$concurrent_stage"
+
   # Private clone through the production helper against a local SSH Git
   # server: the clone must run as the unprivileged stepanel-git identity and
   # leave the tree owned by the site with no clone process or key copy left.
