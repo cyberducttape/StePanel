@@ -78,6 +78,17 @@ diagnostic capture when the capacity probe fails; its monitor lifecycle test
 also verifies that all spawned collectors stop and the measured command's exit
 status is preserved. These follow-up tests have not yet completed hosted CI.
 
+**Repository gate (2026-12-19, exact source `bb4186cf`):** The full
+`scripts/production-gate.sh` passed with Go 1.26.12. This included `go vet`,
+the complete Go suite and coverage floors, all race shards, repository
+recovery drills, control-plane benchmarks, 200-site mixed HTTP load, docs,
+quota contracts, workflow bounds, and shell syntax. The [exact-source
+report](./lab-results/2026-12-19-repository-production-gate-bb4186cf.md)
+records results and limitations. The N-1 matrix `50547560304` was still
+queued, installed-host run `50547198716` pending, and large KVM capacity run
+`50546623223` pending when checked; repository tests do not close these
+installed-host or operational P0 gates. Production remains **NO-GO**.
+
 **Latest exact-source installed-host smoke (2026-12-19):** Source
 `0da54bd0fdb2b619018441c0b79ff9918bbecce8` passed CI integration
 ([50519910347](https://github.com/cyberducttape/StePanel/actions/runs/50519910347)),
