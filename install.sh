@@ -1472,7 +1472,9 @@ rollback_install() {
         database_users_stopped=0
         break
       fi
-      [[ $load_state == loaded ]] || continue
+      # A masked unit can still be active if it was masked after starting.
+      # Only a genuinely absent unit has nothing for systemd to stop.
+      [[ $load_state == not-found ]] && continue
       if ! systemctl stop "$unit" 2>/dev/null; then
         echo "Could not stop $unit; refusing to replace the control-plane database." >&2
         database_users_stopped=0

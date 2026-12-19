@@ -175,7 +175,7 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	if stopCandidate < 0 || restore < 0 || startBroker < 0 || startPanel < 0 || startWorker < 0 || !(stopCandidate < restore && restore < startBroker && startBroker < startPanel && startPanel < startWorker) {
 		t.Fatal("rollback_install must stop all database users, restore the database, then start the broker, panel and worker in order")
 	}
-	for _, assertion := range []string{"systemctl stop \"$unit\"", "systemctl is-active \"$unit\"", "refusing to replace the control-plane database", "INSTALL_TXN_PRESERVE=1"} {
+	for _, assertion := range []string{"load_state == not-found", "systemctl stop \"$unit\"", "systemctl is-active \"$unit\"", "refusing to replace the control-plane database", "INSTALL_TXN_PRESERVE=1"} {
 		if !strings.Contains(rollback, assertion) {
 			t.Errorf("rollback_install does not enforce %q before restoring the control-plane database", assertion)
 		}
