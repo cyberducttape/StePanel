@@ -591,6 +591,18 @@ if (( resume )); then
     ! grep -q $'\tcommit\t' "$interrupted_journal" || { echo 'the interrupted installer journal records a commit; the guest loss did not interrupt the upgrade' >&2; exit 1; }
   else
     echo '  (journal not on disk after the guest loss)'
+    echo 'Installer journal storage after reboot:' >&2
+    ls -ld /var/lib /var/lib/stepanel /var/lib/stepanel/install-journal 2>&1 || true
+    if [[ -n ${interrupted_journal:-} ]]; then
+      printf 'expected_journal=%s\n' "$interrupted_journal" >&2
+      stat -- "$interrupted_journal" >&2 || true
+    fi
+    find /var/lib/stepanel/install-journal -maxdepth 1 -type f -name '*.tsv' \
+      -printf '%f %s bytes %TY-%Tm-%TdT%TH:%TM:%TS\n' 2>&1 | sort >&2 || true
+    if [[ -f /var/lib/stepanel/installation-state.json && ! -L /var/lib/stepanel/installation-state.json ]]; then
+      python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("derived_state=" + json.dumps({k:d.get(k) for k in ("state","current_phase","source_journal")},sort_keys=True))' \
+        /var/lib/stepanel/installation-state.json >&2 || true
+    fi
   fi
   # The previous or partly upgraded panel may or may not be running; the
   # rerun below must converge either way.

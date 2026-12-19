@@ -72,9 +72,13 @@ EOF
 cloud-localds "$vm_root/seed.iso" "$vm_root/user-data"
 
 start_guest() {
+  # Make the guest's successful filesystem flushes reach the backing image
+  # before the harness SIGKILLs QEMU; the default writeback cache can retain
+  # acknowledged writes in the host page cache and make this power-loss
+  # test nondeterministic.
   qemu-system-x86_64 \
     -machine "accel=$accel" -cpu max -smp 2 -m 4096 \
-    -drive "file=$image,if=virtio,format=qcow2" \
+    -drive "file=$image,if=virtio,format=qcow2,cache=directsync" \
     -drive "file=$vm_root/seed.iso,if=virtio,media=cdrom,readonly=on" \
     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
     -device virtio-net-pci,netdev=net0 \
