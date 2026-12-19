@@ -167,13 +167,13 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	}
 	rollback := text[strings.Index(text, "rollback_install() {"):]
 	rollback = rollback[:strings.Index(rollback, "\n}\n")]
-	stopCandidate := strings.Index(rollback, "systemctl stop stepanel.service stepanel-worker.service")
+	stopCandidate := strings.Index(rollback, "systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service")
 	restore := strings.Index(rollback, "control_plane_txn_rollback")
 	startBroker := strings.Index(rollback, "systemctl start stepanel-root-broker.service")
 	startPanel := strings.Index(rollback, "systemctl start stepanel.service")
 	startWorker := strings.Index(rollback, "systemctl start stepanel-worker.service")
 	if stopCandidate < 0 || restore < 0 || startBroker < 0 || startPanel < 0 || startWorker < 0 || !(stopCandidate < restore && restore < startBroker && startBroker < startPanel && startPanel < startWorker) {
-		t.Fatal("rollback_install must restore the database, then start the broker, panel and worker in order")
+		t.Fatal("rollback_install must stop all database users, restore the database, then start the broker, panel and worker in order")
 	}
 	if strings.Contains(rollback, "systemctl restart stepanel.service") || strings.Contains(rollback, "systemctl restart stepanel-worker.service") {
 		t.Fatal("rollback_install must not restart the worker while the panel's Wants= activation may still be pending")

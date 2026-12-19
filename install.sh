@@ -1460,9 +1460,11 @@ rollback_install() {
   install_journal_record recovery started partial "restoring registered StePanel files, control-plane database and core service state" || echo 'Could not append installer recovery-start journal record.' >&2
   echo 'Installation failed; restoring the previous StePanel-owned files.' >&2
   # The candidate may already have migrated the control-plane database. Stop
-  # it before restoring the database the previous release left.
+  # every process that can open it before restoring the database the previous
+  # release left. The root broker has its own SQLite connections and must not
+  # keep using the file set while it is replaced underneath it.
   if (( CONTROL_PLANE_TXN_ACTIVE )); then
-    systemctl stop stepanel.service stepanel-worker.service 2>/dev/null || true
+    systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service 2>/dev/null || true
     control_plane_txn_rollback || echo 'Restoring the control-plane database failed; restore it from the snapshot in the install transaction.' >&2
     # The restored release reads backups only from the backup root.
     if (( BACKUP_LAYOUT_INTRODUCED )) && [[ -d $BACKUP_ROOT_DIR/sites ]]; then
