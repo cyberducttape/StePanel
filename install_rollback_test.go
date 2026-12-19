@@ -282,6 +282,9 @@ func TestPanelServicesStartAfterRootBroker(t *testing.T) {
 	if !strings.Contains(text, "root broker did not become ready; the panel and worker were not started") {
 		t.Fatal("broker readiness failure must explain that panel startup was withheld")
 	}
+	if !strings.Contains(text, "did not start on its first attempt; waiting briefly for systemd recovery") {
+		t.Fatal("installer must allow a bounded systemd restart before failing the broker readiness gate")
+	}
 }
 
 func TestUpgradeSmokeWaitsForReadinessAfterRollback(t *testing.T) {

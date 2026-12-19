@@ -2408,10 +2408,7 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
   install_journal_record trust_store complete manual "Caddy local CA trust may remain after failed installation"
 fi
 if ! systemctl enable --now stepanel-root-broker.service; then
-  echo 'Could not start the StePanel root broker; the panel and worker were not started.' >&2
-  systemctl --no-pager --full status stepanel-root-broker.service >&2 || true
-  journalctl -u stepanel-root-broker.service --no-pager -n 40 >&2 || true
-  exit 1
+  echo 'The StePanel root broker did not start on its first attempt; waiting briefly for systemd recovery before starting panel services.' >&2
 fi
 root_broker_ready=0
 for _ in {1..30}; do
