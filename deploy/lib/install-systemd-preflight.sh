@@ -18,6 +18,7 @@ install_preflight_systemd() {
 
 install_preflight_mount_namespace() {
   local systemd_run=${1:-systemd-run} unshare_bin=${2:-unshare}
+  local timeout_bin=${3:-timeout} output rc
   local unit="stepanel-mount-namespace-check-$$-${RANDOM}"
   command -v "$unshare_bin" >/dev/null 2>&1 || {
     printf '%s' 'Account provisioning requires unshare from util-linux; install util-linux.'
@@ -27,15 +28,33 @@ install_preflight_mount_namespace() {
     printf '%s' 'Account provisioning requires systemd-run to verify the broker namespace policy; install or repair systemd.'
     return 1
   }
+  command -v "$timeout_bin" >/dev/null 2>&1 || {
+    printf '%s' 'Account provisioning preflight requires timeout from coreutils; install coreutils.'
+    return 1
+  }
   # Account deletion runs inside the root broker's RestrictNamespaces=mnt
   # sandbox. Testing only in the installer's namespace can succeed in an
   # LXC/VPS environment where the broker's systemd unit is denied mount
   # namespace creation, so probe with the same policy before completing setup.
-  "$systemd_run" --quiet --wait --collect --unit="$unit" \
-    --property=RestrictNamespaces=mnt \
-    "$unshare_bin" --mount --propagation private -- true >/dev/null 2>&1 || {
-    printf '%s' 'Account provisioning requires private mount namespaces inside systemd RestrictNamespaces=mnt. This host or container denies the broker namespace operation; ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN, or use a compatible VM. No customer accounts should be created on this host.'
-    return 1
-  }
-  printf '%s' 'private mount namespace creation supported inside the broker systemd policy'
+  if output=$("$timeout_bin" --foreground --kill-after=5s 30s \
+    "$systemd_run" --wait --collect --unit="$unit" \
+      --property=RestrictNamespaces=mnt \
+      "$unshare_bin" --mount --propagation private -- true 2>&1); then
+    printf '%s' 'private mount namespace creation supported inside the broker systemd policy'
+    return 0
+  else
+    rc=$?
+  fi
+  printf 'Private mount namespace preflight failed (exit %s).\n' "$rc" >&2
+  [[ -z $output ]] || printf '%s\n' "$output" >&2
+  if (( rc == 124 || rc == 137 )); then
+    printf '%s\n' 'The namespace preflight timed out after 30 seconds; inspect systemd and D-Bus before retrying.' >&2
+  elif [[ $output == *'Operation not permitted'* || $output == *'Permission denied'* ]]; then
+    printf '%s\n' 'The host denied private mount namespace creation. Ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN, or use a compatible VM.' >&2
+  else
+    printf 'Inspect transient unit %s.service with: journalctl -u %s.service --no-pager\n' "$unit" "$unit" >&2
+    printf '%s\n' 'This may be a systemd, D-Bus, unit-policy, or execution failure; the diagnostic above is required before classifying it.' >&2
+  fi
+  printf '%s' 'Account provisioning requires a successful private mount namespace check under systemd RestrictNamespaces=mnt. No customer accounts should be created on this host.'
+  return 1
 }

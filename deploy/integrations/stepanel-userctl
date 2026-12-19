@@ -40,6 +40,41 @@ getent group "$stepanel_managed_group" >/dev/null || { echo "the $stepanel_manag
 
 valid_name() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ && $1 != root && $1 != sp-* && $1 != stepanel* && $1 != systemd-* ]]; }
 
+# ExecStartPre runs this under the root broker's actual systemd sandbox before
+# the socket becomes available. The private namespace makes the disposable
+# bind mount invisible to the host when the self-test exits.
+account_mount_namespace_self_test() {
+  local work
+  for required in unshare mount umount mountpoint; do
+    command -v "$required" >/dev/null 2>&1 || {
+      echo "Account provisioning self-test requires $required from util-linux." >&2
+      return 1
+    }
+  done
+  work=$(mktemp -d /run/stepanel-mount-selftest.XXXXXX) || {
+    echo 'Could not create disposable mount-namespace self-test directory under /run.' >&2
+    return 1
+  }
+  if ! chmod 0700 "$work" || ! mkdir "$work/source" "$work/target" || \
+      ! printf '%s\n' 'StePanel mount namespace self-test' > "$work/source/probe"; then
+    rm -rf -- "$work"
+    echo 'Could not prepare disposable mount-namespace self-test data under /run.' >&2
+    return 1
+  fi
+  if ! unshare --mount --propagation private -- bash -Eeuo pipefail -c '
+    mount --bind "$1/source" "$1/target"
+    mountpoint -q "$1/target"
+    cmp -s "$1/source/probe" "$1/target/probe"
+    umount "$1/target"
+    ! mountpoint -q "$1/target"
+  ' stepanel-mount-selftest "$work"; then
+    rm -rf -- "$work"
+    echo 'Root broker mount self-test failed under the active systemd sandbox. Account creation is disabled; inspect the broker journal and confirm the provider permits private mount namespaces and bind mounts.' >&2
+    return 1
+  fi
+  rm -rf -- "$work"
+}
+
 # account_sites USER lists the sites whose location record names USER.
 account_sites() {
   local user=$1 record site entries content key value owner directory
@@ -783,6 +818,10 @@ complete_account_deletion() {
 }
 
 case "$action" in
+  --self-test-mounts)
+    (( $# == 1 )) || { echo 'usage: stepanel-userctl --self-test-mounts' >&2; exit 64; }
+    account_mount_namespace_self_test
+    ;;
   account-ensure)
     (( $# == 2 )) || { echo 'usage: stepanel-userctl account-ensure USER' >&2; exit 64; }
     user=$2

@@ -13,6 +13,9 @@ ExecStart=/usr/local/sbin/stepanel-root -webroot /var/www -recovery-root /var/li
 Restart=on-failure
 RestartSec=1s
 TimeoutStopSec=2h5min
+# Exercise namespace creation plus a bind/unmount cycle inside this exact
+# unit sandbox before exposing privileged account operations over the socket.
+ExecStartPre=/usr/local/sbin/stepanel-userctl --self-test-mounts
 UMask=0007
 NoNewPrivileges=true
 # The file manager runs validated operations as the owning site account. Keep

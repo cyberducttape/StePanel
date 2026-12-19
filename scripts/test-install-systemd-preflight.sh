@@ -19,6 +19,9 @@ chmod 0700 "$tmp/bin/systemctl"
 cat > "$tmp/bin/systemd-run" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" > "$SYSTEMD_RUN_ARGS"
+if [[ ${SYSTEMD_RUN_STATUS:-0} != 0 ]]; then
+  printf '%s\n' "${SYSTEMD_RUN_ERROR:-systemd infrastructure failure}" >&2
+fi
 exit "${SYSTEMD_RUN_STATUS:-0}"
 EOF
 chmod 0700 "$tmp/bin/systemd-run"
@@ -27,6 +30,15 @@ cat > "$tmp/bin/unshare" <<'EOF'
 exit 0
 EOF
 chmod 0700 "$tmp/bin/unshare"
+cat > "$tmp/bin/timeout" <<'EOF'
+#!/bin/sh
+if [[ ${TIMEOUT_STATUS:-0} != 0 ]]; then
+  printf '%s\n' 'namespace command exceeded the test deadline' >&2
+  exit "$TIMEOUT_STATUS"
+fi
+exec /usr/bin/timeout "$@"
+EOF
+chmod 0700 "$tmp/bin/timeout"
 
 PATH="$tmp/bin:$PATH"
 export PATH
@@ -53,13 +65,30 @@ grep -Fxq -- '--propagation' "$SYSTEMD_RUN_ARGS"
 grep -Fxq -- 'private' "$SYSTEMD_RUN_ARGS"
 grep -Fxq -- 'true' "$SYSTEMD_RUN_ARGS"
 
-if message=$(SYSTEMD_RUN_STATUS=1 install_preflight_mount_namespace \
+if message=$(SYSTEMD_RUN_STATUS=1 SYSTEMD_RUN_ERROR='Failed to connect to bus' install_preflight_mount_namespace \
     "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
   echo 'namespace check accepted a denied systemd mount namespace' >&2
   exit 1
 fi
-grep -Fq 'inside systemd RestrictNamespaces=mnt' <<<"$message"
-grep -Fq 'ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN' <<<"$message"
+grep -Fq 'Failed to connect to bus' <<<"$message"
+grep -Fq 'systemd, D-Bus, unit-policy, or execution failure' <<<"$message"
+grep -Fq 'journalctl -u stepanel-mount-namespace-check-' <<<"$message"
+
+if message=$(SYSTEMD_RUN_STATUS=1 SYSTEMD_RUN_ERROR='unshare: Operation not permitted' install_preflight_mount_namespace \
+    "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
+  echo 'namespace check accepted a denied systemd mount namespace' >&2
+  exit 1
+fi
+grep -Fq 'Operation not permitted' <<<"$message"
+grep -Fq 'Ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN' <<<"$message"
+
+if message=$(TIMEOUT_STATUS=124 install_preflight_mount_namespace \
+    "$tmp/bin/systemd-run" "$tmp/bin/unshare" "$tmp/bin/timeout" 2>&1); then
+  echo 'namespace check accepted an expired execution deadline' >&2
+  exit 1
+fi
+grep -Fq 'timed out after 30 seconds' <<<"$message"
+grep -Fq 'namespace command exceeded the test deadline' <<<"$message"
 
 if message=$(install_preflight_mount_namespace "$tmp/bin/missing-systemd-run" \
     "$tmp/bin/unshare" 2>&1); then

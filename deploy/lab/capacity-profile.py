@@ -348,7 +348,7 @@ def retain_slowest_site_sample(samples, sample, limit=20):
     del samples[limit:]
 
 
-def capacity_database_probe_source(engine, database, user, password):
+def capacity_database_probe_source(engine, database, user, password, site="cap-000"):
     """Return a bounded PHP request that commits and reads one database row."""
     import base64
     values = [base64.b64encode(value.encode()).decode() for value in (database, user, password)]
@@ -378,18 +378,24 @@ $row = pg_fetch_assoc($result); $writes = (int)$row['writes']; pg_close($db);"""
     else:
         raise ValueError(f"unsupported capacity database engine: {engine}")
     failure_check = "if ($db->connect_errno) { http_response_code(503); exit('database connect failed'); }" if engine in ("mysql", "mariadb") else "if ($db === false) { http_response_code(503); exit('database connect failed'); }"
-    return "<?php\nheader('Content-Type: application/json');\n" + connect + "\n" + failure_check + "\n" + setup + "\n" + "echo json_encode(['ok' => true, 'writes' => $writes]);\n"
+    site_json = json.dumps(site)
+    return "<?php\nheader('Content-Type: application/json');\n" + connect + "\n" + failure_check + "\n" + setup + "\n" + f"echo json_encode(['ok' => true, 'site' => {site_json}, 'writes' => $writes]);\n"
 
 
 def restore_selinux_context(path, selinux_mount="/sys/fs/selinux"):
     """Apply the host's default SELinux label to a lab-created site file."""
-    if not os.path.isdir(selinux_mount):
+    enforce_path = os.path.join(selinux_mount, "enforce")
+    if not os.path.isfile(enforce_path):
         return
     try:
         result = subprocess.run(
             ["restorecon", "-F", path], check=False, capture_output=True,
-            text=True,
+            text=True, timeout=30,
         )
+    except subprocess.TimeoutExpired as error:
+        raise SystemExit(
+            f"restorecon timed out after 30 seconds for capacity probe {path}"
+        ) from error
     except OSError as error:
         raise SystemExit(f"could not run restorecon for capacity probe {path}: {error}") from error
     if result.returncode != 0:
@@ -400,7 +406,7 @@ def restore_selinux_context(path, selinux_mount="/sys/fs/selinux"):
         )
 
 
-def parse_capacity_database_response(status, detail):
+def parse_capacity_database_response(status, detail, expected_site=None):
     """Parse a successful DB-backed PHP response, rejecting false observations."""
     if not 200 <= status < 300:
         return None
@@ -410,6 +416,8 @@ def parse_capacity_database_response(status, detail):
     except (ValueError, json.JSONDecodeError):
         return None
     if not isinstance(response, dict) or response.get("ok") is not True or type(response.get("writes")) is not int:
+        return None
+    if expected_site is not None and response.get("site") != expected_site:
         return None
     return response
 
@@ -756,29 +764,18 @@ def main():
     log(f"profile {PROFILE}: {SITES} sites, {DOMAINS} domains, {ACCOUNTS} accounts, {DURATION}s measurement, {CLIENTS} site clients, {CUSTOMER_PROBES} customer probes, two {HEAVY_MIB} MiB heavy backups")
 
     setup_started = time.time()
-    domains = []
-    for index in range(SITES):
-        name = f"cap-{index:03d}"
-        domain = f"{name}.localhost"
-        docroot = create_site(panel, name, domain)
-        domains.append(domain)
-        if index == 0:
-            static_docroot = docroot
-        if (index + 1) % 25 == 0:
-            log(f"created {index + 1}/{SITES} sites")
-    heavy = []
-    for index in range(2):
-        name = f"cap-heavy-{index}"
-        docroot = create_site(panel, name, f"{name}.localhost")
-        if not docroot:
-            raise SystemExit("site creation did not report the document root")
-        owner = os.stat(docroot)
-        with open(os.path.join(docroot, "payload.bin"), "wb") as payload:
-            for _ in range(HEAVY_MIB):
-                payload.write(os.urandom(1 << 20))
-        os.chown(os.path.join(docroot, "payload.bin"), owner.st_uid, owner.st_gid)
-        heavy.append(name)
-    site_names = [f"cap-{index:03d}" for index in range(SITES)]
+    domains = ["cap-000.localhost"]
+    static_docroot = create_site(panel, "cap-000", domains[0])
+    if not static_docroot:
+        raise SystemExit("representative site creation did not report its document root")
+    status, _, detail, _ = site_get(domains[0])
+    if not 200 <= status < 400:
+        raise SystemExit(f"representative PHP site failed before scale-out: HTTP {status} {detail[:300]}")
+    log("representative PHP site answered before scale-out")
+
+    # Validate a real least-privilege PHP-to-database write/read on cap-000
+    # before creating the remaining sites. A broken base installation stops
+    # here instead of spending hours provisioning an invalid 500-site fixture.
     database_status, database_inventory = panel.call("GET", "/api/databases")
     if database_status != 200 or not isinstance(database_inventory, dict):
         raise SystemExit(f"capacity database inventory: HTTP {database_status} {database_inventory!r}")
@@ -803,6 +800,34 @@ def main():
     os.chmod(database_probe_path, 0o600)
     restore_selinux_context(database_probe_path)
     database_domain = "cap-000.localhost"
+    database_status, _, database_detail, _ = site_get(
+        database_domain, "/stepanel-capacity-db.php?initialize=1")
+    initial_database_response = parse_capacity_database_response(
+        database_status, database_detail, "cap-000")
+    if not initial_database_response or initial_database_response["writes"] != 1:
+        raise SystemExit(f"representative database-backed PHP check failed before scale-out: HTTP {database_status} {database_detail[:300]}")
+    log(f"representative PHP/database write-read passed ({database_engine}) before scale-out")
+
+    for index in range(1, SITES):
+        name = f"cap-{index:03d}"
+        domain = f"{name}.localhost"
+        create_site(panel, name, domain)
+        domains.append(domain)
+        if (index + 1) % 25 == 0:
+            log(f"created {index + 1}/{SITES} sites")
+    heavy = []
+    for index in range(2):
+        name = f"cap-heavy-{index}"
+        docroot = create_site(panel, name, f"{name}.localhost")
+        if not docroot:
+            raise SystemExit("site creation did not report the document root")
+        owner = os.stat(docroot)
+        with open(os.path.join(docroot, "payload.bin"), "wb") as payload:
+            for _ in range(HEAVY_MIB):
+                payload.write(os.urandom(1 << 20))
+        os.chown(os.path.join(docroot, "payload.bin"), owner.st_uid, owner.st_gid)
+        heavy.append(name)
+    site_names = [f"cap-{index:03d}" for index in range(SITES)]
     aliases = alias_domains(site_names, DOMAINS)
     for count, (name, domain) in enumerate(aliases, 1):
         add_route(panel, name, domain)
@@ -820,10 +845,11 @@ def main():
     log(f"all {len(domains)} domains answered")
     database_status, _, database_detail, _ = site_get(
         database_domain, "/stepanel-capacity-db.php?initialize=1")
-    initial_database_response = parse_capacity_database_response(database_status, database_detail)
-    if not initial_database_response or initial_database_response["writes"] != 1:
+    initial_database_response = parse_capacity_database_response(
+        database_status, database_detail, "cap-000")
+    if not initial_database_response or initial_database_response["writes"] != 2:
         raise SystemExit(f"initial database-backed PHP request failed: HTTP {database_status} {database_detail[:300]}")
-    log(f"database-backed PHP request initialized a least-privilege {database_engine} fixture")
+    log(f"database-backed PHP write/read remained healthy after scale-out ({database_engine})")
     account_plan = plan_accounts(site_names, ACCOUNTS, ACCOUNT_SITE_LIMIT)
     account_credentials = {}
     for count, (username, owned) in enumerate(account_plan.items(), 1):

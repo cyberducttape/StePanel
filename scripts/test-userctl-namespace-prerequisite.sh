@@ -26,5 +26,6 @@ done
 for unit in deploy/stepanel-root-broker.service deploy/lab/stepanel-root-broker.service; do
   grep -Fxq 'RestrictNamespaces=mnt' "$root/$unit"
   grep -Fxq 'NoNewPrivileges=true' "$root/$unit"
+  grep -Fxq 'ExecStartPre=/usr/local/sbin/stepanel-userctl --self-test-mounts' "$root/$unit"
 done
 echo 'account namespace prerequisite tests passed'

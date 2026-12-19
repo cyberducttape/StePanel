@@ -57,19 +57,23 @@ class CapacityProbeTest(unittest.TestCase):
             ("postgresql", "pg_connect", "ON CONFLICT"),
         ):
             source = capacity_profile.capacity_database_probe_source(
-                engine, "cap_db", "cap_user", "Secret-Pass_123")
+                engine, "cap_db", "cap_user", "Secret-Pass_123", "cap-site")
             self.assertIn(driver, source)
             self.assertIn(upsert, source)
             self.assertIn("CREATE TABLE IF NOT EXISTS", source)
             self.assertIn("database write failed", source)
             self.assertIn("database read failed", source)
             self.assertNotIn("Secret-Pass_123", source)
-            self.assertIn("json_encode(['ok' => true, 'writes' => $writes])", source)
+            self.assertIn("json_encode(['ok' => true, 'site' => \"cap-site\", 'writes' => $writes])", source)
 
     def test_capacity_database_response_requires_success_json_and_write_counter(self):
         good = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"writes\":2}"
         self.assertEqual(capacity_profile.parse_capacity_database_response(200, good),
                          {"ok": True, "writes": 2})
+        identified = "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"site\":\"cap-000\",\"writes\":1}"
+        self.assertEqual(capacity_profile.parse_capacity_database_response(200, identified, "cap-000"),
+                         {"ok": True, "site": "cap-000", "writes": 1})
+        self.assertIsNone(capacity_profile.parse_capacity_database_response(200, identified, "another-site"))
         self.assertIsNone(capacity_profile.parse_capacity_database_response(503, good))
         self.assertIsNone(capacity_profile.parse_capacity_database_response(
             200, "HTTP/1.1 200 OK\r\n\r\n{\"ok\":false,\"writes\":0}"))

@@ -9,9 +9,11 @@
 | Try real host integration | Use the [tested-binary Operator Beta path](#guided-install-from-current-source) on a disposable or staging server. Recommended profile: Ubuntu 24.04 + Caddy + MariaDB. |
 | Install customer production workloads | **Stop here for now.** No published stable archive is certified for a fresh install; production remains NO-GO pending the gates below. |
 
-### Quickest path: one command
+### Read-only compatibility check
 
-Check a new server without installing packages or building StePanel:
+Use the independently verified bootstrap procedure below before running
+installer code. For development or evaluation only, the mutable-main shortcut
+can check a new server without installing packages or building StePanel:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor
@@ -31,8 +33,8 @@ required checks incomplete, 3 unsupported, and 4 unvalidated distribution.
 
 ### Verify the bootstrap before running it
 
-The one-command examples below fetch the bootstrap from mutable `main`. For
-an independently verifiable Edge bootstrap, download the commit-specific
+The verified bootstrap path is the recommended staging installation method.
+It downloads the commit-specific
 artifact and verify its GitHub provenance before executing the script. This
 requires `curl`, `tar`, `sha256sum`, and the GitHub CLI (`gh`) to be installed
 already:

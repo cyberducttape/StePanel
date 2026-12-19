@@ -264,7 +264,7 @@ fi
 # With a terminal-backed no-argument invocation, show the guided welcome
 # menu. Choosing the tested build still routes through the normal host checks
 # and explicit bootstrap confirmation, and never enables production mode.
-printf '1\nno\n' > "$tmp/menu-answers"
+printf '2\nno\n' > "$tmp/menu-answers"
 : > "$log"
 if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
   STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_MENU=always \
@@ -272,6 +272,7 @@ if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
   echo 'welcome menu continued without bootstrap confirmation' >&2; exit 1
 fi
 grep -Fq 'Welcome to StePanel' <<<"$out"
+grep -Fq 'Check server compatibility (recommended, read-only)' <<<"$out"
 grep -Fq 'latest tested build on a disposable staging server' <<<"$out"
 grep -Fq 'STAGING ONLY selected' <<<"$out"
 grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
@@ -287,7 +288,8 @@ grep -Fq 'Welcome to StePanel' <<<"$out"
 [[ ! -s $log ]]
 
 # Exercise the real controlling-terminal path as curl|bash uses it. The
-# operator selects the staging flow, then declines its ordinary plan prompt.
+# operator waits for each prompt, selects staging, then declines its ordinary
+# plan prompt. A timeout, signal, or unexpected child exit must fail this test.
 out=$(HOME="$tmp/home" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
   python3 - "$get" "$stubs:$base" 2>&1 <<'PY'
 import errno, os, pty, select, signal, sys, time
@@ -298,9 +300,36 @@ env["PATH"] = path
 pid, terminal = pty.fork()
 if pid == 0:
     os.execvpe("bash", ["bash", script], env)
-os.write(terminal, b"1\nno\n")
 output = bytearray()
 deadline = time.monotonic() + 15
+responses = [(b"Selection [1-4/q]:", b"2\n"),
+             (b"Continue with these bootstrap steps", b"no\n")]
+def wait_for(needle):
+    while needle not in output:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            raise SystemExit("welcome menu PTY test timed out waiting for " + repr(needle))
+        readable, _, _ = select.select([terminal], [], [], remaining)
+        if not readable:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            raise SystemExit("welcome menu PTY test timed out waiting for " + repr(needle))
+        try:
+            chunk = os.read(terminal, 4096)
+            if not chunk:
+                break
+            output.extend(chunk)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                break
+            raise
+    if needle not in output:
+        raise SystemExit("welcome menu exited before prompt " + repr(needle))
+for prompt, response in responses:
+    wait_for(prompt)
+    os.write(terminal, response)
 while True:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -323,9 +352,11 @@ while True:
         raise
 _, status = os.waitpid(pid, 0)
 sys.stdout.buffer.write(output)
-sys.exit(os.waitstatus_to_exitcode(status))
+exit_code = os.waitstatus_to_exitcode(status)
+if exit_code != 1 or b"Bootstrap cancelled before package, account, quota, or checkout changes" not in output:
+    raise SystemExit(f"expected explicit bootstrap cancellation (exit 1), got exit {exit_code}")
 PY
-) || :
+)
 grep -Fq 'Welcome to StePanel' <<<"$out"
 grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
 [[ ! -s $log ]]

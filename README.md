@@ -74,15 +74,17 @@ availability is not on the 1.0 roadmap.
 
 Pick one. Each is a single command.
 
-**Bootstrap trust:** The one-line commands below download and immediately run
-`get-stepanel.sh` from mutable `main`. For a path that verifies the bootstrap
-itself before execution, use the [commit-specific, attested Edge bootstrap](docs/INSTALLATION.md#verify-the-bootstrap-before-running-it).
-The Edge application bundle is independently verified by the bootstrap, but
-that later check does not authenticate the script that was already running.
+**Recommended bootstrap:** For staging, use the
+[commit-specific, attested Edge bootstrap](docs/INSTALLATION.md#verify-the-bootstrap-before-running-it).
+It verifies the bootstrap archive before execution and pins the checkout and
+application bundle to the tested commit. The mutable `main` commands below
+are for development and evaluation only; the stable production channel is not
+yet available.
 
 | I want to… | Run this | What happens |
 | --- | --- | --- |
-| Choose a next step interactively | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash` | Offers a read-only compatibility check, local demo, tested staging install, advanced options, or quit. It requires a terminal and makes no changes before the selected flow's normal confirmations. |
+| Choose a verified staging path | [Verify and run the commit-specific bootstrap](docs/INSTALLATION.md#verify-the-bootstrap-before-running-it) | Verifies the bootstrap archive and pins installation to the exact tested commit. |
+| Choose a next step interactively (development/evaluation) | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash` | Offers a read-only compatibility check, local demo, tested staging install, advanced options, or quit. It requires a terminal and makes no changes before the selected flow's normal confirmations. |
 | Check whether a server is suitable | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor` | Runs a read-only host check before StePanel or `stepanelctl` is installed. Add `--json` for a redacted machine-readable report. |
 | See the full setup stages without changing anything | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --plan-only` | Shows the ten installation phases and host diagnostics. It does not download code, install packages, prompt for credentials, build binaries, or write files. |
 | Preview StePanel locally, no system configuration | [Run it locally](#local-evaluation) | Downloads/builds the panel and keeps disposable demo data in the checkout; does not configure system services. |
@@ -106,7 +108,9 @@ expected in the preview.
 ### Install on a server
 
 Use a **fresh, disposable Ubuntu 24.04 server** that you can reach over SSH or
-the provider's web console. Then run, as root or as a sudo user:
+the provider's web console. Follow the [verified bootstrap procedure](docs/INSTALLATION.md#verify-the-bootstrap-before-running-it), as root or as a sudo user.
+
+For development and evaluation only, the mutable-main convenience command is:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only

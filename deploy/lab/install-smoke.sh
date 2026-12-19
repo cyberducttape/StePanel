@@ -282,6 +282,7 @@ if [[ ! -S /run/stepanel-root-broker.sock ]]; then
   exit 1
 fi
 systemctl is-active --quiet stepanel-root-broker.service
+grep -Fxq 'ExecStartPre=/usr/local/sbin/stepanel-userctl --self-test-mounts' /etc/systemd/system/stepanel-root-broker.service
 root_broker_props=$(systemctl show stepanel-root-broker.service -p NoNewPrivileges -p DevicePolicy -p PrivateTmp -p ProtectSystem -p RestrictNamespaces)
 root_broker_rw_paths=$(systemctl show stepanel-root-broker.service -p ReadWritePaths --value)
 root_broker_caps=$(systemctl show stepanel-root-broker.service -p CapabilityBoundingSet --value)
@@ -401,8 +402,25 @@ if [[ ${STEPANEL_QUOTA_SMOKE:-0} == 1 ]]; then
   runuser -u stepanel -- touch "$quota_stage/panel-acl-test"
   runuser -u "$site_user" -- dd if=/dev/zero of="$quota_stage/first.bin" bs=700K count=1 conv=fsync status=none
   setpriv --reuid=65534 --regid=65534 --groups="$web_gid" -- test -r "$quota_stage/first.bin"
-  if runuser -u "$site_user" -- dd if=/dev/zero of="$quota_stage/second.bin" bs=700K count=1 conv=fsync status=none; then
-    echo 'aggregate Git project quota did not reject two individually sub-limit files' >&2
+  if ! runuser -u "$site_user" -- python3 - "$quota_stage/second.bin" <<'PY'
+import errno, os, sys
+path = sys.argv[1]
+try:
+    with open(path, "wb") as target:
+        target.write(b"x" * (700 * 1024))
+        target.flush()
+        os.fsync(target.fileno())
+except OSError as error:
+    if error.errno == errno.EDQUOT:
+        print("project quota rejected aggregate write with EDQUOT")
+        raise SystemExit(0)
+    print(f"quota write failed for a reason other than EDQUOT: errno={error.errno}: {error}", file=sys.stderr)
+    raise SystemExit(2)
+print("aggregate project quota allowed two individually sub-limit files", file=sys.stderr)
+raise SystemExit(1)
+PY
+  then
+    echo 'project quota enforcement did not produce the expected EDQUOT result' >&2
     exit 1
   fi
   /usr/local/sbin/stepanel-gitctl stage-clear "$site" "$site_user" "$quota_stage" "$project_id"

@@ -49,8 +49,8 @@ bootstrap_welcome_menu() {
 Welcome to StePanel
 
 Choose what you would like to do:
-  1) Try the latest tested build on a disposable staging server
-  2) Check server compatibility (read-only)
+  1) Check server compatibility (recommended, read-only)
+  2) Try the latest tested build on a disposable staging server
   3) Explore the local demo (no hosting services installed)
   4) Advanced installation options
   q) Quit
@@ -63,8 +63,8 @@ MENU
       return 0
     fi
     case ${selection,,} in
-      1) bootstrap_menu_args=(--edge --staging-only); break ;;
-      2) bootstrap_menu_args=(--doctor); break ;;
+      1) bootstrap_menu_args=(--doctor); break ;;
+      2) bootstrap_menu_args=(--edge --staging-only); break ;;
       3) bootstrap_menu_args=(--preview); break ;;
       q|quit) exec {menu_fd}<&-; return 0 ;;
       4)
