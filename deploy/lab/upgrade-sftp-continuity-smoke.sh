@@ -19,14 +19,18 @@ authorized_keys="/etc/stepanel/ssh/authorized_keys/$site_user"
   echo 'the persisted SFTP authorized-key file is missing or unsafe' >&2
   exit 1
 }
+authorized_key_fingerprints=$(ssh-keygen -lf "$authorized_keys" | awk '{print $2}') || {
+  echo 'could not inspect the persisted SFTP authorized-key file' >&2
+  exit 1
+}
 [[ $(ssh-keygen -lf "$client_key.pub" | awk '{print $2}') == "$expected_key_fingerprint" ]] || {
   echo 'the SFTP client key fingerprint changed during the upgrade' >&2
   exit 1
 }
-if ! ssh-keygen -lf "$authorized_keys" | awk '{print $2}' | grep -Fxq -- "$expected_key_fingerprint"; then
+if ! grep -Fxq -- "$expected_key_fingerprint" <<< "$authorized_key_fingerprints"; then
   echo 'the preserved customer SFTP key is no longer authorized after the upgrade' >&2
   exit 1
-}
+fi
 
 tmp=$(mktemp -d /tmp/stepanel-upgrade-sftp.XXXXXX)
 sshd_pid=
