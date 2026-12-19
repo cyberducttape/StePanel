@@ -29,7 +29,9 @@ later `7d87ba9e` and `4aece66b` changes harden the upgrade smoke harness for
 quiescent historical audit verification and v0.6.0's missing worker unit;
 CI integration and CodeQL cover those changes. The full eight-case N-1 rerun
 [50512722820](https://github.com/cyberducttape/StePanel/actions/runs/50512722820)
-has six completed successes, including v0.7.0 QEMU guest-loss recovery, while
-the two v0.6.0 QEMU cases remain active.
+passed all eight scenarios, including both v0.6.0 and v0.7.0 QEMU guest-loss
+recovery cases and the container interruption cases. This closes the current
+N-1 matrix run, but does not establish external connectivity, repeated
+recovery, or production rollback certification.
 
 Production remains **NO-GO**. See the [authoritative release gates](../V1_PRODUCTION_GATES.md).

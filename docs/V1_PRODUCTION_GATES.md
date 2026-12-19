@@ -31,10 +31,15 @@ code matches current main, while the smoke fixture subsequently received
 additional fail-closed NSS enumeration checks; this is useful cross-platform
 evidence, not an exact-latest-source repeat. The original 500-site KVM profile
 [50485829481](https://github.com/cyberducttape/StePanel/actions/runs/50485829481)
-is still running on `23cb6c53`. The new profile with concurrent database-backed
-PHP writes is queued as
+completed on `23cb6c53` with a capacity-gate failure: four PHP page requests
+timed out at 15 seconds, including three outside the panel restart window.
+Static probes succeeded, two heavy backups completed, and no FPM pool
+saturation or worker/database-lock errors were observed. The failure remains
+unexplained and is not treated as a pass; see the [reviewed run report](./lab-results/2026-12-19-capacity-large-failed-23cb6c53.md).
+A follow-up profile with concurrent
+database-backed PHP writes is running as
 [50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
-on `50b7b842`. Neither capacity run is counted as a pass yet. Public DNS,
+on `50b7b842`. Public DNS,
 trusted external HTTPS, external customer login, repeated production recovery,
 mount-namespace compatibility across virtualization providers, physical
 power-loss behavior, and a certified capacity envelope remain unproven.
@@ -51,8 +56,9 @@ database-backed WordPress recovery proof (7,792 ms). The host diagnostics
 explicitly left trusted HTTPS and external login pending because the smoke
 uses a test hostname. This is one disposable-host run, not external access or
 repeated recovery certification. See the [reviewed report](./lab-results/2026-12-19-installed-host-50b7b842.md).
-The exact-source N-1 rerun [50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883)
-and the 500-site capacity profile remain in progress; no result is claimed.
+The earlier N-1 rerun [50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883)
+and capacity profile were still in progress when this section was written;
+their later results are recorded below.
 
 **Latest exact-source installed-host smoke (2026-12-19):** Source
 `4aece66b3fcb03dabe0406e55d83943990f999da` passed CI integration
@@ -70,8 +76,10 @@ project quotas were unavailable and Git deployment refused safely. See the
 [reviewed report](./lab-results/2026-12-19-installed-host-4aece66b.md).
 The eight-case N-1 rerun
 ([50512722820](https://github.com/cyberducttape/StePanel/actions/runs/50512722820))
-has six completed successes, including v0.7.0 QEMU guest-loss recovery, and
-both v0.6.0 QEMU cases are still running. No full-matrix result is claimed.
+passed all eight scenarios, including v0.6.0/v0.7.0 QEMU guest-loss recovery
+and both container interruption cases. This closes that exact-source matrix
+run; it does not certify external connectivity, repeated recovery, or
+production rollback.
 
 **N-1 guest-loss rerun (2026-12-19):** The eight-case matrix
 [50485533484](https://github.com/cyberducttape/StePanel/actions/runs/50485533484)
@@ -80,11 +88,15 @@ That scenario stopped because the harness's interrupted-journal reference was
 not durably saved before the guest was killed; its installer journal itself
 survived. The test had regressed when the sync-before-ready operation was
 removed. Current main restores that sync and has a static ordering guard. The
-full matrix is rerunning on `18df36aa` as
-[50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883);
-no result is claimed yet. This is separate from the prior all-eight-pass
-matrix on `8511a073`. See the
-[guest-loss follow-up](./lab-results/2026-12-19-upgrade-qemu-fixture-regression-23cb6c53.md).
+follow-up [50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883)
+then exposed a second harness issue: historical v0.7 writers remained active
+during the audit-chain verification, causing a false verification failure.
+The harness now quiesces the historical panel and any installed worker before
+verification, then restores service state and readiness. The exact-source
+eight-case rerun [50512722820](https://github.com/cyberducttape/StePanel/actions/runs/50512722820)
+passed all scenarios, including both QEMU guest-loss cases. See the
+[guest-loss follow-up](./lab-results/2026-12-19-upgrade-qemu-fixture-regression-23cb6c53.md)
+and the [exact-source run report](./lab-results/2026-12-19-installed-host-4aece66b.md).
 
 **Exact-source stabilization follow-up (2026-12-18):** Source
 `a2db4b17a8dfacd107bf795c0509f2abbbc2c228` passed hosted CI, CodeQL, the
