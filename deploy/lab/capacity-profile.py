@@ -382,10 +382,38 @@ $row = pg_fetch_assoc($result); $writes = (int)$row['writes']; pg_close($db);"""
     return "<?php\nheader('Content-Type: application/json');\n" + connect + "\n" + failure_check + "\n" + setup + "\n" + f"echo json_encode(['ok' => true, 'site' => {site_json}, 'writes' => $writes]);\n"
 
 
-def restore_selinux_context(path, selinux_mount="/sys/fs/selinux"):
+def selinuxfs_is_mounted(selinux_mount="/sys/fs/selinux",
+                         mountinfo_path="/proc/self/mountinfo"):
+    """Return true only when mountinfo identifies selinuxfs at the runtime path."""
+    try:
+        with open(mountinfo_path, encoding="utf-8") as mountinfo:
+            records = mountinfo.readlines()
+    except OSError as error:
+        raise SystemExit(f"could not verify SELinux mount state from {mountinfo_path}: {error}") from error
+
+    expected_mount = os.path.realpath(selinux_mount)
+    for record in records:
+        before, separator, after = record.partition(" - ")
+        if not separator:
+            continue
+        fields = before.split()
+        filesystem = after.split()
+        if len(fields) < 5 or not filesystem or filesystem[0] != "selinuxfs":
+            continue
+        mountpoint = re.sub(
+            r"\\([0-7]{3})",
+            lambda match: chr(int(match.group(1), 8)),
+            fields[4],
+        )
+        if os.path.realpath(mountpoint) == expected_mount:
+            return True
+    return False
+
+
+def restore_selinux_context(path, selinux_mount="/sys/fs/selinux",
+                            mountinfo_path="/proc/self/mountinfo"):
     """Apply the host's default SELinux label to a lab-created site file."""
-    enforce_path = os.path.join(selinux_mount, "enforce")
-    if not os.path.isfile(enforce_path):
+    if not selinuxfs_is_mounted(selinux_mount, mountinfo_path):
         return
     try:
         result = subprocess.run(

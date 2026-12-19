@@ -2,6 +2,7 @@
 """SELinux labeling checks for the installed-host capacity fixture."""
 
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,41 +17,65 @@ SPEC.loader.exec_module(CAPACITY)
 
 
 class CapacityProfileSELinuxTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.selinux = self.root / "selinux"
+        self.selinux.mkdir()
+        self.mountinfo = self.root / "mountinfo"
+        self.mountinfo.write_text(
+            f"36 25 0:32 / {self.selinux} rw,nosuid - selinuxfs selinuxfs rw\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
     @mock.patch.object(CAPACITY.subprocess, "run")
-    @mock.patch.object(CAPACITY.os.path, "isfile", return_value=False)
-    def test_non_selinux_host_does_not_call_restorecon(self, _isfile, run):
-        CAPACITY.restore_selinux_context("/site/probe.php", "/selinux")
+    def test_unmounted_selinux_directory_does_not_call_restorecon(self, run):
+        self.mountinfo.write_text("31 20 8:1 / / rw,relatime - ext4 /dev/vda rw\n")
+        CAPACITY.restore_selinux_context("/site/probe.php", str(self.selinux), str(self.mountinfo))
         run.assert_not_called()
 
     @mock.patch.object(CAPACITY.subprocess, "run")
-    @mock.patch.object(CAPACITY.os.path, "isfile", return_value=True)
-    def test_selinux_host_restores_default_file_context(self, _isfile, run):
+    def test_selinux_mount_restores_default_file_context(self, run):
         run.return_value.returncode = 0
-        CAPACITY.restore_selinux_context("/site/probe.php", "/selinux")
+        CAPACITY.restore_selinux_context("/site/probe.php", str(self.selinux), str(self.mountinfo))
         run.assert_called_once_with(
             ["restorecon", "-F", "/site/probe.php"], check=False,
             capture_output=True, text=True, timeout=30,
         )
 
     @mock.patch.object(CAPACITY.subprocess, "run")
-    @mock.patch.object(CAPACITY.os.path, "isfile", return_value=True)
-    def test_selinux_relabel_failure_stops_capacity_profile(self, _isfile, run):
+    def test_selinux_relabel_failure_stops_capacity_profile(self, run):
         run.return_value.returncode = 1
         run.return_value.stderr = "permission denied"
         with self.assertRaisesRegex(SystemExit, "permission denied"):
-            CAPACITY.restore_selinux_context("/site/probe.php", "/selinux")
+            CAPACITY.restore_selinux_context("/site/probe.php", str(self.selinux), str(self.mountinfo))
 
-    @mock.patch.object(CAPACITY.subprocess, "run", side_effect=FileNotFoundError("restorecon"))
-    @mock.patch.object(CAPACITY.os.path, "isfile", return_value=True)
-    def test_selinux_without_restorecon_fails_with_actionable_error(self, _isfile, _run):
+    def test_selinux_without_restorecon_fails_with_actionable_error(self):
         with self.assertRaisesRegex(SystemExit, "could not run restorecon"):
-            CAPACITY.restore_selinux_context("/site/probe.php", "/selinux")
+            with mock.patch.object(CAPACITY.subprocess, "run", side_effect=FileNotFoundError("restorecon")):
+                CAPACITY.restore_selinux_context("/site/probe.php", str(self.selinux), str(self.mountinfo))
 
     @mock.patch.object(CAPACITY.subprocess, "run", side_effect=CAPACITY.subprocess.TimeoutExpired("restorecon", 30))
-    @mock.patch.object(CAPACITY.os.path, "isfile", return_value=True)
-    def test_selinux_relabel_timeout_is_bounded_and_actionable(self, _isfile, _run):
+    def test_selinux_relabel_timeout_is_bounded_and_actionable(self, _run):
         with self.assertRaisesRegex(SystemExit, "timed out after 30 seconds"):
-            CAPACITY.restore_selinux_context("/site/probe.php", "/selinux")
+            CAPACITY.restore_selinux_context("/site/probe.php", str(self.selinux), str(self.mountinfo))
+
+    def test_mountinfo_read_failure_is_not_interpreted_as_unmounted(self):
+        with self.assertRaisesRegex(SystemExit, "could not verify SELinux mount state"):
+            CAPACITY.selinuxfs_is_mounted(str(self.selinux), str(self.root / "missing"))
+
+    def test_selinux_mountinfo_escaped_space_is_decoded(self):
+        path = self.root / "selinux mount"
+        path.mkdir()
+        escaped = str(path).replace(" ", r"\040")
+        self.mountinfo.write_text(
+            f"36 25 0:32 / {escaped} rw,nosuid - selinuxfs selinuxfs rw\n",
+            encoding="utf-8",
+        )
+        self.assertTrue(CAPACITY.selinuxfs_is_mounted(str(path), str(self.mountinfo)))
 
 
 if __name__ == "__main__":
