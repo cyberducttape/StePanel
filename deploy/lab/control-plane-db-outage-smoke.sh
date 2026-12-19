@@ -133,12 +133,21 @@ case "$ready_status" in
     ;;
   000|unreachable)
     journalctl -u stepanel.service --no-pager -n 200 >"$work/panel-outage.log" 2>&1 || true
-    grep -Eiq '(open|ping) control-plane database:' "$work/panel-outage.log" || {
-      echo 'panel was unreachable during the outage without a control-plane database startup diagnostic' >&2
-      cat "$work/panel-outage.log" >&2 || true
-      exit 1
-    }
-    echo 'panel failed startup closed with an explicit control-plane database diagnostic (readiness unreachable)'
+    if grep -Eiq '(open|ping) control-plane database:' "$work/panel-outage.log"; then
+      echo 'panel failed startup closed with an explicit control-plane database diagnostic (readiness unreachable)'
+    else
+      # The systemd ExecStartPre broker health gate can prevent the panel
+      # process from starting at all when the shared database is unavailable.
+      # In that case, require the privileged broker journal to identify the
+      # failed fencing-database open instead of accepting an unexplained 000.
+      journalctl -u stepanel-root-broker.service --no-pager -n 200 >"$work/broker-outage.log" 2>&1 || true
+      grep -Eiq 'failed to open fencing database: (ping existing fencing database: )?.*database file|control-plane database' "$work/broker-outage.log" || {
+        echo 'panel and broker were unavailable during the outage without a control-plane database diagnostic' >&2
+        cat "$work/panel-outage.log" "$work/broker-outage.log" >&2 || true
+        exit 1
+      }
+      echo 'panel startup was held by the broker health gate with an explicit fencing-database diagnostic (readiness unreachable)'
+    fi
     ;;
   *)
     echo "unexpected readiness response during database outage: HTTP $ready_status" >&2
