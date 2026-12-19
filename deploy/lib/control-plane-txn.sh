@@ -66,7 +66,7 @@ control_plane_txn_unchanged() {
 
 control_plane_txn_rollback() {
   (( CONTROL_PLANE_TXN_ACTIVE )) || return 0
-  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0
+  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0 parent
   if control_plane_txn_unchanged; then
     CONTROL_PLANE_TXN_ACTIVE=0
     return 0
@@ -74,16 +74,30 @@ control_plane_txn_rollback() {
   aside="$db.failed-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
   for suffix in '' -wal -shm; do
     if [[ -e $db$suffix || -L $db$suffix ]]; then
-      mv -f -- "$db$suffix" "$aside$suffix"
+      mv -f -- "$db$suffix" "$aside$suffix" || {
+        echo "Could not preserve failed control-plane database file $db$suffix" >&2
+        return 1
+      }
       moved=1
     fi
   done
   if (( CONTROL_PLANE_TXN_EXISTED )); then
     for suffix in '' -wal -shm; do
       [[ -e $CONTROL_PLANE_TXN_DIR/db$suffix ]] || continue
-      cp -a -- "$CONTROL_PLANE_TXN_DIR/db$suffix" "$db$suffix"
+      cp -a -- "$CONTROL_PLANE_TXN_DIR/db$suffix" "$db$suffix" || {
+        echo "Could not restore pre-upgrade control-plane database file $db$suffix" >&2
+        return 1
+      }
     done
-    sync -f "$db" 2>/dev/null || sync
+    sync -f "$db" 2>/dev/null || sync || {
+      echo "Could not sync restored control-plane database $db" >&2
+      return 1
+    }
+    parent=$(dirname -- "$db") || return 1
+    sync -f "$parent" 2>/dev/null || sync || {
+      echo "Could not sync restored control-plane database directory $parent" >&2
+      return 1
+    }
     echo "Restored the control-plane database from before the upgrade." >&2
   fi
   if (( moved )); then

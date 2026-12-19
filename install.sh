@@ -1426,6 +1426,7 @@ BACKUP_ROOT_DIR=/var/backups/stepanel
 # (a failed preflight, or a drain refused because jobs still run) leaves them
 # running as they were; restarting them would interrupt those jobs.
 STEPANEL_SERVICES_STOPPED=0
+INSTALL_TXN_PRESERVE=0
 
 # upgrade_cli runs the candidate release's binary as the service user, so the
 # upgrade commands open the live control-plane database with the service's
@@ -1453,7 +1454,7 @@ backup_managed_target() {
 }
 
 rollback_install() {
-  local status=$? index temporary web_service host_service
+  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped
   local -a HOST_SERVICE_RESTORE_FAILURES=()
   trap - ERR EXIT INT TERM
   if (( INSTALL_COMMITTED )); then exit "$status"; fi
@@ -1464,10 +1465,39 @@ rollback_install() {
   # release left. The root broker has its own SQLite connections and must not
   # keep using the file set while it is replaced underneath it.
   if (( CONTROL_PLANE_TXN_ACTIVE )); then
-    systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service 2>/dev/null || true
-    control_plane_txn_rollback || echo 'Restoring the control-plane database failed; restore it from the snapshot in the install transaction.' >&2
+    database_users_stopped=1
+    for unit in stepanel.service stepanel-worker.service stepanel-root-broker.service; do
+      if ! load_state=$(systemctl show --property=LoadState --value "$unit" 2>/dev/null); then
+        echo "Could not verify whether $unit is loaded; refusing to replace the control-plane database." >&2
+        database_users_stopped=0
+        break
+      fi
+      [[ $load_state == loaded ]] || continue
+      if ! systemctl stop "$unit" 2>/dev/null; then
+        echo "Could not stop $unit; refusing to replace the control-plane database." >&2
+        database_users_stopped=0
+        break
+      fi
+      active_state=$(systemctl is-active "$unit" 2>/dev/null || true)
+      if [[ $active_state != inactive && $active_state != failed ]]; then
+        echo "Could not verify that $unit stopped (state: ${active_state:-unknown}); refusing to replace the control-plane database." >&2
+        database_users_stopped=0
+        break
+      fi
+    done
+    if (( database_users_stopped )); then
+      if ! control_plane_txn_rollback; then
+        echo 'Restoring the control-plane database failed; the install transaction snapshot is being retained for operator recovery.' >&2
+        INSTALL_TXN_PRESERVE=1
+        HOST_SERVICE_RESTORE_FAILURES+=(control-plane-database-rollback)
+      fi
+    else
+      echo "The control-plane database snapshot is being retained at $INSTALL_TXN for operator recovery." >&2
+      INSTALL_TXN_PRESERVE=1
+      HOST_SERVICE_RESTORE_FAILURES+=(control-plane-database-users-stop)
+    fi
     # The restored release reads backups only from the backup root.
-    if (( BACKUP_LAYOUT_INTRODUCED )) && [[ -d $BACKUP_ROOT_DIR/sites ]]; then
+    if (( database_users_stopped && ! INSTALL_TXN_PRESERVE && BACKUP_LAYOUT_INTRODUCED )) && [[ -d $BACKUP_ROOT_DIR/sites ]]; then
       upgrade_cli backup-layout flatten "$BACKUP_ROOT_DIR" || echo "Could not move backups back into $BACKUP_ROOT_DIR; run 'stepanel backup-layout flatten $BACKUP_ROOT_DIR' from this source tree as the service user." >&2
     fi
   fi
@@ -1499,7 +1529,7 @@ rollback_install() {
       echo "Could not restore pre-install active/enabled state for $host_service; inspect it manually." >&2
     fi
   done
-  if (( STEPANEL_SERVICES_STOPPED )); then
+  if (( STEPANEL_SERVICES_STOPPED && ! INSTALL_TXN_PRESERVE )); then
     # Restore the broker, then the panel, then the worker. Starting the panel
     # also pulls in its Wants= worker dependency. A second `restart` of the
     # worker here can cancel its still-pending ExecStartPre on slower hosts,
@@ -1554,6 +1584,10 @@ rollback_install() {
       fi
     fi
   fi
+  if (( STEPANEL_SERVICES_STOPPED && INSTALL_TXN_PRESERVE )); then
+    HOST_SERVICE_RESTORE_FAILURES+=(stepanel-services-not-started)
+    echo 'StePanel services were not deliberately restarted because the database restore is incomplete; verify their state and recover from the retained install transaction before accepting traffic.' >&2
+  fi
   if [[ ${INSTALL_HOST_SERVICE_WAS_ACTIVE[$APACHE_SERVICE]:-0} == 1 ]]; then
     if command -v apachectl >/dev/null 2>&1 && apachectl -t >/dev/null 2>&1; then systemctl reload "$APACHE_SERVICE" 2>/dev/null || true
     elif command -v httpd >/dev/null 2>&1 && httpd -t >/dev/null 2>&1; then systemctl reload "$APACHE_SERVICE" 2>/dev/null || true
@@ -1563,7 +1597,11 @@ rollback_install() {
     HOST_SERVICE_RESTORE_FAILURES+=(php-fpm-pool-rollback)
     echo "Historical PHP-FPM pool rollback failed; snapshots remain in $EARLY_PHP_POOL_BACKUP_DIR" >&2
   fi
-  rm -rf "$INSTALL_TXN"
+  if (( INSTALL_TXN_PRESERVE )); then
+    echo "Preserved installer transaction data for recovery: $INSTALL_TXN" >&2
+  else
+    rm -rf "$INSTALL_TXN"
+  fi
   if (( ${#EARLY_PHP_POOL_BACKUPS[@]} )) && ((${#HOST_SERVICE_RESTORE_FAILURES[@]} == 0)); then
     rm -rf -- "$EARLY_PHP_POOL_BACKUP_DIR" || echo "Could not remove PHP-FPM rollback snapshots: $EARLY_PHP_POOL_BACKUP_DIR" >&2
   fi
