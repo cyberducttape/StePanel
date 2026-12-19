@@ -36,13 +36,17 @@ timed out at 15 seconds, including three outside the panel restart window.
 Static probes succeeded, two heavy backups completed, and no FPM pool
 saturation or worker/database-lock errors were observed. The failure remains
 unexplained and is not treated as a pass; see the [reviewed run report](./lab-results/2026-12-19-capacity-large-failed-23cb6c53.md).
-A follow-up profile with concurrent
-database-backed PHP writes is running as
-[50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
-on `50b7b842`. Public DNS,
-trusted external HTTPS, external customer login, repeated production recovery,
-mount-namespace compatibility across virtualization providers, physical
-power-loss behavior, and a certified capacity envelope remain unproven.
+A follow-up 500-site profile with concurrent database-backed PHP writes
+([50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055))
+passed installation but failed before measured load because the generated PHP
+fixture returned the placeholder page. The likely SELinux labeling gap is
+documented with the correction and queued rerun below. Installer preflight now
+also probes `unshare` inside a transient systemd unit using the root broker's
+`RestrictNamespaces=mnt` policy; unit tests cover success and provider-denied
+namespace creation. Current-source installed-host/KVM evidence and restricted
+LXC/Virtuozzo validation remain open. Public DNS, trusted external HTTPS,
+external customer login, repeated production recovery, physical power-loss
+behavior, and a certified capacity envelope remain unproven.
 Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-0affa4fa.md)
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.

@@ -16,6 +16,17 @@ cat > "$tmp/bin/systemctl" <<'EOF'
 exit 0
 EOF
 chmod 0700 "$tmp/bin/systemctl"
+cat > "$tmp/bin/systemd-run" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" > "$SYSTEMD_RUN_ARGS"
+exit "${SYSTEMD_RUN_STATUS:-0}"
+EOF
+chmod 0700 "$tmp/bin/systemd-run"
+cat > "$tmp/bin/unshare" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod 0700 "$tmp/bin/unshare"
 
 PATH="$tmp/bin:$PATH"
 export PATH
@@ -32,5 +43,36 @@ if message=$(install_preflight_systemd "$tmp/systemd" missing-stepanel-systemctl
 fi
 grep -Fq 'systemctl is missing' <<<"$message"
 grep -Fq 'use `bash scripts/evaluate-local.sh` for a local UI-only demo' <<<"$message"
+
+export SYSTEMD_RUN_ARGS="$tmp/systemd-run.args"
+[[ $(install_preflight_mount_namespace "$tmp/bin/systemd-run" "$tmp/bin/unshare") == \
+  'private mount namespace creation supported inside the broker systemd policy' ]]
+grep -Fxq -- '--property=RestrictNamespaces=mnt' "$SYSTEMD_RUN_ARGS"
+grep -Fxq -- '--mount' "$SYSTEMD_RUN_ARGS"
+grep -Fxq -- '--propagation' "$SYSTEMD_RUN_ARGS"
+grep -Fxq -- 'private' "$SYSTEMD_RUN_ARGS"
+grep -Fxq -- 'true' "$SYSTEMD_RUN_ARGS"
+
+if message=$(SYSTEMD_RUN_STATUS=1 install_preflight_mount_namespace \
+    "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
+  echo 'namespace check accepted a denied systemd mount namespace' >&2
+  exit 1
+fi
+grep -Fq 'inside systemd RestrictNamespaces=mnt' <<<"$message"
+grep -Fq 'ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN' <<<"$message"
+
+if message=$(install_preflight_mount_namespace "$tmp/bin/missing-systemd-run" \
+    "$tmp/bin/unshare" 2>&1); then
+  echo 'namespace check accepted missing systemd-run' >&2
+  exit 1
+fi
+grep -Fq 'systemd-run to verify the broker namespace policy' <<<"$message"
+
+if message=$(install_preflight_mount_namespace "$tmp/bin/systemd-run" \
+    "$tmp/bin/missing-unshare" 2>&1); then
+  echo 'namespace check accepted missing unshare' >&2
+  exit 1
+fi
+grep -Fq 'unshare from util-linux' <<<"$message"
 
 echo 'installer systemd preflight contract passed'
