@@ -3,7 +3,8 @@ name: Capacity profile (KVM)
 # Installs StePanel in a KVM guest on a GitHub runner and runs
 # deploy/lab/capacity-profile.py: live PHP sites behind the real web server,
 # site traffic, database-backed PHP writes, and administrative probes, two
-# concurrent heavy backups, and CPU, memory, disk, and lock sampling. The
+# concurrent heavy backups, and CPU, memory, disk, pressure, socket, PHP-FPM,
+# and control-plane lock sampling. The
 # report is the job summary and an artifact. One run measures one runner VM;
 # it does not certify a limit.
 on:
@@ -89,6 +90,7 @@ jobs:
           path: |
             ${{ env.RUN_DIR }}/results.tsv
             ${{ env.RUN_DIR }}/capacity-report.*
+            ${{ env.RUN_DIR }}/capacity-diagnostics/**
             ${{ env.RUN_DIR }}/*.log
           if-no-files-found: warn
           retention-days: 30

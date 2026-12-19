@@ -260,6 +260,7 @@ packages:
   - fuse-overlayfs
   - slirp4netns
   - shadow-utils
+  - sysstat
   - tar
 runcmd:
   - |
@@ -344,7 +345,7 @@ if has_phase capacity; then
   [[ $capacity_duration =~ ^[0-9]{2,5}$ ]] || { echo 'CAPACITY_DURATION must be seconds' >&2; exit 64; }
   [[ -z ${CAPACITY_SITES:-} || $CAPACITY_SITES =~ ^[0-9]{1,4}$ ]] || { echo 'CAPACITY_SITES must be a number' >&2; exit 64; }
   capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${CAPACITY_SITES:+ CAPACITY_SITES=$CAPACITY_SITES}"
-  if guest_job capacity 300 "env $capacity_env python3 -I /work/deploy/lab/capacity-profile.py > /var/log/stepanel-cert/capacity-report.md"; then
+  if guest_job capacity 300 "bash /work/deploy/lab/capacity-observe.sh -- env $capacity_env python3 -I /work/deploy/lab/capacity-profile.py"; then
     record capacity PASS $((SECONDS - start)) "profile $capacity_profile; see capacity-report.md"
   else
     record capacity FAIL $((SECONDS - start)) "$(tail -1 "$run_dir/capacity.log")"
@@ -358,6 +359,9 @@ if has_phase capacity; then
     guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl show caddy --property=ActiveState,SubState,MainPID,Result,NRestarts,MemoryCurrent,MemoryPeak,TasksCurrent,LimitNOFILE --no-pager || true; sudo journalctl -u caddy -b --since "-30 min" --no-pager -n 300 || true; sudo ss -lntp | grep -E ":(80|443|2019)( |$)" || true; curl --fail --silent --show-error --max-time 10 http://127.0.0.1:2019/config/apps/http/servers | python3 -c "import json,sys; data=json.load(sys.stdin); print({name:len(server.get(\"routes\", [])) for name,server in data.items()})" || true; sudo journalctl -k -b --since "-30 min" --no-pager | grep -Ei "oom|killed process|out of memory" || true' > "$run_dir/capacity-caddy-diagnostics.log" 2>&1 || true
     guest 'echo "units: $(systemctl list-units --all --no-legend | wc -l)"; echo "unit files: $(ls /etc/systemd/system | wc -l)"; start=$(date +%s%N); sudo systemctl daemon-reload; echo "daemon-reload ms: $(( ($(date +%s%N) - start) / 1000000 ))"' > "$run_dir/capacity-systemd.log" 2>&1 || true
   fi
+  mkdir -p "$run_dir/capacity-diagnostics"
+  guest 'sudo tar -C /var/log/stepanel-cert -cf - capacity-diagnostics 2>/dev/null' \
+    | tar -xf - -C "$run_dir/capacity-diagnostics" 2>/dev/null || true
   guest 'sudo cat /var/log/stepanel-cert/capacity-report.md' > "$run_dir/capacity-report.md" 2>/dev/null || true
   guest 'sudo cat /var/log/stepanel-cert/capacity-report.json' > "$run_dir/capacity-report.json" 2>/dev/null || true
 fi
