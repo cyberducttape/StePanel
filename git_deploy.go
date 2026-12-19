@@ -1968,6 +1968,16 @@ func NewWebhookConfigStore(database *sql.DB) *WebhookConfigStore {
 
 // InitializeSchema creates the webhook configuration tables
 func (wcs *WebhookConfigStore) InitializeSchema() error {
+	// The panel and worker open the same control-plane database in separate
+	// processes during service activation. Keep table creation, column
+	// inspection, and ALTER TABLE operations under one SQLite write lock so
+	// both processes cannot observe a missing column and add it concurrently.
+	tx, err := beginImmediate(context.Background(), wcs.db)
+	if err != nil {
+		return fmt.Errorf("begin webhook schema migration: %w", err)
+	}
+	defer tx.Rollback()
+
 	schema := `
 	CREATE TABLE IF NOT EXISTS webhook_configs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2000,17 +2010,17 @@ func (wcs *WebhookConfigStore) InitializeSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_webhook_site ON webhook_configs(site);
 	`
 
-	if _, err := wcs.db.Exec(schema); err != nil {
+	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
 	// Databases created before secret generations existed gain the column;
 	// their webhooks start at generation 1.
 	var columns int
-	if err := wcs.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_configs') WHERE name = 'secret_generation'`).Scan(&columns); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_configs') WHERE name = 'secret_generation'`).Scan(&columns); err != nil {
 		return fmt.Errorf("inspect webhook schema: %w", err)
 	}
 	if columns == 0 {
-		if _, err := wcs.db.Exec(`ALTER TABLE webhook_configs ADD COLUMN secret_generation INTEGER NOT NULL DEFAULT 1`); err != nil {
+		if _, err := tx.Exec(`ALTER TABLE webhook_configs ADD COLUMN secret_generation INTEGER NOT NULL DEFAULT 1`); err != nil {
 			return fmt.Errorf("add webhook secret generation: %w", err)
 		}
 	}
@@ -2020,28 +2030,31 @@ func (wcs *WebhookConfigStore) InitializeSchema() error {
 		{"secret_sealed", "INTEGER NOT NULL DEFAULT 0"},
 		{"secret_fingerprint", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := wcs.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_configs') WHERE name = ?`, column.name).Scan(&columns); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_configs') WHERE name = ?`, column.name).Scan(&columns); err != nil {
 			return fmt.Errorf("inspect webhook schema: %w", err)
 		}
 		if columns == 0 {
-			if _, err := wcs.db.Exec(`ALTER TABLE webhook_configs ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
+			if _, err := tx.Exec(`ALTER TABLE webhook_configs ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
 				return fmt.Errorf("add webhook %s: %w", column.name, err)
 			}
 		}
 	}
-	if _, err := wcs.db.Exec(`CREATE INDEX IF NOT EXISTS idx_webhook_secret_fingerprint ON webhook_configs(secret_fingerprint)`); err != nil {
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_webhook_secret_fingerprint ON webhook_configs(secret_fingerprint)`); err != nil {
 		return fmt.Errorf("index webhook secret fingerprints: %w", err)
 	}
 	// Rows written before allowlists kept path case were lowercased; they
 	// gain case_sensitive = 0 and keep matching case-insensitively until
 	// the webhook is saved again.
-	if err := wcs.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_allowed_repos') WHERE name = 'case_sensitive'`).Scan(&columns); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_allowed_repos') WHERE name = 'case_sensitive'`).Scan(&columns); err != nil {
 		return fmt.Errorf("inspect webhook repository schema: %w", err)
 	}
 	if columns == 0 {
-		if _, err := wcs.db.Exec(`ALTER TABLE webhook_allowed_repos ADD COLUMN case_sensitive INTEGER NOT NULL DEFAULT 0`); err != nil {
+		if _, err := tx.Exec(`ALTER TABLE webhook_allowed_repos ADD COLUMN case_sensitive INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("add webhook repository case sensitivity: %w", err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit webhook schema migration: %w", err)
 	}
 	return nil
 }

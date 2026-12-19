@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -219,6 +220,52 @@ func TestWebhookConfigStorePersistsPerSiteAuthorization(t *testing.T) {
 	}
 	if config != nil {
 		t.Fatalf("disabled webhook remained active: %#v", config)
+	}
+}
+
+func TestWebhookConfigSchemaInitializationSerializesConcurrentOpeners(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "control-plane.db")
+	firstDB, err := openControlPlaneDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer firstDB.Close()
+	secondDB, err := openControlPlaneDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondDB.Close()
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, db := range []*sql.DB{firstDB, secondDB} {
+		go func(db *sql.DB) {
+			<-start
+			errs <- NewWebhookConfigStore(db).InitializeSchema()
+		}(db)
+	}
+	close(start)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent webhook schema initialization: %v", err)
+		}
+	}
+
+	for _, column := range []string{"secret_generation", "secret_sealed", "secret_fingerprint"} {
+		var count int
+		if err := firstDB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_configs') WHERE name = ?`, column).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Errorf("webhook_configs column %q count = %d, want 1", column, count)
+		}
+	}
+	var caseSensitive int
+	if err := firstDB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('webhook_allowed_repos') WHERE name = 'case_sensitive'`).Scan(&caseSensitive); err != nil {
+		t.Fatal(err)
+	}
+	if caseSensitive != 1 {
+		t.Fatalf("webhook_allowed_repos.case_sensitive count = %d, want 1", caseSensitive)
 	}
 }
 
