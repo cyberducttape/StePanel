@@ -381,6 +381,25 @@ $row = pg_fetch_assoc($result); $writes = (int)$row['writes']; pg_close($db);"""
     return "<?php\nheader('Content-Type: application/json');\n" + connect + "\n" + failure_check + "\n" + setup + "\n" + "echo json_encode(['ok' => true, 'writes' => $writes]);\n"
 
 
+def restore_selinux_context(path, selinux_mount="/sys/fs/selinux"):
+    """Apply the host's default SELinux label to a lab-created site file."""
+    if not os.path.isdir(selinux_mount):
+        return
+    try:
+        result = subprocess.run(
+            ["restorecon", "-F", path], check=False, capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        raise SystemExit(f"could not run restorecon for capacity probe {path}: {error}") from error
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise SystemExit(
+            f"could not restore SELinux context for capacity probe {path}: "
+            f"{detail or f'exit status {result.returncode}'}"
+        )
+
+
 def parse_capacity_database_response(status, detail):
     """Parse a successful DB-backed PHP response, rejecting false observations."""
     if not 200 <= status < 300:
@@ -782,6 +801,7 @@ def main():
                                                     database_user, database_password))
     os.chown(database_probe_path, database_owner.st_uid, database_owner.st_gid)
     os.chmod(database_probe_path, 0o600)
+    restore_selinux_context(database_probe_path)
     database_domain = "cap-000.localhost"
     aliases = alias_domains(site_names, DOMAINS)
     for count, (name, domain) in enumerate(aliases, 1):

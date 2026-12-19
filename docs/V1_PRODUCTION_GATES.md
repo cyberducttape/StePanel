@@ -143,6 +143,22 @@ The earlier N-1 rerun [50506844883](https://github.com/cyberducttape/StePanel/ac
 and capacity profile were still in progress when this section was written;
 their later results are recorded below.
 
+The large 500-site KVM profile
+([50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055))
+later passed boot and installation, including 25 smoke/matrix checks, but
+failed before the measured workload. After creating 500 sites and 1,500 alias
+domains, the database-backed PHP fixture request returned the blank-site
+"Site ready" page instead of executing the probe. Code review found that site
+sealing restores SELinux labels, while the capacity script created this extra
+PHP file after sealing and did not relabel it. That is a plausible cause of
+PHP-FPM falling back to the placeholder page on this SELinux host; the logs do
+not independently prove the denial. The lab now calls `restorecon` for the
+generated file and fails with an explicit error if relabeling cannot be done.
+A current-source KVM rerun is still required to verify the diagnosis and
+complete the workload. This result does not count as capacity evidence. The
+[run artifacts](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
+include the KVM journal and Caddy diagnostics.
+
 **Latest exact-source installed-host smoke (2026-12-19):** Source
 `4aece66b3fcb03dabe0406e55d83943990f999da` passed CI integration
 ([50512409905](https://github.com/cyberducttape/StePanel/actions/runs/50512409905)),

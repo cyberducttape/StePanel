@@ -67,6 +67,7 @@ api-check:
 	python3 scripts/generate-api-artifacts.py --check
 
 shell-contract-check:
+	python3 scripts/test-capacity-profile-selinux.py
 	bash scripts/test-install-journal.sh
 	python3 scripts/test_install_state.py
 	bash scripts/test-lab-credentials.sh
