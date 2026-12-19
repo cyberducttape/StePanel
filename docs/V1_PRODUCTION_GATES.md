@@ -14,21 +14,21 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current-source stabilization follow-up (2026-12-19):** Source
-`c92b8fa2` passed CI and CodeQL. Its exact-source Ubuntu installed-host smoke
-passed, including installed recovery and account identity repair; the
-database-backed WordPress recovery proof measured **6,568 ms** RTO. This is a
-single disposable-host run and does not establish a production RTO. The full
-eight-case v0.6.0/v0.7.0 N-1 matrix passed on
-`8511a073`, including both QEMU filesystem-migration guest-loss recoveries.
-The only later change is strict APT metadata retry handling in the separate
-root-to-admin bootstrap, covered by current-source CI. The six-host account
-recovery matrix and 500-site capacity profile are still running on
-`23cb6c53`; neither is counted as a pass. Public DNS, trusted external HTTPS,
-external customer login, repeated production recovery, mount-namespace
-compatibility across virtualization providers, physical power-loss behavior,
-and the certified capacity envelope remain unproven. Production remains
-**NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-c92b8fa2.md)
+**Current-source stabilization follow-up (2026-12-19):** Product source
+`c92b8fa2` passed CI, CodeQL, and its exact-source Ubuntu installed-host smoke;
+database-backed WordPress recovery measured **6,568 ms** RTO. The later
+`0affa4fa` commit only hardened the account interruption test fixture. It
+passed exact-source CI and CodeQL, and its exact-source Ubuntu installed-host
+smoke passed the updated account interruption tests and WordPress recovery
+proof at **8,269 ms** RTO. These are individual disposable-host runs, not
+production RTO guarantees. The full eight-case v0.6.0/v0.7.0 N-1 matrix passed
+on `8511a073`, including both QEMU filesystem-migration guest-loss recoveries.
+The six-host account recovery matrix and 500-site capacity profile are still
+running on `23cb6c53`; neither is counted as a pass. Public DNS, trusted
+external HTTPS, external customer login, repeated production recovery,
+mount-namespace compatibility across virtualization providers, physical
+power-loss behavior, and the certified capacity envelope remain unproven.
+Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-0affa4fa.md)
 for run links and limits.
 
 **Exact-source stabilization follow-up (2026-12-18):** Source
