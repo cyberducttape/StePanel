@@ -76,10 +76,11 @@ Pick one. Each is a single command.
 
 | I want to… | Run this | What happens |
 | --- | --- | --- |
+| Choose a next step interactively | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash` | Offers a read-only compatibility check, local demo, tested staging install, advanced options, or quit. It requires a terminal and makes no changes before the selected flow's normal confirmations. |
 | Check whether a server is suitable | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --doctor` | Runs a read-only host check before StePanel or `stepanelctl` is installed. Add `--json` for a redacted machine-readable report. |
 | See the full setup stages without changing anything | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --plan-only` | Shows the ten installation phases and host diagnostics. It does not download code, install packages, prompt for credentials, build binaries, or write files. |
 | Preview StePanel locally, no system configuration | [Run it locally](#local-evaluation) | Downloads/builds the panel and keeps disposable demo data in the checkout; does not configure system services. |
-| Try StePanel on a server | [Install on a server](#install-on-a-server) | Starts the current-source Beta on a disposable staging host after showing a bootstrap plan. |
+| Try StePanel on a server | [Install on a server](#install-on-a-server) | Starts the latest tested Edge build on a disposable staging host after showing a bootstrap plan. This is not a versioned Beta or production release. |
 
 ### Preview on your computer (no system configuration changes)
 

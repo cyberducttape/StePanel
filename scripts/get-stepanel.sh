@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # One-command StePanel setup.
 #
-# Latest successfully tested, pre-built Beta install on a staging host:
+# Interactive welcome menu (choose compatibility check, local demo, or staging install):
+#   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash
+# Latest successfully tested, pre-built Edge install on a staging host:
 #   curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 #
 # Preview the interface on your own Linux machine, with no system configuration changes:
@@ -26,6 +28,86 @@
 set -Eeuo pipefail
 
 tty=/dev/tty
+bootstrap_menu_args=()
+bootstrap_input_fd=''
+
+# The no-argument entry point is interactive only when a controlling terminal
+# is available. Tests and automation can keep the historical no-argument
+# stable-channel refusal by supplying STEPANEL_GET_TTY, or exercise the menu
+# with STEPANEL_GET_MENU=always and a fixture input file.
+bootstrap_welcome_menu() {
+  local selection menu_fd
+  local -a advanced_args=()
+  if [[ ${STEPANEL_GET_MENU:-auto} != always ]]; then
+    [[ -z ${STEPANEL_GET_TTY:-} ]] || return 2
+  fi
+  if ! { exec {menu_fd}<"$tty"; } 2>/dev/null; then return 2; fi
+
+  while :; do
+    cat <<'MENU'
+
+Welcome to StePanel
+
+Choose what you would like to do:
+  1) Try the latest tested build on a disposable staging server
+  2) Check server compatibility (read-only)
+  3) Explore the local demo (no hosting services installed)
+  4) Advanced installation options
+  q) Quit
+
+The tested build is the Edge channel, restricted to staging. A versioned
+Operator Beta is not published yet; production installation remains gated.
+MENU
+    if ! IFS= read -r -u "$menu_fd" -p 'Selection [1-4/q]: ' selection; then
+      exec {menu_fd}<&-
+      return 0
+    fi
+    case ${selection,,} in
+      1) bootstrap_menu_args=(--edge --staging-only); break ;;
+      2) bootstrap_menu_args=(--doctor); break ;;
+      3) bootstrap_menu_args=(--preview); break ;;
+      q|quit) exec {menu_fd}<&-; return 0 ;;
+      4)
+        while :; do
+          cat <<'MENU'
+
+Advanced installation options:
+  1) Tested Edge binaries (staging only)
+  2) Nightly development build (staging only)
+  3) Build from source (staging only)
+  h) Show command-line help
+  b) Back
+  q) Quit
+MENU
+          if ! IFS= read -r -u "$menu_fd" -p 'Selection [1-3/h/b/q]: ' selection; then
+            exec {menu_fd}<&-
+            return 0
+          fi
+          case ${selection,,} in
+            1) advanced_args=(--edge --staging-only) ;;
+            2) advanced_args=(--nightly --staging-only) ;;
+            3) advanced_args=(--source --staging-only) ;;
+            h|help) exec {menu_fd}<&-; usage; return 0 ;;
+            b|back) break ;;
+            q|quit) exec {menu_fd}<&-; return 0 ;;
+            *) printf 'Choose 1, 2, 3, h, b, or q.\n' ;;
+          esac
+          if ((${#advanced_args[@]})); then
+            bootstrap_menu_args=("${advanced_args[@]}")
+            break 2
+          fi
+        done
+        ;;
+      *) printf 'Choose 1, 2, 3, 4, or q.\n' ;;
+    esac
+  done
+
+  # Keep the same open stream for the bootstrap plan confirmation. Reopening
+  # /dev/tty works for a real terminal, but would discard buffered input from
+  # a piped terminal session and can lose the operator's next answer.
+  bootstrap_input_fd=$menu_fd
+  return 0
+}
 
 main() {
   local repo_url=${STEPANEL_GET_REPO:-https://github.com/cyberducttape/StePanel.git}
@@ -34,6 +116,10 @@ main() {
   local admin_user=${STEPANEL_BOOTSTRAP_USER:-stepanel-admin}
   # Interactive steps read from the terminal, not from the curl pipe.
   tty=${STEPANEL_GET_TTY:-/dev/tty}
+  if (($# == 0)) && bootstrap_welcome_menu; then
+    ((${#bootstrap_menu_args[@]})) || return 0
+    set -- "${bootstrap_menu_args[@]}"
+  fi
   local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0 doctor_json=0
   local mode_selected=0
   local -a passthrough=()
@@ -762,7 +848,11 @@ show_bootstrap_plan() {
 
 confirm_bootstrap_plan() {
   local answer
-  read -r -p 'Continue with these bootstrap steps? [y/N]: ' answer <"$tty" || answer=
+  if [[ -n $bootstrap_input_fd ]]; then
+    read -r -u "$bootstrap_input_fd" -p 'Continue with these bootstrap steps? [y/N]: ' answer || answer=
+  else
+    read -r -p 'Continue with these bootstrap steps? [y/N]: ' answer <"$tty" || answer=
+  fi
   [[ ${answer,,} == y || ${answer,,} == yes ]] || fail 'Bootstrap cancelled before package, account, quota, or checkout changes.'
 }
 

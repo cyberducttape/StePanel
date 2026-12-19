@@ -261,6 +261,64 @@ if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_O
 fi
 [[ ! -s $log ]]
 
+# With a terminal-backed no-argument invocation, show the guided welcome
+# menu. Choosing the tested build still routes through the normal host checks
+# and explicit bootstrap confirmation, and never enables production mode.
+printf '1\nno\n' > "$tmp/menu-answers"
+: > "$log"
+if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
+  STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_MENU=always \
+  STEPANEL_GET_TTY="$tmp/menu-answers" bash "$get" 2>&1); then
+  echo 'welcome menu continued without bootstrap confirmation' >&2; exit 1
+fi
+grep -Fq 'Welcome to StePanel' <<<"$out"
+grep -Fq 'latest tested build on a disposable staging server' <<<"$out"
+grep -Fq 'STAGING ONLY selected' <<<"$out"
+grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
+[[ ! -s $log ]]
+
+# Quitting the welcome menu exits cleanly without selecting an install mode.
+printf 'q\n' > "$tmp/menu-quit"
+: > "$log"
+out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
+  STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_MENU=always \
+  STEPANEL_GET_TTY="$tmp/menu-quit" bash "$get" 2>&1)
+grep -Fq 'Welcome to StePanel' <<<"$out"
+[[ ! -s $log ]]
+
+# Exercise the real controlling-terminal path as curl|bash uses it. The
+# operator selects the staging flow, then declines its ordinary plan prompt.
+out=$(HOME="$tmp/home" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
+  python3 - "$get" "$stubs:$base" <<'PY'
+import errno, os, pty, sys
+
+script, path = sys.argv[1:]
+env = os.environ.copy()
+env["PATH"] = path
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execvpe("bash", ["bash", script], env)
+os.write(terminal, b"1\nno\n")
+output = bytearray()
+while True:
+    try:
+        chunk = os.read(terminal, 4096)
+        if not chunk:
+            break
+        output.extend(chunk)
+    except OSError as error:
+        if error.errno == errno.EIO:
+            break
+        raise
+_, status = os.waitpid(pid, 0)
+sys.stdout.buffer.write(output)
+sys.exit(os.waitstatus_to_exitcode(status))
+PY
+  2>&1) || :
+grep -Fq 'Welcome to StePanel' <<<"$out"
+grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
+[[ ! -s $log ]]
+
 # Declining the bootstrap plan makes no package, account, or checkout changes.
 printf 'no\n' > "$tmp/decline"
 if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/decline" bash "$get" --edge 2>&1); then

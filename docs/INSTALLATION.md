@@ -70,6 +70,12 @@ release gates below.
 
 On a fresh Ubuntu 24.04 staging server, as root or as a sudo user:
 
+Run the bootstrap without options for an interactive welcome menu. It offers
+the read-only compatibility check, a local demo, a tested staging install, and
+advanced staging options. Each choice enters the same guarded command-line
+flow shown below. This tested Edge channel is for staging; a versioned Beta
+release has not been published.
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash -s -- --edge --staging-only
 ```
