@@ -54,6 +54,25 @@ repeated recovery certification. See the [reviewed report](./lab-results/2026-12
 The exact-source N-1 rerun [50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883)
 and the 500-site capacity profile remain in progress; no result is claimed.
 
+**Latest exact-source installed-host smoke (2026-12-19):** Source
+`4aece66b3fcb03dabe0406e55d83943990f999da` passed CI integration
+([50512409905](https://github.com/cyberducttape/StePanel/actions/runs/50512409905)),
+CodeQL
+([50512409961](https://github.com/cyberducttape/StePanel/actions/runs/50512409961)),
+and the Ubuntu 24.04/Caddy/MariaDB installed-host smoke
+([50512409836](https://github.com/cyberducttape/StePanel/actions/runs/50512409836)).
+The host run passed its one-iteration recovery matrix, SFTP/FTPS checks,
+backup/restore interruption tests, and account lifecycle interruption smoke
+(22 confirmed SIGKILL interruptions in 24 randomized attempts). Its
+database-backed WordPress recovery proof measured **6,574 ms**. The smoke
+explicitly reported public DNS, trusted HTTPS, and external login as pending;
+project quotas were unavailable and Git deployment refused safely. See the
+[reviewed report](./lab-results/2026-12-19-installed-host-4aece66b.md).
+The eight-case N-1 rerun
+([50512722820](https://github.com/cyberducttape/StePanel/actions/runs/50512722820))
+has six completed successes, including v0.7.0 QEMU guest-loss recovery, and
+both v0.6.0 QEMU cases are still running. No full-matrix result is claimed.
+
 **N-1 guest-loss rerun (2026-12-19):** The eight-case matrix
 [50485533484](https://github.com/cyberducttape/StePanel/actions/runs/50485533484)
 had seven passing scenarios and one failing v0.7.0 QEMU guest-loss scenario.
