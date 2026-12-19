@@ -74,6 +74,25 @@ pass() { echo "ok: $*"; }
 # name N sets REPLY to a fresh account name and registers it for cleanup.
 name() { REPLY="ui$1-$suffix"; names+=("$REPLY"); }
 marker() { install -d -m 0700 -o root -g root "$markers"; : > "$markers/$1"; }
+stage_creation_journal() {
+  local user=$1 gid_min gid_max candidate
+  gid_min=$(awk '$1 == "GID_MIN" && $2 ~ /^[0-9]+$/ { print $2; exit }' /etc/login.defs)
+  gid_max=$(awk '$1 == "GID_MAX" && $2 ~ /^[0-9]+$/ { print $2; exit }' /etc/login.defs)
+  gid_min=${gid_min:-1000}; gid_max=${gid_max:-60000}
+  staged_gid=
+  for (( candidate = gid_min; candidate <= gid_max; candidate++ )); do
+    getent group "$candidate" >/dev/null 2>&1 && continue
+    if getent passwd | awk -F: -v gid="$candidate" '$4 == gid { found=1 } END { exit !found }'; then continue; fi
+    staged_gid=$candidate
+    break
+  done
+  [[ $staged_gid =~ ^[0-9]+$ ]] || fail 'could not select an unused GID for the interrupted-creation fixture'
+  staged_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [[ $staged_token =~ ^[0-9a-f]{32}$ ]] || fail 'could not create the fixture account token'
+  install -d -m 0700 -o root -g root "$markers"
+  printf 'create %s %s\n' "$staged_gid" "$staged_token" > "$markers/$user"
+  sync -- "$markers/$user" "$markers"
+}
 deletion_marker() {
   local user=$1 entry group home_identity
   entry=$(getent passwd "$user") || fail "cannot snapshot $user before staging interrupted deletion"
@@ -172,8 +191,8 @@ name 1; u=$REPLY; marker "$u"
 ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
 pass 'before useradd: retry created the account and cleared the marker'
 
-# 2. Interrupted after useradd wrote the group but not the user.
-name 2; u=$REPLY; marker "$u"; groupadd "$u"
+# 2. Interrupted after groupadd wrote the journaled group but not the user.
+name 2; u=$REPLY; stage_creation_journal "$u"; groupadd --gid "$staged_gid" "$u"
 ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
 pass 'after group creation: orphaned group removed and the account created'
 
@@ -207,7 +226,7 @@ delete "$u"; assert_absent "$u"
 name 6; u=$REPLY; marker "$u"
 useradd --no-create-home --home-dir "$home_root/$u" --shell /usr/sbin/nologin --user-group "$u"
 ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
-name 7; u=$REPLY; marker "$u"; groupadd "$u"
+name 7; u=$REPLY; stage_creation_journal "$u"; groupadd --gid "$staged_gid" "$u"
 delete "$u"; assert_absent "$u"
 pass 'during cleanup: both partial cleanup states recover (ensure and delete)'
 
@@ -529,6 +548,17 @@ if "$helper" account-delete "$w" >/dev/null 2>&1; then fail 'delete removed a sy
 name 13; x=$REPLY; groupadd "$x"; useradd --no-create-home --gid "$x" --shell /bin/sh "${x}m"; names+=("${x}m"); marker "$x"
 if "$helper" account-ensure "$x" >/dev/null 2>&1; then fail 'ensure took over a group that is another user'"'"'s primary group'; fi
 getent group "$x" >/dev/null || fail 'a group in use as a primary group was deleted'
-pass 'existing unrelated accounts, system accounts and groups in use were left unchanged'
+name 28; u=$REPLY; stage_creation_journal "$u"
+replacement_gid=$((staged_gid + 1))
+while getent group "$replacement_gid" >/dev/null 2>&1 || getent passwd | awk -F: -v gid="$replacement_gid" '$4 == gid { found=1 } END { exit !found }'; do
+  replacement_gid=$((replacement_gid + 1))
+done
+groupadd --gid "$replacement_gid" "$u"
+if "$helper" account-ensure "$u" >"$work/out" 2>&1; then fail 'ensure deleted or adopted a replacement group with another GID'; fi
+[[ $(getent group "$u" | cut -d: -f3) == "$replacement_gid" ]] || fail 'replacement group identity changed during recovery'
+! getent passwd "$u" >/dev/null || fail 'replacement group recovery created a Unix account'
+[[ ! -e $home_root/$u && -f $markers/$u ]] || fail 'replacement group recovery removed storage or cleared its journal'
+groupdel "$u"; rm -f -- "$markers/$u"
+pass 'existing unrelated accounts, system accounts and groups in use were left unchanged; replaced private GIDs were preserved'
 
 echo 'userctl interruption smoke passed'

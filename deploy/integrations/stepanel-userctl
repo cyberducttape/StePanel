@@ -112,23 +112,51 @@ begin_account_creation() {
     else
       home_identity=absent
     fi
-    printf 'delete\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" > "$marker.tmp"
-    sync -- "$marker.tmp"
-    mv -f -- "$marker.tmp" "$marker"
+    if ! printf 'delete\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" > "$marker.tmp"; then
+      rm -f -- "$marker.tmp" || true
+      echo "could not write account deletion journal for $1" >&2
+      return 1
+    fi
+    if ! sync -- "$marker.tmp"; then
+      rm -f -- "$marker.tmp" || true
+      echo "could not sync account deletion journal for $1" >&2
+      return 1
+    fi
+    if ! mv -f -- "$marker.tmp" "$marker"; then
+      rm -f -- "$marker.tmp" || true
+      echo "could not commit account deletion journal for $1" >&2
+      return 1
+    fi
   else
     current=
     [[ ! -f $marker ]] || current=$(cat -- "$marker") || exit 1
-    if [[ $current =~ ^create\ [0-9a-f]{32}$ ]]; then
+    if [[ $current =~ ^create\ [0-9]+\ [0-9a-f]{32}$ || $current =~ ^create\ [0-9a-f]{32}$ ]]; then
       return 0
     fi
     [[ -z $current ]] || { echo "unexpected account lifecycle journal for $1" >&2; exit 1; }
+    group=$(account_select_private_gid) || return 1
     nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     [[ $nonce =~ ^[0-9a-f]{32}$ ]] || { echo 'could not generate account identity token' >&2; exit 1; }
-    printf 'create %s\n' "$nonce" > "$marker.tmp"
-    sync -- "$marker.tmp"
-    mv -f -- "$marker.tmp" "$marker"
+    if ! printf 'create %s %s\n' "$group" "$nonce" > "$marker.tmp"; then
+      rm -f -- "$marker.tmp" || true
+      echo "could not write account lifecycle journal for $1" >&2
+      return 1
+    fi
+    if ! sync -- "$marker.tmp"; then
+      rm -f -- "$marker.tmp" || true
+      echo "could not sync account lifecycle journal for $1" >&2
+      return 1
+    fi
+    if ! mv -f -- "$marker.tmp" "$marker"; then
+      rm -f -- "$marker.tmp" || true
+      echo "could not commit account lifecycle journal for $1" >&2
+      return 1
+    fi
   fi
-  sync -- "$marker" "$account_creation_markers"
+  if ! sync -- "$marker" "$account_creation_markers"; then
+    echo "could not sync account lifecycle journal for $1" >&2
+    return 1
+  fi
 }
 
 # account_deletion_marker USER succeeds when USER's marker records a
@@ -160,10 +188,35 @@ account_snapshot_contains() {
 # complete passwd entry. Older empty markers retain their stricter group and
 # home checks in partial_account_removable.
 account_journal_identity_valid() {
-  local user=$1 record entry comment token expected expected_group home home_identity current_group passwd_entries group_entries inventory_status
+  local user=$1 record entry comment token expected expected_group expected_gid home home_identity current_group group_by_gid passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 0
   record=$(cat -- "$account_creation_markers/$user") || return 1
-  if [[ $record =~ ^create\ ([0-9a-f]{32})$ ]]; then
+  if [[ $record =~ ^create\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
+    expected_gid=${BASH_REMATCH[1]}
+    token=${BASH_REMATCH[2]}
+    passwd_entries=$(account_passwd_inventory) || return 1
+    group_entries=$(account_group_inventory) || return 1
+    entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
+    if [[ -n $entry ]]; then
+      IFS=: read -r _ _ _ current_group comment _ _ <<<"$entry"
+      [[ $comment == "StePanel hosting account $token" && $current_group == "$expected_gid" ]] || {
+        echo "account $user does not match its creation journal" >&2
+        return 1
+      }
+    fi
+    current_group=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
+    if [[ -n $current_group ]]; then
+      IFS=: read -r _ _ current_group _ <<<"$current_group"
+      [[ $current_group == "$expected_gid" ]] || { echo "group $user does not match its creation journal" >&2; return 1; }
+    fi
+    group_by_gid=$(awk -F: -v gid="$expected_gid" '$3 == gid { print; exit }' <<<"$group_entries")
+    if [[ -n $group_by_gid && ${group_by_gid%%:*} != "$user" ]]; then
+      echo "private GID $expected_gid from the creation journal has been reassigned; operator verification is required" >&2
+      return 1
+    fi
+  elif [[ $record =~ ^create\ ([0-9a-f]{32})$ ]]; then
+    # Older token-only journals can still recover their exact passwd entry,
+    # but cannot authorize removal of an orphan group with no recorded GID.
     token=${BASH_REMATCH[1]}
     passwd_entries=$(account_passwd_inventory) || return 1
     entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
@@ -242,7 +295,7 @@ login_defs_min() {
 # the nologin shell). A home, if present, is a real directory owned by the
 # user or by root (useradd creates it as root before handing it over).
 partial_account_removable() {
-  local user=$1 entry uid gid comment home shell group groups owner sites marker_content token journaled_delete=0 journaled_create=0 passwd_entries group_entries inventory_status
+  local user=$1 entry uid gid comment home shell group groups owner sites marker_content token expected_gid journaled_delete=0 journaled_create=0 passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 1
   sites=$(account_sites "$user") || return 1
   [[ -z $sites ]] || return 1
@@ -261,7 +314,12 @@ partial_account_removable() {
   else
     [[ $shell == /usr/sbin/nologin ]] || return 1
     marker_content=$(cat -- "$account_creation_markers/$user") || return 1
-    if [[ $marker_content =~ ^create\ ([0-9a-f]{32})$ ]]; then
+    if [[ $marker_content =~ ^create\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
+      expected_gid=${BASH_REMATCH[1]}
+      token=${BASH_REMATCH[2]}
+      [[ $comment == "StePanel hosting account $token" && $gid == "$expected_gid" ]] || return 1
+      journaled_create=1
+    elif [[ $marker_content =~ ^create\ ([0-9a-f]{32})$ ]]; then
       token=${BASH_REMATCH[1]}
       [[ $comment == "StePanel hosting account $token" ]] || return 1
       journaled_create=1
@@ -304,10 +362,22 @@ account_primary_gid_exists() {
 # no passwd entry has the name, and the group has a regular GID, no members
 # and is nobody's primary group.
 partial_group_removable() {
-  local user=$1 entry gid members passwd_entries group_entries inventory_status
+  local user=$1 entry gid members record expected_gid expected_group passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 1
   if account_deletion_marker "$user"; then
     account_journal_identity_valid "$user" || return 1
+    record=$(cat -- "$account_creation_markers/$user") || return 1
+    expected_group=$(sed -n '3p' <<<"$record")
+    if [[ $expected_group != missing ]]; then
+      IFS=: read -r _ _ expected_gid _ <<<"$expected_group"
+    fi
+  else
+    record=$(cat -- "$account_creation_markers/$user") || return 1
+    [[ $record =~ ^create\ ([0-9]+)\ [0-9a-f]{32}$ ]] || {
+      echo "account $user has no recorded private GID; operator verification is required" >&2
+      return 1
+    }
+    expected_gid=${BASH_REMATCH[1]}
   fi
   passwd_entries=$(account_passwd_inventory) || return 1
   if account_snapshot_contains 1 "$user" "$passwd_entries" passwd; then
@@ -321,6 +391,10 @@ partial_group_removable() {
   [[ -n $entry ]] || return 1
   IFS=: read -r _ _ gid members <<<"$entry"
   [[ $gid =~ ^[0-9]+$ && -z $members ]] || return 1
+  if [[ -z ${expected_gid:-} || $gid != "$expected_gid" ]]; then
+    echo "group $user does not match the GID recorded in its creation journal" >&2
+    return 1
+  fi
   (( gid >= $(login_defs_min GID_MIN 1000) )) || return 1
   if [[ $(awk -F: -v user="$user" '$1 == user { print $3; exit }' <<<"$group_entries") != "$gid" ]]; then
     echo "group $user changed during account recovery" >&2
@@ -363,6 +437,32 @@ account_group_inventory() {
     return 1
   }
   printf '%s\n' "$entries"
+}
+
+# account_select_private_gid chooses a free, non-system GID and verifies it
+# against complete passwd and group snapshots. begin_account_creation writes
+# this value to the durable journal before groupadd can create the group.
+account_select_private_gid() {
+  local passwd_entries group_entries gid_min gid_max gid occupied_gid
+  local -A occupied=()
+  passwd_entries=$(account_passwd_inventory) || return 1
+  group_entries=$(account_group_inventory) || return 1
+  gid_min=$(login_defs_min GID_MIN 1000)
+  gid_max=$(awk '$1 == "GID_MAX" && $2 ~ /^[0-9]+$/ { print $2; exit }' "$login_defs_file" 2>/dev/null || true)
+  gid_max=${gid_max:-60000}
+  [[ $gid_min =~ ^[0-9]+$ && $gid_max =~ ^[0-9]+$ ]] && (( gid_min >= 1000 && gid_max >= gid_min )) || {
+    echo 'Unable to select a private account GID from login.defs' >&2
+    return 1
+  }
+  while IFS=: read -r _ _ occupied_gid _; do occupied[$occupied_gid]=1; done <<<"$group_entries"
+  while IFS=: read -r _ _ _ occupied_gid _ _ _; do occupied[$occupied_gid]=1; done <<<"$passwd_entries"
+  for (( gid = gid_min; gid <= gid_max; gid++ )); do
+    [[ -z ${occupied[$gid]:-} ]] || continue
+    printf '%s\n' "$gid"
+    return 0
+  done
+  echo 'No free private account GID is available in the configured range' >&2
+  return 1
 }
 
 # Mount topology comes from the kernel, never from the environment.
@@ -468,6 +568,37 @@ account_lock() {
   exec 9>>"$account_lock_file"
   flock -w "${1:-$account_lock_wait}" 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
   if [[ $action == account-ensure || $action == account-delete ]]; then account_enter_namespace; fi
+}
+
+# verify_account_provisioned USER is the only success condition that permits
+# clearing a creation journal. It validates the identity, home mode/owner,
+# panel ACL, and both private directory levels after all provisioning writes.
+verify_account_provisioned() {
+  local user=$1 entry home metadata acl directory
+  stepanel_account_user_valid "$user" || { echo "account $user does not have a valid StePanel Unix identity" >&2; return 1; }
+  entry=$(getent passwd "$user") || return 1
+  home=$(cut -d: -f6 <<<"$entry")
+  [[ $home == "$stepanel_home_root/$user" && -d $home && ! -L $home ]] || {
+    echo "account $user has an unsafe or incorrect home directory" >&2
+    return 1
+  }
+  metadata=$(stat -c '%U:%G:%a' -- "$home") || { echo "could not inspect account home $home" >&2; return 1; }
+  [[ $metadata == "$user:$user:711" ]] || { echo "account home $home has unexpected owner, group, or mode ($metadata)" >&2; return 1; }
+  command -v getfacl >/dev/null 2>&1 || { echo 'getfacl is required to verify account isolation' >&2; return 1; }
+  acl=$(getfacl --omit-header --absolute-names -- "$home") || { echo "could not verify the account isolation ACL on $home" >&2; return 1; }
+  grep -qx 'user::rwx' <<<"$acl" && grep -qx 'group::--x' <<<"$acl" && \
+    grep -qx 'other::--x' <<<"$acl" && grep -qx 'user:stepanel:rwx' <<<"$acl" || {
+      echo "account home $home does not have its required isolation ACL" >&2
+      return 1
+    }
+  for directory in "$home/.stepanel" "$home/.stepanel/sites"; do
+    [[ -d $directory && ! -L $directory ]] || { echo "account private directory is missing or unsafe: $directory" >&2; return 1; }
+    metadata=$(stat -c '%U:%G:%a' -- "$directory") || { echo "could not inspect account private directory $directory" >&2; return 1; }
+    [[ $metadata == "$user:$user:711" ]] || {
+      echo "account private directory $directory has unexpected owner, group, or mode ($metadata)" >&2
+      return 1
+    }
+  done
 }
 
 # repair_interrupted_creation USER removes what an interrupted account-ensure
@@ -596,10 +727,18 @@ case "$action" in
       [[ ! -e $home && ! -L $home ]] || { echo "$home already exists; refusing to adopt it" >&2; exit 1; }
       ! getent group "$user" >/dev/null || { echo "group $user already exists; refusing to adopt it" >&2; exit 1; }
       begin_account_creation "$user"
-      creation_token=$(sed -n 's/^create \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/$user")
-      [[ $creation_token =~ ^[0-9a-f]{32}$ ]] || { echo "account creation journal for $user is invalid" >&2; exit 1; }
+      creation_gid=$(sed -n 's/^create \([0-9][0-9]*\) [0-9a-f]\{32\}$/\1/p' "$account_creation_markers/$user")
+      creation_token=$(sed -n 's/^create [0-9][0-9]* \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/$user")
+      [[ $creation_gid =~ ^[0-9]+$ && $creation_token =~ ^[0-9a-f]{32}$ ]] || {
+        echo "account creation journal for $user has no verified private GID; operator verification is required" >&2
+        exit 1
+      }
+      if ! groupadd --gid "$creation_gid" "$user"; then
+        echo "could not create private group $user with journaled GID $creation_gid" >&2
+        exit 1
+      fi
       for (( attempt = 1; attempt <= 20; attempt++ )); do
-        if output=$(useradd --create-home --home-dir "$home" --shell /usr/sbin/nologin --comment "StePanel hosting account $creation_token" --user-group --groups "$stepanel_managed_group" -K UMASK=0077 "$user" 2>&1); then
+        if output=$(useradd --no-user-group --gid "$creation_gid" --create-home --home-dir "$home" --shell /usr/sbin/nologin --comment "StePanel hosting account $creation_token" --groups "$stepanel_managed_group" -K UMASK=0077 "$user" 2>&1); then
           break
         fi
         # useradd serializes through the account database; retry only the
@@ -629,7 +768,7 @@ case "$action" in
     # The account controls its home, so root never resolves a path below it
     # with install -d, which follows a planted link and re-owns the target.
     stepanel_install_dir 0711 "$user" "$user" "$home" "$home/.stepanel" "$home/.stepanel/sites" || exit 1
-    stepanel_account_user_valid "$user" || exit 1
+    verify_account_provisioned "$user" || exit 1
     finish_account_creation "$user"
     printf '%s\n' "$user"
     ;;

@@ -19,6 +19,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_journal_identity_valid\(\) \{/,/^\}/
      /^finish_account_creation\(\) \{/,/^\}/
      /^login_defs_min\(\) \{/,/^\}/
+     /^account_select_private_gid\(\) \{/,/^\}/
      /^account_passwd_inventory\(\) \{/,/^\}/
      /^account_group_inventory\(\) \{/,/^\}/
      /^partial_account_removable\(\) \{/,/^\}/
@@ -31,7 +32,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
-for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min account_passwd_inventory account_group_inventory \
+for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min account_select_private_gid account_passwd_inventory account_group_inventory \
   partial_account_removable partial_group_removable account_primary_gid_exists home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
   remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
@@ -206,12 +207,14 @@ mkdir "$stepanel_home_root/acct"
 # Unix account comment. If useradd or userdel leaves a passwd entry without
 # its private group, that exact pair proves which account this helper began.
 reset; begin_account_creation acct
-token=$(sed -n 's/^create \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/acct")
+token=$(sed -n 's/^create [0-9][0-9]* \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/acct")
+creation_gid=$(sed -n 's/^create \([0-9][0-9]*\) [0-9a-f]\{32\}$/\1/p' "$account_creation_markers/acct")
 [[ $token =~ ^[0-9a-f]{32}$ ]] || fail 'creation journal has no identity token'
+[[ $creation_gid =~ ^[0-9]+$ ]] || fail 'creation journal has no private GID'
 begin_account_creation acct
-[[ $(sed -n 's/^create //p' "$account_creation_markers/acct") == "$token" ]] || fail 'retry changed a live creation token'
+[[ $(sed -n 's/^create [0-9][0-9]* //p' "$account_creation_markers/acct") == "$token" ]] || fail 'retry changed a live creation token'
 printf 'acct:x:%s:%s:StePanel hosting account %s:%s/acct:/usr/sbin/nologin\n' \
-  "$uid" "$uid" "$token" "$stepanel_home_root" > "$passwd_db"
+  "$uid" "$creation_gid" "$token" "$stepanel_home_root" > "$passwd_db"
 partial_account_removable acct || fail 'tokened creation cannot recover after its private group vanished'
 repair_interrupted_creation acct 2>/dev/null
 [[ ! -s $passwd_db && ! -e $account_creation_markers/acct ]] || fail 'tokened partial account was not removed'
@@ -263,11 +266,20 @@ install_registry_stat
 reset; partial acct; mkdir -p "$account_creation_markers"; ln -s "$work/passwd" "$account_creation_markers/acct"
 ! partial_account_removable acct || fail 'a symlinked marker was accepted'
 
-# Group written, user not: the orphan group is removed only when it has no
-# members, a regular GID and is nobody's primary group.
-reset; printf 'acct:x:%s:\n' "$uid" > "$group_db"; marker acct
+# Group written, user not: cleanup requires the exact GID durably reserved
+# by this creation journal, no members, and no passwd primary-GID references.
+reset; begin_account_creation acct
+creation_gid=$(sed -n 's/^create \([0-9][0-9]*\) [0-9a-f]\{32\}$/\1/p' "$account_creation_markers/acct")
+[[ $creation_gid =~ ^[0-9]+$ ]] || fail 'creation journal did not reserve a private GID'
+printf 'acct:x:%s:\n' "$creation_gid" > "$group_db"
 repair_interrupted_creation acct 2>/dev/null
 [[ $(cat "$calls") == 'groupdel acct' ]] || fail "orphan group repair ran: $(cat "$calls")"
+reset; begin_account_creation acct
+creation_gid=$(sed -n 's/^create \([0-9][0-9]*\) [0-9a-f]\{32\}$/\1/p' "$account_creation_markers/acct")
+printf 'acct:x:%s:\n' "$((creation_gid + 1))" > "$group_db"
+! partial_group_removable acct || fail 'a same-name replacement group with another GID was removable'
+repair_interrupted_creation acct 2>/dev/null || :
+grep -q '^acct:' "$group_db" || fail 'recovery deleted a replacement group with a different GID'
 reset; printf 'acct:x:%s:\n' "$uid" > "$group_db"
 repair_interrupted_creation acct
 [[ ! -s $calls ]] || fail 'an unmarked group was removed'
@@ -430,11 +442,15 @@ valid_account=
 # marker before useradd and clears it once the account is locked;
 # account-delete repairs before refusing an invalid user.
 ensure=$(awk '/^  account-ensure\)/,/^    ;;/' "$helper")
-grep -n 'repair_interrupted_creation\|begin_account_creation\|useradd --create-home\|usermod --lock\|finish_account_creation\|getent passwd "\$user" >/dev/null; then' <<<"$ensure" | cut -d: -f2- | sed 's/^ *//' > "$work/order"
+grep -n 'repair_interrupted_creation\|begin_account_creation\|groupadd --gid\|useradd --no-user-group\|usermod --lock\|verify_account_provisioned\|finish_account_creation\|getent passwd "\$user" >/dev/null; then' <<<"$ensure" | cut -d: -f2- | sed 's/^ *//' > "$work/order"
 first() { grep -n -m1 -F -- "$1" "$work/order" | cut -d: -f1; }
 (( $(first repair_interrupted_creation) < $(first 'if getent passwd') )) || fail 'account-ensure inspects the user before repairing an interrupted creation'
-(( $(first begin_account_creation) < $(first 'useradd --create-home') )) || fail 'account-ensure runs useradd before recording its marker'
+(( $(first begin_account_creation) < $(first 'groupadd --gid') )) || fail 'account-ensure runs groupadd before recording its GID'
+(( $(first 'groupadd --gid') < $(first 'useradd --no-user-group') )) || fail 'account-ensure runs useradd before creating the journaled group'
 [[ $(tail -n 1 "$work/order") == 'finish_account_creation "$user"' ]] || fail 'account-ensure does not clear its marker after locking the new account'
+verify_line=$(grep -n -m1 'verify_account_provisioned "$user"' "$work/order" | cut -d: -f1)
+finish_line=$(grep -n 'finish_account_creation "$user"' "$work/order" | tail -n 1 | cut -d: -f1)
+[[ -n $verify_line && -n $finish_line ]] && (( verify_line < finish_line )) || fail 'account-ensure clears its creation marker before full provisioning verification'
 delete=$(awk '/^  account-delete\)/,/^    ;;/' "$helper")
 (( $(grep -n -m1 repair_interrupted_creation <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'refusing to delete' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete refuses before repairing an interrupted creation'
 # Both actions hold the host-wide account lock before they inspect or repair
