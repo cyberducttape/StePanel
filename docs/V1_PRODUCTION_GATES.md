@@ -156,7 +156,8 @@ not independently prove the denial. The lab now calls `restorecon` for the
 generated file and fails with an explicit error if relabeling cannot be done.
 A current-source KVM rerun is still required to verify the diagnosis and
 complete the workload. This result does not count as capacity evidence. The
-[run artifacts](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
+[reviewed run report](./lab-results/2026-12-19-capacity-large-failed-50b7b842.md)
+and [run artifacts](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
 include the KVM journal and Caddy diagnostics.
 
 **Latest exact-source installed-host smoke (2026-12-19):** Source
