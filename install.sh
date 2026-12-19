@@ -1498,12 +1498,59 @@ rollback_install() {
     fi
   done
   if (( STEPANEL_SERVICES_STOPPED )); then
-    if (( STEPANEL_BROKER_WAS_ENABLED )); then systemctl enable stepanel-root-broker.service 2>/dev/null || true; else systemctl disable stepanel-root-broker.service 2>/dev/null || true; fi
-    if (( STEPANEL_BROKER_WAS_ACTIVE )); then systemctl restart stepanel-root-broker.service 2>/dev/null || true; else systemctl stop stepanel-root-broker.service 2>/dev/null || true; fi
-    if (( STEPANEL_WAS_ENABLED )); then systemctl enable stepanel.service 2>/dev/null || true; else systemctl disable stepanel.service 2>/dev/null || true; fi
-    if (( STEPANEL_WAS_ACTIVE )); then systemctl restart stepanel.service 2>/dev/null || true; else systemctl stop stepanel.service 2>/dev/null || true; fi
-    if (( STEPANEL_WORKER_WAS_ENABLED )); then systemctl enable stepanel-worker.service 2>/dev/null || true; else systemctl disable stepanel-worker.service 2>/dev/null || true; fi
-    if (( STEPANEL_WORKER_WAS_ACTIVE )); then systemctl restart stepanel-worker.service 2>/dev/null || true; else systemctl stop stepanel-worker.service 2>/dev/null || true; fi
+    # Restore the broker, then the panel, then the worker. Starting the panel
+    # also pulls in its Wants= worker dependency. A second `restart` of the
+    # worker here can cancel its still-pending ExecStartPre on slower hosts,
+    # leaving a successful file rollback with an unavailable installation.
+    if (( STEPANEL_BROKER_WAS_ENABLED )); then
+      systemctl enable stepanel-root-broker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-root-broker-enable)
+    else
+      systemctl disable stepanel-root-broker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-root-broker-disable)
+    fi
+    if (( STEPANEL_BROKER_WAS_ACTIVE )); then
+      systemctl start stepanel-root-broker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-root-broker-start)
+    else
+      systemctl stop stepanel-root-broker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-root-broker-stop)
+    fi
+    if (( STEPANEL_WAS_ENABLED )); then
+      systemctl enable stepanel.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-enable)
+    else
+      systemctl disable stepanel.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-disable)
+    fi
+    if (( STEPANEL_WAS_ACTIVE )); then
+      systemctl start stepanel.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-start)
+    else
+      systemctl stop stepanel.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-stop)
+    fi
+    if (( STEPANEL_WORKER_WAS_ENABLED )); then
+      systemctl enable stepanel-worker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-worker-enable)
+    else
+      systemctl disable stepanel-worker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-worker-disable)
+    fi
+    if (( STEPANEL_WORKER_WAS_ACTIVE )); then
+      # This joins an in-flight start requested by stepanel.service instead of
+      # replacing it, while still starting the worker when the panel was down.
+      systemctl start stepanel-worker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-worker-start)
+    else
+      systemctl stop stepanel-worker.service 2>/dev/null || HOST_SERVICE_RESTORE_FAILURES+=(stepanel-worker-stop)
+    fi
+    if (( STEPANEL_WAS_ACTIVE )); then
+      local rollback_ready=0
+      for _ in {1..30}; do
+        if curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null; then
+          rollback_ready=1
+          break
+        fi
+        sleep 1
+      done
+      if (( rollback_ready != 1 )); then
+        HOST_SERVICE_RESTORE_FAILURES+=(stepanel-readiness)
+        echo 'The restored StePanel services did not become ready; inspect the restored panel, worker and broker before accepting traffic.' >&2
+        curl --noproxy '*' --silent --max-time 2 http://127.0.0.1:8090/readyz >&2 || true
+        echo >&2
+        systemctl --no-pager --full status stepanel.service stepanel-worker.service stepanel-root-broker.service >&2 || true
+      fi
+    fi
   fi
   if [[ ${INSTALL_HOST_SERVICE_WAS_ACTIVE[$APACHE_SERVICE]:-0} == 1 ]]; then
     if command -v apachectl >/dev/null 2>&1 && apachectl -t >/dev/null 2>&1; then systemctl reload "$APACHE_SERVICE" 2>/dev/null || true
