@@ -290,7 +290,7 @@ grep -Fq 'Welcome to StePanel' <<<"$out"
 # operator selects the staging flow, then declines its ordinary plan prompt.
 out=$(HOME="$tmp/home" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
   python3 - "$get" "$stubs:$base" <<'PY'
-import errno, os, pty, sys
+import errno, os, pty, select, signal, sys, time
 
 script, path = sys.argv[1:]
 env = os.environ.copy()
@@ -300,7 +300,18 @@ if pid == 0:
     os.execvpe("bash", ["bash", script], env)
 os.write(terminal, b"1\nno\n")
 output = bytearray()
+deadline = time.monotonic() + 15
 while True:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        raise SystemExit("welcome menu PTY test timed out")
+    readable, _, _ = select.select([terminal], [], [], remaining)
+    if not readable:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        raise SystemExit("welcome menu PTY test timed out")
     try:
         chunk = os.read(terminal, 4096)
         if not chunk:
