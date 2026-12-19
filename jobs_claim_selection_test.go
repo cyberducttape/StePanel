@@ -54,7 +54,17 @@ func TestClaimSelectionMatchesOrderedScanReference(t *testing.T) {
 	kindsPool := []string{"site.backup", "certificate.issue", "site.create"}
 	filters := [][]string{nil, {"site.backup"}, {"certificate.issue", "site.create"}}
 	for round := 0; round < 300; round++ {
-		if _, err := db.Exec(`DELETE FROM jobs`); err != nil {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`DELETE FROM jobs`); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		insert, err := tx.Prepare(`INSERT INTO jobs (id,kind,operation_key,state,owner,started_at,payload,lease_expires_at,next_attempt_at,cancel_requested,updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,?)`)
+		if err != nil {
+			_ = tx.Rollback()
 			t.Fatal(err)
 		}
 		owners := 1 + rng.Intn(40)
@@ -83,10 +93,19 @@ func TestClaimSelectionMatchesOrderedScanReference(t *testing.T) {
 				nextAttempt = now + int64(rng.Intn(2)*2-1)*int64(time.Minute)
 			}
 			started := now - int64(time.Hour) + int64(rng.Intn(200))*int64(time.Second) // frequent ties
-			if _, err := db.Exec(`INSERT INTO jobs (id,kind,operation_key,state,owner,started_at,payload,lease_expires_at,next_attempt_at,cancel_requested,updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,?)`,
+			if _, err := insert.Exec(
 				fmt.Sprintf("job-%04d-%03d", round, i), kindsPool[rng.Intn(len(kindsPool))], fmt.Sprintf("k-%d-%d", round, i), state, owner, started, []byte(`{}`), lease, nextAttempt, now); err != nil {
+				_ = insert.Close()
+				_ = tx.Rollback()
 				t.Fatal(err)
 			}
+		}
+		if err := insert.Close(); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
 		}
 		for _, kinds := range filters {
 			want := referenceClaim(t, db, now, kinds)
