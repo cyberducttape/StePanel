@@ -606,7 +606,25 @@ if "$helper" account-ensure "$x" >/dev/null 2>&1; then fail 'ensure took over a 
 getent group "$x" >/dev/null || fail 'a group in use as a primary group was deleted'
 name 28; u=$REPLY; stage_creation_journal "$u"
 replacement_gid=$((staged_gid + 1))
-while getent group "$replacement_gid" >/dev/null 2>&1 || getent passwd | awk -F: -v gid="$replacement_gid" '$4 == gid { found=1 } END { exit !found }'; do
+replacement_passwd_entries=$(getent passwd) || fail 'could not enumerate passwd entries for the replacement-group fixture'
+replacement_group_entries=$(getent group) || fail 'could not enumerate group entries for the replacement-group fixture'
+replacement_gid_in_use() {
+  local gid=$1 used=0 status
+  if awk -F: -v gid="$gid" '$3 == gid { found=1 } END { exit found ? 0 : 1 }' <<<"$replacement_group_entries"; then
+    used=1
+  else
+    status=$?
+    (( status == 1 )) || fail 'could not inspect group entries for the replacement-group fixture'
+  fi
+  if awk -F: -v gid="$gid" '$4 == gid { found=1 } END { exit found ? 0 : 1 }' <<<"$replacement_passwd_entries"; then
+    used=1
+  else
+    status=$?
+    (( status == 1 )) || fail 'could not inspect passwd entries for the replacement-group fixture'
+  fi
+  (( used == 1 ))
+}
+while replacement_gid_in_use "$replacement_gid"; do
   replacement_gid=$((replacement_gid + 1))
 done
 groupadd --gid "$replacement_gid" "$u"
