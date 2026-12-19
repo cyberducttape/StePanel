@@ -75,8 +75,10 @@ transaction. The check now waits on apt-daily services and actual apt-get/dpkg
 processes, without treating that shutdown waiter as a package transaction. The
 corrected exact-source rerun
 ([50526060206](https://github.com/cyberducttape/StePanel/actions/runs/50526060206))
-is in progress; six of eight scenarios have passed, while the two QEMU
-filesystem-migration guest-loss scenarios are still running. The 8ba62cd4
+completed all eight scenarios, including v0.6.0/v0.7.0 QEMU filesystem-
+migration guest-loss recovery. The matrix exercised the historical customer
+PHP/database fixture, backup schedule, rollback, and a second upgrade. See the
+[reviewed run report](./lab-results/2026-12-19-n1-upgrade-8ba62cd4.md). The 8ba62cd4
 CI integration run exposed a race-test fixture with a 50 ms lease that could
 expire before its initial validity assertion. The fixture now uses a five
 second lease and explicitly expires it for takeover; 100 targeted race runs
@@ -84,6 +86,9 @@ and the full `internal/operations` race suite passed locally. The current-source
 CI integration [50528352493](https://github.com/cyberducttape/StePanel/actions/runs/50528352493)
 and CodeQL [50528352521](https://github.com/cyberducttape/StePanel/actions/runs/50528352521)
 passed on test-fix commit `c5a6ada3`. The six-host
+installation matrix on the current source
+([50530676613](https://github.com/cyberducttape/StePanel/actions/runs/50530676613))
+is running with all six host combinations active. The earlier six-host
 installation matrix
 ([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
 completed successfully as recorded below.
