@@ -42,6 +42,18 @@ Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-s
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
 
+**Current-source installed-host verification (2026-12-19):** Installation
+smoke [50505108341](https://github.com/cyberducttape/StePanel/actions/runs/50505108341)
+passed on source `50b7b842e794c3f30a99f9164eec9256369e1f38` (Ubuntu 24.04,
+Caddy, MariaDB). The run completed the installed recovery matrix, account
+interruption test (23 confirmed interruptions in 24 randomized attempts), and
+database-backed WordPress recovery proof (7,792 ms). The host diagnostics
+explicitly left trusted HTTPS and external login pending because the smoke
+uses a test hostname. This is one disposable-host run, not external access or
+repeated recovery certification. See the [reviewed report](./lab-results/2026-12-19-installed-host-50b7b842.md).
+The exact-source N-1 rerun [50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883)
+and the 500-site capacity profile remain in progress; no result is claimed.
+
 **N-1 guest-loss rerun (2026-12-19):** The eight-case matrix
 [50485533484](https://github.com/cyberducttape/StePanel/actions/runs/50485533484)
 had seven passing scenarios and one failing v0.7.0 QEMU guest-loss scenario.
