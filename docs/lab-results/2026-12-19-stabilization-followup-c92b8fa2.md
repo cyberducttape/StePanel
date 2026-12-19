@@ -15,6 +15,20 @@ complete PHP-FPM configuration before service restart, and has injected
 failure coverage. The historical pool assertion rejects missing, linked,
 duplicate, and partially migrated pools.
 
+Two WordPress diagnostic findings from the stabilization review are also
+resolved in the current tree. Probe generations are persisted in the shared
+control-plane SQLite database, so a worker-process invalidation makes the
+HTTP process reject an older in-flight observation;
+`TestWordPressInvalidationAcrossProcesses` uses a real child process and
+shared database. Broker failures carry a versioned `tenant_wpcli` observation
+and a defined category. The consumer accepts it only when the schema, source,
+and category agree, keeps execution and validation failures inconclusive, and
+never recommends a destructive repair solely from the tenant-controlled
+observation. Broker subprocess tests cover database authentication, missing
+database, connectivity, damaged tables, permissions, a missing client program,
+and unexpected output; socket end-to-end tests cover malformed, absent,
+unsupported-version, and missing-provenance responses.
+
 This follow-up also applies strict APT metadata handling to the root-to-admin
 bootstrap. It fails on partial repository-index errors and retries at most
 four times. Its fault-injection test verifies retry success, exhaustion,
