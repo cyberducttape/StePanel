@@ -267,6 +267,9 @@ func TestPanelServicesStartAfterRootBroker(t *testing.T) {
 		if !strings.Contains(string(unit), "After=") || !strings.Contains(string(unit), "stepanel-root-broker.service") {
 			t.Errorf("%s must order startup after the root broker", path)
 		}
+		if !strings.Contains(string(unit), "ExecStartPre=/usr/local/sbin/stepanel-root health") {
+			t.Errorf("%s must verify the root broker socket before starting", path)
+		}
 	}
 	script, err := os.ReadFile("install.sh")
 	if err != nil {
