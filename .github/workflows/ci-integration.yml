@@ -227,6 +227,10 @@ jobs:
       - run: bash scripts/test-appctl-unit-ownership.sh
       - name: Test bounded retries for transient APT package locks
         run: bash scripts/test-install-apt-retry.sh
+      - name: Test strict APT metadata refresh retries
+        run: bash scripts/test-apt-update.sh
+      - name: ShellCheck APT metadata bootstrap
+        run: shellcheck -S warning -x -P SCRIPTDIR deploy/lib/apt-update.sh scripts/bootstrap-root-user.sh scripts/test-apt-update.sh
       - name: Legacy upgrade ownership fixtures and account recovery prerequisites
         run: |
           bash scripts/test-install-host-inventory.sh

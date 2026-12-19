@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../deploy/lib/apt-update.sh
+. "$script_dir/../deploy/lib/apt-update.sh"
+
 # Prepare the normal sudo account used by the guided source installer on a
 # fresh VPS that initially exposes only its root console/login.
 if (( EUID != 0 )); then
@@ -15,7 +19,7 @@ fi
 . /etc/os-release
 case ${ID:-} in
   ubuntu|debian|linuxmint)
-    apt-get -q update
+    stepanel_apt_update -- || exit 1
     DEBIAN_FRONTEND=noninteractive apt-get -q install -y sudo git
     sudo_group=sudo
     ;;
