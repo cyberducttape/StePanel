@@ -64,7 +64,10 @@ account_mount_namespace_self_test() {
   if ! unshare --mount --propagation private -- bash -Eeuo pipefail -c '
     mount --bind "$1/source" "$1/target"
     mountpoint -q "$1/target"
-    cmp -s "$1/source/probe" "$1/target/probe"
+    source_probe=$(<"$1/source/probe")
+    target_probe=$(<"$1/target/probe")
+    [[ $source_probe == "StePanel mount namespace self-test" &&
+       $target_probe == "$source_probe" ]]
     umount "$1/target"
     ! mountpoint -q "$1/target"
   ' stepanel-mount-selftest "$work"; then
