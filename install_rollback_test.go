@@ -169,11 +169,17 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	rollback = rollback[:strings.Index(rollback, "\n}\n")]
 	stopCandidate := strings.Index(rollback, "systemctl stop stepanel.service stepanel-worker.service")
 	restore := strings.Index(rollback, "control_plane_txn_rollback")
-	restartBroker := strings.Index(rollback, "systemctl restart stepanel-root-broker.service")
-	restart := strings.Index(rollback, "systemctl restart stepanel.service")
-	restartWorker := strings.Index(rollback, "systemctl restart stepanel-worker.service")
-	if stopCandidate < 0 || restore < 0 || restartBroker < 0 || restart < 0 || restartWorker < 0 || !(stopCandidate < restore && restore < restartBroker && restartBroker < restart && restart < restartWorker) {
-		t.Fatal("rollback_install must restore the database, restart the broker, then restart the previous panel and worker")
+	startBroker := strings.Index(rollback, "systemctl start stepanel-root-broker.service")
+	startPanel := strings.Index(rollback, "systemctl start stepanel.service")
+	startWorker := strings.Index(rollback, "systemctl start stepanel-worker.service")
+	if stopCandidate < 0 || restore < 0 || startBroker < 0 || startPanel < 0 || startWorker < 0 || !(stopCandidate < restore && restore < startBroker && startBroker < startPanel && startPanel < startWorker) {
+		t.Fatal("rollback_install must restore the database, then start the broker, panel and worker in order")
+	}
+	if strings.Contains(rollback, "systemctl restart stepanel.service") || strings.Contains(rollback, "systemctl restart stepanel-worker.service") {
+		t.Fatal("rollback_install must not restart the worker while the panel's Wants= activation may still be pending")
+	}
+	if !strings.Contains(rollback, "rollback_ready != 1") {
+		t.Fatal("rollback_install must verify readiness after restoring active StePanel services")
 	}
 	if !strings.Contains(text, "control_plane_txn_commit") {
 		t.Fatal("install.sh never commits the control-plane transaction")
