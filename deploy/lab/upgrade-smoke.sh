@@ -529,7 +529,18 @@ if [[ -n $interrupt_at ]] || (( resume )); then
   if (cd "$candidate_root" && ./install.sh --unsafe-lab --dry-run) > /tmp/stepanel-interruption-refusal.log 2>&1; then
     echo 'unreviewed interrupted transaction was incorrectly accepted' >&2; exit 1
   fi
-  grep -Fq 'Installation state is ambiguous' /tmp/stepanel-interruption-refusal.log || { cat /tmp/stepanel-interruption-refusal.log >&2; exit 1; }
+  if ! grep -Fq 'Installation state is ambiguous' /tmp/stepanel-interruption-refusal.log; then
+    echo 'installer did not refuse the retry as an ambiguous interrupted transaction' >&2
+    echo 'leftover classifier output:' >&2
+    STEPANEL_INSTALL_JOURNAL_DIR=/var/lib/stepanel/install-journal \
+      STEPANEL_INSTALL_ENV_FILE=/etc/ste-panel.env \
+      bash "$candidate_root/deploy/lib/install-leftovers.sh" >&2 || true
+    echo 'installer journals:' >&2
+    find /var/lib/stepanel/install-journal -maxdepth 1 -type f -name '*.tsv' \
+      -printf '%f %TY-%Tm-%TdT%TH:%TM:%TS\n' 2>&1 | sort >&2 || true
+    cat /tmp/stepanel-interruption-refusal.log >&2
+    exit 1
+  fi
   assert_populated_upgrade_fixture
   upgrade_verify_interrupted_control_plane \
     /var/lib/ste-panel/stepanel-control.db \
