@@ -24,6 +24,7 @@ trap cleanup EXIT
 "$helper" prepare "$site"
 site_user=$(getent passwd | awk -F: -v home="/var/www/sites/$site" '$6 == home { print $1; exit }')
 [[ $site_user =~ ^sp-[a-z0-9-]+$ ]] || { echo 'could not resolve freshly provisioned SFTP site user' >&2; exit 1; }
+"$helper" seal "$site" "$site_user" >/dev/null
 [[ ! -d "/var/www/sites/$site/.ssh" ]] || { echo 'SFTP smoke found a customer-controlled SSH staging directory' >&2; exit 1; }
 
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/client"
@@ -79,6 +80,26 @@ if ! printf 'pwd\nquit\n' | sftp -q -P "$port" -i "$tmp/client" \
   echo 'SFTP client could not complete the restricted session; sshd log:' >&2
   sed -n '1,160p' "$tmp/sshd.log" >&2
   exit 1
+fi
+printf 'StePanel SFTP SELinux upload probe\n' > "$tmp/upload-probe.txt"
+if ! printf 'put %s public/stepanel-sftp-upload-probe.txt\nquit\n' "$tmp/upload-probe.txt" |
+  sftp -q -P "$port" -i "$tmp/client" \
+    -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -b - "$site_user@127.0.0.1" >/dev/null; then
+  echo 'SFTP client could not upload into the site public tree; sshd log:' >&2
+  sed -n '1,160p' "$tmp/sshd.log" >&2
+  exit 1
+fi
+[[ $(cat "/var/www/sites/$site/public/stepanel-sftp-upload-probe.txt") == 'StePanel SFTP SELinux upload probe' ]] || {
+  echo 'SFTP upload did not publish the expected public file' >&2
+  exit 1
+}
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+  command -v matchpathcon >/dev/null 2>&1 || { echo 'SFTP SELinux smoke requires matchpathcon' >&2; exit 77; }
+  matchpathcon -V "/var/www/sites/$site/public/stepanel-sftp-upload-probe.txt" >/dev/null || {
+    echo 'SFTP upload has an invalid SELinux label' >&2
+    exit 1
+  }
 fi
 set +e
 ssh -q -p "$port" -i "$tmp/client" -o BatchMode=yes -o StrictHostKeyChecking=no \

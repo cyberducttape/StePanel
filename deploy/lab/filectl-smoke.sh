@@ -10,8 +10,14 @@ site=ci-smoke-files
 filectl=/usr/local/sbin/stepanel-filectl
 userctl=/usr/local/sbin/stepanel-userctl
 web_group=$(sed -n 's/^STEPANEL_WEB_GROUP="\([a-z_][a-z0-9_-]*\)"$/\1/p' /etc/ste-panel.env)
+selinux_enforcing=0
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+  selinux_enforcing=1
+  command -v matchpathcon >/dev/null 2>&1 || { echo 'filectl SELinux smoke requires matchpathcon' >&2; exit 77; }
+fi
 
 cleanup() {
+  /usr/local/sbin/stepanel-sitectl delete "$site" "$account" >/dev/null 2>&1 || true
   "$userctl" unplace "$site" "$account" >/dev/null 2>&1 || true
   "$userctl" account-delete "$account" >/dev/null 2>&1 || true
 }
@@ -24,6 +30,9 @@ refused() { if "$filectl" "$@" </dev/null >/dev/null 2>&1; then fail "accepted: 
 "$userctl" place "$site" "$account" main public_html >/dev/null
 docroot="/home/$account/public_html"
 install -d -m 2750 -o "$account" -g "$web_group" "$docroot"
+if (( selinux_enforcing )); then
+  /usr/local/sbin/stepanel-sitectl seal "$site" "$account" >/dev/null || fail 'could not seal file-manager SELinux fixture'
+fi
 
 "$filectl" mkdir "$site" "$account" assets
 printf 'body{}' | "$filectl" write "$site" "$account" assets/site.css
@@ -31,6 +40,9 @@ printf 'body{}' | "$filectl" write "$site" "$account" assets/site.css
 [[ $(stat -c %G "$docroot/assets/site.css") == "$web_group" ]] || fail 'written file did not inherit the web group'
 [[ $("$filectl" read "$site" "$account" assets/site.css) == 'body{}' ]] || fail 'read returned different bytes'
 "$filectl" list "$site" "$account" assets | grep -Fq $'\tsite.css' || fail 'listing does not show the written file'
+if (( selinux_enforcing )); then
+  matchpathcon -V "$docroot/assets/site.css" >/dev/null || fail 'file-manager upload has an invalid SELinux label'
+fi
 
 # Downloads stream larger files without the editor's 2 MiB read cap.
 runuser -u "$account" -- python3 - "$docroot/large-download.bin" <<'PY'
