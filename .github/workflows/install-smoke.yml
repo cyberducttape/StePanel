@@ -407,6 +407,9 @@ jobs:
               END { printf "runner resource low-water marks:"; for (k in low) printf " %s=%s", k, low[k]; print "" }' "$diagnostics_dir/runner-resources.txt"
           fi
           if [[ "$smoke_status" != 0 ]]; then
+            if [[ "$smoke_status" == 77 ]]; then
+              echo '::error title=Missing test prerequisite::The installed-host smoke exited 77. Check its MISSING PREREQUISITE diagnostic; this is an environment setup failure, not a product assertion.'
+            fi
             echo "install smoke exited with status $smoke_status; collecting host diagnostics" >&2
             cat "$diagnostics_dir/install-smoke-output.txt" >&2 || true
             docker_diag exec stepanel-install systemctl status stepanel.service stepanel-worker.service --no-pager >"$diagnostics_dir/systemctl-status.txt" 2>&1 || true
