@@ -19,6 +19,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_journal_identity_valid\(\) \{/,/^\}/
      /^finish_account_creation\(\) \{/,/^\}/
      /^login_defs_min\(\) \{/,/^\}/
+     /^verify_account_provisioned\(\) \{/,/^\}/
      /^account_select_private_gid\(\) \{/,/^\}/
      /^account_passwd_inventory\(\) \{/,/^\}/
      /^account_group_inventory\(\) \{/,/^\}/
@@ -32,7 +33,7 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
-for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min account_select_private_gid account_passwd_inventory account_group_inventory \
+for name in account_sites account_creation_marker begin_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min verify_account_provisioned account_select_private_gid account_passwd_inventory account_group_inventory \
   partial_account_removable partial_group_removable account_primary_gid_exists home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
   remove_deleted_home account_deletion_remains complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
@@ -538,3 +539,43 @@ rmdir "$stepanel_home_root/acct"
 printf 'acct:x:%s:\n' "$uid" > "$group_db"
 [[ -n $(account_deletion_remains acct) ]] || fail 'unjournaled orphan group reported complete'
 echo 'account inventory fail-closed and residual-artifact tests passed'
+
+# The creation journal remains until the complete home ACL and private
+# directory layout has been verified. Mock ownership names so this contract
+# remains runnable by unprivileged CI users.
+reset
+home="$stepanel_home_root/acct"
+mkdir -p "$home/.stepanel/sites"
+mkdir -p "$account_creation_markers"
+printf 'acct:x:%s:%s:fixture:%s:/usr/sbin/nologin\n' "$uid" "$uid" "$home" > "$passwd_db"
+printf 'acct:x:%s:\n' "$uid" > "$group_db"
+printf 'create %s %s\n' "$uid" 0123456789abcdef0123456789abcdef > "$account_creation_markers/acct"
+stepanel_account_user_valid() { return 0; }
+stat() {
+  local target=${*: -1}
+  if [[ ${1:-} == -c && ${2:-} == '%U:%G:%a' ]]; then
+    case $target in
+      "$home") printf 'acct:acct:771\n' ;;
+      "$home/.stepanel"|"$home/.stepanel/sites") printf 'acct:acct:711\n' ;;
+      *) return 1 ;;
+    esac
+  else
+    command stat "$@"
+  fi
+}
+getfacl() {
+  if [[ ${getfacl_fails:-0} == 1 ]]; then return 1; fi
+  cat <<'ACL'
+user::rwx
+user:stepanel:rwx
+group::--x
+mask::rwx
+other::--x
+ACL
+}
+verify_account_provisioned acct || fail 'complete account provisioning was rejected'
+[[ -f $account_creation_markers/acct ]] || fail 'provisioning verifier removed the journal itself'
+getfacl_fails=1
+if verify_account_provisioned acct 2>/dev/null; then fail 'provisioning verifier accepted an unreadable ACL'; fi
+[[ -f $account_creation_markers/acct ]] || fail 'failed provisioning verification lost the creation journal'
+echo 'account provisioning verification and journal retention tests passed'
