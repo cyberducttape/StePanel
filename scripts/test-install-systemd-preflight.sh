@@ -58,7 +58,7 @@ grep -Fq 'use `bash scripts/evaluate-local.sh` for a local UI-only demo' <<<"$me
 
 export SYSTEMD_RUN_ARGS="$tmp/systemd-run.args"
 [[ $(install_preflight_mount_namespace "$tmp/bin/systemd-run" "$tmp/bin/unshare") == \
-  'private mount namespace creation supported inside the broker systemd policy' ]]
+  'private mount namespace creation passed the early systemd policy check; the broker self-test will verify its full sandbox before accepting operations' ]]
 grep -Fxq -- '--property=RestrictNamespaces=mnt' "$SYSTEMD_RUN_ARGS"
 grep -Fxq -- '--mount' "$SYSTEMD_RUN_ARGS"
 grep -Fxq -- '--propagation' "$SYSTEMD_RUN_ARGS"

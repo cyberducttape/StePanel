@@ -32,15 +32,14 @@ install_preflight_mount_namespace() {
     printf '%s' 'Account provisioning preflight requires timeout from coreutils; install coreutils.'
     return 1
   }
-  # Account deletion runs inside the root broker's RestrictNamespaces=mnt
-  # sandbox. Testing only in the installer's namespace can succeed in an
-  # LXC/VPS environment where the broker's systemd unit is denied mount
-  # namespace creation, so probe with the same policy before completing setup.
+  # This is an early, non-destructive gate. The authoritative check runs as
+  # ExecStartPre in the installed broker unit and exercises bind/unmount under
+  # its complete loaded sandbox before the broker socket is exposed.
   if output=$("$timeout_bin" --foreground --kill-after=5s 30s \
     "$systemd_run" --wait --collect --unit="$unit" \
       --property=RestrictNamespaces=mnt \
       "$unshare_bin" --mount --propagation private -- true 2>&1); then
-    printf '%s' 'private mount namespace creation supported inside the broker systemd policy'
+    printf '%s' 'private mount namespace creation passed the early systemd policy check; the broker self-test will verify its full sandbox before accepting operations'
     return 0
   else
     rc=$?
