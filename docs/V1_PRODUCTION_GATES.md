@@ -85,10 +85,23 @@ second lease and explicitly expires it for takeover; 100 targeted race runs
 and the full `internal/operations` race suite passed locally. The current-source
 CI integration [50528352493](https://github.com/cyberducttape/StePanel/actions/runs/50528352493)
 and CodeQL [50528352521](https://github.com/cyberducttape/StePanel/actions/runs/50528352521)
-passed on test-fix commit `c5a6ada3`. The six-host
-installation matrix on the current source
+passed on test-fix commit `c5a6ada3`. The six-host installation matrix
 ([50530676613](https://github.com/cyberducttape/StePanel/actions/runs/50530676613))
-is running with all six host combinations active. The earlier six-host
+completed successfully on `348d16a4`: all six Ubuntu 24.04, AlmaLinux 9.9,
+and Rocky Linux 9.9 Apache/Caddy combinations passed installation, one
+recovery iteration, and account lifecycle interruption recovery. The
+database-backed WordPress recovery proofs measured 4.507–8.221 seconds; each
+host observed 23 or 24 confirmed SIGKILL interruptions in 24 attempts, then
+passed ensure/delete recovery. Trusted HTTPS and public DNS remained pending,
+project quotas were unavailable, and Python 3.12/3.13 runtime-change checks
+were unavailable on EL. See the [reviewed six-host report](./lab-results/2026-12-19-six-host-install-348d16a4.md).
+The bootstrap welcome-menu commits `d1e54625` through `915186f7` followed this
+matrix; they do not alter the installed panel runtime. Their local contract
+and PTY tests pass. Current-source CI [50533292706](https://github.com/cyberducttape/StePanel/actions/runs/50533292706)
+found ShellCheck warning SC2188 in the PTY test; the redirection is fixed in
+the working tree and needs a CI rerun. The installed-host smoke
+[50533292649](https://github.com/cyberducttape/StePanel/actions/runs/50533292649)
+is still running. The earlier six-host
 installation matrix
 ([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
 completed successfully as recorded below.
@@ -373,13 +386,19 @@ This is one disposable ext4 guest run; repeated recovery, physical host
 power-loss durability, production-mount behavior, and XFS remain open.
 Production remains **NO-GO**.
 
-The current-source 20-repeat six-host installed recovery cohort
+The 20-repeat six-host installed recovery cohort
 ([47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794))
-started on exact source `ffcea952c8780bab73f8f410ae6fe93c2e387988`, whose
-product code is identical to `98ff993264b07a69844cb0105d6cd55e2040e26c`.
-Its first six-host shard is in progress. No repetitions count toward the gate
-until the full cohort passes and every host result and diagnostic artifact is
-reviewed. The earlier cohort
+failed on source `ffcea952c8780bab73f8f410ae6fe93c2e387988` (product code
+identical to `98ff993264b07a69844cb0105d6cd55e2040e26c`). In repetition 18,
+the Ubuntu 24.04/Apache shard could not complete a retried account/site
+creation after the root broker was interrupted during `useradd`; the test
+reported a dead-letter job. This is a real failure on stale source and is not
+counted as a current-source result. Later account-lifecycle code passed the
+six-host interruption smokes recorded above, including the root-broker
+interruption smoke on all six hosts. A full repeated cohort on current source
+is still required. No partial repetitions count toward that gate until the
+full cohort passes and every host result and diagnostic artifact is reviewed.
+The earlier cohort
 ([47252468218](https://github.com/cyberducttape/StePanel/actions/runs/47252468218))
 was cancelled on 2026-12-05 during repetition 11, after repetitions 1–10 had
 completed, because it used stale source
@@ -1567,7 +1586,7 @@ The exact-source N-1 matrix [45393139799](https://github.com/cyberducttape/StePa
 - [x] Gate 2: Cross-Process Locks - Lock layer enforced; interrupted-workflow acceptance covered by `workflow_interruption_test.go`
 - [x] Gate 3: Accurate Capabilities - No "available: true" for unimplemented
 - [x] Gate 4: Automated DB Restoration - Transactional end-to-end
-- [ ] Gate 5: Failure Injection - Survives failure at every step (repository-level kill and failure matrix complete; one current-source installed-host matrix, one current-product-source KVM guest-loss run, the current Ubuntu packaged install/recovery smoke, and targeted abrupt-loss scenarios passed; current-source six-host 20-repeat cohort [47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794) is running but has not passed; current-source backup/file-restore ENOSPC, additional platform cohorts, and physical host power-loss evidence remain)
+- [ ] Gate 5: Failure Injection - Survives failure at every step (repository-level kill and failure matrix complete; one current-source installed-host matrix, one current-product-source KVM guest-loss run, the current Ubuntu packaged install/recovery smoke, and targeted abrupt-loss scenarios passed; stale-source six-host 20-repeat cohort [47529714794](https://github.com/cyberducttape/StePanel/actions/runs/47529714794) failed during broker-interrupted account creation; a current-source repeated cohort, backup/file-restore ENOSPC, additional platform cohorts, and physical host power-loss evidence remain)
 
 ### Testing
 - [x] Adversarial concurrency tests (5 scenarios) — the five conflicting lock pairs across two SQLite connections (`TestAdversarialMutationLockScenariosSerializeAcrossConnections`) and across OS processes (`TestDBLocksAcrossOSProcesses`); the real restore, termination, resource-update, and suspension entry points are proven to wait for a lock held by another process without mutating (`cross_process_workflow_test.go`); deploy and route updates are covered at the lock-key level

@@ -289,7 +289,7 @@ grep -Fq 'Welcome to StePanel' <<<"$out"
 # Exercise the real controlling-terminal path as curl|bash uses it. The
 # operator selects the staging flow, then declines its ordinary plan prompt.
 out=$(HOME="$tmp/home" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
-  python3 - "$get" "$stubs:$base" <<'PY'
+  python3 - "$get" "$stubs:$base" 2>&1 <<'PY'
 import errno, os, pty, select, signal, sys, time
 
 script, path = sys.argv[1:]
@@ -325,7 +325,7 @@ _, status = os.waitpid(pid, 0)
 sys.stdout.buffer.write(output)
 sys.exit(os.waitstatus_to_exitcode(status))
 PY
-  2>&1) || :
+) || :
 grep -Fq 'Welcome to StePanel' <<<"$out"
 grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
 [[ ! -s $log ]]
