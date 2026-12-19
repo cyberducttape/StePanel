@@ -14,19 +14,19 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current-source stabilization follow-up (2026-12-19):** The current source
-`dc64d6ed` passed CI, CodeQL, the default Ubuntu installed-host smoke, and the
-local repository production gate. The six-host Ubuntu/AlmaLinux/Rocky install
-matrix passed on immediately preceding source `b63afeb8`. The full eight-case
-v0.6.0/v0.7.0 N-1 matrix passed on `e8eb3d1c`, including both QEMU filesystem
-migration guest-loss recoveries with direct-sync storage. The only changes
-after those two matrices were QEMU test durability and a fail-closed PHP-FPM
-assertion test; current-head CI and focused regressions passed those changes.
-This evidence does not establish trusted external HTTPS, public DNS, customer
-login from an external network, SFTP/backup continuity across rollback,
-repeated production recovery, or a certified capacity envelope. Production
-remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-dc64d6ed.md)
-for exact run links and scope.
+**Current-source stabilization follow-up (2026-12-19):** Source
+`c92b8fa2` passed CI and CodeQL. Its exact-source Ubuntu installed-host smoke
+is still running. The full eight-case v0.6.0/v0.7.0 N-1 matrix passed on
+`8511a073`, including both QEMU filesystem-migration guest-loss recoveries.
+The only later change is strict APT metadata retry handling in the separate
+root-to-admin bootstrap, covered by current-source CI. The six-host account
+recovery matrix and 500-site capacity profile are still running on
+`23cb6c53`; neither is counted as a pass. Public DNS, trusted external HTTPS,
+external customer login, repeated production recovery, mount-namespace
+compatibility across virtualization providers, physical power-loss behavior,
+and the certified capacity envelope remain unproven. Production remains
+**NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-c92b8fa2.md)
+for run links and limits.
 
 **Exact-source stabilization follow-up (2026-12-18):** Source
 `a2db4b17a8dfacd107bf795c0509f2abbbc2c228` passed hosted CI, CodeQL, the
