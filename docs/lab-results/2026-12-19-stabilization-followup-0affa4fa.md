@@ -20,7 +20,22 @@ checks passed before the commit. Exact-source hosted checks passed:
 
 The full eight-case [N-1 matrix 50491104151](https://github.com/cyberducttape/StePanel/actions/runs/50491104151) passed on `8511a073`; the later commits changed only the root-bootstrap APT retry and a test fixture, not the upgrade implementation or fixtures.
 
-The six-host recovery cohort [50485530630](https://github.com/cyberducttape/StePanel/actions/runs/50485530630) and 500-site KVM capacity profile [50485829481](https://github.com/cyberducttape/StePanel/actions/runs/50485829481) are still running on `23cb6c53`; no result is claimed.
+At publication, the six-host recovery cohort [50485530630](https://github.com/cyberducttape/StePanel/actions/runs/50485530630) and 500-site KVM capacity profile [50485829481](https://github.com/cyberducttape/StePanel/actions/runs/50485829481) were still running on `23cb6c53`.
+
+## Subsequent host-matrix result
+
+The six-host run later completed successfully. All six Ubuntu 24.04, AlmaLinux
+9, and Rocky Linux 9 Apache/Caddy jobs passed one installed recovery iteration,
+and each host log reports `userctl interruption smoke passed`. The
+`stepanel-userctl` implementation is unchanged between `23cb6c53` and current
+main. The smoke fixture itself was later hardened to require complete NSS
+enumeration before selecting a replacement private GID, so this run does not
+replace exact-source verification of that updated fixture. This is one
+cross-platform iteration, not repeated recovery certification.
+
+The original KVM capacity run remains in progress on `23cb6c53`. An updated
+500-site run that includes least-privilege database-backed PHP requests was
+queued against `50b7b842`; see the [capacity workload report](./2026-12-19-capacity-db-load-50b7b842.md).
 
 ## Remaining production limits
 

@@ -23,12 +23,23 @@ smoke passed the updated account interruption tests and WordPress recovery
 proof at **8,269 ms** RTO. These are individual disposable-host runs, not
 production RTO guarantees. The full eight-case v0.6.0/v0.7.0 N-1 matrix passed
 on `8511a073`, including both QEMU filesystem-migration guest-loss recoveries.
-The six-host account recovery matrix and 500-site capacity profile are still
-running on `23cb6c53`; neither is counted as a pass. Public DNS, trusted
-external HTTPS, external customer login, repeated production recovery,
+The six-host account recovery matrix [50485530630](https://github.com/cyberducttape/StePanel/actions/runs/50485530630)
+completed successfully on `23cb6c53`, with one installed recovery iteration for
+each Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 Apache/Caddy combination.
+All six interruption-smoke logs report success. The account lifecycle product
+code matches current main, while the smoke fixture subsequently received
+additional fail-closed NSS enumeration checks; this is useful cross-platform
+evidence, not an exact-latest-source repeat. The original 500-site KVM profile
+[50485829481](https://github.com/cyberducttape/StePanel/actions/runs/50485829481)
+is still running on `23cb6c53`. The new profile with concurrent database-backed
+PHP writes is queued as
+[50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
+on `50b7b842`. Neither capacity run is counted as a pass yet. Public DNS,
+trusted external HTTPS, external customer login, repeated production recovery,
 mount-namespace compatibility across virtualization providers, physical
-power-loss behavior, and the certified capacity envelope remain unproven.
+power-loss behavior, and a certified capacity envelope remain unproven.
 Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-0affa4fa.md)
+and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
 
 **Exact-source stabilization follow-up (2026-12-18):** Source
