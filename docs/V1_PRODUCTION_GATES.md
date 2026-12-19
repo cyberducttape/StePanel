@@ -63,9 +63,23 @@ safely. This is one disposable-host pass, not production certification. The
 reviewed [report](./lab-results/2026-12-19-installed-host-0da54bd0.md) records
 the details. The exact-source N-1 matrix
 ([50519957391](https://github.com/cyberducttape/StePanel/actions/runs/50519957391))
-and six-host installation matrix
+completed with seven of eight scenarios passing; the remaining v0.7.0 QEMU
+fixture reached its historical rollback step, where the historical installer
+encountered an unrelated apt lock held by Ubuntu's first-boot package activity.
+The harness was updated to wait for active package-manager transactions before
+starting the historical fixture. Its first rerun
+([50524292792](https://github.com/cyberducttape/StePanel/actions/runs/50524292792))
+then exposed an over-broad readiness check that mistook Ubuntu's persistent
+`unattended-upgrade-shutdown --wait-for-signal` service for an active package
+transaction. The check now waits on apt-daily services and actual apt-get/dpkg
+processes, without treating that shutdown waiter as a package transaction. The
+corrected exact-source rerun
+([50526060206](https://github.com/cyberducttape/StePanel/actions/runs/50526060206))
+is in progress; container upgrades and container interruption recovery have
+passed, while the four QEMU scenarios are still running. The six-host
+installation matrix
 ([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
-were still running when this update was prepared.
+completed successfully as recorded below.
 
 **Exact-product-source six-host install matrix (2026-12-19):** The full
 Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 matrix with Apache and Caddy
