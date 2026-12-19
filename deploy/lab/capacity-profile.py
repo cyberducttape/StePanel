@@ -358,20 +358,22 @@ def capacity_database_probe_source(engine, database, user, password):
                    "base64_decode('%s'), base64_decode('%s'));" %
                    (user_b64, password_b64, database_b64))
         setup = """if (($_GET['initialize'] ?? '') === '1') {
-$db->query('CREATE TABLE IF NOT EXISTS stepanel_capacity_probe (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, writes BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB');
+if (!$db->query('CREATE TABLE IF NOT EXISTS stepanel_capacity_probe (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, writes BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB')) { http_response_code(503); exit('database setup failed'); }
 }
-$db->query('INSERT INTO stepanel_capacity_probe (id, writes) VALUES (1, 1) ON DUPLICATE KEY UPDATE writes = writes + 1');
+if (!$db->query('INSERT INTO stepanel_capacity_probe (id, writes) VALUES (1, 1) ON DUPLICATE KEY UPDATE writes = writes + 1')) { http_response_code(503); exit('database write failed'); }
 $result = $db->query('SELECT writes FROM stepanel_capacity_probe WHERE id = 1');
+if (!$result) { http_response_code(503); exit('database read failed'); }
 $row = $result->fetch_assoc(); $writes = (int)$row['writes']; $db->close();"""
     elif engine == "postgresql":
         connect = ("$db = pg_connect('host=localhost dbname=' . base64_decode('%s') . "
                    "' user=' . base64_decode('%s') . ' password=' . base64_decode('%s') . ' connect_timeout=5');" %
                    (database_b64, user_b64, password_b64))
         setup = """if (($_GET['initialize'] ?? '') === '1') {
-pg_query($db, 'CREATE TABLE IF NOT EXISTS stepanel_capacity_probe (id SMALLINT PRIMARY KEY, writes BIGINT NOT NULL)');
+if (pg_query($db, 'CREATE TABLE IF NOT EXISTS stepanel_capacity_probe (id SMALLINT PRIMARY KEY, writes BIGINT NOT NULL)') === false) { http_response_code(503); exit('database setup failed'); }
 }
-pg_query($db, 'INSERT INTO stepanel_capacity_probe (id, writes) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET writes = stepanel_capacity_probe.writes + 1');
+if (pg_query($db, 'INSERT INTO stepanel_capacity_probe (id, writes) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET writes = stepanel_capacity_probe.writes + 1') === false) { http_response_code(503); exit('database write failed'); }
 $result = pg_query($db, 'SELECT writes FROM stepanel_capacity_probe WHERE id = 1');
+if ($result === false) { http_response_code(503); exit('database read failed'); }
 $row = pg_fetch_assoc($result); $writes = (int)$row['writes']; pg_close($db);"""
     else:
         raise ValueError(f"unsupported capacity database engine: {engine}")

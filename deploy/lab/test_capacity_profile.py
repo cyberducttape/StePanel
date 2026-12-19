@@ -61,6 +61,8 @@ class CapacityProbeTest(unittest.TestCase):
             self.assertIn(driver, source)
             self.assertIn(upsert, source)
             self.assertIn("CREATE TABLE IF NOT EXISTS", source)
+            self.assertIn("database write failed", source)
+            self.assertIn("database read failed", source)
             self.assertNotIn("Secret-Pass_123", source)
             self.assertIn("json_encode(['ok' => true, 'writes' => $writes])", source)
 
