@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 upgrade_smoke_error() {
-  local status=$1 line=$2
+  local status=$1 line=$2 command=$3
   trap - ERR
-  echo "upgrade smoke failed at line $line (status $status)" >&2
+  echo "upgrade smoke failed at line $line (status $status): $command" >&2
   exit "$status"
 }
-trap 'upgrade_smoke_error "$?" "$LINENO"' ERR
+trap 'upgrade_smoke_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
 # shellcheck source=upgrade-php-pool-check.sh
 . "$(dirname "${BASH_SOURCE[0]}")/upgrade-php-pool-check.sh"
@@ -541,12 +541,25 @@ if [[ -n $interrupt_at ]] || (( resume )); then
     cat /tmp/stepanel-interruption-refusal.log >&2
     exit 1
   fi
-  assert_populated_upgrade_fixture
-  upgrade_verify_interrupted_control_plane \
+  echo 'Verifying the existing customer site and database after interruption.'
+  if ! assert_populated_upgrade_fixture; then
+    echo 'Customer data verification failed before recovery acknowledgement.' >&2
+    exit 1
+  fi
+  echo 'Verifying the pre-upgrade control-plane database when one existed.'
+  if ! upgrade_verify_interrupted_control_plane \
     /var/lib/ste-panel/stepanel-control.db \
     "${legacy_control_plane_db_existed:-0}" \
-    "$candidate_root/stepanel"
-  printf 'ACKNOWLEDGE %s\ny\n' "$(basename -- "$interrupted_journal")" | "$candidate_root/stepanelctl" install acknowledge-recovery
+    "$candidate_root/stepanel"; then
+    echo 'Control-plane verification failed before recovery acknowledgement.' >&2
+    exit 1
+  fi
+  echo 'Acknowledging the explicitly reviewed interrupted installer journal.'
+  if ! printf 'ACKNOWLEDGE %s\ny\n' "$(basename -- "$interrupted_journal")" | \
+      "$candidate_root/stepanelctl" install acknowledge-recovery; then
+    echo 'Installer recovery acknowledgement failed.' >&2
+    exit 1
+  fi
   grep -q $'\trecovery\tacknowledged\t' "$interrupted_journal" || { echo 'recovery review was not recorded' >&2; exit 1; }
 fi
 
