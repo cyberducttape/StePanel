@@ -42,6 +42,19 @@ Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-s
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
 
+**N-1 guest-loss rerun (2026-12-19):** The eight-case matrix
+[50485533484](https://github.com/cyberducttape/StePanel/actions/runs/50485533484)
+had seven passing scenarios and one failing v0.7.0 QEMU guest-loss scenario.
+That scenario stopped because the harness's interrupted-journal reference was
+not durably saved before the guest was killed; its installer journal itself
+survived. The test had regressed when the sync-before-ready operation was
+removed. Current main restores that sync and has a static ordering guard. The
+full matrix is rerunning on `18df36aa` as
+[50506844883](https://github.com/cyberducttape/StePanel/actions/runs/50506844883);
+no result is claimed yet. This is separate from the prior all-eight-pass
+matrix on `8511a073`. See the
+[guest-loss follow-up](./lab-results/2026-12-19-upgrade-qemu-fixture-regression-23cb6c53.md).
+
 **Exact-source stabilization follow-up (2026-12-18):** Source
 `a2db4b17a8dfacd107bf795c0509f2abbbc2c228` passed hosted CI, CodeQL, the
 Ubuntu 24.04 Caddy/MariaDB installed-host smoke, and all eight v0.6.0/v0.7.0
