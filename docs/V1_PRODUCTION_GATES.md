@@ -67,6 +67,17 @@ and six-host installation matrix
 ([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
 were still running when this update was prepared.
 
+**Exact-product-source six-host install matrix (2026-12-19):** The full
+Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 matrix with Apache and Caddy
+([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
+completed successfully on product source `0da54bd0`. All six disposable hosts
+passed installation, one recovery-matrix iteration, and account lifecycle
+interruption testing. Database-backed WordPress recovery measured 3.793–8.999
+seconds. Public DNS, trusted HTTPS, and external login remained pending; the
+hosts had no project quota enforcement. This is one iteration per host, not
+repeated or physical-host certification. See the reviewed
+[six-host report](./lab-results/2026-12-19-six-host-install-0da54bd0.md).
+
 **Current-source installed-host verification (2026-12-19):** Installation
 smoke [50505108341](https://github.com/cyberducttape/StePanel/actions/runs/50505108341)
 passed on source `50b7b842e794c3f30a99f9164eec9256369e1f38` (Ubuntu 24.04,
