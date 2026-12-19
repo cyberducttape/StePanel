@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-18
+**Last Updated:** 2026-12-19
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -13,6 +13,20 @@ historical and must not be treated as current approval.
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
+
+**Current-source stabilization follow-up (2026-12-19):** The current source
+`dc64d6ed` passed CI, CodeQL, the default Ubuntu installed-host smoke, and the
+local repository production gate. The six-host Ubuntu/AlmaLinux/Rocky install
+matrix passed on immediately preceding source `b63afeb8`. The full eight-case
+v0.6.0/v0.7.0 N-1 matrix passed on `e8eb3d1c`, including both QEMU filesystem
+migration guest-loss recoveries with direct-sync storage. The only changes
+after those two matrices were QEMU test durability and a fail-closed PHP-FPM
+assertion test; current-head CI and focused regressions passed those changes.
+This evidence does not establish trusted external HTTPS, public DNS, customer
+login from an external network, SFTP/backup continuity across rollback,
+repeated production recovery, or a certified capacity envelope. Production
+remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-dc64d6ed.md)
+for exact run links and scope.
 
 **Exact-source stabilization follow-up (2026-12-18):** Source
 `a2db4b17a8dfacd107bf795c0509f2abbbc2c228` passed hosted CI, CodeQL, the
