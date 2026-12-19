@@ -89,6 +89,16 @@ queued, installed-host run `50547198716` pending, and large KVM capacity run
 `50546623223` pending when checked; repository tests do not close these
 installed-host or operational P0 gates. Production remains **NO-GO**.
 
+**Repository gate rerun (2026-12-19, exact source `a2630c52`):** The full
+production gate passed again after the broker `cmp` portability fix and the
+dash-compatible preflight test fix. All race shards, repository recovery
+drills, and 200-site mixed load passed; the [exact-source report](./lab-results/2026-12-19-repository-production-gate-a2630c52.md)
+records coverage, timings, and limits. Hosted CI run `50550949532` was still
+running, N-1 run `50550976086` queued, and large Rocky KVM run `50550978486`
+pending at the time checked. These results do not close installed-host,
+upgrade, external connectivity, or operational P0 gates. Production remains
+**NO-GO**.
+
 **Latest exact-source installed-host smoke (2026-12-19):** Source
 `0da54bd0fdb2b619018441c0b79ff9918bbecce8` passed CI integration
 ([50519910347](https://github.com/cyberducttape/StePanel/actions/runs/50519910347)),
