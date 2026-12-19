@@ -62,9 +62,18 @@ install_journal_record() {
   detail=${detail//$'\n'/ }
   detail=${detail:0:240}
   timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '%s\t%s\t%s\t%s\t%s\n' "$timestamp" "$phase" "$status" "$recovery" "$detail" >> "$JOURNAL_FILE"
-  chmod 0600 "$JOURNAL_FILE"
-  sync -f "$JOURNAL_FILE"
+  if ! printf '%s\t%s\t%s\t%s\t%s\n' "$timestamp" "$phase" "$status" "$recovery" "$detail" >> "$JOURNAL_FILE"; then
+    echo "Could not append installer journal record to $JOURNAL_FILE." >&2
+    return 1
+  fi
+  if ! chmod 0600 -- "$JOURNAL_FILE"; then
+    echo "Could not secure installer journal $JOURNAL_FILE." >&2
+    return 1
+  fi
+  if ! sync -f -- "$JOURNAL_FILE"; then
+    echo "Could not durably sync installer journal $JOURNAL_FILE." >&2
+    return 1
+  fi
   if [[ -n ${INSTALL_STATE_UPDATER:-} ]]; then
     python3 "$INSTALL_STATE_UPDATER" "$JOURNAL_FILE" \
       "${INSTALL_RESUME_INSTALLER:-}" "${INSTALL_RESUME_SETTINGS:-}" || \
