@@ -51,6 +51,28 @@ Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-s
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
 
+**Current stabilization work (2026-12-19, source `c242a132`):** The account
+broker now runs a disposable bind-mount/unmount self-test as `ExecStartPre`
+inside the actual broker unit sandbox; the earlier installer preflight retains
+systemd diagnostics and is explicitly preliminary. Capacity validation now
+checks a representative PHP route and least-privilege database write/read
+before creating the remaining sites. SELinux relabeling verifies an active
+`selinuxfs` mount, and capacity runs collect `iostat`, `vmstat`, `pidstat`,
+socket, cgroup, and PSI samples. The quota smoke requires the write failure to
+be `EDQUOT`. Targeted local contract tests pass, but exact-source host evidence
+is pending: CI run [50546449410](https://github.com/cyberducttape/StePanel/actions/runs/50546449410),
+installed-host run [50546449543](https://github.com/cyberducttape/StePanel/actions/runs/50546449543),
+and the large KVM capacity run
+[50546623223](https://github.com/cyberducttape/StePanel/actions/runs/50546623223)
+have not completed. The earlier capacity run [50537628115](https://github.com/cyberducttape/StePanel/actions/runs/50537628115)
+is still running from source `a6db97b1`; it does not exercise these changes.
+The failed run [50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
+spent 9,249 seconds creating 500 sites and 1,500 aliases before the PHP
+database fixture returned the placeholder page. Its captured journals contain
+no AVC denial, so SELinux labeling remains a hypothesis rather than an
+established root cause. None of these changes alters the production **NO-GO**
+decision.
+
 **Latest exact-source installed-host smoke (2026-12-19):** Source
 `0da54bd0fdb2b619018441c0b79ff9918bbecce8` passed CI integration
 ([50519910347](https://github.com/cyberducttape/StePanel/actions/runs/50519910347)),
