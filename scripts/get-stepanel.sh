@@ -850,6 +850,8 @@ confirm_bootstrap_plan() {
   local answer
   if [[ -n $bootstrap_input_fd ]]; then
     read -r -u "$bootstrap_input_fd" -p 'Continue with these bootstrap steps? [y/N]: ' answer || answer=
+    exec {bootstrap_input_fd}<&-
+    bootstrap_input_fd=''
   else
     read -r -p 'Continue with these bootstrap steps? [y/N]: ' answer <"$tty" || answer=
   fi
