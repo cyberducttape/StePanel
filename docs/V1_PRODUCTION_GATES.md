@@ -16,7 +16,10 @@ record of each gate's status and remaining work.
 
 **Current-source stabilization follow-up (2026-12-19):** Source
 `c92b8fa2` passed CI and CodeQL. Its exact-source Ubuntu installed-host smoke
-is still running. The full eight-case v0.6.0/v0.7.0 N-1 matrix passed on
+passed, including installed recovery and account identity repair; the
+database-backed WordPress recovery proof measured **6,568 ms** RTO. This is a
+single disposable-host run and does not establish a production RTO. The full
+eight-case v0.6.0/v0.7.0 N-1 matrix passed on
 `8511a073`, including both QEMU filesystem-migration guest-loss recoveries.
 The only later change is strict APT metadata retry handling in the separate
 root-to-admin bootstrap, covered by current-source CI. The six-host account
