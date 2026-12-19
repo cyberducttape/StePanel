@@ -378,6 +378,14 @@ jobs:
             grep -Eq '^project quota on /var/www \(.*\) is on' <<<"$project_quota_state"
             grep -Eq '^user quota on /home \(.*\) is on' <<<"$home_user_quota_state"
           fi
+          account_quota_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage cismokecust)
+          IFS=$'\t' read -r quota_record quota_mount _ account_bytes_limit _ account_inode_limit <<<"$account_quota_state"
+          [[ $quota_record == quota_usage && -n $quota_mount &&
+             $account_bytes_limit == 10737418240 && $account_inode_limit == 200000 ]] || {
+            echo "Starter account quota did not persist across guest reboot: $account_quota_state" >&2
+            exit 1
+          }
+          echo "post-reboot Starter account quota: ${account_bytes_limit} bytes, ${account_inode_limit} inodes"
           REMOTE
           echo 'quota accounting and enforcement verified after abrupt QEMU loss'
           # shellcheck disable=SC2016
