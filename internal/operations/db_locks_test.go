@@ -15,7 +15,10 @@ func TestFencingTokenRejectsTakenOverLease(t *testing.T) {
 	dbA, dbB, cleanup := openTwoHandles(t)
 	defer cleanup()
 
-	locksA, err := NewDBLocks(dbA, "actor-a", 50*time.Millisecond)
+	// This lease is force-expired below. Keep its natural lifetime generous so
+	// race instrumentation or a busy CI runner cannot expire it before the
+	// initial assertion that the current token is valid.
+	locksA, err := NewDBLocks(dbA, "actor-a", 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
