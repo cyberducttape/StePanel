@@ -27,7 +27,7 @@ if install_php_curl_package pacman package_available >/dev/null 2>&1; then
 fi
 package_preflight_line=$(grep -n 'install_preflight_packages web_package_available' "$ROOT_DIR/install.sh" | cut -d: -f1)
 optional_package_preflight_line=$(grep -n 'install_preflight_optional_packages "\$PKG"' "$ROOT_DIR/install.sh" | cut -d: -f1)
-package_mutation_line=$(grep -n 'apt_update; apt-get install' "$ROOT_DIR/install.sh" | cut -d: -f1)
+package_mutation_line=$(grep -n 'install_apt_packages php php-cli php-fpm' "$ROOT_DIR/install.sh" | cut -d: -f1)
 (( optional_package_preflight_line < package_preflight_line && package_preflight_line < package_mutation_line ))
 grep -Fq 'PHP_CURL_PACKAGE=$(install_php_curl_package "$PKG" web_package_available 2>/dev/null)' "$ROOT_DIR/install.sh"
 grep -Fq '"$PHP_CURL_PACKAGE"' "$ROOT_DIR/install.sh"
@@ -65,7 +65,7 @@ mapfile -d '' -t dnf_optional < <(
 # actual unit rather than leave a false post-install action for
 # spamassassin.service.
 grep -Fq 'MAIL_SPAM_SERVICE=spamd' "$ROOT_DIR/install.sh"
-grep -Fq 'apt-get install -y exim4 dovecot-core dovecot-imapd spamd' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apt_packages exim4 dovecot-core dovecot-imapd spamd' "$ROOT_DIR/install.sh"
 ! grep -Fq 'MAIL_SPAM_SERVICE="spamassassin"' "$ROOT_DIR/install.sh"
 mapfile -d '' -t no_optional < <(
   install_preflight_optional_packages apt mariadb caddy 0 0 0 0 0 0 0
