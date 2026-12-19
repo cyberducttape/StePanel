@@ -113,6 +113,8 @@ for required_binary in stepanel stepanel-root stepanelctl; do
 done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
+# shellcheck source=deploy/lib/install-apt.sh
+. "$ROOT_DIR/deploy/lib/install-apt.sh"
 . "$ROOT_DIR/deploy/lib/install-setup-user.sh"
 . "$ROOT_DIR/deploy/lib/install-first-login.sh"
 # shellcheck source=deploy/lib/install-host-inventory.sh
@@ -996,7 +998,7 @@ apt_update() {
   done
   return 1
 }
-if [[ "$PKG" == "apt" ]]; then export DEBIAN_FRONTEND=noninteractive; apt_update; apt-get install -y php php-cli php-fpm "$DB_PHP_PACKAGE" "$PHP_CURL_PACKAGE" php-mbstring php-xml acl quota e2fsprogs xfsprogs tar gzip ca-certificates openssl curl git util-linux sudo logrotate nftables "$PROCPS_PACKAGE"
+if [[ "$PKG" == "apt" ]]; then export DEBIAN_FRONTEND=noninteractive; apt_update; install_apt_packages php php-cli php-fpm "$DB_PHP_PACKAGE" "$PHP_CURL_PACKAGE" php-mbstring php-xml acl quota e2fsprogs xfsprogs tar gzip ca-certificates openssl curl git util-linux sudo logrotate nftables "$PROCPS_PACKAGE"
 else
   # Rocky/Alma cloud images may ship the full curl package while minimal
   # images ship curl-minimal. They provide conflicting binaries, so do not
@@ -1037,19 +1039,19 @@ if (( UNSAFE_LAB == 0 )); then
 fi
 install_phase "installing selected web server: $WEB_SERVER"
 if [[ "$WEB_SERVER" == "apache" ]]; then
-  if [[ "$PKG" == "apt" ]]; then apt-get install -y apache2; APACHE_SERVICE=apache2; else dnf install -y httpd; APACHE_SERVICE=httpd; fi
+  if [[ "$PKG" == "apt" ]]; then install_apt_packages apache2; APACHE_SERVICE=apache2; else dnf install -y httpd; APACHE_SERVICE=httpd; fi
 elif [[ "$WEB_SERVER" == "openlitespeed" ]]; then
   LSWSCTRL="$(command -v lswsctrl 2>/dev/null || printf /usr/local/lsws/bin/lswsctrl)"
   if [[ ! -x "$LSWSCTRL" ]]; then
     web_package_available openlitespeed || { echo 'OpenLiteSpeed was selected but no configured repository provides it; configure the OpenLiteSpeed repository first.' >&2; exit 1; }
-    if [[ "$PKG" == "apt" ]]; then openlitespeed_install=(apt-get install -y openlitespeed); else openlitespeed_install=(dnf install -y openlitespeed); fi
+    if [[ "$PKG" == "apt" ]]; then openlitespeed_install=(install_apt_packages openlitespeed); else openlitespeed_install=(dnf install -y openlitespeed); fi
     "${openlitespeed_install[@]}" || { echo 'Installing OpenLiteSpeed failed; check the OpenLiteSpeed repository configuration and the package manager output above.' >&2; exit 1; }
   fi
   [[ -x "$LSWSCTRL" ]] || { echo 'OpenLiteSpeed was selected but lswsctrl is unavailable; configure the OpenLiteSpeed repository first.' >&2; exit 1; }
   APACHE_SERVICE=lsws
 else
   web_package_available caddy || { echo 'Caddy was selected but no configured repository provides it; configure the Caddy repository first.' >&2; exit 1; }
-  if [[ "$PKG" == "apt" ]]; then caddy_install=(apt-get install -y caddy); else caddy_install=(dnf install -y caddy); fi
+  if [[ "$PKG" == "apt" ]]; then caddy_install=(install_apt_packages caddy); else caddy_install=(dnf install -y caddy); fi
   "${caddy_install[@]}" || { echo 'Installing Caddy failed; check the Caddy repository configuration and the package manager output above.' >&2; exit 1; }
   command -v caddy >/dev/null 2>&1 || { echo 'Caddy was selected but the caddy executable is unavailable; configure the Caddy repository first.' >&2; exit 1; }
   [[ -x "$ROOT_DIR/caddy" ]] || { echo 'This StePanel release is missing its Caddy cache build.' >&2; exit 1; }
@@ -1094,12 +1096,12 @@ if [[ "$DB_ENGINE" == "postgresql" && "$PKG" == "dnf" && "$DB_VERSION" != "defau
 fi
 if [[ "$DB_VERSION" == "default" ]]; then
   if [[ "$PKG" == "apt" ]]; then
-    if [[ "$DB_ENGINE" == "postgresql" ]]; then apt-get install -y postgresql postgresql-contrib; else apt-get install -y "$DB_PACKAGE"; fi
+    if [[ "$DB_ENGINE" == "postgresql" ]]; then install_apt_packages postgresql postgresql-contrib; else install_apt_packages "$DB_PACKAGE"; fi
   else
     dnf install -y "$DB_PACKAGE"
   fi
 elif [[ "$PKG" == "apt" ]]; then
-  apt-get install -y "$DB_PACKAGE=$DB_VERSION"
+  install_apt_packages "$DB_PACKAGE=$DB_VERSION"
 elif [[ "$DB_ENGINE" == "postgresql" ]]; then
   # The selected AppStream module controls the PostgreSQL server package
   # version; the RPM itself remains named postgresql-server.
@@ -1111,7 +1113,7 @@ if [[ "$INSTALL_DB_ADMIN" == "1" ]]; then
   if [[ "$DB_ENGINE" == "postgresql" ]]; then DB_ADMIN_PACKAGE=phppgadmin; DB_ADMIN_PATH=/usr/share/phppgadmin; else DB_ADMIN_PACKAGE=phpmyadmin; DB_ADMIN_PATH=/usr/share/phpmyadmin; fi
   if [[ "$PKG" == "apt" ]]; then
     dpkg-query -W "$DB_ADMIN_PACKAGE" >/dev/null 2>&1 || apt-cache show "$DB_ADMIN_PACKAGE" >/dev/null 2>&1 || { echo "$DB_ADMIN_PACKAGE is unavailable; enable the distribution repository that provides it." >&2; exit 1; }
-    apt-get install -y "$DB_ADMIN_PACKAGE"
+    install_apt_packages "$DB_ADMIN_PACKAGE"
   else
     if [[ "$DB_ADMIN_PACKAGE" == "phpmyadmin" ]]; then DB_ADMIN_PACKAGE=phpMyAdmin; DB_ADMIN_PATH=/usr/share/phpMyAdmin; else DB_ADMIN_PATH=/usr/share/phpPgAdmin; fi
     rpm -q "$DB_ADMIN_PACKAGE" >/dev/null 2>&1 || dnf --quiet list --available "$DB_ADMIN_PACKAGE" >/dev/null 2>&1 || { echo "$DB_ADMIN_PACKAGE is unavailable; enable a trusted repository such as EPEL that provides it." >&2; exit 1; }
@@ -1203,7 +1205,7 @@ install_mail_stack() {
   local service
   if [[ "$PKG" == "apt" ]]; then
     export DEBIAN_FRONTEND=noninteractive
-    apt-get install -y exim4 dovecot-core dovecot-imapd spamd
+    install_apt_packages exim4 dovecot-core dovecot-imapd spamd
   else
     dnf install -y exim dovecot spamassassin
   fi
@@ -1238,7 +1240,7 @@ install_ftp_stack() {
   fi
   if [[ "$PKG" == "apt" ]]; then
     export DEBIAN_FRONTEND=noninteractive
-    apt-get install -y vsftpd
+    install_apt_packages vsftpd
     config="/etc/vsftpd.conf"
   else
     dnf install -y vsftpd
@@ -1340,7 +1342,7 @@ fi
 configure_modsecurity() {
   local apache_conf modsec_conf audit_log crs_load backup apache_backup
   if [[ "$PKG" == "apt" ]]; then
-    apt-get install -y libapache2-mod-security2 modsecurity-crs
+    install_apt_packages libapache2-mod-security2 modsecurity-crs
     a2enmod security2 >/dev/null
     apache_conf="/etc/apache2/conf-available/stepanel-modsecurity.conf"
     modsec_conf="/etc/modsecurity/stepanel.conf"
@@ -1761,11 +1763,11 @@ if [[ "$INSTALL_WPCLI" == "1" ]]; then
   fi
 fi
 if [[ "$INSTALL_SECURITY" == "1" ]]; then
-  if [[ "$PKG" == "apt" ]]; then apt-get install -y clamav clamav-daemon inotify-tools; else dnf install -y clamav clamav-update inotify-tools; fi
+  if [[ "$PKG" == "apt" ]]; then install_apt_packages clamav clamav-daemon inotify-tools; else dnf install -y clamav clamav-update inotify-tools; fi
   install -d -m 0700 "$DATA_DIR/quarantine"
 fi
 if [[ "$INSTALL_TLS" == "1" && "$WEB_SERVER" == "apache" ]]; then
-  if [[ "$PKG" == "apt" ]]; then apt-get install -y certbot python3-certbot-apache; else dnf install -y certbot python3-certbot-apache; fi
+  if [[ "$PKG" == "apt" ]]; then install_apt_packages certbot python3-certbot-apache; else dnf install -y certbot python3-certbot-apache; fi
 fi
 install -m 0755 "$ROOT_DIR/stepanel" "$APP_DIR/stepanel"
 install -m 0755 -o root -g root "$ROOT_DIR/stepanel-root" /usr/local/sbin/stepanel-root

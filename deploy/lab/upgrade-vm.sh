@@ -141,7 +141,11 @@ echo "guest killed during the candidate installer phase $guest_loss_at; booting 
 start_guest
 booted=0
 for _ in $(seq 1 120); do
-  if guest 20s 'sudo systemctl is-system-running --wait >/dev/null 2>&1; test ! -e /run/stepanel-upgrade-guest-loss-ready'; then booted=1; break; fi
+  # A whole-guest interruption can leave StePanel's service units degraded
+  # until the installer resumes and finishes its filesystem migration. The
+  # recovery smoke must run in that state, so require systemd and SSH to be up
+  # while accepting both running and degraded boot states.
+  if guest 20s 'state=$(sudo systemctl is-system-running --wait 2>/dev/null || true); { [ "$state" = running ] || [ "$state" = degraded ]; } && test ! -e /run/stepanel-upgrade-guest-loss-ready'; then booted=1; break; fi
   sleep 5
 done
 (( booted )) || { echo 'guest did not boot again after the loss' >&2; exit 1; }
