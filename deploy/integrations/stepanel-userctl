@@ -405,10 +405,10 @@ account_primary_gid_exists() {
   account_snapshot_contains 4 "$1" "$2" passwd
 }
 
-# partial_group_removable USER succeeds for the group useradd --user-group
-# writes before its user, left without that user: the creation marker exists,
-# no passwd entry has the name, and the group has a regular GID, no members
-# and is nobody's primary group.
+# partial_group_removable USER succeeds for the private group created by
+# account-ensure before its useradd call: a persisted phase reserves this
+# exact GID, no passwd entry has the name, and the group has no members or
+# primary-GID references.
 partial_group_removable() {
   local user=$1 entry gid members record expected_gid expected_group passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 1
