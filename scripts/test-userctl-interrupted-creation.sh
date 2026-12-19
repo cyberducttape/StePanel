@@ -225,6 +225,10 @@ printf 'acct:x:%s:%s:StePanel hosting account %s:%s/acct:/usr/sbin/nologin\n' \
 partial_account_removable acct || fail 'tokened creation cannot recover after its private group vanished'
 repair_interrupted_creation acct 2>/dev/null
 [[ ! -s $passwd_db && ! -e $account_creation_markers/acct ]] || fail 'tokened partial account was not removed'
+reset; begin_account_creation acct; advance_account_creation acct group-pending
+repair_interrupted_creation acct
+[[ ! -e $account_creation_markers/acct && ! -s $group_db && ! -s $passwd_db &&
+   ! -e $stepanel_home_root/acct ]] || fail 'empty group-pending recovery did not retire the journal safely'
 reset; marker acct
 printf 'create %s\n' 11111111111111111111111111111111 > "$account_creation_markers/acct"
 begin_account_creation acct

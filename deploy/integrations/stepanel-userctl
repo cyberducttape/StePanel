@@ -693,11 +693,20 @@ repair_interrupted_creation() {
     fi
   fi
   passwd_entries=$(account_passwd_inventory) || return 1
+  group_entries=$(account_group_inventory) || return 1
   user_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
+  group_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
   if account_deletion_marker "$user" && [[ -z $user_entry ]]; then
     remove_deleted_home "$user" || return 1
     remains=$(account_deletion_remains "$user") || return 1
     if [[ -z $remains ]]; then complete_account_deletion "$user"; fi
+  elif [[ -n $phase && -z $user_entry && -z $group_entry &&
+          ! -e $stepanel_home_root/$user && ! -L $stepanel_home_root/$user ]]; then
+    # A kill can occur after recording the next operation but before it
+    # creates anything (for example group-pending before groupadd). The
+    # account-ensure path starts a fresh reservation, so retire this journal
+    # only after independently confirming every owned artifact is absent.
+    finish_account_creation "$user" || return 1
   fi
 }
 
