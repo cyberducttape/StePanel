@@ -11,9 +11,10 @@ leaves the panel at 127.0.0.1:8090 with known lab credentials). It:
      creates CAPACITY_ACCOUNTS customer accounts (one per five sites by
      default, the envelope's 100 for 500 sites) that own those sites;
   2. for CAPACITY_DURATION seconds, sends customer traffic to every domain,
-     continuously probes the administrative API, and runs logged-in customer
-     probes that time tenant-scoped API calls and check that each customer
-     sees exactly its own sites;
+     performs concurrent committed database writes through a least-privilege
+     PHP site, continuously probes the administrative API, and runs logged-in
+     customer probes that time tenant-scoped API calls and check that each
+     customer sees exactly its own sites;
   3. a quarter of the way in, starts two heavy customer operations at once
      (backups of large incompressible sites) and measures their queue wait
      and duration; meanwhile CAPACITY_SCHEDULED_SITES sites carry backup
@@ -73,6 +74,8 @@ DOMAINS = int(os.environ.get("CAPACITY_DOMAINS", 4 * SITES))
 ACCOUNT_SITE_LIMIT = 5
 ACCOUNTS = int(os.environ.get("CAPACITY_ACCOUNTS", SITES // ACCOUNT_SITE_LIMIT))
 CUSTOMER_PROBES = int(os.environ.get("CAPACITY_CUSTOMER_PROBES", "4"))
+DATABASE_CLIENTS = int(os.environ.get("CAPACITY_DATABASE_CLIENTS", "2"))
+DATABASE_INTERVAL = float(os.environ.get("CAPACITY_DATABASE_INTERVAL", "0.25"))
 SCHEDULED_SITES = int(os.environ.get("CAPACITY_SCHEDULED_SITES", "5"))
 SCHEDULE_MINUTES = int(os.environ.get("CAPACITY_SCHEDULE_MINUTES", "5"))
 RESTART = os.environ.get("CAPACITY_RESTART", "1") == "1"
@@ -343,6 +346,51 @@ def retain_slowest_site_sample(samples, sample, limit=20):
     samples.append(sample)
     samples.sort(key=lambda item: item["latency_ms"], reverse=True)
     del samples[limit:]
+
+
+def capacity_database_probe_source(engine, database, user, password):
+    """Return a bounded PHP request that commits and reads one database row."""
+    import base64
+    values = [base64.b64encode(value.encode()).decode() for value in (database, user, password)]
+    database_b64, user_b64, password_b64 = values
+    if engine in ("mysql", "mariadb"):
+        connect = ("$db = new mysqli('localhost', base64_decode('%s'), "
+                   "base64_decode('%s'), base64_decode('%s'));" %
+                   (user_b64, password_b64, database_b64))
+        setup = """if (($_GET['initialize'] ?? '') === '1') {
+$db->query('CREATE TABLE IF NOT EXISTS stepanel_capacity_probe (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, writes BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB');
+}
+$db->query('INSERT INTO stepanel_capacity_probe (id, writes) VALUES (1, 1) ON DUPLICATE KEY UPDATE writes = writes + 1');
+$result = $db->query('SELECT writes FROM stepanel_capacity_probe WHERE id = 1');
+$row = $result->fetch_assoc(); $writes = (int)$row['writes']; $db->close();"""
+    elif engine == "postgresql":
+        connect = ("$db = pg_connect('host=localhost dbname=' . base64_decode('%s') . "
+                   "' user=' . base64_decode('%s') . ' password=' . base64_decode('%s') . ' connect_timeout=5');" %
+                   (database_b64, user_b64, password_b64))
+        setup = """if (($_GET['initialize'] ?? '') === '1') {
+pg_query($db, 'CREATE TABLE IF NOT EXISTS stepanel_capacity_probe (id SMALLINT PRIMARY KEY, writes BIGINT NOT NULL)');
+}
+pg_query($db, 'INSERT INTO stepanel_capacity_probe (id, writes) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET writes = stepanel_capacity_probe.writes + 1');
+$result = pg_query($db, 'SELECT writes FROM stepanel_capacity_probe WHERE id = 1');
+$row = pg_fetch_assoc($result); $writes = (int)$row['writes']; pg_close($db);"""
+    else:
+        raise ValueError(f"unsupported capacity database engine: {engine}")
+    failure_check = "if ($db->connect_errno) { http_response_code(503); exit('database connect failed'); }" if engine in ("mysql", "mariadb") else "if ($db === false) { http_response_code(503); exit('database connect failed'); }"
+    return "<?php\nheader('Content-Type: application/json');\n" + connect + "\n" + failure_check + "\n" + setup + "\n" + "echo json_encode(['ok' => true, 'writes' => $writes]);\n"
+
+
+def parse_capacity_database_response(status, detail):
+    """Parse a successful DB-backed PHP response, rejecting false observations."""
+    if not 200 <= status < 300:
+        return None
+    try:
+        _headers, body = detail.split("\r\n\r\n", 1)
+        response = json.loads(body)
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(response, dict) or response.get("ok") is not True or type(response.get("writes")) is not int:
+        return None
+    return response
 
 
 def window_latencies(results, inside, begin, end):
@@ -678,6 +726,8 @@ class Sampler(threading.Thread):
 def main():
     if not PASSWORD or not TOTP_SECRET:
         raise SystemExit("STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET must come from the disposable install run")
+    if DATABASE_CLIENTS < 1 or DATABASE_INTERVAL <= 0:
+        raise SystemExit("CAPACITY_DATABASE_CLIENTS must be positive and CAPACITY_DATABASE_INTERVAL must be greater than zero")
     started_at = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     panel = Panel()
@@ -708,6 +758,29 @@ def main():
         os.chown(os.path.join(docroot, "payload.bin"), owner.st_uid, owner.st_gid)
         heavy.append(name)
     site_names = [f"cap-{index:03d}" for index in range(SITES)]
+    database_status, database_inventory = panel.call("GET", "/api/databases")
+    if database_status != 200 or not isinstance(database_inventory, dict):
+        raise SystemExit(f"capacity database inventory: HTTP {database_status} {database_inventory!r}")
+    database_engine = database_inventory.get("engine")
+    if database_engine not in ("mysql", "mariadb", "postgresql"):
+        raise SystemExit(f"unsupported capacity database engine: {database_engine!r}")
+    database_name = "cap_capacity_probe"
+    database_user = "cap_capacity_probe"
+    database_password = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
+    database_status, database_result = panel.call("POST", "/api/databases", {
+        "name": database_name, "user": database_user, "site": "cap-000",
+        "password": database_password,
+    })
+    if database_status != 201:
+        raise SystemExit(f"provision capacity database: HTTP {database_status} {database_result!r}")
+    database_probe_path = os.path.join(static_docroot, "stepanel-capacity-db.php")
+    database_owner = os.stat(static_docroot)
+    with open(database_probe_path, "w", encoding="utf-8") as handle:
+        handle.write(capacity_database_probe_source(database_engine, database_name,
+                                                    database_user, database_password))
+    os.chown(database_probe_path, database_owner.st_uid, database_owner.st_gid)
+    os.chmod(database_probe_path, 0o600)
+    database_domain = "cap-000.localhost"
     aliases = alias_domains(site_names, DOMAINS)
     for count, (name, domain) in enumerate(aliases, 1):
         add_route(panel, name, domain)
@@ -723,6 +796,12 @@ def main():
     if unserved:
         raise SystemExit(f"{len(unserved)} of {len(domains)} domains are not served: {unserved[:5]}")
     log(f"all {len(domains)} domains answered")
+    database_status, _, database_detail, _ = site_get(
+        database_domain, "/stepanel-capacity-db.php?initialize=1")
+    initial_database_response = parse_capacity_database_response(database_status, database_detail)
+    if not initial_database_response or initial_database_response["writes"] != 1:
+        raise SystemExit(f"initial database-backed PHP request failed: HTTP {database_status} {database_detail[:300]}")
+    log(f"database-backed PHP request initialized a least-privilege {database_engine} fixture")
     account_plan = plan_accounts(site_names, ACCOUNTS, ACCOUNT_SITE_LIMIT)
     account_credentials = {}
     for count, (username, owned) in enumerate(account_plan.items(), 1):
@@ -769,6 +848,7 @@ def main():
     sampler.start()
     lock = threading.Lock()
     site_results, site_failures, admin_results, admin_failures = [], [], {}, []
+    database_results, database_failures, database_write_counts = [], [], []
     slow_site_samples = []
     runtime_metric_samples = []
     customer_results, customer_failures, isolation_failures = {}, [], []
@@ -813,6 +893,22 @@ def main():
                                                        for key, value in timings.items() if key.endswith("_s")},
                                           "runtime_evidence": runtime_evidence,
                                           "detail": detail})
+
+    def database_client():
+        while not stop.is_set():
+            status, seconds, detail, _timings = site_get(
+                database_domain, "/stepanel-capacity-db.php")
+            completed_at = time.time()
+            response = parse_capacity_database_response(status, detail)
+            valid = response is not None and response["writes"] > 1
+            with lock:
+                database_results.append((completed_at, status if valid else 500, seconds))
+                if valid:
+                    database_write_counts.append(response["writes"])
+                if not valid and len(database_failures) < 50:
+                    database_failures.append({"t": round(completed_at - measurement_started, 1),
+                                              "status": status, "detail": detail[:300]})
+            stop.wait(DATABASE_INTERVAL)
 
     def admin_probe():
         probe = Panel()
@@ -901,6 +997,8 @@ def main():
             stop.wait(1)
 
     threads = [threading.Thread(target=site_client, daemon=True) for _ in range(CLIENTS)]
+    threads.extend(threading.Thread(target=database_client, daemon=True)
+                   for _ in range(DATABASE_CLIENTS))
     threads.extend(threading.Thread(target=customer_probe, args=probe, daemon=True) for probe in customer_sessions)
     threads.append(threading.Thread(target=admin_probe, daemon=True))
     threads.append(threading.Thread(target=static_probe, daemon=True))
@@ -1066,6 +1164,22 @@ def main():
             "phase_latency_during_heavy": summarize_phases(phase_window(site_results, True)),
             "slow_success_samples": slow_site_samples,
         },
+        "database_backed_php": {
+            "engine": database_engine,
+            "clients": DATABASE_CLIENTS,
+            "interval_s": DATABASE_INTERVAL,
+            "total": len(database_results),
+            "errors": sum(1 for (_, status, _) in database_results
+                          if not 200 <= status < 400),
+            "errors_outside_restart_window": errors_outside_windows(
+                database_results, restart_windows),
+            "confirmed_committed_writes": len(database_write_counts),
+            "max_write_counter_observed": max(database_write_counts, default=1),
+            "latency_s": summarize([seconds for (_, _, seconds) in database_results]),
+            "status_counts": dict(sorted(Counter(status for (_, status, _)
+                                                  in database_results).items())),
+            "error_samples": database_failures,
+        },
         "admin": {path: {
             "errors": sum(1 for (_, status, _) in results if not 200 <= status < 400),
             "baseline": summarize(window(results, False)),
@@ -1186,6 +1300,13 @@ def main():
         for failure in admin_failures[:20]:
             print(f"| {failure['t']} | {failure['path']} | {failure['status']} | {failure['detail'][:200].replace('|', '/')} |")
     print(f"\nTenant isolation: {len(customer_sessions)} customer probe(s); {len(isolation_failures)} listing(s) differed from the account's own sites.")
+    database_report = report["database_backed_php"]
+    print(f"\nDatabase-backed PHP: {database_report['engine']}, {database_report['clients']} client(s), "
+          f"{database_report['confirmed_committed_writes']} confirmed commits "
+          f"(counter {database_report['max_write_counter_observed']}), {database_report['errors']} failed request(s) "
+          f"({database_report['errors_outside_restart_window']} outside the panel restart window).")
+    for failure in database_failures[:20]:
+        print(f"- t={failure['t']}s HTTP {failure['status']}: {failure['detail'][:200]}")
     for failure in isolation_failures[:20]:
         print(f"- t={failure['t']}s {failure['account']} {failure['path']}: {failure['difference']}")
     if customer_failures:
@@ -1207,6 +1328,8 @@ def main():
     admin_errors = sum(errors_outside_windows(results, restart_windows) for results in admin_results.values())
     customer_errors = sum(errors_outside_windows(results, restart_windows) for results in customer_results.values())
     failed = (report["site_requests"]["errors"] or admin_errors or customer_errors or isolation_failures
+              or database_report["errors_outside_restart_window"]
+              or database_report["confirmed_committed_writes"] < 1
               or any(j["state"] != "completed" for j in report["heavy_operations"])
               or restart_report["error"] or scheduled_problems)
     sys.exit(1 if failed else 0)
