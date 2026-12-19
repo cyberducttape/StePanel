@@ -73,6 +73,11 @@ no AVC denial, so SELinux labeling remains a hypothesis rather than an
 established root cause. None of these changes alters the production **NO-GO**
 decision.
 
+Follow-up source `b47a23cd` adds SELinux label, AVC, and per-site PHP-FPM
+diagnostic capture when the capacity probe fails; its monitor lifecycle test
+also verifies that all spawned collectors stop and the measured command's exit
+status is preserved. These follow-up tests have not yet completed hosted CI.
+
 **Latest exact-source installed-host smoke (2026-12-19):** Source
 `0da54bd0fdb2b619018441c0b79ff9918bbecce8` passed CI integration
 ([50519910347](https://github.com/cyberducttape/StePanel/actions/runs/50519910347)),
