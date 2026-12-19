@@ -17,6 +17,14 @@ install_journal_validate_directory() {
   }
 }
 
+install_journal_sync_directory() {
+  local directory=$1
+  sync -f -- "$directory" || {
+    echo "Could not durably sync installer journal directory $directory." >&2
+    return 1
+  }
+}
+
 install_journal_init() {
   local directory owner mode ancestor
   local -a path_components=(/var /var/lib /var/lib/stepanel)
@@ -35,6 +43,11 @@ install_journal_init() {
     echo 'Installer journal must be root-owned and inaccessible to group/other users.' >&2
     return 1
   }
+  # The journal file is created immediately before this validation. Sync its
+  # containing directory before any mutating phase can start, so a hard guest
+  # loss cannot discard the new journal's directory entry while retaining the
+  # installer changes it is meant to describe.
+  install_journal_sync_directory "$directory"
 }
 
 install_journal_record() {
