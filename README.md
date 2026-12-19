@@ -74,6 +74,12 @@ availability is not on the 1.0 roadmap.
 
 Pick one. Each is a single command.
 
+**Bootstrap trust:** The one-line commands below download and immediately run
+`get-stepanel.sh` from mutable `main`. For a path that verifies the bootstrap
+itself before execution, use the [commit-specific, attested Edge bootstrap](docs/INSTALLATION.md#verify-the-bootstrap-before-running-it).
+The Edge application bundle is independently verified by the bootstrap, but
+that later check does not authenticate the script that was already running.
+
 | I want to… | Run this | What happens |
 | --- | --- | --- |
 | Choose a next step interactively | `curl -fsSL https://raw.githubusercontent.com/cyberducttape/StePanel/main/scripts/get-stepanel.sh | bash` | Offers a read-only compatibility check, local demo, tested staging install, advanced options, or quit. It requires a terminal and makes no changes before the selected flow's normal confirmations. |
