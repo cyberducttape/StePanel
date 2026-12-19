@@ -81,7 +81,9 @@ CI integration run exposed a race-test fixture with a 50 ms lease that could
 expire before its initial validity assertion. The fixture now uses a five
 second lease and explicitly expires it for takeover; 100 targeted race runs
 and the full `internal/operations` race suite passed locally. The current-source
-CI rerun is still in progress. The six-host
+CI integration [50528352493](https://github.com/cyberducttape/StePanel/actions/runs/50528352493)
+and CodeQL [50528352521](https://github.com/cyberducttape/StePanel/actions/runs/50528352521)
+passed on test-fix commit `c5a6ada3`. The six-host
 installation matrix
 ([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
 completed successfully as recorded below.
