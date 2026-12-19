@@ -45,4 +45,15 @@ fi
 # v0.6 pools did not carry the v0.7 flag pair, but the assertion must still
 # inspect an actual non-linked pool rather than vacuously succeed.
 upgrade_assert_legacy_php_pool_migrated shop 0.6.0 "$valid"
+
+failbin="$work/failbin"
+mkdir -p "$failbin"
+cat > "$failbin/grep" <<'GREP'
+#!/usr/bin/env bash
+exit 2
+GREP
+chmod 0700 "$failbin/grep"
+if PATH="$failbin:$PATH" upgrade_assert_legacy_php_pool_migrated shop 0.6.0 "$valid" 2>/dev/null; then
+  fail 'a pool inspection failure was interpreted as a migrated pool'
+fi
 echo 'historical PHP-FPM upgrade assertion rejects missing, linked, duplicate and partially migrated pools'
