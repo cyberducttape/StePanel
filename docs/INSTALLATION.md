@@ -112,10 +112,11 @@ script before running it? Download it with `curl -fsSLO` and read it before runn
 ### Verify the Edge bootstrap before running it
 
 The one-line command above fetches the bootstrap from the moving `main` branch.
-For a verifiable alternative, install the GitHub CLI on a trusted workstation
-and download the commit-specific bootstrap archive published by the Edge
-workflow. The workflow publishes a SHA-256 file and a GitHub build-provenance
-attestation for the archive. Verify both before extracting or executing it:
+For a verifiable alternative, install the GitHub CLI on the target host and
+run the following commands there. They download the commit-specific bootstrap
+archive published by the Edge workflow. The workflow publishes a SHA-256 file
+and a GitHub build-provenance attestation for the archive. Verify both before
+extracting or executing it:
 
 ```bash
 set -Eeuo pipefail
