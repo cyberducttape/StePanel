@@ -147,6 +147,8 @@ PY
 }
 
 if (( ! resume )); then
+# Test-only OpenSSH packages provide an isolated server/client for proving
+# the historical customer's SFTP key still works after upgrade and rollback.
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   # GitHub-hosted systemd containers can transiently receive mirror/proxy
@@ -154,10 +156,12 @@ if command -v apt-get >/dev/null 2>&1; then
   # apt retry individual index and package downloads rather than recording
   # an infrastructure outage as a product failure.
   apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
-  apt-get -o Acquire::Retries=3 install -y rclone
+  apt-get -o Acquire::Retries=3 install -y rclone openssh-client openssh-server
+  systemctl start ssh 2>/dev/null || systemctl start sshd
 else
   dnf install -y epel-release
-  dnf install -y rclone
+  dnf install -y rclone openssh-clients openssh-server
+  systemctl start sshd
 fi
 
 cd "$previous_root"
@@ -422,6 +426,46 @@ else
     "$legacy_control_plane_db_existed" > "$smoke_state"
 fi
 
+# v0.7.0 introduced managed SFTP keys. Keep a test customer's key outside
+# StePanel's managed trees so every upgrade, rollback, and guest-loss resume
+# must preserve and continue accepting the same credential. v0.6.0 predates
+# this capability and has no SFTP state to preserve.
+if (( ! resume )); then legacy_sftp_enabled=0; fi
+if [[ $previous_version == 0.7.0 ]]; then
+  legacy_sftp_enabled=1
+  if (( ! resume )); then
+    legacy_sftp_user=$legacy_site_user
+    legacy_sftp_key_dir=/var/lib/stepanel-upgrade-smoke-sftp
+    legacy_sftp_key="$legacy_sftp_key_dir/customer"
+    install -d -m 0700 -o root -g root "$legacy_sftp_key_dir"
+    ssh-keygen -q -t ed25519 -N '' -f "$legacy_sftp_key"
+    cat "$legacy_sftp_key.pub" | /usr/local/sbin/stepanel-sitectl access "$legacy_site" 1 0
+    legacy_sftp_key_fingerprint=$(ssh-keygen -lf "$legacy_sftp_key.pub" | awk '{print $2}')
+    [[ $legacy_sftp_key_fingerprint =~ ^SHA256:[A-Za-z0-9+/]+$ ]] || {
+      echo 'could not record the historical SFTP client-key fingerprint' >&2
+      exit 1
+    }
+    printf 'legacy_sftp_enabled=%q\nlegacy_sftp_user=%q\nlegacy_sftp_key=%q\nlegacy_sftp_key_fingerprint=%q\n' \
+      "$legacy_sftp_enabled" "$legacy_sftp_user" "$legacy_sftp_key" \
+      "$legacy_sftp_key_fingerprint" >> "$smoke_state"
+  elif [[ ${legacy_sftp_enabled:-0} != 1 || -z ${legacy_sftp_user:-} ||
+          -z ${legacy_sftp_key:-} || -z ${legacy_sftp_key_fingerprint:-} ]]; then
+    echo 'resumed v0.7.0 upgrade is missing its SFTP continuity fixture state' >&2
+    exit 1
+  fi
+fi
+
+assert_legacy_sftp_continuity() {
+  [[ ${legacy_sftp_enabled:-0} == 1 ]] || return 0
+  [[ $legacy_sftp_user == "$legacy_site_user" ]] || {
+    echo 'the SFTP credential no longer belongs to the historical site identity' >&2
+    return 1
+  }
+  bash "$(dirname -- "${BASH_SOURCE[0]}")/upgrade-sftp-continuity-smoke.sh" \
+    "$legacy_sftp_user" "$legacy_sftp_key" "$legacy_sftp_key_fingerprint"
+}
+assert_legacy_sftp_continuity
+
 # Operators configure these runtime values in /etc/ste-panel.env. The
 # candidate installer must preserve them while regenerating installer-owned
 # settings. Use non-secret values with no external side effects in this lab.
@@ -598,6 +642,7 @@ PY
 assert_populated_upgrade_fixture
 test -s /var/lib/ste-panel/stepanel-control.db
 assert_served_upgrade_fixture
+assert_legacy_sftp_continuity
 assert_isolated_site_parent
 assert_legacy_backup_schedule
 assert_legacy_php_pool_flags_migrated
@@ -690,6 +735,7 @@ done
 rm -f -- "$drain_cookies"
 assert_populated_upgrade_fixture
 assert_served_upgrade_fixture
+assert_legacy_sftp_continuity
 assert_legacy_backup_schedule
 assert_legacy_php_pool_flags_migrated
 echo 'upgrade drain refused while a job ran, and the job completed afterwards'
@@ -732,6 +778,7 @@ if [[ -n "$broken_root" ]]; then
     exit 1
   fi
   assert_served_upgrade_fixture
+  assert_legacy_sftp_continuity
   assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
   # The broken candidate really did damage the database (its copy was kept
@@ -830,6 +877,7 @@ if (( post_upgrade_rollback )); then
   wait_ready "release $previous_version after the post-upgrade rollback"
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_legacy_sftp_continuity
   assert_isolated_site_parent
   assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
@@ -900,6 +948,7 @@ PY
   wait_ready 'the candidate after upgrading the rolled-back host'
   assert_populated_upgrade_fixture
   assert_served_upgrade_fixture
+  assert_legacy_sftp_continuity
   assert_isolated_site_parent
   assert_legacy_backup_schedule
   assert_legacy_php_pool_flags_migrated
