@@ -75,11 +75,29 @@ transaction. The check now waits on apt-daily services and actual apt-get/dpkg
 processes, without treating that shutdown waiter as a package transaction. The
 corrected exact-source rerun
 ([50526060206](https://github.com/cyberducttape/StePanel/actions/runs/50526060206))
-is in progress; container upgrades and container interruption recovery have
-passed, while the four QEMU scenarios are still running. The six-host
+is in progress; six of eight scenarios have passed, while the two QEMU
+filesystem-migration guest-loss scenarios are still running. The 8ba62cd4
+CI integration run exposed a race-test fixture with a 50 ms lease that could
+expire before its initial validity assertion. The fixture now uses a five
+second lease and explicitly expires it for takeover; 100 targeted race runs
+and the full `internal/operations` race suite passed locally. The current-source
+CI rerun is still in progress. The six-host
 installation matrix
 ([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
 completed successfully as recorded below.
+
+**Exact-product-source installed-host smoke (2026-12-19):** Product source
+`8ba62cd43bbb4edadc6f9883450b8a62dbe9fa87` passed the Ubuntu 24.04/Caddy/MariaDB
+installed-host smoke
+([50526048609](https://github.com/cyberducttape/StePanel/actions/runs/50526048609))
+and CodeQL
+([50526048613](https://github.com/cyberducttape/StePanel/actions/runs/50526048613)).
+It passed one recovery-matrix iteration, SFTP/FTPS checks, restore-helper
+interruption recovery, and account lifecycle interruption testing (18
+confirmed SIGKILL interruptions in 24 attempts). Database-backed WordPress
+recovery measured **6,344 ms**. Public DNS, trusted HTTPS, external login, and
+project quotas remained pending or unavailable on the disposable host. See
+the [reviewed report](./lab-results/2026-12-19-installed-host-8ba62cd4.md).
 
 **Exact-product-source six-host install matrix (2026-12-19):** The full
 Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 matrix with Apache and Caddy
