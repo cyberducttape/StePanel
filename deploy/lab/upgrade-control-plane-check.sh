@@ -27,5 +27,9 @@ upgrade_verify_interrupted_control_plane() {
     echo "control-plane database validator is missing or not executable: $validator" >&2
     return 1
   }
-  "$validator" "$database" --dry-run
+  # Historical upgrade fixtures deliberately retain relative paths and lab
+  # safety bypasses from their original environment. Keep the validator in
+  # explicit lab mode so configuration policy does not prevent the
+  # configuration-independent backup integrity check from running.
+  STEPANEL_UNSAFE_LAB=1 "$validator" "$database" --dry-run
 }

@@ -11,6 +11,7 @@ fail() { echo "interrupted control-plane check: $*" >&2; exit 1; }
 validator="$work/validator"
 cat > "$validator" <<'EOF'
 #!/usr/bin/env bash
+[[ ${STEPANEL_UNSAFE_LAB:-} == 1 ]] || exit 97
 [[ ${VALIDATOR_FAIL:-0} == 0 ]] || exit 42
 printf '%s\n' "$1 $2" >> "$VALIDATOR_LOG"
 EOF
