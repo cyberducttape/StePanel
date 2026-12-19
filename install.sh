@@ -2473,7 +2473,10 @@ print(" ".join(sorted(name for name, check in checks.items() if not check.get("r
   # The panel's own last words name the cause (a refused database path, a
   # failed migration, invalid configuration); show them before rolling back.
   echo 'Last panel and worker log lines:' >&2
-  journalctl -u stepanel.service -u stepanel-worker.service --since "-10 min" --no-pager -o short-iso 2>/dev/null | grep -v ' systemd\[1\]: ' | tail -40 >&2 || true
+  # Keep the first startup failure when systemd is retrying rapidly. A short
+  # tail can contain only the latest ExecStartPre checks and hide the original
+  # panel or worker error behind the restart loop.
+  journalctl -u stepanel.service -u stepanel-worker.service --since "-10 min" --no-pager -o short-iso 2>/dev/null | grep -v ' systemd\[1\]: ' | tail -250 >&2 || true
   false
 fi
 # Persist the optional work list before the core commit. If the process or host
