@@ -127,6 +127,8 @@ done
 . "$ROOT_DIR/deploy/lib/install-lock.sh"
 # shellcheck source=deploy/lib/install-php-pool-migration.sh
 . "$ROOT_DIR/deploy/lib/install-php-pool-migration.sh"
+# shellcheck source=deploy/lib/install-ssh-access-migration.sh
+. "$ROOT_DIR/deploy/lib/install-ssh-access-migration.sh"
 
 # Serialize authoritative state discovery and guided secret generation across
 # separate source checkouts. Plain host-plan previews stay read-only; guided
@@ -574,7 +576,11 @@ else
 fi
 [[ -f "$ENV_FILE" ]] && echo "  existing StePanel installation ($ENV_FILE); this run is an upgrade"
 selected_service_managed=0
-if install_web_service_managed "$SELECTED_WEB_SERVICE" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then selected_service_managed=1; fi
+stepanel_web_service_managed=0
+if install_web_service_managed "$SELECTED_WEB_SERVICE" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then
+  selected_service_managed=1
+  stepanel_web_service_managed=1
+fi
 for web_service in apache2 httpd caddy lsws; do
   install_capture_service_state "$web_service"
   if state=$(web_service_state "$web_service"); then
@@ -582,6 +588,7 @@ for web_service in apache2 httpd caddy lsws; do
     managed_web_service=0
     if install_web_service_managed "$web_service" "$ENV_FILE" "$APP_DIR" "$DATA_DIR"; then
       managed_web_service=1
+      stepanel_web_service_managed=1
     fi
     if (( managed_web_service == 0 )); then
       if (( selected_service_managed == 1 )) && [[ $web_service != "$SELECTED_WEB_SERVICE" ]] && ! systemctl is-active --quiet "$web_service"; then
@@ -1695,6 +1702,19 @@ migrate_legacy_php_pool_flags() {
     'legacy StePanel PHP-FPM boolean settings were normalized and validated'
 }
 migrate_legacy_php_pool_flags
+
+# Historical v0.7 releases made the managed AuthorizedKeysFile directory
+# root-only (0700), which prevents sshd from reading customer keys after
+# upgrade. Validate ownership and every entry before making this public-key
+# directory traversable. Keep the migration only when independent evidence
+# established that this installer owns an existing StePanel web service.
+if (( stepanel_web_service_managed )); then
+  install_journal_record configuration ssh_authorized_keys_directory_migration started retained \
+    'validating and correcting legacy StePanel SSH authorized-keys directory permissions'
+  install_migrate_ssh_authorized_keys_directory || exit 1
+  install_journal_record configuration ssh_authorized_keys_directory_migration complete retained \
+    'StePanel SSH authorized-keys directory is safe for sshd traversal'
+fi
 
 # Root-run recursive ownership and permission changes on tenant trees (site
 # sealing) rely on the kernel refusing hard links and symlink follows the
