@@ -118,6 +118,27 @@ for _ in $(seq 1 240); do
 done
 (( ready )) || { echo 'guest did not finish cloud-init' >&2; exit 1; }
 
+# Ubuntu's randomized apt-daily timers can start a repository refresh after
+# cloud-init has finished. The historical v0.6/v0.7 installers do not retry
+# package-manager locks, so a timer firing during the rollback half of this
+# test can make an otherwise successful rollback fail before it changes
+# anything. Keep the disposable guest's package manager quiescent for the
+# entire scenario; cloud-init's requested package update above has completed.
+guest 30s 'sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer'
+apt_idle=0
+for _ in $(seq 1 120); do
+  if guest 20s '! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && ! pgrep -x unattended-upgr >/dev/null'; then
+    apt_idle=1
+    break
+  fi
+  sleep 5
+done
+if (( ! apt_idle )); then
+  echo 'guest package manager did not become idle after cloud-init; refusing to begin historical upgrade testing' >&2
+  guest 20s 'pgrep -af "apt-get|dpkg|unattended-upgr" || true; sudo systemctl --no-pager status apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true' >&2 || true
+  exit 1
+fi
+
 tar -czf "$vm_root/trees.tar.gz" \
   --transform "s|^${previous_tree#/}|previous|;s|^${candidate_tree#/}|candidate|;s|^${broken_tree#/}|broken|" \
   "$previous_tree" "$candidate_tree" "$broken_tree"
