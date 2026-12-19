@@ -109,6 +109,65 @@ Add `--preview` (`… | bash -s -- --preview`) to run the loopback-only
 [local evaluation](../README.md#local-evaluation) instead. Prefer to read the
 script before running it? Download it with `curl -fsSLO` and read it before running it with `bash`.
 
+### Verify the Edge bootstrap before running it
+
+The one-line command above fetches the bootstrap from the moving `main` branch.
+For a verifiable alternative, install the GitHub CLI on a trusted workstation
+and download the commit-specific bootstrap archive published by the Edge
+workflow. The workflow publishes a SHA-256 file and a GitHub build-provenance
+attestation for the archive. Verify both before extracting or executing it:
+
+```bash
+set -Eeuo pipefail
+work=$(mktemp -d)
+cleanup() {
+  python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+for path in [root / "edge-latest.txt", *root.glob("stepanel-bootstrap-*.tar.gz*"),
+             root / "commit.txt", root / "scripts/get-stepanel.sh"]:
+    path.unlink(missing_ok=True)
+for path in [root / "scripts", root]:
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+PY
+}
+trap cleanup EXIT
+gh release download edge-builds --repo cyberducttape/StePanel \
+  --pattern edge-latest.txt --dir "$work"
+commit=$(sed -n 's/^commit=\([0-9a-f]\{40\}\)$/\1/p' "$work/edge-latest.txt")
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid Edge commit pointer' >&2; exit 1; }
+archive="stepanel-bootstrap-${commit}.tar.gz"
+gh release download edge-builds --repo cyberducttape/StePanel \
+  --pattern "$archive" --pattern "$archive.sha256" --dir "$work"
+(cd "$work" && sha256sum --quiet -c -- "$archive.sha256")
+gh attestation verify "$work/$archive" --repo cyberducttape/StePanel \
+  --cert-identity 'https://github.com/cyberducttape/StePanel/.github/workflows/edge-binaries.yml@refs/heads/main' \
+  --source-ref refs/heads/main
+mapfile -t members < <(tar -tzf "$work/$archive")
+[[ ${#members[@]} == 2 && ${members[0]} == commit.txt &&
+   ${members[1]} == scripts/get-stepanel.sh ]] || {
+  echo 'Unexpected bootstrap archive contents' >&2
+  exit 1
+}
+[[ $(tar -xOf "$work/$archive" commit.txt) == "commit=$commit" ]] || {
+  echo 'Bootstrap archive commit does not match the published pointer' >&2
+  exit 1
+}
+tar -xzf "$work/$archive" -C "$work" --no-same-owner --no-same-permissions
+echo "Verified StePanel bootstrap source commit $commit"
+bash "$work/scripts/get-stepanel.sh" --edge --staging-only
+```
+
+The Edge bootstrap prints the selected tested source commit and its installation
+plan, then asks before host changes. Keep `--staging-only` for evaluation; it
+does not make the installation suitable for customer production. Source
+compilation remains a separate explicit channel.
+
 The rest of this guide describes each step that command automates.
 
 The local preview has no production login and must stay on loopback. The native
