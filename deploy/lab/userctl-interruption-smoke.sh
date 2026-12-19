@@ -75,14 +75,26 @@ pass() { echo "ok: $*"; }
 name() { REPLY="ui$1-$suffix"; names+=("$REPLY"); }
 marker() { install -d -m 0700 -o root -g root "$markers"; : > "$markers/$1"; }
 stage_creation_journal() {
-  local user=$1 gid_min gid_max candidate
+  local user=$1 phase=${2:-group-pending} gid_min gid_max candidate passwd_entries group_entries status
   gid_min=$(awk '$1 == "GID_MIN" && $2 ~ /^[0-9]+$/ { print $2; exit }' /etc/login.defs)
   gid_max=$(awk '$1 == "GID_MAX" && $2 ~ /^[0-9]+$/ { print $2; exit }' /etc/login.defs)
   gid_min=${gid_min:-1000}; gid_max=${gid_max:-60000}
+  passwd_entries=$(getent passwd) || fail 'could not enumerate passwd entries for the interrupted-creation fixture'
+  group_entries=$(getent group) || fail 'could not enumerate group entries for the interrupted-creation fixture'
   staged_gid=
   for (( candidate = gid_min; candidate <= gid_max; candidate++ )); do
-    getent group "$candidate" >/dev/null 2>&1 && continue
-    if getent passwd | awk -F: -v gid="$candidate" '$4 == gid { found=1 } END { exit !found }'; then continue; fi
+    if awk -F: -v gid="$candidate" '$3 == gid { found=1 } END { exit found ? 0 : 1 }' <<<"$group_entries"; then
+      continue
+    else
+      status=$?
+      (( status == 1 )) || fail 'could not inspect group entries for the interrupted-creation fixture'
+    fi
+    if awk -F: -v gid="$candidate" '$4 == gid { found=1 } END { exit found ? 0 : 1 }' <<<"$passwd_entries"; then
+      continue
+    else
+      status=$?
+      (( status == 1 )) || fail 'could not inspect passwd entries for the interrupted-creation fixture'
+    fi
     staged_gid=$candidate
     break
   done
@@ -90,8 +102,37 @@ stage_creation_journal() {
   staged_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   [[ $staged_token =~ ^[0-9a-f]{32}$ ]] || fail 'could not create the fixture account token'
   install -d -m 0700 -o root -g root "$markers"
-  printf 'create %s %s\n' "$staged_gid" "$staged_token" > "$markers/$user"
+  printf 'create %s %s %s\n' "$phase" "$staged_gid" "$staged_token" > "$markers/$user"
   sync -- "$markers/$user" "$markers"
+}
+stage_account_phase() {
+  local user=$1 phase=$2 home="$home_root/$1"
+  stage_creation_journal "$user" "$phase"
+  case $phase in
+    reserved|group-pending) return 0 ;;
+  esac
+  groupadd --gid "$staged_gid" "$user"
+  case $phase in
+    group-created|user-pending) return 0 ;;
+  esac
+  useradd --no-user-group --gid "$staged_gid" --create-home --home-dir "$home" \
+    --shell /usr/sbin/nologin --comment "StePanel hosting account $staged_token" \
+    --groups stepanel-users -K UMASK=0077 "$user"
+  case $phase in
+    user-created) return 0 ;;
+  esac
+  usermod --lock "$user"
+  case $phase in
+    locked|provisioning) return 0 ;;
+    verified)
+      chown "$user:$user" "$home"
+      chmod 0711 "$home"
+      setfacl -P -m u:stepanel:rwx "$home"
+      install -d -m 0711 -o "$user" -g "$user" "$home/.stepanel" "$home/.stepanel/sites"
+      return 0
+      ;;
+  esac
+  fail "unknown account lifecycle phase $phase"
 }
 deletion_marker() {
   local user=$1 entry group home_identity
@@ -186,15 +227,30 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Interrupted before useradd: only the marker exists.
-name 1; u=$REPLY; marker "$u"
+# 1. Interrupted with the durable reserved phase before groupadd.
+name 1; u=$REPLY; stage_creation_journal "$u" reserved
 ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
-pass 'before useradd: retry created the account and cleared the marker'
+pass 'reserved phase: retry created the account and cleared the journal'
 
 # 2. Interrupted after groupadd wrote the journaled group but not the user.
 name 2; u=$REPLY; stage_creation_journal "$u"; groupadd --gid "$staged_gid" "$u"
 ensure "$u"; assert_complete "$u"; delete "$u"; assert_absent "$u"
 pass 'after group creation: orphaned group removed and the account created'
+
+# Every persisted creation phase has a deterministic recovery fixture. The
+# verified phase is finalized in place; earlier phases are safely replayed.
+phase_index=30
+for phase in group-pending group-created user-pending user-created locked provisioning verified; do
+  name "$phase_index"; u=$REPLY; phase_index=$((phase_index + 1))
+  stage_account_phase "$u" "$phase"
+  before_uid=$(getent passwd "$u" | cut -d: -f3 || true)
+  ensure "$u"; assert_complete "$u"
+  if [[ $phase == verified ]]; then
+    [[ $(getent passwd "$u" | cut -d: -f3) == "$before_uid" ]] || fail 'verified lifecycle recovery replaced a complete account'
+  fi
+  delete "$u"; assert_absent "$u"
+done
+pass 'all persisted account creation phases recovered deterministically'
 
 # 3. Interrupted after the passwd entry, before home and managed group.
 name 3; u=$REPLY; marker "$u"

@@ -70,11 +70,11 @@ ensure_registry() {
   install -d -m 0755 -o root -g root "$stepanel_site_registry"
 }
 
-# A root-only lifecycle record is written and synced before useradd or
-# userdel. Creation records carry an identity token that useradd also writes
-# to the Unix account comment; deletion records snapshot the passwd entry.
-# This lets recovery verify an interrupted operation even after shadow-utils
-# has removed the private group or home.
+# A root-only lifecycle record is written and synced before each identity or
+# filesystem transition. Creation records include an identity token and a
+# phase; deletion records snapshot the passwd/group/home identity. Recovery
+# can therefore replay a phase instead of guessing solely from filesystem
+# state after shadow-utils is interrupted.
 account_creation_markers=/etc/stepanel/account-creation
 login_defs_file=/etc/login.defs
 
@@ -130,14 +130,20 @@ begin_account_creation() {
   else
     current=
     [[ ! -f $marker ]] || current=$(cat -- "$marker") || exit 1
-    if [[ $current =~ ^create\ [0-9]+\ [0-9a-f]{32}$ || $current =~ ^create\ [0-9a-f]{32}$ ]]; then
+    if [[ $current =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ [0-9]+\ [0-9a-f]{32}$ || $current =~ ^create\ [0-9]+\ [0-9a-f]{32}$ ]]; then
       return 0
     fi
-    [[ -z $current ]] || { echo "unexpected account lifecycle journal for $1" >&2; exit 1; }
+    if [[ $current =~ ^create\ ([0-9a-f]{32})$ ]]; then
+      # Upgrade a token-only journal from the previous marker format only
+      # after the caller has established that no user, group, or home exists.
+      nonce=${BASH_REMATCH[1]}
+    else
+      [[ -z $current ]] || { echo "unexpected account lifecycle journal for $1" >&2; exit 1; }
+    fi
     group=$(account_select_private_gid) || return 1
-    nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    nonce=${nonce:-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}
     [[ $nonce =~ ^[0-9a-f]{32}$ ]] || { echo 'could not generate account identity token' >&2; exit 1; }
-    if ! printf 'create %s %s\n' "$group" "$nonce" > "$marker.tmp"; then
+    if ! printf 'create reserved %s %s\n' "$group" "$nonce" > "$marker.tmp"; then
       rm -f -- "$marker.tmp" || true
       echo "could not write account lifecycle journal for $1" >&2
       return 1
@@ -155,6 +161,48 @@ begin_account_creation() {
   fi
   if ! sync -- "$marker" "$account_creation_markers"; then
     echo "could not sync account lifecycle journal for $1" >&2
+    return 1
+  fi
+}
+
+# advance_account_creation USER PHASE persists one monotonic create phase.
+# Recovery is safe from every phase, including a kill in the operation that
+# follows the phase write.
+advance_account_creation() {
+  local user=$1 phase=$2 marker="$account_creation_markers/$1" record gid token current_phase
+  local phases=' reserved group-pending group-created user-pending user-created locked provisioning verified '
+  [[ $phases == *" $phase "* && -f $marker && ! -L $marker ]] || {
+    echo "invalid account creation phase $phase for $user" >&2
+    return 1
+  }
+  record=$(cat -- "$marker") || return 1
+  if [[ $record =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
+    current_phase=${BASH_REMATCH[1]}; gid=${BASH_REMATCH[2]}; token=${BASH_REMATCH[3]}
+  elif [[ $record =~ ^create\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
+    current_phase=reserved; gid=${BASH_REMATCH[1]}; token=${BASH_REMATCH[2]}
+  else
+    echo "account creation journal for $user cannot advance from its current state" >&2
+    return 1
+  fi
+  local -a phase_order=(reserved group-pending group-created user-pending user-created locked provisioning verified)
+  local current_rank=-1 next_rank=-1 index
+  for index in "${!phase_order[@]}"; do
+    [[ ${phase_order[$index]} != "$current_phase" ]] || current_rank=$index
+    [[ ${phase_order[$index]} != "$phase" ]] || next_rank=$index
+  done
+  (( current_rank >= 0 && next_rank == current_rank + 1 )) || {
+    echo "account creation phase must advance exactly one step for $user" >&2
+    return 1
+  }
+  [[ $current_phase == "$phase" ]] && return 0
+  if ! printf 'create %s %s %s\n' "$phase" "$gid" "$token" > "$marker.tmp"; then
+    rm -f -- "$marker.tmp" || true
+    echo "could not write account creation phase $phase for $user" >&2
+    return 1
+  fi
+  if ! sync -- "$marker.tmp" || ! mv -f -- "$marker.tmp" "$marker" || ! sync -- "$marker" "$account_creation_markers"; then
+    rm -f -- "$marker.tmp" || true
+    echo "could not persist account creation phase $phase for $user" >&2
     return 1
   fi
 }
@@ -191,9 +239,9 @@ account_journal_identity_valid() {
   local user=$1 record entry comment token expected expected_group expected_gid home home_identity current_group group_by_gid passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 0
   record=$(cat -- "$account_creation_markers/$user") || return 1
-  if [[ $record =~ ^create\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
-    expected_gid=${BASH_REMATCH[1]}
-    token=${BASH_REMATCH[2]}
+  if [[ $record =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
+    expected_gid=${BASH_REMATCH[2]}
+    token=${BASH_REMATCH[3]}
     passwd_entries=$(account_passwd_inventory) || return 1
     group_entries=$(account_group_inventory) || return 1
     entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
@@ -314,9 +362,9 @@ partial_account_removable() {
   else
     [[ $shell == /usr/sbin/nologin ]] || return 1
     marker_content=$(cat -- "$account_creation_markers/$user") || return 1
-    if [[ $marker_content =~ ^create\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
-      expected_gid=${BASH_REMATCH[1]}
-      token=${BASH_REMATCH[2]}
+    if [[ $marker_content =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
+      expected_gid=${BASH_REMATCH[2]}
+      token=${BASH_REMATCH[3]}
       [[ $comment == "StePanel hosting account $token" && $gid == "$expected_gid" ]] || return 1
       journaled_create=1
     elif [[ $marker_content =~ ^create\ ([0-9a-f]{32})$ ]]; then
@@ -373,11 +421,11 @@ partial_group_removable() {
     fi
   else
     record=$(cat -- "$account_creation_markers/$user") || return 1
-    [[ $record =~ ^create\ ([0-9]+)\ [0-9a-f]{32}$ ]] || {
+    [[ $record =~ ^create\ (group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ ([0-9]+)\ [0-9a-f]{32}$ ]] || {
       echo "account $user has no recorded private GID; operator verification is required" >&2
       return 1
     }
-    expected_gid=${BASH_REMATCH[1]}
+    expected_gid=${BASH_REMATCH[2]}
   fi
   passwd_entries=$(account_passwd_inventory) || return 1
   if account_snapshot_contains 1 "$user" "$passwd_entries" passwd; then
@@ -607,24 +655,42 @@ verify_account_provisioned() {
 # repair_interrupted_creation USER removes what an interrupted account-ensure
 # or account-delete left for USER, and nothing else. An interrupted
 # deletion is completed even when the account still looks valid (its home
-# may be partly removed); an interrupted creation is removed only while the
-# account is incomplete.
+# may be partly removed). An interrupted create phase is replayed by safely
+# removing only the identity proven by its journal; the verified phase is
+# retained in place after a fresh full provisioning check.
 repair_interrupted_creation() {
-  local user=$1 inventory remains passwd_entries group_entries user_entry group_entry
+  local user=$1 inventory remains passwd_entries group_entries user_entry group_entry record phase=
   passwd_entries=$(account_passwd_inventory) || return 1
   group_entries=$(account_group_inventory) || return 1
   account_journal_identity_valid "$user" || return 1
+  if account_creation_marker "$user" && ! account_deletion_marker "$user"; then
+    record=$(cat -- "$account_creation_markers/$user") || return 1
+    if [[ $record =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ [0-9]+\ [0-9a-f]{32}$ ]]; then
+      phase=${BASH_REMATCH[1]}
+      if [[ $phase == verified ]]; then
+        verify_account_provisioned "$user" || {
+          echo "verified account $user no longer matches its journal; operator review is required" >&2
+          return 1
+        }
+        finish_account_creation "$user" || return 1
+        return 0
+      fi
+    fi
+  fi
   inventory=$(account_sites "$user") || return 1
   [[ -z $inventory ]] || return 0
   user_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
   group_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$group_entries")
   if [[ -n $user_entry ]]; then
-    if { account_deletion_marker "$user" || ! stepanel_account_user_valid "$user"; } && partial_account_removable "$user"; then
+    if { account_deletion_marker "$user" || [[ -n $phase ]] || ! stepanel_account_user_valid "$user"; } && partial_account_removable "$user"; then
       remove_partial_account "$user" || exit 1
     fi
   elif [[ -n $group_entry ]] && partial_group_removable "$user"; then
     echo "removing group $user left by an interrupted hosting account operation" >&2
-    groupdel "$user"
+    groupdel "$user" || return 1
+    if [[ -n $phase && ! -e $stepanel_home_root/$user && ! -L $stepanel_home_root/$user ]]; then
+      finish_account_creation "$user" || return 1
+    fi
   fi
   passwd_entries=$(account_passwd_inventory) || return 1
   user_entry=$(awk -F: -v user="$user" '$1 == user { print; exit }' <<<"$passwd_entries")
@@ -730,16 +796,19 @@ case "$action" in
       [[ ! -e $home && ! -L $home ]] || { echo "$home already exists; refusing to adopt it" >&2; exit 1; }
       ! getent group "$user" >/dev/null || { echo "group $user already exists; refusing to adopt it" >&2; exit 1; }
       begin_account_creation "$user"
-      creation_gid=$(sed -n 's/^create \([0-9][0-9]*\) [0-9a-f]\{32\}$/\1/p' "$account_creation_markers/$user")
-      creation_token=$(sed -n 's/^create [0-9][0-9]* \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/$user")
+      creation_gid=$(sed -n 's/^create [a-z-]* \([0-9][0-9]*\) [0-9a-f]\{32\}$/\1/p' "$account_creation_markers/$user")
+      creation_token=$(sed -n 's/^create [a-z-]* [0-9][0-9]* \([0-9a-f]\{32\}\)$/\1/p' "$account_creation_markers/$user")
       [[ $creation_gid =~ ^[0-9]+$ && $creation_token =~ ^[0-9a-f]{32}$ ]] || {
         echo "account creation journal for $user has no verified private GID; operator verification is required" >&2
         exit 1
       }
+      advance_account_creation "$user" group-pending || exit 1
       if ! groupadd --gid "$creation_gid" "$user"; then
         echo "could not create private group $user with journaled GID $creation_gid" >&2
         exit 1
       fi
+      advance_account_creation "$user" group-created || exit 1
+      advance_account_creation "$user" user-pending || exit 1
       for (( attempt = 1; attempt <= 20; attempt++ )); do
         if output=$(useradd --no-user-group --gid "$creation_gid" --create-home --home-dir "$home" --shell /usr/sbin/nologin --comment "StePanel hosting account $creation_token" --groups "$stepanel_managed_group" -K UMASK=0077 "$user" 2>&1); then
           break
@@ -747,19 +816,25 @@ case "$action" in
         # useradd serializes through the account database; retry only the
         # known transient lock contention.
         if [[ $output != *"cannot lock /etc/passwd"* && $output != *"cannot lock /etc/group"* ]]; then
-          getent passwd "$user" >/dev/null || getent group "$user" >/dev/null || finish_account_creation "$user"
           printf '%s\n' "$output" >&2
           exit 1
         fi
         sleep 0.25
       done
       if ! getent passwd "$user" >/dev/null && ! getent group "$user" >/dev/null; then
-        finish_account_creation "$user"
         echo "could not create hosting account $user: the account database stayed locked" >&2
         exit 1
       fi
+      advance_account_creation "$user" user-created || exit 1
       stepanel_account_user_valid "$user" || { echo "could not create hosting account $user" >&2; exit 1; }
       usermod --lock "$user" >/dev/null
+      advance_account_creation "$user" locked || exit 1
+    fi
+    if account_creation_marker "$user"; then
+      creation_record=$(cat -- "$account_creation_markers/$user") || exit 1
+      if [[ $creation_record =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ [0-9]+\ [0-9a-f]{32}$ ]]; then
+        advance_account_creation "$user" provisioning || exit 1
+      fi
     fi
     command -v setfacl >/dev/null 2>&1 || { echo 'setfacl is required for account isolation' >&2; exit 1; }
     # 0711: the web server and PHP-FPM reach document roots without being
@@ -772,6 +847,12 @@ case "$action" in
     # with install -d, which follows a planted link and re-owns the target.
     stepanel_install_dir 0711 "$user" "$user" "$home" "$home/.stepanel" "$home/.stepanel/sites" || exit 1
     verify_account_provisioned "$user" || exit 1
+    if account_creation_marker "$user"; then
+      creation_record=$(cat -- "$account_creation_markers/$user") || exit 1
+      if [[ $creation_record =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ [0-9]+\ [0-9a-f]{32}$ ]]; then
+        advance_account_creation "$user" verified || exit 1
+      fi
+    fi
     finish_account_creation "$user"
     printf '%s\n' "$user"
     ;;
