@@ -349,6 +349,8 @@ if has_phase capacity; then
     record capacity PASS $((SECONDS - start)) "profile $capacity_profile; see capacity-report.md"
   else
     record capacity FAIL $((SECONDS - start)) "$(tail -1 "$run_dir/capacity.log")"
+    guest 'sudo bash /work/deploy/lab/capacity-php-diagnose.sh' \
+      > "$run_dir/capacity-php-diagnostics.log" 2>&1 || true
     # The client sees only a sanitized 503; the cause is in the panel and
     # broker journals. Also record how large systemd has grown and what one
     # daemon-reload costs at this size.
