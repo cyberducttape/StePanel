@@ -17,6 +17,69 @@ install_php_pool_validate_config() {
   }
 }
 
+# Snapshot and restore the historical PHP-FPM pools as one installer
+# transaction. install.sh initializes the globals and journal writer before
+# calling these functions; keeping the operations here makes the migration
+# failure/rollback contract directly testable without running package scripts.
+# shellcheck disable=SC2154
+snapshot_early_php_pool() {
+  local pool_path=$1 backup_path
+  [[ -n ${EARLY_PHP_POOL_BACKUPS[$pool_path]:-} ]] && return 0
+  if [[ -L $EARLY_PHP_POOL_BACKUP_ROOT || ( -e $EARLY_PHP_POOL_BACKUP_ROOT && ! -d $EARLY_PHP_POOL_BACKUP_ROOT ) ]]; then
+    echo "Refusing an unsafe PHP-FPM rollback snapshot root: $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+    return 1
+  fi
+  install -d -o root -g root -m 0700 -- "$EARLY_PHP_POOL_BACKUP_ROOT" || {
+    echo "Could not create private PHP-FPM rollback snapshot root: $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+    return 1
+  }
+  [[ ! -L $EARLY_PHP_POOL_BACKUP_ROOT && $(stat -c '%u:%a' -- "$EARLY_PHP_POOL_BACKUP_ROOT") == 0:700 ]] || {
+    echo "PHP-FPM rollback snapshot root has unsafe ownership or permissions: $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+    return 1
+  }
+  if [[ -z $EARLY_PHP_POOL_BACKUP_DIR ]]; then
+    EARLY_PHP_POOL_BACKUP_DIR=$(mktemp -d "$EARLY_PHP_POOL_BACKUP_ROOT/php-pool-migration.XXXXXX") || {
+      echo "Could not create private PHP-FPM rollback snapshot directory under $EARLY_PHP_POOL_BACKUP_ROOT" >&2
+      return 1
+    }
+  fi
+  backup_path="$EARLY_PHP_POOL_BACKUP_DIR/${#EARLY_PHP_POOL_BACKUPS[@]}"
+  if ! cp -a -- "$pool_path" "$backup_path"; then
+    rm -f -- "$backup_path" || true
+    echo "Could not snapshot historical PHP-FPM pool before migration: $pool_path" >&2
+    return 1
+  fi
+  if ! sync -- "$backup_path" || ! sync -- "$EARLY_PHP_POOL_BACKUP_DIR"; then
+    rm -f -- "$backup_path" || true
+    echo "Could not make the PHP-FPM rollback snapshot durable: $pool_path" >&2
+    return 1
+  fi
+  EARLY_PHP_POOL_BACKUPS[$pool_path]=$backup_path
+  install_journal_record configuration legacy_php_pool_snapshot reversible \
+    "target=$pool_path backup=$backup_path" || return 1
+}
+
+# shellcheck disable=SC2154
+restore_early_php_pool_snapshots() {
+  local pool_path backup_path staged
+  for pool_path in "${!EARLY_PHP_POOL_BACKUPS[@]}"; do
+    backup_path=${EARLY_PHP_POOL_BACKUPS[$pool_path]}
+    staged=$(mktemp "$(dirname -- "$pool_path")/.stepanel-pool-rollback.XXXXXX") || {
+      echo "Could not stage rollback of PHP-FPM pool $pool_path from $backup_path" >&2
+      return 1
+    }
+    if ! cp -a -- "$backup_path" "$staged" || ! mv -fT -- "$staged" "$pool_path"; then
+      rm -f -- "$staged" || true
+      echo "Could not restore pre-upgrade PHP-FPM pool $pool_path from $backup_path" >&2
+      return 1
+    fi
+    sync -- "$(dirname -- "$pool_path")" || {
+      echo "Restored PHP-FPM pool $pool_path, but rollback durability is unconfirmed" >&2
+      return 1
+    }
+  done
+}
+
 install_php_pool_normalize_legacy_flags() {
   local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context source_context_record staged_context staged_context_record
   INSTALL_PHP_POOL_FLAGS_CHANGED=0
