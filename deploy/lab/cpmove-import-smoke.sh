@@ -193,5 +193,12 @@ done
 doc_root=$(site_doc_root "$CPMOVE_SMOKE_SITE")
 test -f "$doc_root/index.html"
 grep -Fx 'stepanel cpmove import smoke' "$doc_root/index.html" >/dev/null
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+  command -v matchpathcon >/dev/null 2>&1 || { echo 'cpmove SELinux smoke requires matchpathcon' >&2; exit 77; }
+  matchpathcon -V "$doc_root/index.html" >/dev/null || {
+    echo "cPanel-imported file has an invalid SELinux label: $doc_root/index.html" >&2
+    exit 1
+  }
+fi
 
 echo "cpmove import smoke passed (job $job_id, site $CPMOVE_SMOKE_SITE)"

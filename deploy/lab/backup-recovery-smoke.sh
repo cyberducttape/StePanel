@@ -285,6 +285,14 @@ for _ in $(seq 1 240); do
   sleep 1
 done
 [[ "$state" == completed ]] || { echo "restore recovery job $restore_job_id did not complete: ${status:-}" >&2; exit 1; }
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+  command -v matchpathcon >/dev/null 2>&1 || { echo 'backup restore SELinux smoke requires matchpathcon' >&2; exit 77; }
+  restored_public_root=$(site_public_root "$BACKUP_RECOVERY_SMOKE_SITE")
+  matchpathcon -V "$restored_public_root/index.html" >/dev/null || {
+    echo "restored website file has an invalid SELinux label: $restored_public_root/index.html" >&2
+    exit 1
+  }
+fi
 echo "restore recovery smoke passed (worker $before was killed at $RESTORE_KILL_AT)"
 
 if [[ ${DATABASE_RESTORE_RECOVERY:-0} == 1 ]]; then
@@ -485,6 +493,13 @@ PY
     exit 1
   }
   grep -Fx 'stepanel cpmove import smoke' "$public_root/index.html" >/dev/null
+  if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+    command -v matchpathcon >/dev/null 2>&1 || { echo 'staging restore SELinux smoke requires matchpathcon' >&2; exit 77; }
+    matchpathcon -V "$public_root/index.html" >/dev/null || {
+      echo "restored staging file has an invalid SELinux label: $public_root/index.html" >&2
+      exit 1
+    }
+  fi
   [[ -f "/etc/caddy/stepanel.d/$staging_route" || \
      -f "/etc/apache2/stepanel-sites/$staging_route" || \
      -f "/etc/httpd/conf.d/stepanel-sites/$staging_route" ]] || {

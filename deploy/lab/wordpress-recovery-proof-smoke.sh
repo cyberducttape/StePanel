@@ -219,6 +219,15 @@ printf 'WordPress recovery probe post %s is %s; home=%s siteurl=%s\n' \
   "$(runuser -u "$site_user" -- php "$wp_cli_site" --path="$public_root" option get siteurl)"
 
 /usr/local/sbin/stepanel-sitectl seal "$site" "$site_user"
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+  command -v matchpathcon >/dev/null 2>&1 || { echo 'WordPress SELinux smoke requires matchpathcon' >&2; exit 77; }
+  for path in "$public_root/index.php" "$public_root/wp-config.php"; do
+    matchpathcon -V "$path" >/dev/null || {
+      echo "installed WordPress file has an invalid SELinux label: $path" >&2
+      exit 1
+    }
+  done
+fi
 /usr/local/sbin/stepanel-vhostctl apply "$site" "$domain"
 route_created=1
 origin_body="$work/origin-response.html"
