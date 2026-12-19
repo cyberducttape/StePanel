@@ -583,11 +583,14 @@ verify_account_provisioned() {
     return 1
   }
   metadata=$(stat -c '%U:%G:%a' -- "$home") || { echo "could not inspect account home $home" >&2; return 1; }
-  [[ $metadata == "$user:$user:711" ]] || { echo "account home $home has unexpected owner, group, or mode ($metadata)" >&2; return 1; }
+  # With a named ACL entry, stat reports the ACL mask in the group mode
+  # bits. The effective group:: permissions remain execute-only below.
+  [[ $metadata == "$user:$user:771" ]] || { echo "account home $home has unexpected owner, group, or ACL mask ($metadata)" >&2; return 1; }
   command -v getfacl >/dev/null 2>&1 || { echo 'getfacl is required to verify account isolation' >&2; return 1; }
   acl=$(getfacl --omit-header --absolute-names -- "$home") || { echo "could not verify the account isolation ACL on $home" >&2; return 1; }
   grep -qx 'user::rwx' <<<"$acl" && grep -qx 'group::--x' <<<"$acl" && \
-    grep -qx 'other::--x' <<<"$acl" && grep -qx 'user:stepanel:rwx' <<<"$acl" || {
+    grep -qx 'mask::rwx' <<<"$acl" && grep -qx 'other::--x' <<<"$acl" && \
+    grep -qx 'user:stepanel:rwx' <<<"$acl" || {
       echo "account home $home does not have its required isolation ACL" >&2
       return 1
     }
