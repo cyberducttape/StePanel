@@ -145,6 +145,16 @@ if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("i
     raise SystemExit(f"customer backup schedule for {site} changed: {schedule}")
 PY
 }
+wait_ready() {
+  local label=$1
+  for _ in {1..30}; do
+    curl --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null && return 0
+    sleep 1
+  done
+  echo "$label did not become ready" >&2
+  curl --silent --show-error --max-time 5 http://127.0.0.1:8090/readyz >&2 || true
+  return 1
+}
 
 if (( ! resume )); then
 # Test-only OpenSSH packages provide an isolated server/client for proving
@@ -196,8 +206,11 @@ curl --fail --silent --max-time 5 http://127.0.0.1:8090/readyz >/dev/null
 
 # Prove the previous release's audit chain before the candidate installer touches the
 # service. If the candidate later reports a signature failure, this separates
-# an incompatible legacy state from state mutation during the upgrade.
+# an incompatible legacy state from state mutation during the upgrade. v0.6.0
+# and v0.7.0 serialize audit writes only within one process, so stop both legacy
+# writers before taking this verification snapshot.
 legacy_audit=/var/lib/ste-panel/audit.jsonl
+systemctl stop stepanel.service stepanel-worker.service
 if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
   echo 'The previous release cannot verify its own audit chain; refusing to run the upgrade fixture.' >&2
   echo 'Non-secret audit file metadata and fingerprints:' >&2
@@ -211,8 +224,12 @@ if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
   else
     echo 'Candidate verifier also rejects the existing audit chain.' >&2
   fi
+  systemctl start stepanel.service stepanel-worker.service || \
+    echo 'Could not restart historical StePanel services after audit verification failed.' >&2
   exit 1
 fi
+systemctl start stepanel.service stepanel-worker.service
+wait_ready "release $previous_version after pre-upgrade audit verification"
 
 # Exercise the previous release's state path before the candidate opens the durable database.
 install -d -m 0750 -o stepanel -g stepanel /var/lib/ste-panel
@@ -523,17 +540,6 @@ if (( ! resume )); then
   printf '%s\n' 'STEPANEL_HSTS_PRELOAD="0"' >> /etc/ste-panel.env
   chmod 0600 /etc/ste-panel.env
 fi
-
-wait_ready() {
-  local label=$1
-  for _ in {1..30}; do
-    curl --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null && return 0
-    sleep 1
-  done
-  echo "$label did not become ready" >&2
-  curl --silent --show-error --max-time 5 http://127.0.0.1:8090/readyz >&2 || true
-  return 1
-}
 
 # interrupt_candidate_install PHASE starts the candidate installer in its own
 # process group and kills the whole group once its journal records PHASE.

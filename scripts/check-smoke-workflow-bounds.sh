@@ -146,6 +146,18 @@ for workflow in "${workflows[@]}"; do
         echo 'QEMU upgrade guest-loss state must be synced before its ready marker is written' >&2
         exit 1
       }
+      audit_block=$(sed -n '/^legacy_audit=/,/^wait_ready "release .* after pre-upgrade audit verification"$/p' deploy/lab/upgrade-smoke.sh)
+      audit_stop_line=$(grep -nF 'systemctl stop stepanel.service stepanel-worker.service' <<<"$audit_block" | cut -d: -f1)
+      audit_verify_line=$(grep -nF '"$previous_root/stepanel" verify-audit "$legacy_audit"' <<<"$audit_block" | cut -d: -f1)
+      audit_start_line=$(grep -nF 'systemctl start stepanel.service stepanel-worker.service' <<<"$audit_block" | tail -n 1 | cut -d: -f1)
+      audit_ready_line=$(grep -nF 'wait_ready "release $previous_version after pre-upgrade audit verification"' <<<"$audit_block" | cut -d: -f1)
+      [[ $audit_stop_line =~ ^[0-9]+$ && $audit_verify_line =~ ^[0-9]+$ &&
+         $audit_start_line =~ ^[0-9]+$ && $audit_ready_line =~ ^[0-9]+$ &&
+         $audit_stop_line -lt $audit_verify_line && $audit_verify_line -lt $audit_start_line &&
+         $audit_start_line -lt $audit_ready_line ]] || {
+        echo 'Historical audit verification must run with legacy writers stopped and verify readiness after restart' >&2
+        exit 1
+      }
       ;;
   esac
 done
