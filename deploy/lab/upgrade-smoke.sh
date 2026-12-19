@@ -197,7 +197,22 @@ curl --fail --silent --max-time 5 http://127.0.0.1:8090/readyz >/dev/null
 # Prove the previous release's audit chain before the candidate installer touches the
 # service. If the candidate later reports a signature failure, this separates
 # an incompatible legacy state from state mutation during the upgrade.
-"$previous_root/stepanel" verify-audit /var/lib/ste-panel/audit.jsonl
+legacy_audit=/var/lib/ste-panel/audit.jsonl
+if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
+  echo 'The previous release cannot verify its own audit chain; refusing to run the upgrade fixture.' >&2
+  echo 'Non-secret audit file metadata and fingerprints:' >&2
+  stat -c '%n mode=%a uid=%u gid=%g size=%s' \
+    "$legacy_audit" /etc/stepanel-audit.key /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
+  sha256sum -- "$legacy_audit" /etc/stepanel-audit.key \
+    /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
+  echo 'Candidate verifier result (diagnostic only; it does not authorize continuing):' >&2
+  if "$candidate_root/stepanel" verify-audit "$legacy_audit" >&2; then
+    echo 'Candidate verifier accepts the existing audit chain.' >&2
+  else
+    echo 'Candidate verifier also rejects the existing audit chain.' >&2
+  fi
+  exit 1
+fi
 
 # Exercise the previous release's state path before the candidate opens the durable database.
 install -d -m 0750 -o stepanel -g stepanel /var/lib/ste-panel
