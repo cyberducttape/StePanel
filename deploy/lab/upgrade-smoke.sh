@@ -913,6 +913,10 @@ if (( post_upgrade_rollback )); then
   chmod 2711 /var/www/sites
   systemctl is-active --quiet stepanel.service
   grep -aFq "$previous_version" /opt/stepanel/stepanel || { echo "rollback did not reinstall release $previous_version" >&2; exit 1; }
+  if [[ ! -f $previous_root/deploy/stepanel-worker.service ]]; then
+    ! systemctl is-active --quiet stepanel-worker.service || { echo "release $previous_version left the candidate worker active" >&2; exit 1; }
+    ! systemctl is-enabled --quiet stepanel-worker.service || { echo "release $previous_version left the candidate worker enabled" >&2; exit 1; }
+  fi
   ! systemctl is-active --quiet stepanel-root-broker.service || { echo 'the root broker is still running under the previous release' >&2; exit 1; }
   wait_ready "release $previous_version after the post-upgrade rollback"
   assert_populated_upgrade_fixture

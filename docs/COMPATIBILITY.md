@@ -175,9 +175,16 @@ again after rollback. To return to the previous version:
    backup directories read them. Use the current release's binary, as the
    service user:
    `/opt/stepanel/stepanel backup-layout flatten /var/backups/stepanel`.
-7. If the previous release predates the root broker (v0.6.0, v0.7.0), run
-   `systemctl disable stepanel-root-broker.service` so it does not start at
-   the next boot.
+7. Disable services the previous release does not provide. For v0.6.0 and
+   v0.7.0, disable the root broker so it does not start at the next boot. For
+   v0.6.0, also disable the separate worker unit; that release embeds jobs in
+   the panel process and cannot use the candidate worker's broker preflight:
+
+   ```sh
+   sudo systemctl disable stepanel-root-broker.service
+   sudo systemctl disable stepanel-worker.service
+   ```
+
 8. Re-run the previous release's `install.sh`.
    v0.6.0 and v0.7.0 reset `/var/www/sites` to mode `2750`, which prevents
    isolated per-site PHP-FPM users from traversing to their own site trees.
