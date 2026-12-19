@@ -268,6 +268,20 @@ func TestPanelServicesStartAfterRootBroker(t *testing.T) {
 			t.Errorf("%s must order startup after the root broker", path)
 		}
 	}
+	script, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(script)
+	brokerStart := strings.Index(text, "systemctl enable --now stepanel-root-broker.service")
+	brokerProbe := strings.Index(text, "/usr/local/sbin/stepanel-root health")
+	panelStart := strings.Index(text, "systemctl enable --now stepanel.service stepanel-worker.service")
+	if brokerStart < 0 || brokerProbe < 0 || panelStart < 0 || !(brokerStart < brokerProbe && brokerProbe < panelStart) {
+		t.Fatal("installer must wait for an accepting root-broker socket before starting panel and worker")
+	}
+	if !strings.Contains(text, "root broker did not become ready; the panel and worker were not started") {
+		t.Fatal("broker readiness failure must explain that panel startup was withheld")
+	}
 }
 
 func TestUpgradeSmokeWaitsForReadinessAfterRollback(t *testing.T) {

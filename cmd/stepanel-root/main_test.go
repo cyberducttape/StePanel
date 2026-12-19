@@ -309,6 +309,15 @@ func TestSocketServesHealthWhileOperationRuns(t *testing.T) {
 	}
 }
 
+func TestHealthCommandUsesConfiguredBrokerSocket(t *testing.T) {
+	socketPath := startTestSocket(t, healthExecutor{})
+	t.Setenv("STEPANEL_ENV", "production")
+	t.Setenv("STEPANEL_ROOT_BROKER_SOCKET", socketPath)
+	if err := runHealthCheck(); err != nil {
+		t.Fatalf("root broker health check: %v", err)
+	}
+}
+
 func TestSocketClosesStalledConnection(t *testing.T) {
 	server, client := net.Pipe()
 	defer client.Close()

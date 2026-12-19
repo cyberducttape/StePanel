@@ -27,6 +27,14 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "health" {
+		if err := runHealthCheck(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("root broker health check passed")
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "identity-repair" {
 		os.Exit(runIdentityRepair(os.Args[2:]))
 	}
@@ -93,6 +101,16 @@ func main() {
 	}
 
 	serveRequests(broker, os.Stdin, os.Stdout, logger)
+}
+
+func runHealthCheck() error {
+	client, err := rootbroker.NewClient("/usr/local/sbin/stepanel-root", "/var/www")
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return client.Ping(ctx)
 }
 
 // openFencingDatabase requires a database initialized by the panel service.

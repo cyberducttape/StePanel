@@ -2407,7 +2407,29 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
   fi
   install_journal_record trust_store complete manual "Caddy local CA trust may remain after failed installation"
 fi
-systemctl enable --now stepanel-root-broker.service
+if ! systemctl enable --now stepanel-root-broker.service; then
+  echo 'Could not start the StePanel root broker; the panel and worker were not started.' >&2
+  systemctl --no-pager --full status stepanel-root-broker.service >&2 || true
+  journalctl -u stepanel-root-broker.service --no-pager -n 40 >&2 || true
+  exit 1
+fi
+root_broker_ready=0
+for _ in {1..30}; do
+  if runuser -u "$APP_USER" -- env \
+      STEPANEL_ENV=production \
+      STEPANEL_ROOT_BROKER_SOCKET=/run/stepanel-root-broker.sock \
+      /usr/local/sbin/stepanel-root health >/dev/null 2>&1; then
+    root_broker_ready=1
+    break
+  fi
+  sleep 1
+done
+if (( root_broker_ready != 1 )); then
+  echo 'The StePanel root broker did not become ready; the panel and worker were not started. Inspect stepanel-root-broker.service and its journal, then retry after fixing the reported host restriction.' >&2
+  systemctl --no-pager --full status stepanel-root-broker.service >&2 || true
+  journalctl -u stepanel-root-broker.service --no-pager -n 40 >&2 || true
+  exit 1
+fi
 systemctl enable --now stepanel.service stepanel-worker.service
 # Application port routing (stepanel-appctl ports-sync) at every boot.
 systemctl enable --now stepanel-app-ports.service
