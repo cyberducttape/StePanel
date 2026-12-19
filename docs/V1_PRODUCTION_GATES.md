@@ -47,6 +47,26 @@ Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-s
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
 
+**Latest exact-source installed-host smoke (2026-12-19):** Source
+`0da54bd0fdb2b619018441c0b79ff9918bbecce8` passed CI integration
+([50519910347](https://github.com/cyberducttape/StePanel/actions/runs/50519910347)),
+CodeQL
+([50519910386](https://github.com/cyberducttape/StePanel/actions/runs/50519910386)),
+and the Ubuntu 24.04/Caddy/MariaDB installed-host smoke
+([50519910435](https://github.com/cyberducttape/StePanel/actions/runs/50519910435)).
+The host passed its one-iteration recovery matrix and account lifecycle
+interruption test, with 24 confirmed SIGKILL interruptions in 24 attempts.
+Its database-backed WordPress recovery proof measured **14,151 ms**. The
+installer left public DNS, trusted HTTPS, and external login pending for the
+test hostname; project quotas were unavailable and Git deployment refused
+safely. This is one disposable-host pass, not production certification. The
+reviewed [report](./lab-results/2026-12-19-installed-host-0da54bd0.md) records
+the details. The exact-source N-1 matrix
+([50519957391](https://github.com/cyberducttape/StePanel/actions/runs/50519957391))
+and six-host installation matrix
+([50520759119](https://github.com/cyberducttape/StePanel/actions/runs/50520759119))
+were still running when this update was prepared.
+
 **Current-source installed-host verification (2026-12-19):** Installation
 smoke [50505108341](https://github.com/cyberducttape/StePanel/actions/runs/50505108341)
 passed on source `50b7b842e794c3f30a99f9164eec9256369e1f38` (Ubuntu 24.04,
