@@ -879,6 +879,12 @@ if (( post_upgrade_rollback )); then
     bash "$candidate_root/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy
   fi
   systemctl stop stepanel.service stepanel-worker.service stepanel-root-broker.service
+  if [[ ! -f $previous_root/deploy/stepanel-worker.service ]]; then
+    # v0.6.0 predates the separate worker unit. Do not leave the candidate's
+    # worker enabled on a release that cannot operate it; it would retain the
+    # candidate's root-broker preflight even though that broker is disabled.
+    systemctl disable stepanel-worker.service
+  fi
   install -m 0600 -o root -g root "$(dirname "$marker")/ste-panel.env" /etc/ste-panel.env
   aside=/var/lib/ste-panel/post-upgrade-$(date -u +%Y%m%dT%H%M%SZ)
   install -d -m 0700 -o root -g root "$aside"
@@ -960,7 +966,15 @@ except Exception as exc:
 PY
     exit 1
   fi
-  systemctl start stepanel.service stepanel-worker.service
+  if [[ -f $previous_root/deploy/stepanel-worker.service ]]; then
+    systemctl start stepanel.service stepanel-worker.service
+  else
+    systemctl start stepanel.service
+    ! systemctl is-active --quiet stepanel-worker.service || {
+      echo "release $previous_version unexpectedly activated a worker unit it does not provide" >&2
+      exit 1
+    }
+  fi
   wait_ready "release $previous_version after audit verification"
   # Every backup is back where the previous release reads backups. Backups
   # the candidate encrypted cannot be read by a release without backup
