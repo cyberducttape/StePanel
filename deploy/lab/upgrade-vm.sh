@@ -127,7 +127,7 @@ done
 guest 30s 'sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer'
 apt_idle=0
 for _ in $(seq 1 120); do
-  if guest 20s '! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && ! pgrep -x unattended-upgr >/dev/null'; then
+  if guest 20s '! sudo systemctl is-active --quiet apt-daily.service && ! sudo systemctl is-active --quiet apt-daily-upgrade.service && ! sudo systemctl is-active --quiet unattended-upgrades.service && ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && ! pgrep -x unattended-upgr >/dev/null'; then
     apt_idle=1
     break
   fi
