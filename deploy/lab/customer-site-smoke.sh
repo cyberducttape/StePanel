@@ -22,7 +22,17 @@ customer_password=$(lab_new_test_password)
 customer_secret=$(lab_new_test_totp_secret)
 site=ci-cust-main
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+inode_probe_dir="/home/$customer/.stepanel-inode-quota-probe"
+inode_quota_override=0
+cleanup() {
+  set +e
+  [[ ! -e $inode_probe_dir && ! -L $inode_probe_dir ]] || rm -rf -- "$inode_probe_dir"
+  if (( inode_quota_override )); then
+    /usr/local/sbin/stepanel-userctl account-quota "$customer" 10240 200000 >/dev/null 2>&1
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 fail() { echo "customer site smoke: $*" >&2; cat "$work/response" >&2 2>/dev/null || true; exit 1; }
 
 totp() {
@@ -107,6 +117,52 @@ docroot="/home/$customer/public_html"
 # The starter plan's disk limit is the account's user quota on /home.
 want_blocks=$(( 10240 * 1024 ))
 quota -w -u "$customer" 2>/dev/null | grep -q " $want_blocks " || fail "account quota is not the starter plan limit: $(quota -w -u "$customer" 2>&1)"
+quota_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage "$customer") || fail 'could not inspect the customer filesystem quota'
+IFS=$'\t' read -r quota_record quota_mount _ _ _ inode_limit <<<"$quota_state"
+[[ $quota_record == quota_usage && -n $quota_mount && $inode_limit == 200000 ]] || fail "customer inode quota is not the Starter plan limit: $quota_state"
+
+# Exercise actual inode enforcement without allocating file contents. Lower
+# only this disposable customer to a small inode limit, require the kernel's
+# EDQUOT result, then remove the fixture and restore the plan's configured
+# quota before the rest of the customer smoke continues.
+[[ ! -e $inode_probe_dir && ! -L $inode_probe_dir ]] || fail 'inode quota fixture path already exists'
+/usr/local/sbin/stepanel-userctl account-quota "$customer" 10240 1000 >/dev/null || fail 'could not apply the temporary inode quota'
+inode_quota_override=1
+install -d -o "$customer" -g "$customer" -m 0700 "$inode_probe_dir"
+if ! runuser -u "$customer" -- python3 - "$inode_probe_dir" <<'PY'
+import errno
+import os
+import sys
+
+root = sys.argv[1]
+for index in range(2000):
+    path = os.path.join(root, f"inode-{index:04d}")
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError as error:
+        if error.errno == errno.EDQUOT:
+            if index == 0:
+                print("inode quota was already exhausted before the fixture created a file", file=sys.stderr)
+                raise SystemExit(3)
+            print(f"inode quota rejected file creation with EDQUOT after {index} files")
+            raise SystemExit(0)
+        print(f"inode creation failed for a reason other than EDQUOT: errno={error.errno}: {error}", file=sys.stderr)
+        raise SystemExit(2)
+    os.close(fd)
+print("inode quota allowed 2,000 files under a 1,000-inode limit", file=sys.stderr)
+raise SystemExit(1)
+PY
+then
+  fail 'account inode quota did not enforce the 1,000-inode limit with EDQUOT'
+fi
+quota_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage "$customer") || fail 'could not inspect inode quota after rejection'
+IFS=$'\t' read -r quota_record quota_mount _ _ inodes_used inode_limit <<<"$quota_state"
+[[ $quota_record == quota_usage && $inode_limit == 1000 && $inodes_used -le 1000 ]] || fail "inode quota usage did not match the enforced limit: $quota_state"
+rm -rf -- "$inode_probe_dir"
+/usr/local/sbin/stepanel-userctl account-quota "$customer" 10240 200000 >/dev/null || fail 'could not restore the Starter plan inode quota'
+inode_quota_override=0
+quota_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage "$customer") || fail 'could not verify restored inode quota'
+[[ ${quota_state##*$'\t'} == 200000 ]] || fail "Starter plan inode limit was not restored: $quota_state"
 
 status=$(api "$cookie" "$csrf" GET /api/account/hosting)
 [[ $status == 200 && $(json unix_user) == "$customer" && $(json sites 0 doc_root) == "$docroot" ]] || fail 'account summary does not report the placed site'
