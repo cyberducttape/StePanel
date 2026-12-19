@@ -439,6 +439,11 @@ if [[ $previous_version == 0.7.0 ]]; then
     legacy_sftp_key="$legacy_sftp_key_dir/customer"
     install -d -m 0700 -o root -g root "$legacy_sftp_key_dir"
     ssh-keygen -q -t ed25519 -N '' -f "$legacy_sftp_key"
+    # v0.7.0 stages SFTP-only keys below the site's existing .ssh directory,
+    # although its normal prepare path does not create that directory. Seed
+    # the valid historical state for a site whose SFTP credentials existed.
+    install -d -m 0700 -o "$legacy_sftp_user" -g "$legacy_sftp_user" \
+      "/var/www/sites/$legacy_site/.ssh"
     cat "$legacy_sftp_key.pub" | /usr/local/sbin/stepanel-sitectl access "$legacy_site" 1 0
     legacy_sftp_key_fingerprint=$(ssh-keygen -lf "$legacy_sftp_key.pub" | awk '{print $2}')
     [[ $legacy_sftp_key_fingerprint =~ ^SHA256:[A-Za-z0-9+/]+$ ]] || {
