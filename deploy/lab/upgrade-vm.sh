@@ -127,7 +127,7 @@ done
 guest 30s 'sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer'
 apt_idle=0
 for _ in $(seq 1 120); do
-  if guest 20s '! sudo systemctl is-active --quiet apt-daily.service && ! sudo systemctl is-active --quiet apt-daily-upgrade.service && ! sudo systemctl is-active --quiet unattended-upgrades.service && ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && ! pgrep -x unattended-upgr >/dev/null'; then
+  if guest 20s '! sudo systemctl is-active --quiet apt-daily.service && ! sudo systemctl is-active --quiet apt-daily-upgrade.service && ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null'; then
     apt_idle=1
     break
   fi
@@ -135,7 +135,7 @@ for _ in $(seq 1 120); do
 done
 if (( ! apt_idle )); then
   echo 'guest package manager did not become idle after cloud-init; refusing to begin historical upgrade testing' >&2
-  guest 20s 'pgrep -af "apt-get|dpkg|unattended-upgr" || true; sudo systemctl --no-pager status apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true' >&2 || true
+  guest 20s 'pgrep -a -x apt-get || true; pgrep -a -x dpkg || true; pgrep -af "^/usr/bin/python3 /usr/bin/unattended-upgrade($| )" || true; sudo systemctl --no-pager status apt-daily.service apt-daily-upgrade.service || true' >&2 || true
   exit 1
 fi
 
