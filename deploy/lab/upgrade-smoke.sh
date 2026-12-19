@@ -477,7 +477,28 @@ assert_legacy_sftp_continuity() {
   bash "$(dirname -- "${BASH_SOURCE[0]}")/upgrade-sftp-continuity-smoke.sh" \
     "$legacy_sftp_user" "$legacy_sftp_key" "$legacy_sftp_key_fingerprint"
 }
-assert_legacy_sftp_continuity
+assert_legacy_sftp_key_preserved() {
+  [[ ${legacy_sftp_enabled:-0} == 1 ]] || return 0
+  local authorized_keys="/etc/stepanel/ssh/authorized_keys/$legacy_sftp_user"
+  [[ $legacy_sftp_user == "$legacy_site_user" && -f $authorized_keys && ! -L $authorized_keys ]] || {
+    echo 'the historical SFTP key file is missing or unsafe before upgrade' >&2
+    return 1
+  }
+  local key_fingerprints
+  key_fingerprints=$(ssh-keygen -lf "$authorized_keys" | awk '{print $2}') || {
+    echo 'could not inspect the historical SFTP key before upgrade' >&2
+    return 1
+  }
+  grep -Fxq -- "$legacy_sftp_key_fingerprint" <<< "$key_fingerprints" || {
+    echo 'the historical SFTP key does not match the recorded customer credential' >&2
+    return 1
+  }
+}
+# v0.7.0 created its AuthorizedKeysFile directory as 0700, so sshd cannot
+# authenticate against that historical state until the candidate migrates
+# its permissions. Prove the existing credential before upgrade, then test
+# real SFTP authentication after each migration/rollback checkpoint.
+assert_legacy_sftp_key_preserved
 
 # Operators configure these runtime values in /etc/ste-panel.env. The
 # candidate installer must preserve them while regenerating installer-owned
