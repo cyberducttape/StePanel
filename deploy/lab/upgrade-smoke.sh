@@ -579,6 +579,11 @@ if [[ -n $guest_loss_at ]]; then
   [[ -n $journal ]] && grep -q $'\t'"$guest_loss_at"$'\tstarted\t' "$journal" || { echo "candidate installer never reached phase $guest_loss_at" >&2; exit 1; }
   ! grep -q $'\tcommit\t' "$journal" || { echo 'installer committed before the guest loss point' >&2; exit 1; }
   printf 'interrupted_journal=%q\n' "$journal" >> "$smoke_state"
+  # The host kills the entire guest as soon as the ready marker appears. Make
+  # the path needed to resume recovery durable before advertising that point;
+  # otherwise a power loss can preserve the install journal but lose this
+  # test harness's final append.
+  sync -- "$smoke_state" /var/lib
   printf '%s\n' "$guest_loss_at" > /run/stepanel-upgrade-guest-loss-ready
   echo "candidate installer is in phase $guest_loss_at (journal $journal); ready for guest loss"
   exit 0

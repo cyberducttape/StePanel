@@ -138,6 +138,14 @@ for workflow in "${workflows[@]}"; do
         echo "$workflow is missing the N-1 upgrade step deadline" >&2
         exit 1
       }
+      state_line=$(grep -nF 'interrupted_journal=%q' deploy/lab/upgrade-smoke.sh | cut -d: -f1)
+      sync_line=$(grep -nF 'sync -- "$smoke_state" /var/lib' deploy/lab/upgrade-smoke.sh | cut -d: -f1)
+      ready_line=$(grep -nF '/run/stepanel-upgrade-guest-loss-ready' deploy/lab/upgrade-smoke.sh | tail -n 1 | cut -d: -f1)
+      [[ $state_line =~ ^[0-9]+$ && $sync_line =~ ^[0-9]+$ && $ready_line =~ ^[0-9]+$ &&
+         $state_line -lt $sync_line && $sync_line -lt $ready_line ]] || {
+        echo 'QEMU upgrade guest-loss state must be synced before its ready marker is written' >&2
+        exit 1
+      }
       ;;
   esac
 done
