@@ -74,6 +74,15 @@ grep -Fq 'Failed to connect to bus' <<<"$message"
 grep -Fq 'systemd, D-Bus, unit-policy, or execution failure' <<<"$message"
 grep -Fq 'journalctl -u stepanel-mount-namespace-check-' <<<"$message"
 
+if message=$(SYSTEMD_RUN_STATUS=1 SYSTEMD_RUN_ERROR='Failed to connect to bus: Permission denied' install_preflight_mount_namespace \
+    "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
+  echo 'namespace check accepted an inaccessible systemd bus' >&2
+  exit 1
+fi
+grep -Fq 'Failed to connect to bus: Permission denied' <<<"$message"
+grep -Fq 'systemd, D-Bus, unit-policy, or execution failure' <<<"$message"
+! grep -Fq 'Ask the VPS provider to enable mount namespaces' <<<"$message"
+
 if message=$(SYSTEMD_RUN_STATUS=1 SYSTEMD_RUN_ERROR='unshare: Operation not permitted' install_preflight_mount_namespace \
     "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
   echo 'namespace check accepted a denied systemd mount namespace' >&2

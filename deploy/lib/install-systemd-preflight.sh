@@ -48,7 +48,7 @@ install_preflight_mount_namespace() {
   [[ -z $output ]] || printf '%s\n' "$output" >&2
   if (( rc == 124 || rc == 137 )); then
     printf '%s\n' 'The namespace preflight timed out after 30 seconds; inspect systemd and D-Bus before retrying.' >&2
-  elif [[ $output == *'Operation not permitted'* || $output == *'Permission denied'* ]]; then
+  elif grep -Eq '(^|[[:space:]])unshare:.*(Operation not permitted|Permission denied)' <<<"$output"; then
     printf '%s\n' 'The host denied private mount namespace creation. Ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN, or use a compatible VM.' >&2
   else
     printf 'Inspect transient unit %s.service with: journalctl -u %s.service --no-pager\n' "$unit" "$unit" >&2
