@@ -87,6 +87,19 @@ fi
   echo 'latest deployment record:' >&2
   curl --silent --max-time 10 -H "Cookie: stepanel_session=$session; stepanel_csrf=$csrf" "$PANEL/api/deployments?site=$PIPELINE_SITE" \
     | python3 -c 'import json, sys; records = json.load(sys.stdin).get("deployments", []); print(json.dumps(records[0] if records else {}, indent=1)[:1500])' >&2 || true
+  echo 'activation path ownership, ACL, mount, and label diagnostics:' >&2
+  for path in /var/www/sites /var/www/sites/.stepanel-manager-staging "$site_root" "$public"; do
+    if [[ -e $path || -L $path ]]; then
+      stat -c '%A %a %U:%G %u:%g %n' -- "$path" >&2 || true
+      namei -l -- "$path" >&2 || true
+      getfacl -cp -- "$path" >&2 || true
+      lsattr -dp -- "$path" >&2 || true
+      ls -Zd -- "$path" >&2 || true
+      findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS -T "$path" >&2 || true
+    else
+      printf 'missing: %s\n' "$path" >&2
+    fi
+  done
   exit 1
 }
 grep -q '"commit"' <<< "$response" || { echo "pipeline did not report a commit: $response" >&2; exit 1; }
