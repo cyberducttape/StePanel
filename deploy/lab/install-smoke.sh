@@ -404,29 +404,8 @@ if [[ ${STEPANEL_QUOTA_SMOKE:-0} == 1 ]]; then
     echo "could not inspect Git stage project quota $project_id on $quota_mount" >&2
     exit 1
   }
-  if ! STEPANEL_QUOTA_REPORT="$quota_report" python3 - "$project_id" 1024 <<'PY'
-import csv, io, os, sys
-
-project_id, expected_hard_kib = sys.argv[1], int(sys.argv[2])
-reader = csv.DictReader(io.StringIO(os.environ["STEPANEL_QUOTA_REPORT"]))
-required = {"Project", "BlockHardLimit"}
-if reader.fieldnames is None or not required.issubset(reader.fieldnames):
-    print(f"repquota CSV has unexpected columns: {reader.fieldnames!r}", file=sys.stderr)
-    raise SystemExit(1)
-matches = [row for row in reader if row.get("Project") == f"#{project_id}"]
-if len(matches) != 1:
-    print(f"repquota returned {len(matches)} records for project {project_id}", file=sys.stderr)
-    raise SystemExit(1)
-try:
-    actual_hard_kib = int(matches[0]["BlockHardLimit"])
-except (KeyError, TypeError, ValueError) as error:
-    print(f"repquota returned an invalid hard limit: {matches[0]!r}: {error}", file=sys.stderr)
-    raise SystemExit(1)
-if actual_hard_kib != expected_hard_kib:
-    print(f"project {project_id} hard limit is {actual_hard_kib} KiB; expected {expected_hard_kib} KiB", file=sys.stderr)
-    raise SystemExit(1)
-print(f"project {project_id} hard limit verified as {actual_hard_kib} KiB")
-PY
+  if ! printf '%s\n' "$quota_report" | \
+      python3 /work/deploy/lab/project_quota_report.py "$project_id" 1024
   then
     echo "Git stage project quota $project_id was not configured at exactly 1 MiB" >&2
     exit 1

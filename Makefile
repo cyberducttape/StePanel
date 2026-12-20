@@ -68,6 +68,7 @@ api-check:
 
 shell-contract-check:
 	python3 scripts/test-capacity-profile-selinux.py
+	python3 deploy/lab/test_project_quota_report.py
 	bash scripts/test-install-journal.sh
 	python3 scripts/test_install_state.py
 	bash scripts/test-lab-credentials.sh

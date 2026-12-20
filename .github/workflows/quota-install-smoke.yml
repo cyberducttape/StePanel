@@ -26,6 +26,8 @@ on:
       - 'deploy/lab/customer-site-smoke.sh'
       - 'deploy/lab/deploy-recovery-smoke.sh'
       - 'deploy/lab/install-smoke.sh'
+      - 'deploy/lab/project_quota_report.py'
+      - 'deploy/lab/test_project_quota_report.py'
       - 'deploy/integrations/stepanel-userctl'
       - 'deploy/integrations/stepanel-quota-state.sh'
       - '.github/workflows/quota-install-smoke.yml'

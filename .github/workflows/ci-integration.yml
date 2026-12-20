@@ -223,6 +223,8 @@ jobs:
         run: python3 -m py_compile deploy/lab/ftps-pam-probe.py
       - name: Test bounded capacity and site-runtime diagnostics
         run: python3 -m unittest deploy/lab/test_capacity_profile.py
+      - name: Test project quota report validation
+        run: python3 deploy/lab/test_project_quota_report.py
       - run: bash -n deploy/integrations/*
       - run: bash scripts/test-site-package-cgroups.sh
       - run: bash scripts/test-node-runtime-resolution.sh
