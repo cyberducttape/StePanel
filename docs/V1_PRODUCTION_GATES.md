@@ -51,6 +51,15 @@ Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-s
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
 
+**Exact-source repository gate (`b0e52dd2`, 2026-12-19):** The full local
+`scripts/production-gate.sh` passed with Go 1.26.12, including the complete Go
+suite, all coverage floors, all four race shards, recovery drills, 200-site
+mixed load, quota contracts, and shell/workflow/documentation checks. The
+[report](./lab-results/2026-12-19-repository-production-gate-b0e52dd2.md)
+records exact timings and limits. It does not substitute for the queued N-1,
+installed-host quota/SELinux, or 500-site KVM gates; production remains
+**NO-GO**.
+
 **Current stabilization work (2026-12-19, source `c242a132`):** The account
 broker now runs a disposable bind-mount/unmount self-test as `ExecStartPre`
 inside the actual broker unit sandbox; the earlier installer preflight retains

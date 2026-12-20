@@ -25,6 +25,7 @@ on:
       - 'web/static/jobs.js'
       - 'deploy/lab/customer-site-smoke.sh'
       - 'deploy/lab/install-smoke.sh'
+      - '.github/workflows/quota-install-smoke.yml'
       - 'tests/e2e/**'
   schedule:
     - cron: '41 4 * * 1'
