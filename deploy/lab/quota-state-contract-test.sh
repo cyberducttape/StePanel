@@ -12,6 +12,40 @@ mock_xfs_status='Project quota state on /var/www (/dev/vdb): Accounting: ON Enfo
 mock_ext4_user_status='user quota on /var/www (/dev/vdb) is on'
 mock_xfs_user_status='User quota state on /var/www (/dev/vdb): Accounting: ON Enforcement: ON'
 
+raw_quota_both_names=$'Disk quotas for user example (uid 1001):\nFilesystem blocks quota limit grace files quota limit grace\n/dev/vdb /var/www 11 100 100 0 3 1000 1000 0\n/dev/vdd /home 76 10485760 10485760 0 12 200000 200000 0'
+parsed_quota=$(stepanel_parse_user_quota_usage "$raw_quota_both_names" /home)
+[[ $parsed_quota == $'76\t10485760\t10485760\t12\t200000\t200000' ]] || {
+  echo "quota parser failed the device-plus-mount layout: $parsed_quota" >&2
+  exit 1
+}
+raw_quota_mount_only=$'Filesystem blocks quota limit grace files quota limit grace\n/home 76 10485760 10485760 0 12 200000 200000 0'
+parsed_quota=$(stepanel_parse_user_quota_usage "$raw_quota_mount_only" /home)
+[[ $parsed_quota == $'76\t10485760\t10485760\t12\t200000\t200000' ]] || {
+  echo "quota parser failed the mount-only layout: $parsed_quota" >&2
+  exit 1
+}
+raw_quota_no_grace=$'Filesystem blocks quota limit files quota limit\n/dev/vdd /home 76 10485760 10485760 12 200000 200000'
+parsed_quota=$(stepanel_parse_user_quota_usage "$raw_quota_no_grace" /home)
+[[ $parsed_quota == $'76\t10485760\t10485760\t12\t200000\t200000' ]] || {
+  echo "quota parser failed the no-grace layout: $parsed_quota" >&2
+  exit 1
+}
+if stepanel_parse_user_quota_usage "$raw_quota_both_names" /missing >/dev/null; then
+  echo 'quota parser accepted a missing mountpoint' >&2
+  exit 1
+fi
+raw_quota_duplicate_mount=$raw_quota_both_names$'\n/dev/vde /home 0 0 0 0 0 0 0 0'
+if stepanel_parse_user_quota_usage "$raw_quota_duplicate_mount" /home >/dev/null; then
+  echo 'quota parser accepted an ambiguous repeated mountpoint' >&2
+  exit 1
+fi
+raw_quota_over_limit=$'Filesystem blocks quota limit grace files quota limit grace\n/dev/vdd /home 76 10485760 10485760 0 1000* 1000 1000 0'
+parsed_quota=$(stepanel_parse_user_quota_usage "$raw_quota_over_limit" /home)
+[[ $parsed_quota == $'76\t10485760\t10485760\t1000*\t1000\t1000' ]] || {
+  echo "quota parser rejected or misread an exceeded limit: $parsed_quota" >&2
+  exit 1
+}
+
 findmnt() {
   case " $* " in
     *' TARGET '*) printf '%s\n' /var/www ;;

@@ -2,6 +2,48 @@
 # Verify enforced project quotas using the native interface for each
 # supported filesystem. XFS quota state is enabled at mount time and must be
 # queried with xfs_quota; quotaon is used only for ext4.
+stepanel_parse_user_quota_usage() {
+  local output=${1:-} mount=${2:-}
+  [[ -n $mount ]] || { echo 'quota mountpoint is required' >&2; return 1; }
+  awk -v expected_mount="$mount" '
+    function emit(used, soft, hard, inodes_used, inodes_soft, inodes_hard) {
+      if (found++) {
+        invalid = 1
+        return
+      }
+      values[1] = used
+      values[2] = soft
+      values[3] = hard
+      values[4] = inodes_used
+      values[5] = inodes_soft
+      values[6] = inodes_hard
+    }
+    NF >= 10 && $2 == expected_mount {
+      emit($3, $4, $5, $7, $8, $9) # device, mount, blocks, grace, files, grace
+      next
+    }
+    NF == 8 && $2 == expected_mount {
+      emit($3, $4, $5, $6, $7, $8) # device, mount without raw grace columns
+      next
+    }
+    NF >= 9 && $1 == expected_mount {
+      emit($2, $3, $4, $6, $7, $8) # mount, blocks, grace, files, grace
+      next
+    }
+    NF == 7 && $1 == expected_mount {
+      emit($2, $3, $4, $5, $6, $7) # mount without raw grace columns
+      next
+    }
+    END {
+      if (invalid || found != 1) exit 1
+      for (i = 1; i <= 6; i++) {
+        if (values[i] !~ /^([0-9]+\*?|-)$/) exit 1
+      }
+      printf "%s\t%s\t%s\t%s\t%s\t%s\n", values[1], values[2], values[3], values[4], values[5], values[6]
+    }
+  ' <<< "$output"
+}
+
 stepanel_existing_path() {
   local path=${1:-}
   [[ $path == /* ]] || { echo 'quota path must be absolute' >&2; return 1; }

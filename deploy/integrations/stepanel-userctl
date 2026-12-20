@@ -29,6 +29,10 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
 # shellcheck source=stepanel-site-location.sh
 . "$location_lib"
+quota_lib=/usr/local/lib/stepanel/quota-state.sh
+[[ -f $quota_lib && ! -L $quota_lib && $(stat -c '%u' -- "$quota_lib") == 0 && $(( 8#$(stat -c '%a' -- "$quota_lib") & 022 )) == 0 ]] || { echo 'quota state library is missing or unsafe' >&2; exit 1; }
+# shellcheck source=stepanel-quota-state.sh
+. "$quota_lib"
 
 action=${1:-}
 web_group_config=/etc/ste-panel.env
@@ -966,10 +970,13 @@ case "$action" in
     mount=$(findmnt -no TARGET -T "$home") || { echo 'could not determine the home filesystem mount' >&2; exit 1; }
     options=$(findmnt -no OPTIONS -T "$home") || { echo 'could not inspect the home filesystem quota options' >&2; exit 1; }
     [[ $options =~ (^|,)(usrquota|uquota|usrjquota)(=|,|$) ]] || { echo 'the home filesystem is not mounted with user quotas enabled' >&2; exit 1; }
-    quota_output=$(quota -w --show-mntpoint -v -u "$user" 2>/dev/null) || true
-    quota_line=$(awk -v mount="$mount" 'NF >= 9 && $NF == mount { print; exit }' <<<"$quota_output")
-    [[ -n $quota_line ]] || { echo 'the filesystem did not return a current account quota record' >&2; exit 1; }
-    read -r _ used_kib soft_kib hard_kib _ inodes_used soft_inodes hard_inodes _ _ <<<"$quota_line"
+    quota_status=0
+    quota_output=$(quota -p -w --show-mntpoint -v -u "$user" 2>&1) || quota_status=$?
+    quota_values=$(stepanel_parse_user_quota_usage "$quota_output" "$mount") || {
+      echo "the filesystem did not return one unambiguous account quota record for $mount (quota exit $quota_status)" >&2
+      exit 1
+    }
+    IFS=$'\t' read -r used_kib soft_kib hard_kib inodes_used soft_inodes hard_inodes <<<"$quota_values"
     quota_value() {
       local value=${1%\*}
       [[ $value == '-' ]] && { printf '0'; return; }
