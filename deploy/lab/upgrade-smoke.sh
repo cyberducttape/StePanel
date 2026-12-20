@@ -146,6 +146,64 @@ if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("i
     raise SystemExit(f"customer backup schedule for {site} changed: {schedule}")
 PY
 }
+exercise_scheduled_backup_after_upgrade() {
+  local response since state deadline
+  if ! response=$(upgrade_backup_schedule_api PUT /api/backup-schedules \
+      "{\"site\":\"$legacy_site\",\"interval_minutes\":5,\"keep_last\":11,\"include_databases\":false}"); then
+    echo 'could not arm a post-upgrade scheduled backup' >&2
+    return 1
+  fi
+  since=$(date +%s)
+  deadline=$((SECONDS + 450))
+  while (( SECONDS < deadline )); do
+    response=$(upgrade_backup_schedule_api GET /api/jobs)
+    state=$(python3 - "$legacy_site" "$since" "$response" <<'PY'
+import datetime
+import json
+import sys
+
+site = sys.argv[1]
+since = int(sys.argv[2])
+payload = json.loads(sys.argv[3])
+prefix = f"schedule:{site}:"
+matches = []
+for job in payload.get("jobs", []):
+    started = job.get("started_at")
+    if not started:
+        continue
+    timestamp = datetime.datetime.fromisoformat(
+        started.replace("Z", "+00:00")
+    ).timestamp()
+    if (job.get("kind") == "site.backup" and job.get("user") == site and
+            job.get("operation_key", "").startswith(prefix) and
+            timestamp >= since):
+        matches.append(job)
+if any(job.get("state") == "completed" for job in matches):
+    print("completed")
+elif any(job.get("state") in {"failed", "dead-letter", "cancelled"}
+        for job in matches):
+    failed = next(job for job in matches if job.get("state") in
+                  {"failed", "dead-letter", "cancelled"})
+    print(f"failed: {failed.get('state')} {failed.get('error', '')}")
+else:
+    print("pending")
+PY
+)
+    case $state in
+      completed) break ;;
+      failed:*) echo "post-upgrade scheduled backup $state" >&2; return 1 ;;
+    esac
+    sleep 10
+  done
+  [[ $state == completed ]] || {
+    echo 'the post-upgrade scheduled backup did not complete within 450 seconds' >&2
+    return 1
+  }
+  upgrade_backup_schedule_api PUT /api/backup-schedules \
+    "{\"site\":\"$legacy_site\",\"interval_minutes\":1440,\"keep_last\":11,\"include_databases\":false}" >/dev/null
+  assert_legacy_backup_schedule
+  echo 'post-upgrade scheduled backup completed and the customer daily schedule was restored'
+}
 wait_ready() {
   local label=$1
   for _ in {1..30}; do
@@ -734,6 +792,7 @@ assert_legacy_sftp_continuity
 assert_isolated_site_parent
 assert_legacy_backup_schedule
 assert_legacy_php_pool_flags_migrated
+exercise_scheduled_backup_after_upgrade
 grep -Fxq 'STEPANEL_GIT_ALLOWED_HOSTS="git.example.test,code.example.test"' /etc/ste-panel.env || {
   echo 'candidate upgrade dropped operator-managed Git host configuration' >&2
   exit 1
