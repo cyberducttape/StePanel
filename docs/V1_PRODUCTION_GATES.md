@@ -55,20 +55,25 @@ and release evidence [50640684015](https://github.com/cyberducttape/StePanel/act
 passed. The real ext4 quota run
 [50640173499](https://github.com/cyberducttape/StePanel/actions/runs/50640173499)
 is still in its installed-host step; the XFS run is queued behind it. The
-latest-source six-host install matrix
-[50642403589](https://github.com/cyberducttape/StePanel/actions/runs/50642403589)
-has passed Rocky 9/Caddy. AlmaLinux 9/Apache is building its guest;
-Ubuntu 24.04/Apache is building its archive; AlmaLinux 9/Caddy and Ubuntu
-24.04/Caddy are in their installed-host smoke; Rocky 9/Apache is queued. The
 N-1 matrix
 [50642376586](https://github.com/cyberducttape/StePanel/actions/runs/50642376586)
-has passed all four container cases and both QEMU no-interruption cases. The
-two QEMU filesystem-migration guest-loss cases remain active. No active case
-has reported a failure yet, and neither
-matrix has completed. The
-large-capacity run above is also still active without a measured result.
-These runs do not change the production **NO-GO** decision until they finish
-and their outputs are reviewed.
+completed successfully on this source: all eight v0.6.0/v0.7.0 container and
+QEMU cases passed, including both QEMU filesystem-migration guest-loss cases.
+The six-host install matrix
+[50642403589](https://github.com/cyberducttape/StePanel/actions/runs/50642403589)
+completed with five host combinations passing and AlmaLinux 9/Caddy failing
+in the broker interruption smoke. That smoke killed the broker after the
+hosting group and user were created; the first site job dead-lettered and the
+immediate retry also dead-lettered. Its original output omitted the retry job
+error and account journal state, so the cause is not yet established. The
+smoke now records both on failure. Exact-source diagnostic rerun
+[50649433861](https://github.com/cyberducttape/StePanel/actions/runs/50649433861)
+on `fd1a3edb` is queued at host selection; its result is not yet available.
+The 500-site KVM profile above remains active without a measured result.
+These results do not change the production **NO-GO** decision: the account
+recovery failure remains unexplained, the exact-source retry and quota runs
+are pending, and the 500-site capacity gate has no completed current-source
+measurement.
 
 The most recent completed N-1 matrix
 [50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
