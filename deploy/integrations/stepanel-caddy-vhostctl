@@ -633,10 +633,13 @@ EOF
       if [[ -f "$public_root/index.php" && ! -L "$public_root/index.php" ]]; then
 	printf '\t@stepanel_php_root path /\n\trewrite @stepanel_php_root /index.php\n'
       fi
-      # Caddy reads through the root-owned nosymfollow bind view, but the
-      # per-site PHP-FPM account and open_basedir use the canonical site path.
-      # Pass that canonical path to FastCGI instead of the Caddy-only view.
-      printf '\tphp_fastcgi unix/%s {\n\t\troot %s\n\t}\n\tfile_server {\n\t\thide %s/.env %s/.env.* %s/.git %s/.git/* %s/.svn %s/.svn/* %s/.hg %s/.hg/* %s/.htpasswd %s/.htaccess\n\t}\n}\n' "$socket" "$public_root" "$document_root/.env" "$document_root/.env.*" "$document_root/.git" "$document_root/.git/*" "$document_root/.svn" "$document_root/.svn/*" "$document_root/.hg" "$document_root/.hg/*" "$document_root/.htpasswd" "$document_root/.htaccess"
+      # Caddy runs with ProtectHome=true, so it cannot stat PHP files through
+      # their canonical /home path. Use the isolated view for php_fastcgi's
+      # try_files matcher, then pass the matcher's resolved relative script
+      # path under the canonical document root to the per-site FPM pool. This
+      # keeps PHP open_basedir and application paths canonical without giving
+      # Caddy visibility into customer home directories.
+      printf '\tphp_fastcgi unix/%s {\n\t\troot %s\n\t\tenv SCRIPT_FILENAME %s/{http.matchers.file.relative}\n\t\tenv DOCUMENT_ROOT %s\n\t}\n\tfile_server {\n\t\thide %s/.env %s/.env.* %s/.git %s/.git/* %s/.svn %s/.svn/* %s/.hg %s/.hg/* %s/.htpasswd %s/.htaccess\n\t}\n}\n' "$socket" "$document_root" "$public_root" "$public_root" "$document_root/.env" "$document_root/.env.*" "$document_root/.git" "$document_root/.git/*" "$document_root/.svn" "$document_root/.svn/*" "$document_root/.hg" "$document_root/.hg/*" "$document_root/.htpasswd" "$document_root/.htaccess"
     } > "$staged"
     chmod 0644 "$staged"
     chown root:root "$staged"

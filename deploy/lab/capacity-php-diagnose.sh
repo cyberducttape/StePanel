@@ -16,6 +16,8 @@ else
   exit 1
 fi
 probe="$root/stepanel-capacity-db.php"
+site_directory=${root##*/}
+view_root="/var/www/.stepanel-caddy-views/$site/$site_directory"
 echo "Resolved site document root: $root"
 
 echo '=== SELinux runtime ==='
@@ -26,6 +28,22 @@ echo '=== Site path and generated PHP probe ==='
 namei -l "$probe" 2>&1 || true
 stat -c '%n %F %U:%G %a %d:%i' "$probe" 2>&1 || true
 ls -ldZ "$root" "$probe" 2>&1 || true
+echo '=== Caddy isolated view and route ==='
+namei -l "$view_root/stepanel-capacity-db.php" 2>&1 || true
+findmnt -T "$view_root" -o TARGET,SOURCE,FSTYPE,OPTIONS 2>&1 || true
+stat -c '%n %F %U:%G %a %d:%i' "$view_root/stepanel-capacity-db.php" 2>&1 || true
+route_file=$(find /etc/caddy/stepanel.d -maxdepth 1 -type f -name "site-${site}-*.caddy" -print -quit 2>/dev/null)
+if [[ -n $route_file ]]; then
+  sed -n '1,100p' "$route_file"
+else
+  echo "No Caddy route file found for $site"
+fi
+systemctl show caddy.service -p ProtectHome -p InaccessiblePaths -p ReadOnlyPaths -p MainPID 2>&1 || true
+caddy_pid=$(systemctl show caddy.service -p MainPID --value 2>/dev/null || true)
+if [[ $caddy_pid =~ ^[1-9][0-9]*$ ]] && command -v nsenter >/dev/null 2>&1; then
+  nsenter --target "$caddy_pid" --mount -- namei -l "$view_root/stepanel-capacity-db.php" 2>&1 || true
+  nsenter --target "$caddy_pid" --mount -- namei -l "$root/stepanel-capacity-db.php" 2>&1 || true
+fi
 echo '=== SELinux default-label comparison (no changes) ==='
 restorecon -n -v "$root" "$probe" 2>&1 || true
 echo '=== Recent SELinux AVC records ==='
