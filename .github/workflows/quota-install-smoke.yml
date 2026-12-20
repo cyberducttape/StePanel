@@ -203,7 +203,7 @@ jobs:
             if (( status != 0 )); then
               cat "$vm_root/console.log" >&2 2>/dev/null || true
               timeout --foreground 20s ssh -i "$vm_root/id_ed25519" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 vmtest@127.0.0.1 \
-                'sudo journalctl -b --no-pager -n 200; sudo findmnt /var/www; sudo quotaon -p -P /var/www; sudo xfs_quota -x -c state /var/www' >&2 || true
+                'sudo journalctl -b --no-pager -n 200; sudo findmnt -T /var/www; sudo df -hT /var/www; sudo df -i /var/www; sudo quotaon -p -P /var/www; sudo xfs_quota -x -c state /var/www; sudo xfs_quota -x -c "report -p -n" /var/www; sudo find /var/lib/stepanel/git-stage-projects -maxdepth 2 -type f -printf "%p %s bytes\\n" 2>/dev/null || true' >&2 || true
             fi
             if [[ -s "$vm_root/qemu.pid" ]]; then
               kill "$(<"$vm_root/qemu.pid")" 2>/dev/null || true
