@@ -100,7 +100,10 @@ cause. See the [reviewed report](./lab-results/2026-12-20-capacity-large-failed-
 A current-source rerun [50631786447](https://github.com/cyberducttape/StePanel/actions/runs/50631786447)
 on `0cd9251f` started at 13:38 UTC and remains in its combined boot, install,
 and capacity step as of 15:37 UTC; GitHub has not exposed a completed run log
-or report artifact yet. Earlier pending profiles on `3c2e66c5`,
+or report artifact yet. A separate 500-site run on current `main` (`57a038e0`)
+was dispatched at 15:45 UTC as
+[50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
+and is pending behind that run. Earlier pending profiles on `3c2e66c5`,
 `0fdceb7c`, and `65fb4521` were canceled before starting when GitHub's
 concurrency group admitted a newer source. The previous 500-site PHP timeouts,
 restricted LXC/Virtuozzo
