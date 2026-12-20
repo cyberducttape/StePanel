@@ -37,6 +37,7 @@ migration_refusal_log=$(mktemp)
 authorized_migration_log=$(mktemp)
 migration_run_log=$(mktemp)
 rollback_dir=''
+database_password_mode=''
 restore_candidate_binary() {
   if [[ -n $rollback_dir && -f $rollback_dir/stepanel.real ]]; then
     cp --preserve=mode,ownership,timestamps -- "$rollback_dir/stepanel.real" \
@@ -46,6 +47,9 @@ restore_candidate_binary() {
 }
 cleanup() {
   restore_candidate_binary
+  if [[ -n $database_password_mode ]]; then
+    chmod "$database_password_mode" /etc/stepanel-db.password
+  fi
   rm -f -- "$same_server_log" "$migration_refusal_log" \
     "$authorized_migration_log" "$migration_run_log"
 }
@@ -56,6 +60,21 @@ STEPANEL_WEBSERVER=apache ./install.sh --unsafe-lab --dry-run >"$same_server_log
   echo 'same-web-server upgrade preflight unexpectedly failed' >&2
   exit 1
 }
+database_password_mode=$(stat -c %a -- /etc/stepanel-db.password)
+chmod 0660 /etc/stepanel-db.password
+if STEPANEL_WEBSERVER=apache ./install.sh --unsafe-lab --dry-run \
+  >"$same_server_log" 2>&1; then
+  echo 'installer accepted a group-writable database password credential' >&2
+  exit 1
+fi
+grep -Fq 'Database password credential must be root:root mode 0600 or root:stepanel mode 0640.' \
+  "$same_server_log" || {
+  cat "$same_server_log" >&2
+  echo 'insecure database credential mode did not fail with its ownership policy' >&2
+  exit 1
+}
+chmod "$database_password_mode" /etc/stepanel-db.password
+database_password_mode=''
 ! grep -Fq 'requires --migrate-web-server' "$same_server_log" || {
   echo 'same-web-server upgrade incorrectly requested migration authorization' >&2
   exit 1
