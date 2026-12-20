@@ -40,8 +40,14 @@ passed on `ff346cb0`, which has the same product code as `b344bddf`; the
 installed-host run was [50632046996](https://github.com/cyberducttape/StePanel/actions/runs/50632046996)
 and CI was [50632047093](https://github.com/cyberducttape/StePanel/actions/runs/50632047093).
 The large 500-site KVM rerun [50631786447](https://github.com/cyberducttape/StePanel/actions/runs/50631786447)
-on `0cd9251f` remains in progress. Repository and Ubuntu checks do not close
-the 500-site latency failure or broader production certification gates.
+completed on `0cd9251f`: 70,093 website requests and 3,708 database-backed PHP
+writes completed with no errors outside the planned panel restart window.
+Two concurrent 512 MiB backups completed and readiness returned in 3.3 seconds
+after restart. See the [reviewed report](./lab-results/2026-12-20-capacity-large-0cd9251f.md).
+This closes the previous timeout as a reproducible current-code failure for
+this workload; it does not certify interruption-free restarts, repeatability,
+other host shapes, or a production capacity envelope. Production remains
+**NO-GO**.
 
 **Account quota retirement and current-source checks (2026-12-20, 16:02 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
@@ -54,7 +60,11 @@ CodeQL [50640173560](https://github.com/cyberducttape/StePanel/actions/runs/5064
 and release evidence [50640684015](https://github.com/cyberducttape/StePanel/actions/runs/50640684015)
 passed. The real ext4 quota run
 [50640173499](https://github.com/cyberducttape/StePanel/actions/runs/50640173499)
-is still in its installed-host step; the XFS run is queued behind it. The
+completed with failure during the later rootless Git release-pipeline smoke.
+Its explicit ext4 user/project quota checks passed, including `EDQUOT` for
+project writes and inode creation, but release activation failed with
+`permission denied`. This is an unresolved release-pipeline failure, not a
+pass for the full acceptance workflow. The XFS run is queued behind it. The
 N-1 matrix
 [50642376586](https://github.com/cyberducttape/StePanel/actions/runs/50642376586)
 completed successfully on this source: all eight v0.6.0/v0.7.0 container and
@@ -69,11 +79,10 @@ error and account journal state, so the cause is not yet established. The
 smoke now records both on failure. Exact-source diagnostic rerun
 [50649433861](https://github.com/cyberducttape/StePanel/actions/runs/50649433861)
 on `fd1a3edb` is queued at host selection; its result is not yet available.
-The 500-site KVM profile above remains active without a measured result.
 These results do not change the production **NO-GO** decision: the account
-recovery failure remains unexplained, the exact-source retry and quota runs
-are pending, and the 500-site capacity gate has no completed current-source
-measurement.
+recovery failure remains unexplained, the quota workflow's release activation
+failure needs investigation, and external/repeated recovery certification
+remains incomplete.
 
 The most recent completed N-1 matrix
 [50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
@@ -106,9 +115,11 @@ seconds old; CPU peaked at 99.8%, and the `vda` sample set included write
 latency and queue spikes during backup work. The evidence does not establish a
 cause. See the [reviewed report](./lab-results/2026-12-20-capacity-large-failed-fe32a1fa.md).
 A current-source rerun [50631786447](https://github.com/cyberducttape/StePanel/actions/runs/50631786447)
-on `0cd9251f` started at 13:38 UTC and remains in its combined boot, install,
-and capacity step as of 15:37 UTC; GitHub has not exposed a completed run log
-or report artifact yet. A separate 500-site run on current `main` (`57a038e0`)
+on `0cd9251f` completed the full 10-minute workload: 70,093 website requests
+and 3,708 database-backed PHP writes had no errors outside the planned panel
+restart window. Two concurrent 512 MiB backups completed. See the [reviewed
+report](./lab-results/2026-12-20-capacity-large-0cd9251f.md). A separate
+500-site run on current `main` (`57a038e0`)
 was dispatched at 15:45 UTC as
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
 and is pending behind that run. Earlier pending profiles on `3c2e66c5`,

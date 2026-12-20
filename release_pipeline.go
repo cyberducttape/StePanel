@@ -242,6 +242,7 @@ func (a *App) runReleasePipeline(ctx context.Context, req siteRequester, input R
 	}
 	previous, err := a.activatePipelineRelease(operationCtx, input.Site, release)
 	if err != nil {
+		log.Printf("release pipeline activation failed for site %s: %v", input.Site, err)
 		_ = a.recordDeployment(input.Site, "activation", "failed", err.Error(), result, "") // failure already marks readiness
 		return nil, operationFailure(503, "atomic activation failed")
 	}
