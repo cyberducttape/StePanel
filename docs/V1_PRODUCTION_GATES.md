@@ -190,6 +190,9 @@ exist; this made the captured path and PHP-FPM evidence inconclusive. The
 reason the routed request returned the placeholder response remains
 unestablished, and no capacity workload has yet passed. Production remains
 **NO-GO**.
+**Superseded:** The later exact-source 500-site run
+[50631786447](https://github.com/cyberducttape/StePanel/actions/runs/50631786447)
+passed its measured workload; see the [reviewed report](./lab-results/2026-12-20-capacity-large-0cd9251f.md).
 
 **Small capacity profile (`38039f9c`, 2026-12-20):** The Rocky Linux 9 KVM
 run [50575502383](https://github.com/cyberducttape/StePanel/actions/runs/50575502383)
@@ -201,7 +204,9 @@ progress; there were no admin or customer failures outside that window. This
 run predates the later capacity probe helper and is not evidence for the
 500-site workload or a certified capacity envelope. See the
 [run report](./lab-results/2026-12-20-capacity-small-38039f9c.md). The 500-site
-capacity gate remains open and production remains **NO-GO**.
+capacity gate was still open at the time of this run. It later passed once on
+the 500-site profile; repeated capacity certification remains open and
+production remains **NO-GO**.
 
 **Correction — Caddy PHP routing from `/home` (`ad6fa84b`, 2026-12-20):** A
 local exact-source Rocky 9 KVM run passed installation (24 smoke/matrix
