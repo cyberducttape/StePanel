@@ -51,36 +51,31 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 19:26 UTC, product source `c6b69e81`):**
-CI integration [50664963340](https://github.com/cyberducttape/StePanel/actions/runs/50664963340)
-passed all three jobs and CodeQL
-[50664963342](https://github.com/cyberducttape/StePanel/actions/runs/50664963342)
-passed. Release evidence
-[50664968435](https://github.com/cyberducttape/StePanel/actions/runs/50664968435)
-completed but reports NO-GO. The exact-source Ubuntu 24.04/Caddy installed-host
-smoke [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
-is still running its install and recovery smoke. Commit `c6b69e81` corrects
-the occupied-port rollback diagnostic for a previously disabled Python app;
-the host run still needs to assert the previous unit file and disabled state.
+**Current-source status (2026-12-20 19:40 UTC, product source `344b20eb`):**
+The exact-source Ubuntu 24.04/Caddy installed-host smoke
+[50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
+completed with failure in the Python occupied-port rollback drill. It found
+that a failed candidate start left the restored, previously disabled unit in
+systemd's failed state. Product commit `344b20eb` clears that transient state
+when rollback restores an inactive generation and reports both observed
+active and enabled states in the test failure. A six-host exact-source
+installation matrix
+[50670828452](https://github.com/cyberducttape/StePanel/actions/runs/50670828452)
+is pending. Exact-source CI, CodeQL, N-1, ext4 quota, and 500-site capacity
+runs are queued or pending; no result for `344b20eb` is yet complete.
 
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
 completed with four of six combinations passing; both Ubuntu 24.04 shards
 failed the Python occupied-port disabled-unit rollback assertion. The failure
-artifacts show the listener collision and assertion output. The current-source
-host run remains the verification of the follow-up diagnostic change. The N-1
-upgrade matrix [50654384930](https://github.com/cyberducttape/StePanel/actions/runs/50654384930)
+artifacts show the listener collision and assertion output. The N-1 upgrade
+matrix [50654384930](https://github.com/cyberducttape/StePanel/actions/runs/50654384930)
 completed successfully with all eight v0.6.0/v0.7.0 container and QEMU
 scenarios passing, including interrupted filesystem migration and guest-loss
-recovery; this run predates `c6b69e81`. Older ext4 quota and KVM capacity runs
-[50659295851](https://github.com/cyberducttape/StePanel/actions/runs/50659295851)
-and [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
-are still in progress. Current-source ext4 quota and 500-site capacity runs
-[50662391038](https://github.com/cyberducttape/StePanel/actions/runs/50662391038)
-and [50661957105](https://github.com/cyberducttape/StePanel/actions/runs/50661957105)
-have not started. Production remains **NO-GO** until current-source installed-
-host, quota, and capacity evidence is complete and reviewed, and remaining
-external and repeated-certification gates are closed.
+recovery; this run predates the subsequent source changes and does not count as
+exact-source evidence. Production remains **NO-GO** until the current-source
+installed-host, upgrade, quota, and capacity evidence is complete and reviewed,
+and the remaining external and repeated-certification gates are closed.
 
 **Account quota retirement and current-source checks (2026-12-20, 16:02 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
