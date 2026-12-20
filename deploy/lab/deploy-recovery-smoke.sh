@@ -245,6 +245,10 @@ done
   echo "follow-up Git deployment did not complete within 300 seconds: ${followup_job:-status unavailable}" >&2
   exit 1
 }
+[[ ! -e $public/deploy-recovery-marker.txt ]] || {
+  echo 'follow-up Git deployment completed without replacing the recovered release' >&2
+  exit 1
+}
 deployed_file=$(find "$public" -maxdepth 3 -type f -print -quit)
 [[ -n $deployed_file ]] || { echo 'successful Git deployment published no regular files' >&2; exit 1; }
 if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
