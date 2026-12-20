@@ -81,6 +81,14 @@ job_state() {
   field "${response%$'\n'*}" state
 }
 
+job_result() {
+  local response status
+  response=$(api GET "/api/jobs/$1") || return 1
+  status=${response##*$'\n'}
+  [[ $status == 200 ]] || { printf 'HTTP %s: %s' "$status" "${response%$'\n'*}"; return 0; }
+  printf '%s' "${response%$'\n'*}"
+}
+
 wait_terminal() {
   local job=$1 state=''
   for _ in $(seq 1 300); do
@@ -126,6 +134,16 @@ site_identity() {
 }
 # site_present reports whether any trace of the site's files or placement remains.
 site_present() { [[ -e /var/www/sites/$1 || -e $(site_location "$1") ]]; }
+
+# A failed site creation must also retire the hosting identity it reserved.
+# Checking only the document root and placement misses a stranded Unix user,
+# private group, home directory, or lifecycle journal after broker loss.
+account_present() {
+  local user=$1
+  getent passwd "$user" >/dev/null || getent group "$user" >/dev/null ||
+    [[ -e /home/$user || -L /home/$user ||
+       -e /etc/stepanel/account-creation/$user || -L /etc/stepanel/account-creation/$user ]]
+}
 
 create_site() {
   local response status
@@ -194,10 +212,11 @@ for delay in $BROKER_KILL_DELAYS; do
     *)
       ! site_present "$site" || fail "failed creation of $site left its directory or location record"
       [[ -z $identity ]] || fail "failed creation of $site left a placement for $identity"
+      ! account_present "$site" || fail "failed creation of $site left its Unix account, group, home, or lifecycle state; refusing to retry"
       pass "round $round: creation ended $state and left nothing behind; creating it again"
       job=$(create_site "$site")
       state=$(wait_terminal "$job") || fail "repeat creation of $site did not finish ($state)"
-      [[ $state == completed ]] || fail "repeat creation of $site ended $state"
+      [[ $state == completed ]] || fail "repeat creation of $site ended $state (job result: $(job_result "$job"))"
       [[ -n $(site_identity "$site") ]] || fail "repeat creation of $site has no Unix identity"
       ;;
   esac
