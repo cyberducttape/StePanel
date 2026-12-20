@@ -1024,3 +1024,6 @@ if [[ ${STEPANEL_RUN_RECOVERY_MATRIX:-0} == 1 ]]; then
     bash /work/deploy/lab/recovery-matrix-smoke.sh
   fi
 fi
+if [[ ${STEPANEL_WEB_MIGRATION_PREFLIGHT_SMOKE:-0} == 1 ]]; then
+  bash /work/deploy/lab/web-server-migration-preflight-smoke.sh
+fi
