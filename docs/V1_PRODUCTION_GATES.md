@@ -29,6 +29,20 @@ and exact-source release evidence [50597640517](https://github.com/cyberducttape
 The release-evidence report still identifies six checks without equivalent-
 content runs, so it does not certify production readiness.
 
+The complete repository gate was rerun on current source `b344bddf` after the
+capacity evidence and SELinux test additions. It passed `go vet`, the complete
+coverage-enabled suite, all package coverage floors, four root race shards,
+workflow interruption and recovery drills, benchmarks, 200-site mixed load,
+documentation, quota contracts, and shell checks. The unprivileged container
+run and its limits are recorded in the [exact-source report](./lab-results/2026-12-20-repository-production-gate-b344bddf.md).
+Exact-source CI and the Ubuntu 24.04/Caddy/MariaDB installed-host smoke also
+passed on `ff346cb0`, which has the same product code as `b344bddf`; the
+installed-host run was [50632046996](https://github.com/cyberducttape/StePanel/actions/runs/50632046996)
+and CI was [50632047093](https://github.com/cyberducttape/StePanel/actions/runs/50632047093).
+The large 500-site KVM rerun [50631786447](https://github.com/cyberducttape/StePanel/actions/runs/50631786447)
+on `0cd9251f` remains in progress. Repository and Ubuntu checks do not close
+the 500-site latency failure or broader production certification gates.
+
 The most recent completed N-1 matrix
 [50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
 passed all eight v0.6.0/v0.7.0 scenarios on `b03f89a1`, including QEMU
