@@ -76,6 +76,25 @@ reason the routed request returned the placeholder response remains
 unestablished, and no capacity workload has yet passed. Production remains
 **NO-GO**.
 
+**Correction — Caddy PHP routing from `/home` (`ad6fa84b`, 2026-12-20):** A
+local exact-source Rocky 9 KVM run passed installation (24 smoke/matrix
+checks) and stopped 31 seconds into capacity preflight when a PHP probe under
+`/home/cap-000/public_html` returned the placeholder page. This reproduced the
+earlier 500-site fixture failure before scale-out. The generated file had the
+expected `httpd_user_content_t` SELinux label, and the guest had no matching
+AVC denial. The route's `php_fastcgi` root pointed at `/home`, but Caddy runs
+with `ProtectHome=yes`; Caddy therefore could not find the script and rewrote
+the request to the default `index.php`. On that disposable guest, changing the
+route to check through the isolated Caddy view and pass the matched script
+path plus canonical `DOCUMENT_ROOT` to PHP-FPM restored execution while
+keeping `ProtectHome=yes`. Source `ad6fa84b` implements that mapping and
+extends failure diagnostics with the Caddy view, route, and service namespace.
+A manual PHP request confirmed canonical `__FILE__` and `DOCUMENT_ROOT` under
+the normal sandbox. This fixes a reproduced routing defect; it is not a
+passing capacity run. Exact-source CI, install smoke, and the capacity rerun
+are still pending. See the [reviewed report](./lab-results/2026-12-20-capacity-home-route-failed-fixed-ad6fa84b.md).
+Production remains **NO-GO**.
+
 **Exact-source repository gate (`b0e52dd2`, 2026-12-19):** The full local
 `scripts/production-gate.sh` passed with Go 1.26.12, including the complete Go
 suite, all coverage floors, all four race shards, recovery drills, 200-site
