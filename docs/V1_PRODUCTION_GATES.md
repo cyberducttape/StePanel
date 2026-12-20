@@ -109,6 +109,22 @@ diagnostic capture when the capacity probe fails; its monitor lifecycle test
 also verifies that all spawned collectors stop and the measured command's exit
 status is preserved. These follow-up tests have not yet completed hosted CI.
 
+**Rocky 9 SELinux/quota KVM run (2026-12-20, exact source `a6c80eec`):** The
+disposable KVM guest booted with SELinux enforcing and project/user quota mount
+options. The installed-host checks passed Caddy cache isolation, WordPress
+database-backed HTTPS recovery (23.6 s RTO), 21 randomized account-operation
+SIGKILLs in 24 attempts, root-broker interruption, and interrupted Git deploy
+recovery followed by a successful deployment. The follow-up deployment's
+regular file passed `matchpathcon` in enforcing mode. The full install phase
+still failed later: the customer-site smoke could not obtain a current account
+quota record for `/home/cismokecust/public_html`. This does not invalidate the
+passing Git/SELinux checks, and it means the complete quota-enabled install
+matrix has not passed on this host. Local run details are in
+the [run report](./lab-results/2026-12-20-rocky9-git-selinux-partial-a6c80eec.md);
+the underlying run directory was `/var/tmp/stepanel-selinux-git-a6c80eec` on
+the test runner and no hosted artifact was produced. The exact-source hosted
+Installation smoke, CI integration, and quota smoke are still pending.
+
 **Repository gate (2026-12-19, exact source `bb4186cf`):** The full
 `scripts/production-gate.sh` passed with Go 1.26.12. This included `go vet`,
 the complete Go suite and coverage floors, all race shards, repository
