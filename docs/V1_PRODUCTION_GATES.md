@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 19:45 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 20:10 UTC, product source `c92f0a90`):**
 The exact-source Ubuntu 24.04/Caddy installed-host smoke
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 completed with failure in the Python occupied-port rollback drill. It found
@@ -59,8 +59,14 @@ that a failed candidate start left the restored, previously disabled unit in
 systemd's failed state. Product commit `344b20eb` clears that transient state
 when rollback restores an inactive generation; `c92f0a90` limits that
 operation to cases where the previous unit file existed. The test reports both
-observed active and enabled states on failure. Exact-source CI and CodeQL are
-queued or running. The six-host install matrix
+observed active and enabled states on failure. Exact-source CI
+[50671298381](https://github.com/cyberducttape/StePanel/actions/runs/50671298381)
+passed all three jobs, including sharded race tests. CodeQL
+[50671485552](https://github.com/cyberducttape/StePanel/actions/runs/50671485552)
+passed on `e5f841f6`, which has identical product code to `c92f0a90`. The
+current-source Ubuntu installed-host smoke
+[50671298395](https://github.com/cyberducttape/StePanel/actions/runs/50671298395)
+remains in progress. The six-host install matrix
 [50671350644](https://github.com/cyberducttape/StePanel/actions/runs/50671350644),
 N-1 upgrade matrix
 [50671352730](https://github.com/cyberducttape/StePanel/actions/runs/50671352730),
@@ -70,7 +76,10 @@ ext4 quota install
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472),
 and 20-repeat recovery cohort
 [50671357695](https://github.com/cyberducttape/StePanel/actions/runs/50671357695)
-are pending or queued on this source.
+were triggered on `c92f0a90`. The N-1 matrix has passed two container
+interruption scenarios; its remaining container and QEMU cases are running.
+The six-host matrix has started host jobs, and quota installation is running.
+The capacity profile remains pending and the recovery cohort is queued.
 
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
