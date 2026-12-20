@@ -91,6 +91,23 @@ fi
 grep -Fq 'Operation not permitted' <<<"$message"
 grep -Fq 'Ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN' <<<"$message"
 
+if message=$(SYSTEMD_RUN_STATUS=1 SYSTEMD_RUN_ERROR='unshare: Permission denied' install_preflight_mount_namespace \
+    "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
+  echo 'namespace check accepted an unshare permission denial' >&2
+  exit 1
+fi
+grep -Fq 'unshare: Permission denied' <<<"$message"
+grep -Fq 'Ask the VPS provider to enable mount namespaces and CAP_SYS_ADMIN' <<<"$message"
+
+if message=$(SYSTEMD_RUN_STATUS=1 SYSTEMD_RUN_ERROR='Failed to start transient unit: Operation not permitted' install_preflight_mount_namespace \
+    "$tmp/bin/systemd-run" "$tmp/bin/unshare" 2>&1); then
+  echo 'namespace check accepted a transient-unit infrastructure failure' >&2
+  exit 1
+fi
+grep -Fq 'Failed to start transient unit: Operation not permitted' <<<"$message"
+grep -Fq 'systemd, D-Bus, unit-policy, or execution failure' <<<"$message"
+! grep -Fq 'Ask the VPS provider to enable mount namespaces' <<<"$message"
+
 if message=$(TIMEOUT_STATUS=124 install_preflight_mount_namespace \
     "$tmp/bin/systemd-run" "$tmp/bin/unshare" "$tmp/bin/timeout" 2>&1); then
   echo 'namespace check accepted an expired execution deadline' >&2
