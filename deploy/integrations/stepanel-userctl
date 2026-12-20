@@ -134,6 +134,19 @@ begin_account_creation() {
   [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
   [[ ! -e $marker || -f $marker ]] || { echo "the lifecycle journal for $1 is not a regular file" >&2; exit 1; }
   if [[ ${2:-} == delete ]]; then
+    current=
+    [[ ! -f $marker ]] || current=$(cat -- "$marker") || return 1
+    if [[ $current == delete$'\n'* ]]; then
+      # A retry must retain the original home device/inode and UID snapshot.
+      # Re-snapshotting after home removal would erase the evidence needed to
+      # retire its quota and could bind recovery to replacement storage.
+      account_journal_identity_valid "$1" || return 1
+      sync -- "$marker" "$account_creation_markers" || {
+        echo "could not sync account deletion journal for $1" >&2
+        return 1
+      }
+      return 0
+    fi
     passwd_entries=$(account_passwd_inventory) || return 1
     entry=$(awk -F: -v user="$1" '$1 == user { print; exit }' <<<"$passwd_entries")
     [[ -n $entry ]] || { echo "cannot snapshot Unix identity for $1 before deletion" >&2; return 1; }
@@ -814,6 +827,89 @@ account_deletion_remains() {
 # account_deletion_remains finds nothing left. Otherwise it reports what
 # remains, keeps the marker as the recorded recovery state, and fails.
 # Every deletion and recovery path finishes through it.
+account_quota_device_for_path() {
+  local path=$1 device
+  [[ $path == /* && -d $path && ! -L $path ]] || {
+    echo 'cannot inspect the home filesystem for quota cleanup' >&2
+    return 1
+  }
+  device=$(findmnt -no SOURCE -T "$path") || {
+    echo "could not determine the quota device for $path" >&2
+    return 1
+  }
+  device=${device%%\[*}
+  [[ -b $device ]] || {
+    echo "the home quota source $device is not a block device" >&2
+    return 1
+  }
+  printf '%s' "$device"
+}
+
+# Deletion journals retain the original UID and home device. Clear its
+# filesystem quota only after the account, group, and home are gone. This is
+# idempotent across interruption; a reused UID or changed home filesystem is
+# ambiguous and must be left for operator review.
+retire_deleted_account_quota() {
+  local user=$1 record passwd_line uid home_identity home_device root_device
+  local options device passwd_entries inventory_status
+  account_deletion_marker "$user" || {
+    echo "cannot retire quota for $user without its deletion journal" >&2
+    return 1
+  }
+  record=$(cat -- "$account_creation_markers/$user") || return 1
+  options=$(findmnt -no OPTIONS -T "$stepanel_home_root") || {
+    echo 'could not inspect home filesystem options for quota cleanup' >&2
+    return 1
+  }
+  # Staging hosts without configured user quotas have no UID quota to retire.
+  # If quota options are present, every subsequent inspection or mutation must
+  # succeed before the journal can be cleared.
+  [[ $options =~ (^|,)(usrquota|uquota|usrjquota)(=|,|$) ]] || return 0
+  stepanel_user_quota_active "$stepanel_home_root" || return 1
+  [[ $record == delete$'\n'* ]] || {
+    echo "deletion journal for $user has no quota identity snapshot" >&2
+    return 1
+  }
+  passwd_line=$(sed -n '2p' <<<"$record")
+  IFS=: read -r snapshot_user _ uid _ _ _ _ <<<"$passwd_line"
+  home_identity=$(sed -n '4p' <<<"$record")
+  [[ $snapshot_user == "$user" && $uid =~ ^[0-9]+$ &&
+     ( $home_identity == absent || $home_identity =~ ^[0-9]+:[0-9]+$ ) ]] || {
+    echo "deletion journal for $user has an invalid quota identity snapshot" >&2
+    return 1
+  }
+  [[ -d $stepanel_home_root && ! -L $stepanel_home_root ]] || {
+    echo 'cannot verify the home filesystem while retiring an account quota' >&2
+    return 1
+  }
+  root_device=$(stat -c %d -- "$stepanel_home_root") || return 1
+  if [[ $home_identity != absent ]]; then
+    home_device=${home_identity%%:*}
+    [[ $root_device == "$home_device" ]] || {
+      echo "home filesystem changed since $user's deletion began; refusing quota cleanup" >&2
+      return 1
+    }
+  fi
+  passwd_entries=$(account_passwd_inventory) || return 1
+  if account_snapshot_contains 3 "$uid" "$passwd_entries" passwd; then
+    echo "UID $uid was reassigned; refusing to clear its quota" >&2
+    return 1
+  else
+    inventory_status=$?
+    (( inventory_status == 1 )) || return 1
+  fi
+  command -v setquota >/dev/null 2>&1 || {
+    echo 'setquota is required to retire the deleted account quota' >&2
+    return 1
+  }
+  device=$(account_quota_device_for_path "$stepanel_home_root") || return 1
+  if ! setquota -u "$uid" 0 0 0 0 "$device"; then
+    echo "could not clear filesystem quota for deleted UID $uid" >&2
+    return 1
+  fi
+  printf 'cleared user quota for deleted UID %s on %s\n' "$uid" "$device" >&2
+}
+
 complete_account_deletion() {
   local remains
   remains=$(account_deletion_remains "$1") || return 1
@@ -821,6 +917,7 @@ complete_account_deletion() {
     printf '%s\n' "$remains" >&2
     return 1
   fi
+  retire_deleted_account_quota "$1" || return 1
   finish_account_creation "$1"
 }
 

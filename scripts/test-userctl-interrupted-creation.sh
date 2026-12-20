@@ -33,10 +33,12 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^repair_interrupted_creation\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
      /^account_deletion_remains\(\) \{/,/^\}/
+     /^account_quota_device_for_path\(\) \{/,/^\}/
+     /^retire_deleted_account_quota\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
 for name in account_sites account_creation_marker begin_account_creation advance_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min verify_account_provisioned account_select_private_gid account_passwd_inventory account_group_inventory \
   partial_account_removable partial_group_removable account_primary_gid_exists home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
-  remove_deleted_home account_deletion_remains complete_account_deletion; do
+  remove_deleted_home account_deletion_remains account_quota_device_for_path retire_deleted_account_quota complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
 done
 # shellcheck source=/dev/null
@@ -106,6 +108,18 @@ userdel() {
   awk -F: -v u="$1" '$1 != u' "$passwd_db" > "$passwd_db.new" && mv "$passwd_db.new" "$passwd_db"
 }
 groupdel() { echo "groupdel $1" >> "$calls"; awk -F: -v g="$1" '$1 != g' "$group_db" > "$group_db.new" && mv "$group_db.new" "$group_db"; }
+findmnt() {
+  case " $* " in
+    *' OPTIONS '*) printf '%s\n' "${quota_mount_options:-}" ;;
+    *) return 2 ;;
+  esac
+}
+stepanel_user_quota_active() { [[ ${quota_active:-0} == 1 && $1 == "$stepanel_home_root" ]]; }
+account_quota_device_for_path() {
+  [[ $1 == "$stepanel_home_root" ]] || return 1
+  printf '/dev/mock-quota'
+}
+setquota() { printf 'setquota %s\n' "$*" >> "$calls"; return "${setquota_status:-0}"; }
 pkill() { :; }
 sync() { :; }
 install() { local directory=${*: -1}; mkdir -p -- "$directory" && chmod 0700 -- "$directory"; }
@@ -118,6 +132,7 @@ reset() {
   printf 'UID_MIN %s\nGID_MIN %s\n' "$uid" "$uid" > "$login_defs_file"
   : > "$passwd_db"; : > "$group_db"; : > "$calls"
   getent_passwd_inventory_fails=0 getent_group_inventory_fails=0
+  quota_mount_options=''; quota_active=0; setquota_status=0
   valid_account=''
 }
 # partial USER: what useradd --user-group writes before a SIGKILL.
@@ -397,6 +412,53 @@ reset; stage_legacy_delete_marker acct; printf 'acct:x:%s:\n' "$uid" > "$group_d
 reset; stage_legacy_delete_marker acct
 [[ -z $(account_deletion_remains acct) ]] || fail 'a finished deletion reported something left'
 complete_account_deletion acct && ! account_creation_marker acct || fail 'a finished deletion kept its marker'
+
+# A completed deletion retires its UID quota from the original home
+# filesystem. The durable marker makes the operation replayable; a reused UID
+# or unverifiable quota state retains the marker and cannot mutate the new
+# owner's quota.
+reset; partial acct; mkdir "$stepanel_home_root/acct"; begin_account_creation acct delete
+deleted_uid=$uid
+rm -rf -- "$stepanel_home_root/acct"
+: > "$passwd_db"; : > "$group_db"
+quota_mount_options=usrquota; quota_active=1
+# Recovery must retain the original snapshot after the home has gone. This is
+# what prevents a retry from rebinding quota cleanup to replacement storage.
+original_journal=$(cat -- "$account_creation_markers/acct")
+begin_account_creation acct delete || fail 'deletion retry rejected its existing journal'
+[[ $(cat -- "$account_creation_markers/acct") == "$original_journal" ]] || fail 'deletion retry replaced its original identity snapshot'
+complete_account_deletion acct || fail 'a verified deletion could not retire its user quota'
+grep -Fxq "setquota -u $deleted_uid 0 0 0 0 /dev/mock-quota" "$calls" || fail 'deleted UID quota was not cleared on the verified home filesystem'
+! account_creation_marker acct || fail 'quota retirement left a completed deletion journal'
+
+reset; partial acct; mkdir "$stepanel_home_root/acct"; begin_account_creation acct delete
+rm -rf -- "$stepanel_home_root/acct"
+printf 'replacement:x:%s:%s::/home/replacement:/usr/sbin/nologin\n' "$uid" "$uid" > "$passwd_db"
+: > "$group_db"; quota_mount_options=usrquota; quota_active=1
+if complete_account_deletion acct 2>/dev/null; then fail 'quota retirement accepted a reassigned UID'; fi
+account_creation_marker acct || fail 'UID collision cleared the deletion journal'
+! grep -q '^setquota ' "$calls" || fail 'UID collision changed the replacement account quota'
+
+reset; partial acct; mkdir "$stepanel_home_root/acct"; begin_account_creation acct delete
+rm -rf -- "$stepanel_home_root/acct"
+: > "$passwd_db"; : > "$group_db"; quota_mount_options=usrquota; quota_active=0
+if complete_account_deletion acct 2>/dev/null; then fail 'quota retirement accepted inactive quota enforcement'; fi
+account_creation_marker acct || fail 'quota inspection failure cleared the deletion journal'
+! grep -q '^setquota ' "$calls" || fail 'quota inspection failure ran setquota'
+
+reset; partial acct; mkdir "$stepanel_home_root/acct"; begin_account_creation acct delete
+rm -rf -- "$stepanel_home_root/acct"
+: > "$passwd_db"; : > "$group_db"; quota_mount_options=usrquota; quota_active=1; setquota_status=1
+if complete_account_deletion acct 2>/dev/null; then fail 'quota retirement ignored setquota failure'; fi
+account_creation_marker acct || fail 'failed setquota cleared the deletion journal'
+
+# An account whose home was already absent may still have a UID quota. Its
+# UID snapshot and the configured home filesystem are sufficient to clear it
+# once NSS confirms that the UID was not reassigned.
+reset; partial acct; begin_account_creation acct delete
+: > "$passwd_db"; : > "$group_db"; quota_mount_options=usrquota; quota_active=1
+complete_account_deletion acct || fail 'quota retirement skipped an absent-home UID quota'
+grep -Fxq "setquota -u $uid 0 0 0 0 /dev/mock-quota" "$calls" || fail 'absent-home UID quota was not cleared'
 
 # STP-1211-021: nothing is removed recursively while storage is mounted in
 # the home: neither a residual home of an interrupted deletion, nor the
