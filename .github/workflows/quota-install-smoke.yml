@@ -26,6 +26,8 @@ on:
       - 'deploy/lab/customer-site-smoke.sh'
       - 'deploy/lab/deploy-recovery-smoke.sh'
       - 'deploy/lab/install-smoke.sh'
+      - 'deploy/integrations/stepanel-userctl'
+      - 'deploy/integrations/stepanel-quota-state.sh'
       - '.github/workflows/quota-install-smoke.yml'
       - 'tests/e2e/**'
   schedule:
@@ -388,6 +390,36 @@ jobs:
             exit 1
           }
           echo "post-reboot Starter account quota: ${account_bytes_limit} bytes, ${account_inode_limit} inodes"
+          # Exercise account quota retirement on real user-quota storage. A
+          # successful account-delete also proves the helper did not clear its
+          # durable journal before setquota accepted the UID reset.
+          quota_cleanup_user=quota_cleanup_smoke
+          if getent passwd "$quota_cleanup_user" >/dev/null || getent group "$quota_cleanup_user" >/dev/null; then
+            echo "disposable quota cleanup account already exists: $quota_cleanup_user" >&2
+            exit 1
+          fi
+          /usr/local/sbin/stepanel-userctl account-ensure "$quota_cleanup_user"
+          quota_cleanup_uid=$(id -u "$quota_cleanup_user")
+          /usr/local/sbin/stepanel-userctl account-quota "$quota_cleanup_user" 64 1000
+          quota_cleanup_state=$(/usr/local/sbin/stepanel-userctl account-quota-usage "$quota_cleanup_user")
+          IFS=$'\t' read -r cleanup_record cleanup_mount _ cleanup_bytes_limit _ cleanup_inode_limit <<<"$quota_cleanup_state"
+          [[ $cleanup_record == quota_usage && -n $cleanup_mount &&
+             $cleanup_bytes_limit == 67108864 && $cleanup_inode_limit == 1000 ]] || {
+            echo "disposable account quota was not applied before deletion: $quota_cleanup_state" >&2
+            exit 1
+          }
+          /usr/local/sbin/stepanel-userctl account-delete "$quota_cleanup_user"
+          if getent passwd "$quota_cleanup_user" >/dev/null ||
+             getent group "$quota_cleanup_user" >/dev/null ||
+             [[ -e "/home/$quota_cleanup_user" || -L "/home/$quota_cleanup_user" ]]; then
+            echo 'disposable quota cleanup account left identity or home artifacts' >&2
+            exit 1
+          fi
+          [[ ! -e "/etc/stepanel/account-creation/$quota_cleanup_user" ]] || {
+            echo 'disposable quota cleanup account left a lifecycle journal' >&2
+            exit 1
+          }
+          echo "deleted quota-enabled account $quota_cleanup_user (UID $quota_cleanup_uid); account-delete completed its quota reset"
           REMOTE
           echo 'quota accounting and enforcement verified after abrupt QEMU loss'
           # shellcheck disable=SC2016
