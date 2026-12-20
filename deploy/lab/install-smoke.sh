@@ -886,8 +886,14 @@ else
   printf '%s' isolated-version-one > "$cache_isolation_asset"
   /usr/local/sbin/stepanel-sitectl seal "$cache_isolation_site"
   apply_smoke_vhost "$cache_isolation_site" ci-cache-isolation.localhost
-  other_cache_response=$(curl --insecure --silent --show-error --max-time 10 --write-out $'\n%{http_code}' \
-    --resolve ci-cache-isolation.localhost:443:127.0.0.1 https://ci-cache-isolation.localhost/stepanel-cache-isolation.css)
+  if ! other_cache_response=$(curl --insecure --silent --show-error --max-time 10 \
+    --retry 3 --retry-delay 1 --retry-all-errors --write-out $'\n%{http_code}' \
+    --resolve ci-cache-isolation.localhost:443:127.0.0.1 \
+    https://ci-cache-isolation.localhost/stepanel-cache-isolation.css); then
+    echo 'Caddy cache-isolation request failed after publishing the local vhost' >&2
+    caddy_activation_diagnostics
+    exit 1
+  fi
   [[ ${other_cache_response##*$'\n'} == 200 && ${other_cache_response%$'\n'*} == isolated-version-one ]] || {
     echo "Caddy second-site cache fixture failed: $other_cache_response" >&2
     exit 1
