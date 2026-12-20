@@ -43,6 +43,30 @@ The large 500-site KVM rerun [50631786447](https://github.com/cyberducttape/SteP
 on `0cd9251f` remains in progress. Repository and Ubuntu checks do not close
 the 500-site latency failure or broader production certification gates.
 
+**Account quota retirement and current-source checks (2026-12-20, 15:33 UTC, source
+`2797779a`):** Account deletion now keeps its original UID and home-filesystem
+identity snapshot through recovery and clears the deleted UID's user quota
+before it removes the durable deletion journal. A quota-enabled installed-host
+smoke creates a disposable account, verifies its 64 MiB/1,000-inode quota,
+deletes it, and requires the identity, home, and lifecycle journal to be gone.
+Exact-source CI [50640173541](https://github.com/cyberducttape/StePanel/actions/runs/50640173541),
+CodeQL [50640173560](https://github.com/cyberducttape/StePanel/actions/runs/50640173560),
+and release evidence [50640684015](https://github.com/cyberducttape/StePanel/actions/runs/50640684015)
+passed. The real ext4 quota run
+[50640173499](https://github.com/cyberducttape/StePanel/actions/runs/50640173499)
+is still in its installed-host step; the XFS run is queued behind it. The
+latest-source six-host install matrix
+[50642403589](https://github.com/cyberducttape/StePanel/actions/runs/50642403589)
+has its Rocky 9/Caddy installed-host smoke running and is building the
+AlmaLinux 9/Apache guest; the other four cases remain queued. The N-1 matrix
+[50642376586](https://github.com/cyberducttape/StePanel/actions/runs/50642376586)
+has active v0.6.0/v0.7.0 container cases, a v0.6.0 QEMU guest-loss case, and
+the v0.7.0 QEMU guest build; four cases remain queued. No active case has
+reported a failure yet, and neither matrix has completed. The
+large-capacity run above is also still active without a measured result.
+These runs do not change the production **NO-GO** decision until they finish
+and their outputs are reviewed.
+
 The most recent completed N-1 matrix
 [50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
 passed all eight v0.6.0/v0.7.0 scenarios on `b03f89a1`, including QEMU
