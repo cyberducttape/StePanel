@@ -127,6 +127,17 @@ regression passes. Exact-source CI and installed-host smoke are running for
 `80beeae2`, and CodeQL passed. The installed-host failure-path check is still
 pending; see the [reviewed report](./lab-results/2026-12-20-python-app-rollback-80beeae2.md).
 
+The focused installed-host smoke
+[50683307026](https://github.com/cyberducttape/StePanel/actions/runs/50683307026)
+has now passed on `80beeae2`. Its systemd-container artifact confirms the
+occupied-port failure preserved and served the previous Python release; the
+full app lifecycle smoke, including disabled-unit rollback, concurrent
+deployments, and restart checks, passed. It does not exercise host-kernel
+nftables or establish KVM compatibility. The current-main six-host matrix is
+still running, and the N-1 and 500-site current-main runs remain queued or
+pending. Production remains **NO-GO** pending that evidence and the remaining
+external and repeated-recovery gates.
+
 **Current-main verification follow-up (2026-12-20 22:12 UTC, source
 `4da96b58`):** Exact-source CI
 [50685395273](https://github.com/cyberducttape/StePanel/actions/runs/50685395273),

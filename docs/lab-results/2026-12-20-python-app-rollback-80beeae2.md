@@ -4,7 +4,7 @@
 **Fix source:** `80beeae2`  
 **Failure source:** `c92f0a90`  
 **Failure run:** [50671353573](https://github.com/cyberducttape/StePanel/actions/runs/50671353573)  
-**Result:** Root cause reproduced from the installed-host artifact; local regression passes; exact-source installed-host verification is pending
+**Result:** Root cause reproduced; local regression and exact-source installed-systemd-container app lifecycle smoke pass; KVM and multi-host verification remain in progress
 
 ## Failure
 
@@ -52,7 +52,14 @@ is queued, and the 500-site capacity rerun
 [50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
 is pending behind the prior capacity job. The original single-host smoke
 [50683307026](https://github.com/cyberducttape/StePanel/actions/runs/50683307026)
-remains active on `80beeae2`. The installed-host app lifecycle smoke must pass
-its occupied-port case before the fix is considered validated on a real
-systemd installation. Repeated recovery, capacity, external connectivity,
-and stable-release gates remain open; production is **NO-GO**.
+passed on `80beeae2`. Its uploaded log explicitly records that the occupied-
+port replacement failed with diagnostics and preserved the previous working
+release, followed by `app lifecycle smoke passed`. That smoke also verifies
+the previously disabled unit remains disabled and inactive after rollback,
+then starts and serves the previous release; it runs concurrent Python
+deployments and a restart check as well. This runner uses a systemd container
+and reports that nftables/application-port routing is unavailable, so it is
+not KVM or host-kernel validation. The current-main six-host installed-host
+matrix [50686428604](https://github.com/cyberducttape/StePanel/actions/runs/50686428604)
+is still running. Repeated recovery, capacity, external connectivity, and
+stable-release gates remain open; production is **NO-GO**.
