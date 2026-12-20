@@ -785,7 +785,28 @@ def read_job_state_during_restart(panel, job_id, restart, now=None):
 def disk_stats():
     """I/O counters for whole disks, including service and busy time."""
     with open("/proc/diskstats", encoding="ascii") as stats:
-        return parse_diskstats(stats.read())
+        text = stats.read()
+    return parse_diskstats(text), parse_diskstats_devices(text)
+
+
+def disk_device_counters(parts):
+    """Return counters used for a single Linux whole-disk row."""
+    return {
+        "reads": int(parts[3]), "read_sectors": int(parts[5]),
+        "read_ms": int(parts[6]), "writes": int(parts[7]),
+        "write_sectors": int(parts[9]), "write_ms": int(parts[10]),
+        "io_ms": int(parts[12]), "weighted_io_ms": int(parts[13]),
+    }
+
+
+def parse_diskstats_devices(text):
+    """Keep whole-device counters separate so one saturated disk is visible."""
+    devices = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) > 13 and WHOLE_DISK.match(parts[2]):
+            devices[parts[2]] = disk_device_counters(parts)
+    return devices
 
 
 def parse_diskstats(text):
@@ -795,18 +816,43 @@ def parse_diskstats(text):
         "writes": 0, "write_sectors": 0, "write_ms": 0,
         "io_ms": 0, "weighted_io_ms": 0,
     }
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) > 13 and WHOLE_DISK.match(parts[2]):
-            counters["reads"] += int(parts[3])
-            counters["read_sectors"] += int(parts[5])
-            counters["read_ms"] += int(parts[6])
-            counters["writes"] += int(parts[7])
-            counters["write_sectors"] += int(parts[9])
-            counters["write_ms"] += int(parts[10])
-            counters["io_ms"] += int(parts[12])
-            counters["weighted_io_ms"] += int(parts[13])
+    for device in parse_diskstats_devices(text).values():
+        for key in counters:
+            counters[key] += device[key]
     return counters
+
+
+def disk_device_interval(current, previous, elapsed_s):
+    """Calculate per-device latency and utilization from diskstats deltas."""
+    elapsed = max(elapsed_s, 0.001)
+    delta = {key: max(0, current[key] - previous[key]) for key in current}
+    elapsed_ms = elapsed * 1000
+    return {
+        "read_mib_s": round(delta["read_sectors"] * 512 / 1048576 / elapsed, 1),
+        "write_mib_s": round(delta["write_sectors"] * 512 / 1048576 / elapsed, 1),
+        "read_await_ms": round(delta["read_ms"] / delta["reads"], 2) if delta["reads"] else 0,
+        "write_await_ms": round(delta["write_ms"] / delta["writes"], 2) if delta["writes"] else 0,
+        "busy_pct": round(delta["io_ms"] / elapsed_ms * 100, 1),
+        "weighted_queue_depth": round(delta["weighted_io_ms"] / elapsed_ms, 2),
+    }
+
+
+def summarize_disk_devices(samples):
+    """Summarize each device independently across the measurement window."""
+    devices = {}
+    for sample in samples:
+        for name, metrics in sample.get("disk_devices", {}).items():
+            devices.setdefault(name, []).append(metrics)
+    return {
+        name: {
+            metric: {
+                "max": max(row[metric] for row in rows),
+                "mean": round(sum(row[metric] for row in rows) / len(rows), 2),
+            }
+            for metric in rows[0]
+        }
+        for name, rows in sorted(devices.items()) if rows
+    }
 
 
 def pressure_stats(text):
@@ -860,12 +906,12 @@ class Sampler(threading.Thread):
 
     def run(self):
         last_total, last_idle = proc_cpu()
-        last_disk = disk_stats()
+        last_disk, last_disk_devices = disk_stats()
         last_pressure = read_pressure()
         last_time = time.time()
         while not self.stop.wait(2):
             total, idle = proc_cpu()
-            disk = disk_stats()
+            disk, disk_devices = disk_stats()
             now = time.time()
             with open("/proc/meminfo") as meminfo:
                 memory = {line.split(":")[0]: int(line.split()[1]) for line in meminfo}
@@ -892,6 +938,11 @@ class Sampler(threading.Thread):
                 "disk_write_await_ms": round(delta("write_ms") / write_count, 2) if write_count else 0,
                 "disk_io_busy_pct": round(delta("io_ms") / elapsed_ms * 100, 1),
                 "disk_weighted_queue_depth": round(delta("weighted_io_ms") / elapsed_ms, 2),
+                "disk_devices": {
+                    name: disk_device_interval(current, last_disk_devices[name], elapsed)
+                    for name, current in disk_devices.items()
+                    if name in last_disk_devices
+                },
             }
             pressure = read_pressure()
             for key, value in pressure.items():
@@ -903,8 +954,8 @@ class Sampler(threading.Thread):
                 else:
                     sample[key] = value
             self.samples.append(sample)
-            last_total, last_idle, last_disk, last_pressure, last_time = (
-                total, idle, disk, pressure, now)
+            last_total, last_idle, last_disk, last_disk_devices, last_pressure, last_time = (
+                total, idle, disk, disk_devices, pressure, now)
 
 
 def main():
@@ -1441,6 +1492,8 @@ def main():
                         "io_full_avg10", "io_full_stall_pct", "fpm_master_fds", "fpm_master_fd_limit", "fpm_children")
             if any(key in sample for sample in sampler.samples)
         } if sampler.samples else {},
+        "disk_devices": summarize_disk_devices(sampler.samples),
+        "resource_samples": sampler.samples,
         "min_mem_available_mib": min((s["mem_available_mib"] for s in sampler.samples), default=None),
         "control_plane_lock_errors": lock_error_count,
         "fpm_log_errors": fpm_errors,
@@ -1488,6 +1541,16 @@ def main():
         disk_summary = ", ".join(
             f"{key} max {fpm_resources[key]['max']}" for key in disk_resources if key in fpm_resources)
         print(f"Disk I/O latency and queue: {disk_summary}.")
+    if report["disk_devices"]:
+        print("\n| Disk device | Read await max ms | Write await max ms | Busy max % | Queue depth max | Read max MiB/s | Write max MiB/s |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for name, metrics in report["disk_devices"].items():
+            print(
+                f"| {name} | {metrics['read_await_ms']['max']} | "
+                f"{metrics['write_await_ms']['max']} | {metrics['busy_pct']['max']} | "
+                f"{metrics['weighted_queue_depth']['max']} | "
+                f"{metrics['read_mib_s']['max']} | {metrics['write_mib_s']['max']} |"
+            )
     pressure_resources = ("cpu_some_avg10", "cpu_some_stall_pct", "memory_some_avg10", "memory_some_stall_pct",
                           "memory_full_avg10", "memory_full_stall_pct", "io_some_avg10", "io_some_stall_pct",
                           "io_full_avg10", "io_full_stall_pct")

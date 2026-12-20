@@ -92,6 +92,43 @@ class CapacityProbeTest(unittest.TestCase):
             "io_ms": 133,
             "weighted_io_ms": 180,
         })
+        devices = capacity_profile.parse_diskstats_devices(
+            "8 0 sda 100 0 2000 50 80 0 4000 90 2 120 160\n"
+            "8 1 sda1 900 0 9000 50 800 0 8000 90 2 120 160\n"
+            "259 0 nvme0n1 10 0 100 5 20 0 400 8 0 13 20\n"
+        )
+        self.assertEqual(set(devices), {"sda", "nvme0n1"})
+        self.assertEqual(devices["sda"], {
+            "reads": 100, "read_sectors": 2000, "read_ms": 50,
+            "writes": 80, "write_sectors": 4000, "write_ms": 90,
+            "io_ms": 120, "weighted_io_ms": 160,
+        })
+
+    def test_disk_device_interval_and_summary_keep_devices_separate(self):
+        zero = {key: 0 for key in (
+            "reads", "read_sectors", "read_ms", "writes", "write_sectors",
+            "write_ms", "io_ms", "weighted_io_ms",
+        )}
+        current = {
+            "reads": 2, "read_sectors": 2048, "read_ms": 100,
+            "writes": 1, "write_sectors": 1024, "write_ms": 80,
+            "io_ms": 500, "weighted_io_ms": 900,
+        }
+        metrics = capacity_profile.disk_device_interval(current, zero, 2)
+        self.assertEqual(metrics, {
+            "read_mib_s": 0.5,
+            "write_mib_s": 0.2,
+            "read_await_ms": 50.0,
+            "write_await_ms": 80.0,
+            "busy_pct": 25.0,
+            "weighted_queue_depth": 0.45,
+        })
+        summary = capacity_profile.summarize_disk_devices([
+            {"disk_devices": {"sda": metrics, "nvme0n1": {**metrics, "busy_pct": 80.0}}},
+            {"disk_devices": {"sda": {**metrics, "busy_pct": 50.0}}},
+        ])
+        self.assertEqual(summary["sda"]["busy_pct"], {"max": 50.0, "mean": 37.5})
+        self.assertEqual(summary["nvme0n1"]["busy_pct"], {"max": 80.0, "mean": 80.0})
 
     def test_backup_poll_retries_connection_refusal_only_inside_restart_window(self):
         class FakePanel:
