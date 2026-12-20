@@ -165,6 +165,22 @@ account_is_managed() {
   [[ $mode == "$user:$user:711" || $mode == "$user:$user:771" ]]
 }
 
+account_diagnostic() {
+  local user=$1 marker="/etc/stepanel/account-creation/$1"
+  printf '%s\n' "--- account recovery evidence: $user ---" >&2
+  if [[ -e $marker || -L $marker ]]; then
+    stat -c 'journal type=%F mode=%a uid=%u gid=%g size=%s' -- "$marker" >&2 2>/dev/null || :
+    cat -- "$marker" >&2 2>/dev/null || :
+  else
+    echo 'account lifecycle journal absent' >&2
+  fi
+  getent passwd "$user" >&2 || :
+  getent group "$user" >&2 || :
+  getent group stepanel-users >&2 || :
+  stat -- "/home/$user" >&2 2>/dev/null || :
+  getfacl -p -- "/home/$user" >&2 2>/dev/null || :
+}
+
 create_site() {
   local response status
   response=$(api POST /api/sites "{\"site\":\"$1\",\"template\":\"php\"}")
@@ -247,7 +263,10 @@ for delay in $BROKER_KILL_DELAYS; do
       pass "round $round: creation ended $state without site files or placement; retrying through account recovery"
       job=$(create_site "$site")
       state=$(wait_terminal "$job") || fail "repeat creation of $site did not finish ($state)"
-      [[ $state == completed ]] || fail "repeat creation of $site ended $state (job result: $(job_result "$job"))"
+      if [[ $state != completed ]]; then
+        account_diagnostic "$site"
+        fail "repeat creation of $site ended $state (job result: $(job_result "$job"))"
+      fi
       [[ -n $(site_identity "$site") ]] || fail "repeat creation of $site has no Unix identity"
       ;;
   esac
