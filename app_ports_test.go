@@ -886,6 +886,9 @@ func TestPythonOccupiedPortPreservesWorkingRelease(t *testing.T) {
 	if pythonDeploymentStatus(err) != http.StatusConflict {
 		t.Fatalf("occupied port deployment: %v", err)
 	}
+	if err == nil || !strings.Contains(err.Error(), "stop the conflicting service or choose another port") {
+		t.Fatalf("occupied port diagnostic = %v, want actionable remediation", err)
+	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
