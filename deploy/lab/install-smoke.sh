@@ -399,6 +399,38 @@ if [[ ${STEPANEL_QUOTA_SMOKE:-0} == 1 ]]; then
   web_gid=$(getent group "$web_group" | cut -d: -f3)
   project_id=$(/usr/local/sbin/stepanel-gitctl stage-limit "$site" "$site_user" "$quota_stage" 1048576)
   [[ $project_id =~ ^1[0-9]{9}$ ]] || { echo 'Git stage quota helper returned a nonnumeric project ID' >&2; exit 1; }
+  quota_mount=$(findmnt -no TARGET -T "$quota_stage")
+  quota_report=$(repquota -P -n -v -O csv "$quota_mount") || {
+    echo "could not inspect Git stage project quota $project_id on $quota_mount" >&2
+    exit 1
+  }
+  if ! STEPANEL_QUOTA_REPORT="$quota_report" python3 - "$project_id" 1024 <<'PY'
+import csv, io, os, sys
+
+project_id, expected_hard_kib = sys.argv[1], int(sys.argv[2])
+reader = csv.DictReader(io.StringIO(os.environ["STEPANEL_QUOTA_REPORT"]))
+required = {"Project", "BlockHardLimit"}
+if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+    print(f"repquota CSV has unexpected columns: {reader.fieldnames!r}", file=sys.stderr)
+    raise SystemExit(1)
+matches = [row for row in reader if row.get("Project") == f"#{project_id}"]
+if len(matches) != 1:
+    print(f"repquota returned {len(matches)} records for project {project_id}", file=sys.stderr)
+    raise SystemExit(1)
+try:
+    actual_hard_kib = int(matches[0]["BlockHardLimit"])
+except (KeyError, TypeError, ValueError) as error:
+    print(f"repquota returned an invalid hard limit: {matches[0]!r}: {error}", file=sys.stderr)
+    raise SystemExit(1)
+if actual_hard_kib != expected_hard_kib:
+    print(f"project {project_id} hard limit is {actual_hard_kib} KiB; expected {expected_hard_kib} KiB", file=sys.stderr)
+    raise SystemExit(1)
+print(f"project {project_id} hard limit verified as {actual_hard_kib} KiB")
+PY
+  then
+    echo "Git stage project quota $project_id was not configured at exactly 1 MiB" >&2
+    exit 1
+  fi
   runuser -u stepanel -- touch "$quota_stage/panel-acl-test"
   runuser -u "$site_user" -- dd if=/dev/zero of="$quota_stage/first.bin" bs=700K count=1 conv=fsync status=none
   setpriv --reuid=65534 --regid=65534 --groups="$web_gid" -- test -r "$quota_stage/first.bin"
