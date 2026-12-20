@@ -37,12 +37,22 @@ Local checks passed:
 
 ## Verification still pending
 
-Exact-source CI [50683307048](https://github.com/cyberducttape/StePanel/actions/runs/50683307048)
-and installed-host smoke
+Exact-source CI on `4da96b58`
+[50685395273](https://github.com/cyberducttape/StePanel/actions/runs/50685395273),
+CodeQL
+[50685395268](https://github.com/cyberducttape/StePanel/actions/runs/50685395268),
+and release evidence
+[50685425221](https://github.com/cyberducttape/StePanel/actions/runs/50685425221)
+passed. This source includes the rollback fix and subsequent dependency
+updates. The six-host installed-host matrix
+[50686428604](https://github.com/cyberducttape/StePanel/actions/runs/50686428604)
+is running on `4da96b58`; N-1
+[50686448467](https://github.com/cyberducttape/StePanel/actions/runs/50686448467)
+is queued, and the 500-site capacity rerun
+[50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
+is pending behind the prior capacity job. The original single-host smoke
 [50683307026](https://github.com/cyberducttape/StePanel/actions/runs/50683307026)
-are running on `80beeae2`. CodeQL
-[50683307079](https://github.com/cyberducttape/StePanel/actions/runs/50683307079)
-passed. The installed-host app lifecycle smoke must pass its occupied-port
-case before the fix is considered validated on a real systemd installation.
-This finding does not close the repeated-recovery, capacity, external
-connectivity, or stable-release gates; production remains **NO-GO**.
+remains active on `80beeae2`. The installed-host app lifecycle smoke must pass
+its occupied-port case before the fix is considered validated on a real
+systemd installation. Repeated recovery, capacity, external connectivity,
+and stable-release gates remain open; production is **NO-GO**.

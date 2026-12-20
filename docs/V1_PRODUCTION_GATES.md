@@ -127,6 +127,23 @@ regression passes. Exact-source CI and installed-host smoke are running for
 `80beeae2`, and CodeQL passed. The installed-host failure-path check is still
 pending; see the [reviewed report](./lab-results/2026-12-20-python-app-rollback-80beeae2.md).
 
+**Current-main verification follow-up (2026-12-20 22:12 UTC, source
+`4da96b58`):** Exact-source CI
+[50685395273](https://github.com/cyberducttape/StePanel/actions/runs/50685395273),
+CodeQL
+[50685395268](https://github.com/cyberducttape/StePanel/actions/runs/50685395268),
+and release evidence
+[50685425221](https://github.com/cyberducttape/StePanel/actions/runs/50685425221)
+passed. The six-host install matrix
+[50686428604](https://github.com/cyberducttape/StePanel/actions/runs/50686428604)
+is running; the N-1 matrix
+[50686448467](https://github.com/cyberducttape/StePanel/actions/runs/50686448467)
+is queued, and a 500-site capacity rerun
+[50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
+is pending. The app rollback path still needs its installed-host occupied-port
+assertion to pass. Production remains **NO-GO**; see the
+[rollback follow-up report](./lab-results/2026-12-20-python-app-rollback-80beeae2.md).
+
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
 failed on older source `57a038e0`: two PHP requests timed out at the 15-second
