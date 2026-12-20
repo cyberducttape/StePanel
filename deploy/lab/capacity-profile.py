@@ -936,7 +936,6 @@ class Sampler(threading.Thread):
                 "disk_write_mib_s": round(delta("write_sectors") * 512 / 1048576 / elapsed, 1),
                 "disk_read_await_ms": round(delta("read_ms") / read_count, 2) if read_count else 0,
                 "disk_write_await_ms": round(delta("write_ms") / write_count, 2) if write_count else 0,
-                "disk_io_busy_pct": round(delta("io_ms") / elapsed_ms * 100, 1),
                 "disk_weighted_queue_depth": round(delta("weighted_io_ms") / elapsed_ms, 2),
                 "disk_devices": {
                     name: disk_device_interval(current, last_disk_devices[name], elapsed)
@@ -1486,7 +1485,7 @@ def main():
         "resources": {
             key: {"max": max(s[key] for s in sampler.samples), "mean": round(sum(s[key] for s in sampler.samples) / len(sampler.samples), 1)}
             for key in ("cpu_pct", "panel_worker_rss_mib", "php_fpm_rss_mib", "mariadb_rss_mib", "disk_read_mib_s", "disk_write_mib_s",
-                        "disk_read_await_ms", "disk_write_await_ms", "disk_io_busy_pct", "disk_weighted_queue_depth",
+                        "disk_read_await_ms", "disk_write_await_ms", "disk_weighted_queue_depth",
                         "cpu_some_avg10", "cpu_some_stall_pct", "memory_some_avg10", "memory_some_stall_pct",
                         "memory_full_avg10", "memory_full_stall_pct", "io_some_avg10", "io_some_stall_pct",
                         "io_full_avg10", "io_full_stall_pct", "fpm_master_fds", "fpm_master_fd_limit", "fpm_children")
@@ -1536,7 +1535,7 @@ def main():
           f"Static file probe (no PHP, {static['path']}): {static['errors']} of {static['total']} requests failed.")
     print(f"\nMinimum available memory: {report['min_mem_available_mib']} MiB. Control-plane database-lock errors in the panel and worker journals: {lock_error_count}.")
     fpm_resources = report["resources"]
-    disk_resources = ("disk_read_await_ms", "disk_write_await_ms", "disk_io_busy_pct", "disk_weighted_queue_depth")
+    disk_resources = ("disk_read_await_ms", "disk_write_await_ms", "disk_weighted_queue_depth")
     if any(key in fpm_resources for key in disk_resources):
         disk_summary = ", ".join(
             f"{key} max {fpm_resources[key]['max']}" for key in disk_resources if key in fpm_resources)
