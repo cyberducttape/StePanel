@@ -76,6 +76,18 @@ reason the routed request returned the placeholder response remains
 unestablished, and no capacity workload has yet passed. Production remains
 **NO-GO**.
 
+**Small capacity profile (`38039f9c`, 2026-12-20):** The Rocky Linux 9 KVM
+run [50575502383](https://github.com/cyberducttape/StePanel/actions/runs/50575502383)
+passed its 25-site, 100-domain, 60-second profile: 7,630 site requests and
+282 database-backed writes succeeded, both concurrent heavy backups completed,
+and the panel returned to readiness 1.3 seconds after restart. One `/readyz`
+503 occurred inside the restart window while an off-site target probe was in
+progress; there were no admin or customer failures outside that window. This
+run predates the later capacity probe helper and is not evidence for the
+500-site workload or a certified capacity envelope. See the
+[run report](./lab-results/2026-12-20-capacity-small-38039f9c.md). The 500-site
+capacity gate remains open and production remains **NO-GO**.
+
 **Correction — Caddy PHP routing from `/home` (`ad6fa84b`, 2026-12-20):** A
 local exact-source Rocky 9 KVM run passed installation (24 smoke/matrix
 checks) and stopped 31 seconds into capacity preflight when a PHP probe under
