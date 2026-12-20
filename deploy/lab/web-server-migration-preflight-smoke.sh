@@ -159,12 +159,13 @@ grep -Fxq 'STEPANEL_WEB_SERVER_MANAGED="caddy"' "$panel_env"
 echo 'authorized Apache-to-Caddy migration kept the customer route serving'
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-rollback_dir="$repo_root/broken"
-[[ ! -e $rollback_dir ]] || {
-  echo "refusing to overwrite pre-existing disposable broken-candidate path $rollback_dir" >&2
+broken_candidate_dir="$repo_root/broken"
+[[ ! -e $broken_candidate_dir ]] || {
+  echo "refusing to overwrite pre-existing disposable broken-candidate path $broken_candidate_dir" >&2
   exit 1
 }
-install -d -m 0755 -- "$rollback_dir"
+install -d -m 0755 -- "$broken_candidate_dir"
+rollback_dir=$broken_candidate_dir
 cp --preserve=mode,ownership,timestamps -- "$repo_root/stepanel" "$rollback_dir/stepanel.real"
 cp -- "$repo_root/deploy/lab/broken-candidate.sh" "$repo_root/stepanel"
 chmod 0755 "$repo_root/stepanel"
