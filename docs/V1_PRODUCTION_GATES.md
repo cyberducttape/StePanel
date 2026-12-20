@@ -90,6 +90,13 @@ passed all six Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 Apache/Caddy
 combinations. Each host completed one installation and recovery iteration;
 this is not repeated recovery certification. Quota installation is still
 running, and the 20-repeat recovery cohort is active across six host shards.
+The exact-source N-1 matrix
+[50671352730](https://github.com/cyberducttape/StePanel/actions/runs/50671352730)
+has now passed all eight scenarios. Both v0.6.0 and v0.7.0 container upgrades
+passed with and without interruption, and both QEMU filesystem-migration
+guest-loss cases and both no-interruption QEMU upgrades passed. This closes
+the upgrade matrix for this source and test environment; it does not establish
+rollback against every customer workload or platform.
 
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
