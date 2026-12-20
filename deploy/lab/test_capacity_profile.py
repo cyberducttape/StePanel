@@ -50,6 +50,37 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_create_site_requires_a_real_document_root_from_the_api(self):
+        class FakePanel:
+            def __init__(self, document_root):
+                self.document_root = document_root
+
+            def call(self, method, path, body):
+                if path == "/api/sites":
+                    return 202, {"job_id": "job-1", "document_root": self.document_root}
+                if method == "POST" and path == "/api/sites/deploy":
+                    if "preview_token" in body:
+                        return 202, {}
+                    return 200, {"preview_token": "preview"}
+                raise AssertionError(f"unexpected API call: {method} {path}")
+
+            def wait_job(self, _job_id):
+                return {"state": "completed"}
+
+        with patch.object(capacity_profile.os.path, "isdir", return_value=True), \
+                patch.object(capacity_profile.os.path, "islink", return_value=False):
+            self.assertEqual(capacity_profile.create_site(
+                FakePanel("/home/cap-000/public_html"), "cap-000", "cap-000.localhost"),
+                "/home/cap-000/public_html")
+
+        with self.assertRaisesRegex(SystemExit, "document_root is missing or unsafe"):
+            with patch.object(capacity_profile.os.path, "isdir", return_value=False):
+                capacity_profile.create_site(
+                    FakePanel("/var/www/sites/cap-000/public"), "cap-000", "cap-000.localhost")
+
+        with self.assertRaisesRegex(SystemExit, "absolute document_root"):
+            capacity_profile.create_site(FakePanel(None), "cap-000", "cap-000.localhost")
+
     def test_capacity_database_php_probe_uses_least_privilege_credentials_and_atomic_writes(self):
         for engine, driver, upsert in (
             ("mariadb", "new mysqli", "ON DUPLICATE KEY UPDATE"),

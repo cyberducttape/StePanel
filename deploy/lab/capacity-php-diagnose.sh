@@ -5,8 +5,18 @@ set -u
 
 site=${CAPACITY_DIAGNOSTIC_SITE:-cap-000}
 [[ $site =~ ^cap-[0-9]{3}$ ]] || { echo 'invalid capacity diagnostic site' >&2; exit 64; }
-root="/var/www/sites/$site/public"
+location_lib=/usr/local/lib/stepanel/site-location.sh
+if [[ -r $location_lib && ! -L $location_lib ]]; then
+  if ! root=$(bash -c 'set -euo pipefail; . "$1"; stepanel_site_location "$2"; printf "%s" "$public_root"' _ "$location_lib" "$site"); then
+    echo "Could not resolve StePanel document root for $site using $location_lib" >&2
+    exit 1
+  fi
+else
+  echo "StePanel site location library is unavailable: $location_lib" >&2
+  exit 1
+fi
 probe="$root/stepanel-capacity-db.php"
+echo "Resolved site document root: $root"
 
 echo '=== SELinux runtime ==='
 getenforce 2>&1 || true

@@ -543,13 +543,18 @@ def create_site(panel, name, domain):
     job = panel.wait_job(created["job_id"])
     if job.get("state") != "completed":
         raise SystemExit(f"create {name}: {job.get('state')} {job.get('error')}")
+    document_root = created.get("document_root")
+    if not isinstance(document_root, str) or not document_root.startswith("/"):
+        raise SystemExit(f"create {name}: API did not return an absolute document_root: {created!r}")
+    if not os.path.isdir(document_root) or os.path.islink(document_root):
+        raise SystemExit(f"create {name}: returned document_root is missing or unsafe: {document_root!r}")
     status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
     if status != 200:
         raise SystemExit(f"route preview {name}: HTTP {status} {preview!r}")
     status, applied = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain, "preview_token": preview["preview_token"]})
     if status != 202:
         raise SystemExit(f"route apply {name}: HTTP {status} {applied!r}")
-    return created.get("document_root")
+    return document_root
 
 
 def proc_cpu():
@@ -794,8 +799,7 @@ def main():
     setup_started = time.time()
     domains = ["cap-000.localhost"]
     static_docroot = create_site(panel, "cap-000", domains[0])
-    if not static_docroot:
-        raise SystemExit("representative site creation did not report its document root")
+    log(f"representative site document root: {static_docroot}")
     status, _, detail, _ = site_get(domains[0])
     if not 200 <= status < 400:
         raise SystemExit(f"representative PHP site failed before scale-out: HTTP {status} {detail[:300]}")
@@ -827,13 +831,15 @@ def main():
     os.chown(database_probe_path, database_owner.st_uid, database_owner.st_gid)
     os.chmod(database_probe_path, 0o600)
     restore_selinux_context(database_probe_path)
+    if not os.path.isfile(database_probe_path) or os.path.islink(database_probe_path):
+        raise SystemExit(f"representative database PHP probe was not created safely: {database_probe_path}")
     database_domain = "cap-000.localhost"
     database_status, _, database_detail, _ = site_get(
         database_domain, "/stepanel-capacity-db.php?initialize=1")
     initial_database_response = parse_capacity_database_response(
         database_status, database_detail, "cap-000")
     if not initial_database_response or initial_database_response["writes"] != 1:
-        raise SystemExit(f"representative database-backed PHP check failed before scale-out: HTTP {database_status} {database_detail[:300]}")
+        raise SystemExit(f"representative database-backed PHP check failed before scale-out: root={static_docroot!r}, probe={database_probe_path!r}, HTTP {database_status} {database_detail[:500]}")
     log(f"representative PHP/database write-read passed ({database_engine}) before scale-out")
 
     for index in range(1, SITES):
