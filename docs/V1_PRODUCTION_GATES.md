@@ -51,6 +51,22 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
+**Current-source CI status (2026-12-20 18:25 UTC, source `b1ad90b4`):** CI
+integration [50660899405](https://github.com/cyberducttape/StePanel/actions/runs/50660899405)
+passed all three jobs, including sharded race tests, Go 1.26.12 tests and
+coverage, and UI end-to-end checks. CodeQL
+[50660899473](https://github.com/cyberducttape/StePanel/actions/runs/50660899473)
+also passed. The exact-source installed-host run
+[50660899416](https://github.com/cyberducttape/StePanel/actions/runs/50660899416)
+is still queued. Older quota and capacity KVM runs
+[50659295851](https://github.com/cyberducttape/StePanel/actions/runs/50659295851)
+and [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
+remain in progress. Current-source ext4 quota and 500-site capacity reruns
+[50662391038](https://github.com/cyberducttape/StePanel/actions/runs/50662391038)
+and [50661957105](https://github.com/cyberducttape/StePanel/actions/runs/50661957105)
+are queued behind them. The production gate remains **NO-GO** until installed-
+host, quota, and repeated capacity evidence is reviewed.
+
 **Account quota retirement and current-source checks (2026-12-20, 16:02 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
 identity snapshot through recovery and clears the deleted UID's user quota
