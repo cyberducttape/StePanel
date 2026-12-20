@@ -14,36 +14,42 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest repository and upgrade evidence (2026-12-20):** The exact-source
-repository production gate passed on `4384ae19`; the complete Go suite,
-coverage floors, four race shards, workflow interruption tests, recovery
-drills, benchmark, and 200-site mixed load all passed. The focused Caddy ACL
-contract also passed after supplying its `acl` test dependency. See the
-[reviewed gate report](./lab-results/2026-12-20-repository-production-gate-4384ae19.md).
-The N-1 run [50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
-completed all eight v0.6.0/v0.7.0 scenarios successfully on source `b03f89a1`,
-including the QEMU filesystem-migration guest-loss cases. The exact-source
-Ubuntu 24.04/Caddy/MariaDB installed-host smoke
-[50581722517](https://github.com/cyberducttape/StePanel/actions/runs/50581722517)
-also passed on `4384ae19`. The exact-source six-host matrix
+**Latest repository and hosted evidence (2026-12-20):** On source
+`3c2e66c5`, the local repository production gate passed with Go 1.26.12: the
+complete Go suite, coverage floors, all four root race shards, workflow
+interruption tests, remaining package race tests, recovery drills, control-
+plane benchmarks, 200-site mixed load, documentation checks, and installer
+contracts passed. The Caddy legacy-permissions contract passed after installing
+its `acl` test dependency in a disposable container. Exact-source hosted runs
+also passed: CI integration [50593827379](https://github.com/cyberducttape/StePanel/actions/runs/50593827379)
+(3/3 jobs), installation smoke [50593827475](https://github.com/cyberducttape/StePanel/actions/runs/50593827475)
+(2/2 jobs), CodeQL [50593827408](https://github.com/cyberducttape/StePanel/actions/runs/50593827408),
+Edge binaries [50595818361](https://github.com/cyberducttape/StePanel/actions/runs/50595818361),
+and exact-source release evidence [50597640517](https://github.com/cyberducttape/StePanel/actions/runs/50597640517).
+The release-evidence report still identifies six checks without equivalent-
+content runs, so it does not certify production readiness.
+
+The most recent completed N-1 matrix
+[50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
+passed all eight v0.6.0/v0.7.0 scenarios on `b03f89a1`, including QEMU
+filesystem-migration guest-loss cases; it predates the latest exact source.
+Similarly, the latest six-host installation matrix
 [50583601845](https://github.com/cyberducttape/StePanel/actions/runs/50583601845)
-also passed Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 with Apache and Caddy.
-Each host passed one recovery-matrix iteration, database-backed WordPress
-recovery (4.563–9.338 s in these disposable guests), SFTP/FTPS smoke, and 24
-account interruption attempts. See the [reviewed six-host report](./lab-results/2026-12-20-six-host-install-4384ae19.md).
-Project quotas were unavailable, so Git deployment refused safely; public DNS
+passed Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 with Apache and Caddy on
+`4384ae19`, with one recovery iteration per host, database-backed WordPress
+recovery (4.563–9.338 s in disposable guests), SFTP/FTPS smoke, and 24 account
+interruption attempts. Those are not latest-source repeats. Project quotas
+were unavailable in that matrix, so Git deployment refused safely; public DNS
 and trusted HTTPS remained pending. The 25-site KVM capacity profile
 [50583475619](https://github.com/cyberducttape/StePanel/actions/runs/50583475619)
-passed: 8,039 site-page requests and 285 database-backed writes succeeded,
-both heavy backups completed, and readiness returned 2.1 seconds after the
-planned service restart. See the [reviewed small-profile report](./lab-results/2026-12-20-capacity-small-4384ae19.md).
-The current-source 500-site profile
-[50590304924](https://github.com/cyberducttape/StePanel/actions/runs/50590304924)
-is running; an older pre-routing-fix large run was canceled to release the
-main-ref workflow slot. The prior 500-site PHP timeout issue, restricted
-LXC/Virtuozzo compatibility, external connectivity, and physical power-loss
-behavior remain unresolved. Production remains **NO-GO** pending those broader
-gates.
+passed with 8,039 site-page requests, 285 database-backed writes, two heavy
+backups, and readiness restored 2.1 seconds after a planned service restart.
+The 500-site KVM profile [50590304924](https://github.com/cyberducttape/StePanel/actions/runs/50590304924)
+is still in progress on older source; the telemetry-instrumented exact-source
+profile [50593860841](https://github.com/cyberducttape/StePanel/actions/runs/50593860841)
+is pending. The previous 500-site PHP timeouts, restricted LXC/Virtuozzo
+compatibility, external connectivity, repeated recovery, and physical power-
+loss behavior remain unresolved. Production remains **NO-GO**.
 
 **Current-source stabilization follow-up (2026-12-19):** Product source
 `c92b8fa2` passed CI, CodeQL, and its exact-source Ubuntu installed-host smoke;
