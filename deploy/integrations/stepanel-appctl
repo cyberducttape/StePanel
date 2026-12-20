@@ -582,6 +582,31 @@ wait_python_listener() {
   return 1
 }
 
+# A disabled unit may have been unloaded by systemd while it was stopped. In
+# that state `reset-failed` reports "unit not loaded" even though there is no
+# failed generation left to clear. Only call it when systemd explicitly says
+# the restored unit is loaded; preserve rollback failure on inspection errors
+# or invalid unit states.
+reset_failed_python_unit() {
+  local unit=$1 load_state
+  load_state=$(systemctl show "$unit" --property=LoadState --value) || {
+    echo "could not inspect the restored Python unit $unit load state" >&2
+    return 1
+  }
+  case $load_state in
+    loaded|stub|merged)
+      systemctl reset-failed "$unit"
+      ;;
+    not-found)
+      return 0
+      ;;
+    *)
+      echo "unexpected load state for restored Python unit $unit: $load_state" >&2
+      return 1
+      ;;
+  esac
+}
+
 diagnose_python_start_failure() {
   local unit=$1 port=$2
   echo "Python application failed to start on port $port in $unit; inspecting the failed generation before rollback." >&2
@@ -993,7 +1018,7 @@ EOF
         # deployment removes its unit file during rollback, so there is no
         # previous unit state to clear in that case.
         if (( unit_existed )); then
-          systemctl reset-failed "$unit" || rollback_failed=1
+          reset_failed_python_unit "$unit" || rollback_failed=1
         fi
       fi
       if (( rollback_failed )); then
