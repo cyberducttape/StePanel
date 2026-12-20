@@ -60,6 +60,23 @@ records exact timings and limits. It does not substitute for the queued N-1,
 installed-host quota/SELinux, or 500-site KVM gates; production remains
 **NO-GO**.
 
+**Installed-host account recovery and broker namespace check (`b0fac95b`,
+2026-12-20):** Ubuntu 24.04 with Caddy and MariaDB passed the exact-source
+installed-host smoke ([run 50555044465](https://github.com/cyberducttape/StePanel/actions/runs/50555044465)).
+The installed unit configures the broker's startup self-test under its loaded
+systemd sandbox; the installation and subsequent root-broker operations
+succeeded. The success-path systemd journal was not retained, so the test does
+not provide a separate journal line for the self-test itself. The host passed
+the root-broker interruption drill and account lifecycle checks,
+including 23 confirmed randomized SIGKILL interruptions in 24 attempts,
+missing site inventory and incomplete NSS enumeration failing closed, and a
+mount appearing while deletion waited for its lock. The WordPress recovery
+proof completed with a measured 7,711 ms RTO. This is one Ubuntu host and one
+recovery iteration; it does not establish restricted LXC/Virtuozzo
+compatibility, cross-distribution recovery, repeated recovery, or a production
+RTO guarantee. See the [run report](./lab-results/2026-12-20-installed-host-b0fac95b.md).
+Production remains **NO-GO**.
+
 **Current stabilization work (2026-12-19, source `c242a132`):** The account
 broker now runs a disposable bind-mount/unmount self-test as `ExecStartPre`
 inside the actual broker unit sandbox; the earlier installer preflight retains
