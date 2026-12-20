@@ -118,6 +118,15 @@ recovery, and external-connectivity gates remain open. See the [release
 inventory](https://github.com/cyberducttape/StePanel/releases) and the
 [bootstrap channel check](../scripts/get-stepanel.sh).
 
+**Python rollback follow-up (2026-12-20 21:46 UTC, source `80beeae2`):** The
+quota-enabled install run above exposed an additional rollback failure: a
+failed Python candidate on an occupied port could leave `reset-failed` trying
+to clear a previously disabled unit that systemd had unloaded. The helper now
+checks `LoadState` and skips that operation for `not-found`; its focused local
+regression passes. Exact-source CI and installed-host smoke are running for
+`80beeae2`, and CodeQL passed. The installed-host failure-path check is still
+pending; see the [reviewed report](./lab-results/2026-12-20-python-app-rollback-80beeae2.md).
+
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
 failed on older source `57a038e0`: two PHP requests timed out at the 15-second
