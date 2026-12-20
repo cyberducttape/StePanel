@@ -12,6 +12,7 @@ shift
 out=${CAPACITY_DIAGNOSTICS_DIR:-/var/log/stepanel-cert/capacity-diagnostics}
 mkdir -p -- "$out"
 chmod 0700 "$out"
+export CAPACITY_DIAGNOSTICS_DIR=$out
 pids=()
 
 start_monitor() {

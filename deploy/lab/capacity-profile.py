@@ -855,6 +855,14 @@ def summarize_disk_devices(samples):
     }
 
 
+def append_resource_sample(output, sample, sample_number):
+    """Append one JSONL sample, syncing the stream every thirty seconds."""
+    output.write(json.dumps(sample, separators=(",", ":")) + "\n")
+    output.flush()
+    if sample_number % 15 == 0:
+        os.fsync(output.fileno())
+
+
 def pressure_stats(text):
     """Parse Linux PSI some/full averages and cumulative stall time."""
     result = {}
@@ -900,9 +908,20 @@ def pressure_stall_pct(current_total, previous_total, elapsed_s):
 
 
 class Sampler(threading.Thread):
-    def __init__(self, stop):
+    def __init__(self, stop, sample_path):
         super().__init__(daemon=True)
         self.stop, self.samples = stop, []
+        self.error = None
+        sample_dir = os.path.dirname(sample_path)
+        if sample_dir:
+            os.makedirs(sample_dir, exist_ok=True)
+        try:
+            self.sample_log = open(sample_path, "w", encoding="utf-8", buffering=1)
+        except OSError as error:
+            raise SystemExit(f"could not create durable capacity resource samples at {sample_path}: {error}") from error
+
+    def persist(self, sample):
+        append_resource_sample(self.sample_log, sample, len(self.samples))
 
     def run(self):
         last_total, last_idle = proc_cpu()
@@ -953,8 +972,21 @@ class Sampler(threading.Thread):
                 else:
                     sample[key] = value
             self.samples.append(sample)
+            try:
+                self.persist(sample)
+            except OSError as error:
+                self.error = f"could not persist capacity resource sample {len(self.samples)}: {error}"
+                self.stop.set()
+                break
             last_total, last_idle, last_disk, last_disk_devices, last_pressure, last_time = (
                 total, idle, disk, disk_devices, pressure, now)
+        try:
+            self.sample_log.flush()
+            os.fsync(self.sample_log.fileno())
+        except OSError as error:
+            self.error = self.error or f"could not finalize capacity resource samples: {error}"
+        finally:
+            self.sample_log.close()
 
 
 def main():
@@ -1104,7 +1136,9 @@ def main():
     stop = threading.Event()
     fpm_offsets = fpm_log_offsets()
     fpm_since = time.strftime("%Y-%m-%d %H:%M:%S")
-    sampler = Sampler(stop)
+    diagnostics_dir = os.environ.get(
+        "CAPACITY_DIAGNOSTICS_DIR", "/var/log/stepanel-cert/capacity-diagnostics")
+    sampler = Sampler(stop, os.path.join(diagnostics_dir, "resource-samples.jsonl"))
     sampler.start()
     lock = threading.Lock()
     site_results, site_failures, admin_results, admin_failures = [], [], {}, []
@@ -1294,7 +1328,11 @@ def main():
     for thread in threads:
         thread.start()
 
-    time.sleep(DURATION / 4)
+    if stop.wait(DURATION / 4) and sampler.error:
+        for thread in threads:
+            thread.join(timeout=30)
+        sampler.join(timeout=10)
+        raise SystemExit(sampler.error)
     log("starting two heavy backups")
     heavy_jobs = []
     for name in heavy:
@@ -1304,7 +1342,7 @@ def main():
             raise SystemExit(f"heavy backup {name}: HTTP {status} {response!r}")
         heavy_jobs.append({"site": name, "job": response["job_id"], "enqueued": enqueued})
     heavy_window[0] = time.time()
-    while time.time() < measurement_deadline:
+    while time.time() < measurement_deadline and not sampler.error:
         for job in heavy_jobs:
             if "state" in job:
                 continue
@@ -1322,10 +1360,18 @@ def main():
         heavy_window[1] = min(max(job["finished_at"] for job in heavy_jobs), measurement_ended)
     else:
         heavy_window[1] = measurement_ended
+    if sampler.error:
+        stop.set()
+        for thread in threads:
+            thread.join(timeout=30)
+        sampler.join(timeout=10)
+        raise SystemExit(sampler.error)
     stop.set()
     for thread in threads:
         thread.join(timeout=30)
     sampler.join(timeout=10)
+    if sampler.error:
+        raise SystemExit(sampler.error)
 
     # Backup completion is recorded outside the fixed traffic window. Long
     # backups must not silently extend the configured measurement duration.

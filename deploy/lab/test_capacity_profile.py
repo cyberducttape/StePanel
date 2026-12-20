@@ -1,6 +1,7 @@
 """Fast tests for the capacity probe's bounded HTTP diagnostics."""
 
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -129,6 +130,20 @@ class CapacityProbeTest(unittest.TestCase):
         ])
         self.assertEqual(summary["sda"]["busy_pct"], {"max": 50.0, "mean": 37.5})
         self.assertEqual(summary["nvme0n1"]["busy_pct"], {"max": 80.0, "mean": 80.0})
+
+    def test_resource_samples_are_flushed_and_periodically_synced_as_jsonl(self):
+        with tempfile.NamedTemporaryFile(mode="w+", encoding="utf-8") as output:
+            with patch.object(capacity_profile.os, "fsync") as fsync:
+                capacity_profile.append_resource_sample(output, {"t": 2, "disk_devices": {}}, 1)
+                fsync.assert_not_called()
+                capacity_profile.append_resource_sample(output, {"t": 32, "disk_devices": {}}, 15)
+                fsync.assert_called_once_with(output.fileno())
+            output.seek(0)
+            rows = [json.loads(line) for line in output]
+        self.assertEqual(rows, [
+            {"t": 2, "disk_devices": {}},
+            {"t": 32, "disk_devices": {}},
+        ])
 
     def test_backup_poll_retries_connection_refusal_only_inside_restart_window(self):
         class FakePanel:
