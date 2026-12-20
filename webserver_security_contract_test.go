@@ -256,11 +256,11 @@ func TestCaddyFastCGIUsesCanonicalSiteRoot(t *testing.T) {
 		!strings.Contains(source, `"$domain" "$document_root"`) {
 		t.Fatal("Caddy must serve the document-root child through the stable isolated nosymfollow parent view")
 	}
-	if !strings.Contains(source, `php_fastcgi unix/%s {\n\t\troot %s\n\t}`) {
-		t.Fatal("Caddy FastCGI must send the canonical site root to the per-site PHP-FPM pool")
+	if !strings.Contains(source, `php_fastcgi unix/%s {\n\t\troot %s\n\t\tenv SCRIPT_FILENAME %s/{http.matchers.file.relative}\n\t\tenv DOCUMENT_ROOT %s\n\t}`) {
+		t.Fatal("Caddy FastCGI must stat through the isolated view and send canonical script and document roots to PHP-FPM")
 	}
-	if !strings.Contains(source, `"$socket" "$public_root" "$document_root/.env"`) {
-		t.Fatal("Caddy FastCGI root must match PHP-FPM's canonical site path, while static file hides stay on the served view child")
+	if !strings.Contains(source, `"$socket" "$document_root" "$public_root" "$public_root" "$document_root/.env"`) {
+		t.Fatal("Caddy FastCGI must use the isolated view for file checks and the canonical site root for PHP-FPM, while static file hides stay on the served view child")
 	}
 }
 
