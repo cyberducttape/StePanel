@@ -107,6 +107,43 @@ class CapacityProbeTest(unittest.TestCase):
                         str(Path(temporary, "probe.php")), str(mount), str(mountinfo)
                     )
 
+    def test_selinux_restore_runs_restorecon_and_propagates_command_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            mount = Path(temporary, "selinux")
+            mount.mkdir()
+            mountinfo = Path(temporary, "mountinfo")
+            mountinfo.write_text(
+                f"36 25 0:32 / {mount} rw,nosuid - selinuxfs selinuxfs rw\n",
+                encoding="utf-8",
+            )
+            path = str(Path(temporary, "probe.php"))
+            with patch.object(
+                capacity_profile.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    ["restorecon"], 0, stdout="", stderr=""
+                ),
+            ) as run:
+                capacity_profile.restore_selinux_context(
+                    path, str(mount), str(mountinfo)
+                )
+                run.assert_called_once_with(
+                    ["restorecon", "-F", path], check=False,
+                    capture_output=True, text=True, timeout=30,
+                )
+
+            with patch.object(
+                capacity_profile.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    ["restorecon"], 1, stdout="", stderr="label denied"
+                ),
+            ):
+                with self.assertRaisesRegex(SystemExit, "label denied"):
+                    capacity_profile.restore_selinux_context(
+                        path, str(mount), str(mountinfo)
+                    )
+
     def test_linux_pressure_stall_parser_keeps_averages_and_totals(self):
         parsed = capacity_profile.pressure_stats(
             "some avg10=1.25 avg60=0.50 avg300=0.10 total=123456\n"
