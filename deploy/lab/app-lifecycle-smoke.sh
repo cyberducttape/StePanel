@@ -33,9 +33,14 @@ python_unit_created=0
 site_user=
 placed_user=
 loopback_probe_pid=
+collision_listener_pid=
 
 cleanup() {
   local status=$?
+  if [[ -n $collision_listener_pid ]]; then
+    kill "$collision_listener_pid" 2>/dev/null || true
+    wait "$collision_listener_pid" 2>/dev/null || true
+  fi
   if [[ -n $loopback_probe_pid ]]; then
     kill "$loopback_probe_pid" 2>/dev/null || true
     wait "$loopback_probe_pid" 2>/dev/null || true
@@ -509,6 +514,49 @@ PY
   "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$python_port" 1
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python application did not start' >&2; exit 1; }
   wait_python_serving
+
+  # Occupy a different requested port after the working Python release is
+  # serving. The real helper must report the bind failure, restore the prior
+  # unit, and leave the old release answering on its original port.
+  collision_ready="$work/python-collision.ready"
+  python3 - "$collision_ready" <<'PY' &
+import socket, sys
+
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(("127.0.0.1", 0))
+listener.listen()
+with open(sys.argv[1], "w", encoding="ascii") as ready:
+    ready.write(str(listener.getsockname()[1]) + "\n")
+while True:
+    connection, _ = listener.accept()
+    connection.close()
+PY
+  collision_listener_pid=$!
+  for _ in {1..50}; do
+    [[ -s $collision_ready ]] && break
+    kill -0 "$collision_listener_pid" 2>/dev/null || { echo 'occupied-port fixture failed to bind' >&2; exit 1; }
+    sleep 0.1
+  done
+  [[ -s $collision_ready ]] || { echo 'occupied-port fixture did not become ready' >&2; exit 1; }
+  collision_port=$(cat "$collision_ready")
+  [[ $collision_port =~ ^[0-9]+$ && $collision_port != "$python_port" ]] || { echo "occupied-port fixture selected invalid port $collision_port" >&2; exit 1; }
+  if collision_output=$("$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$collision_port" 1 2>&1); then
+    echo 'Python replacement succeeded while its requested port was occupied' >&2
+    exit 1
+  fi
+  [[ $collision_output == *'previous release was restored.'* ]] || {
+    printf 'occupied-port deployment did not report rollback: %s\n' "$collision_output" >&2
+    exit 1
+  }
+  [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python occupied-port failure did not restore an active previous release' >&2; exit 1; }
+  grep -Fq "127.0.0.1:$python_port" "/etc/systemd/system/stepanel-app-$site-python.service" || { echo 'Python occupied-port failure left the replacement unit installed' >&2; exit 1; }
+  wait_python_serving || { echo 'Python occupied-port failure did not preserve the previous working release' >&2; exit 1; }
+  kill "$collision_listener_pid" 2>/dev/null || true
+  wait "$collision_listener_pid" 2>/dev/null || true
+  collision_listener_pid=
+  echo 'Python occupied-port replacement failed with diagnostics and preserved the previous working release'
+
   python_cfg="$python_venv/pyvenv.cfg"
   fake_runtime=3.12; [[ $python_runtime == 3.12 ]] && fake_runtime=3.13
   runuser -u "$site_user" -- python3 - "$python_cfg" "$fake_runtime" <<'PY'

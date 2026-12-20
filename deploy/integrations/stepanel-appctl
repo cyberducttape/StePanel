@@ -582,6 +582,14 @@ wait_python_listener() {
   return 1
 }
 
+diagnose_python_start_failure() {
+  local unit=$1 port=$2
+  echo "Python application failed to start on port $port in $unit; inspecting the failed generation before rollback." >&2
+  systemctl show "$unit" -p ActiveState -p SubState -p MainPID -p ControlGroup --no-pager >&2 || true
+  ss -H -ltnp "sport = :$port" >&2 || true
+  journalctl -u "$unit" -n 40 --no-pager >&2 || true
+}
+
 unit_running() {
   local state
   state=$(systemctl show "$1" --property=ActiveState --value 2>/dev/null || true)
@@ -1035,12 +1043,36 @@ EOF
     fi
     # Distinguish first creation from configuration update
     if (( was_active )); then
-      if ! systemctl restart "$unit"; then rollback_python_deployment; rm -f "$unit_backup"; exit 1; fi
+      if ! systemctl restart "$unit"; then
+        diagnose_python_start_failure "$unit" "$port"
+        rollback_python_deployment
+        rm -f "$unit_backup"
+        echo 'Python application restart failed; the previous release was restored.' >&2
+        exit 1
+      fi
     else
-      if ! enable_units "$unit" || ! systemctl start "$unit"; then rollback_python_deployment; rm -f "$unit_backup"; exit 1; fi
+      if ! enable_units "$unit" || ! systemctl start "$unit"; then
+        diagnose_python_start_failure "$unit" "$port"
+        rollback_python_deployment
+        rm -f "$unit_backup"
+        echo 'Python application start failed; the previous release state was restored.' >&2
+        exit 1
+      fi
     fi
     # Verify that this unit actually owns the requested listening socket.
-    if ! systemctl is-active --quiet "$unit" || ! wait_python_listener "$unit" "$port"; then rollback_python_deployment; rm -f "$unit_backup"; exit 1; fi
+    if ! systemctl is-active --quiet "$unit"; then
+      diagnose_python_start_failure "$unit" "$port"
+      rollback_python_deployment
+      rm -f "$unit_backup"
+      echo 'Python application did not become active; the previous release was restored.' >&2
+      exit 1
+    fi
+    if ! wait_python_listener "$unit" "$port"; then
+      rollback_python_deployment
+      rm -f "$unit_backup"
+      echo 'Python application did not acquire its requested port; the previous release was restored.' >&2
+      exit 1
+    fi
     rm -f "$unit_backup"
     [[ -z ${venv_backup:-} ]] || as_site_user rm -rf -- "$venv_backup" || echo "could not remove the previous virtualenv $venv_backup" >&2
     if [[ -d $legacy_venv && ! -L $legacy_venv ]]; then as_site_user rm -rf -- "$legacy_venv" || echo "could not remove the legacy virtualenv $legacy_venv" >&2; fi
