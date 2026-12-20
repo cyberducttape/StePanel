@@ -829,7 +829,11 @@ def main():
         handle.write(capacity_database_probe_source(database_engine, database_name,
                                                     database_user, database_password))
     os.chown(database_probe_path, database_owner.st_uid, database_owner.st_gid)
-    os.chmod(database_probe_path, 0o600)
+    # Caddy must be able to stat this file through its isolated site view so
+    # php_fastcgi can route it to PHP-FPM. The site group is caddy; keep the
+    # database credentials unreadable by other users while allowing that
+    # routing check.
+    os.chmod(database_probe_path, 0o640)
     restore_selinux_context(database_probe_path)
     if not os.path.isfile(database_probe_path) or os.path.islink(database_probe_path):
         raise SystemExit(f"representative database PHP probe was not created safely: {database_probe_path}")
