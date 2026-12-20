@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 20:19 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 20:24 UTC, product source `c92f0a90`):**
 The exact-source Ubuntu 24.04/Caddy installed-host smoke
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 completed with failure in the Python occupied-port rollback drill. It found
@@ -76,12 +76,16 @@ ext4 quota install
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472),
 and 20-repeat recovery cohort
 [50671357695](https://github.com/cyberducttape/StePanel/actions/runs/50671357695)
-were triggered on `c92f0a90`. Four N-1 cases have passed: interrupted
-container upgrades from v0.6.0 and v0.7.0, a non-interrupted v0.6.0 container
-upgrade, and the v0.7.0 QEMU filesystem-migration guest-loss scenario. Four
-remaining container and QEMU cases are running.
+were triggered on `c92f0a90`. Six N-1 cases have passed: interrupted
+container upgrades from v0.6.0 and v0.7.0, non-interrupted container upgrades
+from both versions, and both v0.6.0 and v0.7.0 QEMU filesystem-migration
+guest-loss scenarios. Two QEMU scenarios remain active.
 The six-host matrix has started host jobs, and quota installation is running.
-The capacity profile remains pending and the recovery cohort is queued.
+The exact-source capacity profile remains pending because its non-cancelling
+workflow concurrency group is occupied by older KVM run
+[50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
+on source `57a038e0`, which is still in its boot/install/capacity step. The
+recovery cohort has started five host jobs; one shard remains queued.
 
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
