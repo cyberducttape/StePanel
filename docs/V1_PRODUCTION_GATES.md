@@ -51,18 +51,26 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 19:40 UTC, product source `344b20eb`):**
+**Current-source status (2026-12-20 19:45 UTC, product source `c92f0a90`):**
 The exact-source Ubuntu 24.04/Caddy installed-host smoke
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 completed with failure in the Python occupied-port rollback drill. It found
 that a failed candidate start left the restored, previously disabled unit in
 systemd's failed state. Product commit `344b20eb` clears that transient state
-when rollback restores an inactive generation and reports both observed
-active and enabled states in the test failure. A six-host exact-source
-installation matrix
-[50670828452](https://github.com/cyberducttape/StePanel/actions/runs/50670828452)
-is pending. Exact-source CI, CodeQL, N-1, ext4 quota, and 500-site capacity
-runs are queued or pending; no result for `344b20eb` is yet complete.
+when rollback restores an inactive generation; `c92f0a90` limits that
+operation to cases where the previous unit file existed. The test reports both
+observed active and enabled states on failure. Exact-source CI and CodeQL are
+queued or running. The six-host install matrix
+[50671350644](https://github.com/cyberducttape/StePanel/actions/runs/50671350644),
+N-1 upgrade matrix
+[50671352730](https://github.com/cyberducttape/StePanel/actions/runs/50671352730),
+ext4 quota install
+[50671353573](https://github.com/cyberducttape/StePanel/actions/runs/50671353573),
+500-site capacity profile
+[50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472),
+and 20-repeat recovery cohort
+[50671357695](https://github.com/cyberducttape/StePanel/actions/runs/50671357695)
+are pending or queued on this source.
 
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
@@ -70,12 +78,12 @@ completed with four of six combinations passing; both Ubuntu 24.04 shards
 failed the Python occupied-port disabled-unit rollback assertion. The failure
 artifacts show the listener collision and assertion output. The N-1 upgrade
 matrix [50654384930](https://github.com/cyberducttape/StePanel/actions/runs/50654384930)
-completed successfully with all eight v0.6.0/v0.7.0 container and QEMU
-scenarios passing, including interrupted filesystem migration and guest-loss
-recovery; this run predates the subsequent source changes and does not count as
-exact-source evidence. Production remains **NO-GO** until the current-source
-installed-host, upgrade, quota, and capacity evidence is complete and reviewed,
-and the remaining external and repeated-certification gates are closed.
+passed all eight v0.6.0/v0.7.0 container and QEMU scenarios, including
+interrupted filesystem migration and guest-loss recovery; it predates the
+subsequent source changes and does not count as exact-source evidence.
+Production remains **NO-GO** until the current-source installed-host, upgrade,
+quota, and capacity evidence is complete and reviewed, and the remaining
+external and repeated-certification gates are closed.
 
 **Account quota retirement and current-source checks (2026-12-20, 16:02 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
