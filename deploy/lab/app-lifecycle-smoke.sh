@@ -557,6 +557,38 @@ PY
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python occupied-port failure did not restore an active previous release' >&2; exit 1; }
   grep -Fq "127.0.0.1:$python_port" "/etc/systemd/system/stepanel-app-$site-python.service" || { echo 'Python occupied-port failure left the replacement unit installed' >&2; exit 1; }
   wait_python_serving || { echo 'Python occupied-port failure did not preserve the previous working release' >&2; exit 1; }
+
+  # Repeat from an intentionally stopped, disabled prior unit. A failed first
+  # start must restore both its previous unit contents and disabled state.
+  "$appctl" python-stop "$site" "$site_user"
+  [[ $(systemctl is-active "stepanel-app-$site-python.service" || true) == inactive &&
+     $(systemctl is-enabled "stepanel-app-$site-python.service" || true) == disabled ]] || {
+    echo 'could not prepare disabled Python unit rollback fixture' >&2
+    exit 1
+  }
+  if disabled_collision_output=$("$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$collision_port" 1 2>&1); then
+    echo 'Python deployment from a disabled unit succeeded on an occupied port' >&2
+    exit 1
+  fi
+  [[ $disabled_collision_output == *'previous release state was restored.'* ]] || {
+    printf 'disabled-unit collision did not report restored state: %s\n' "$disabled_collision_output" >&2
+    exit 1
+  }
+  [[ $(systemctl is-active "stepanel-app-$site-python.service" || true) == inactive &&
+     $(systemctl is-enabled "stepanel-app-$site-python.service" || true) == disabled ]] || {
+    echo 'Python rollback changed the previous disabled unit state' >&2
+    exit 1
+  }
+  grep -Fq "127.0.0.1:$python_port" "/etc/systemd/system/stepanel-app-$site-python.service" || {
+    echo 'disabled-unit rollback left the replacement unit installed' >&2
+    exit 1
+  }
+  "$appctl" python-start "$site" "$site_user"
+  [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || {
+    echo 'previous Python release did not start after disabled-state rollback' >&2
+    exit 1
+  }
+  wait_python_serving || { echo 'disabled-state rollback did not preserve the previous working release' >&2; exit 1; }
   kill "$collision_listener_pid" 2>/dev/null || true
   wait "$collision_listener_pid" 2>/dev/null || true
   collision_listener_pid=
