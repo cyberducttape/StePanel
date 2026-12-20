@@ -1,6 +1,8 @@
 """Fast tests for the capacity probe's bounded HTTP diagnostics."""
 
 import importlib.util
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -50,6 +52,26 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_database_probe_creation_is_caddy_group_readable_and_private_to_others(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "probe.php"
+            capacity_profile.create_capacity_database_probe(
+                path, "<?php echo 'ok';\n", os.getuid(), os.getgid())
+            metadata = path.stat()
+            self.assertEqual(metadata.st_uid, os.getuid())
+            self.assertEqual(metadata.st_gid, os.getgid())
+            self.assertEqual(metadata.st_mode & 0o777, 0o640)
+            self.assertEqual(path.read_text(encoding="utf-8"), "<?php echo 'ok';\n")
+
+            target = Path(directory) / "target.php"
+            target.write_text("untouched", encoding="utf-8")
+            replacement = Path(directory) / "replacement.php"
+            replacement.symlink_to(target)
+            with self.assertRaises(FileExistsError):
+                capacity_profile.create_capacity_database_probe(
+                    replacement, "<?php echo 'bad';\n", os.getuid(), os.getgid())
+            self.assertEqual(target.read_text(encoding="utf-8"), "untouched")
+
     def test_create_site_requires_a_real_document_root_from_the_api(self):
         class FakePanel:
             def __init__(self, document_root):

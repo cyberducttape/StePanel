@@ -382,6 +382,23 @@ $row = pg_fetch_assoc($result); $writes = (int)$row['writes']; pg_close($db);"""
     return "<?php\nheader('Content-Type: application/json');\n" + connect + "\n" + failure_check + "\n" + setup + "\n" + f"echo json_encode(['ok' => true, 'site' => {site_json}, 'writes' => $writes]);\n"
 
 
+def create_capacity_database_probe(path, source, owner_uid, owner_gid):
+    """Create the PHP probe with Caddy-readable group access and no other access."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o640)
+    try:
+        os.fchown(descriptor, owner_uid, owner_gid)
+        os.fchmod(descriptor, 0o640)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(source)
+    except BaseException:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        raise
+
+
 def selinuxfs_is_mounted(selinux_mount="/sys/fs/selinux",
                          mountinfo_path="/proc/self/mountinfo"):
     """Return true only when mountinfo identifies selinuxfs at the runtime path."""
@@ -825,15 +842,17 @@ def main():
         raise SystemExit(f"provision capacity database: HTTP {database_status} {database_result!r}")
     database_probe_path = os.path.join(static_docroot, "stepanel-capacity-db.php")
     database_owner = os.stat(static_docroot)
-    with open(database_probe_path, "w", encoding="utf-8") as handle:
-        handle.write(capacity_database_probe_source(database_engine, database_name,
-                                                    database_user, database_password))
-    os.chown(database_probe_path, database_owner.st_uid, database_owner.st_gid)
     # Caddy must be able to stat this file through its isolated site view so
     # php_fastcgi can route it to PHP-FPM. The site group is caddy; keep the
     # database credentials unreadable by other users while allowing that
     # routing check.
-    os.chmod(database_probe_path, 0o640)
+    create_capacity_database_probe(
+        database_probe_path,
+        capacity_database_probe_source(database_engine, database_name,
+                                       database_user, database_password),
+        database_owner.st_uid,
+        database_owner.st_gid,
+    )
     restore_selinux_context(database_probe_path)
     if not os.path.isfile(database_probe_path) or os.path.islink(database_probe_path):
         raise SystemExit(f"representative database PHP probe was not created safely: {database_probe_path}")
