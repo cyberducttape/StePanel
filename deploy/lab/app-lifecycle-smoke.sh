@@ -549,6 +549,11 @@ PY
     printf 'occupied-port deployment did not report rollback: %s\n' "$collision_output" >&2
     exit 1
   }
+  [[ $collision_output == *"journalctl -u stepanel-app-$site-python.service"* ||
+     $collision_output == *'check for an occupied port'* ]] || {
+    printf 'occupied-port deployment did not provide actionable diagnostics: %s\n' "$collision_output" >&2
+    exit 1
+  }
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python occupied-port failure did not restore an active previous release' >&2; exit 1; }
   grep -Fq "127.0.0.1:$python_port" "/etc/systemd/system/stepanel-app-$site-python.service" || { echo 'Python occupied-port failure left the replacement unit installed' >&2; exit 1; }
   wait_python_serving || { echo 'Python occupied-port failure did not preserve the previous working release' >&2; exit 1; }

@@ -585,6 +585,7 @@ wait_python_listener() {
 diagnose_python_start_failure() {
   local unit=$1 port=$2
   echo "Python application failed to start on port $port in $unit; inspecting the failed generation before rollback." >&2
+  echo "Further service logs: journalctl -u $unit --no-pager" >&2
   systemctl show "$unit" -p ActiveState -p SubState -p MainPID -p ControlGroup --no-pager >&2 || true
   ss -H -ltnp "sport = :$port" >&2 || true
   journalctl -u "$unit" -n 40 --no-pager >&2 || true
