@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-19
+**Last Updated:** 2026-12-20
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -39,8 +39,8 @@ unexplained and is not treated as a pass; see the [reviewed run report](./lab-re
 A follow-up 500-site profile with concurrent database-backed PHP writes
 ([50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055))
 passed installation but failed before measured load because the generated PHP
-fixture returned the placeholder page. The likely SELinux labeling gap is
-documented with the correction and queued rerun below. Installer preflight now
+fixture returned the placeholder page. Missing SELinux relabeling was a
+hypothesis, not a confirmed cause. Installer preflight now
 also probes `unshare` inside a transient systemd unit using the root broker's
 `RestrictNamespaces=mnt` policy; unit tests cover success and provider-denied
 namespace creation. Current-source installed-host/KVM evidence and restricted
@@ -50,6 +50,31 @@ behavior, and a certified capacity envelope remain unproven.
 Production remains **NO-GO**. See the [scoped report](./lab-results/2026-12-19-stabilization-followup-0affa4fa.md)
 and [capacity workload follow-up](./lab-results/2026-12-19-capacity-db-load-50b7b842.md)
 for run links and limits.
+
+**Rocky 9 quota-enabled install smoke (`2f42817e`, 2026-12-20):** The exact-
+source local KVM run passed boot and the complete install phase with SELinux
+enforcing and ext4 user/project quotas on `/var/www` and `/home`. Customer
+quota setup, account interruption recovery, root-broker recovery, interrupted
+Git deployment recovery, and WordPress database recovery passed. The test
+confirmed `EDQUOT` for project aggregate writes and inode exhaustion. A
+separate retained-guest check verified that account quota usage remains
+readable from Rocky's quota output while over limit. The report records the
+scope and limitations: [run report](./lab-results/2026-12-20-rocky9-quota-parser-pass-2f42817e.md).
+This closes the earlier Rocky customer-quota parser failure for this host and
+source; it is not N-1 or large-capacity evidence.
+
+**Capacity fixture follow-up (`f364c248`, 2026-12-20):** The fixture now
+validates the API-returned document root before writing its PHP probe and
+includes the path in failures. Failure diagnostics resolve the installed site
+through StePanel's location library instead of assuming a legacy path. The
+26-test capacity-profile unit suite and local shell/Python syntax checks pass.
+Exact-source CI, install smoke, and a 25-site KVM profile with a 60-second
+measurement window are queued at the time of this update. The earlier failed
+capacity artifacts used a hard-coded legacy diagnostic path that did not
+exist; this made the captured path and PHP-FPM evidence inconclusive. The
+reason the routed request returned the placeholder response remains
+unestablished, and no capacity workload has yet passed. Production remains
+**NO-GO**.
 
 **Exact-source repository gate (`b0e52dd2`, 2026-12-19):** The full local
 `scripts/production-gate.sh` passed with Go 1.26.12, including the complete Go
@@ -95,7 +120,12 @@ completed with failure from source `a6db97b1`: after creating 500 sites and
 1,500 aliases, its initial database-backed PHP probe received the `Site ready`
 placeholder with HTTP 200, before workload measurement. The artifact had no
 matching SELinux AVC denial, so the cause remains unestablished. A newer
-capacity run on `a2630c52` is queued; neither run supplies capacity evidence.
+capacity run on `a2630c52` ([50550978486](https://github.com/cyberducttape/StePanel/actions/runs/50550978486))
+also failed before the measured workload. Its failure diagnostic resolved a
+hard-coded legacy path that did not exist, so its PHP/FPM path evidence is
+inconclusive. The corrected diagnostic and document-root validation are in
+`f364c248`; its exact-source 25-site KVM rerun [50568852937](https://github.com/cyberducttape/StePanel/actions/runs/50568852937)
+is queued. None of these runs supplies capacity evidence.
 See the [failure report](./lab-results/2026-12-20-capacity-large-failed-a6db97b1.md).
 The failed run [50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
 spent 9,249 seconds creating 500 sites and 1,500 aliases before the PHP
