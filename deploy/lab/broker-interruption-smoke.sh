@@ -216,12 +216,14 @@ for delay in $BROKER_KILL_DELAYS; do
       ! site_present "$site" || fail "failed creation of $site left its directory or location record"
       [[ -z $identity ]] || fail "failed creation of $site left a placement for $identity"
       if account_present "$site"; then
-        fail "failed creation of $site left its Unix account, group, home, or lifecycle state; refusing to retry"
+        [[ -f /etc/stepanel/account-creation/$site && ! -L /etc/stepanel/account-creation/$site ]] ||
+          fail "failed creation of $site left unjournaled Unix account, group, or home state; refusing to retry"
+        pass "round $round: found journaled account state for recovery before retry"
       else
         account_status=$?
         (( account_status == 1 )) || fail "could not verify whether failed creation of $site left Unix account artifacts (status $account_status)"
       fi
-      pass "round $round: creation ended $state and left nothing behind; creating it again"
+      pass "round $round: creation ended $state without site files or placement; retrying through account recovery"
       job=$(create_site "$site")
       state=$(wait_terminal "$job") || fail "repeat creation of $site did not finish ($state)"
       [[ $state == completed ]] || fail "repeat creation of $site ended $state (job result: $(job_result "$job"))"
