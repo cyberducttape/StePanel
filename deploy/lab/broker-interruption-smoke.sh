@@ -148,6 +148,23 @@ account_present() {
      -e /etc/stepanel/account-creation/$user || -L /etc/stepanel/account-creation/$user ]]
 }
 
+account_is_managed() {
+  local user=$1 entry group managed_group home mode gid comment shell group_gid group_members
+  entry=$(getent passwd "$user") || return 1
+  group=$(getent group "$user") || return 1
+  managed_group=$(getent group stepanel-users) || return 1
+  IFS=: read -r _ _ _ gid comment home shell <<<"$entry"
+  IFS=: read -r _ _ group_gid _ <<<"$group"
+  IFS=: read -r _ _ _ group_members <<<"$managed_group"
+  [[ $gid =~ ^[0-9]+$ && $gid == "$group_gid" &&
+     $comment =~ ^StePanel\ hosting\ account\ [0-9a-f]{32}$ &&
+     $home == "/home/$user" && $shell == /usr/sbin/nologin ]] || return 1
+  [[ ,$group_members, == *,"$user",* ]] || return 1
+  [[ -d $home && ! -L $home ]] || return 1
+  mode=$(stat -c '%U:%G:%a' -- "$home") || return 1
+  [[ $mode == "$user:$user:711" || $mode == "$user:$user:771" ]]
+}
+
 create_site() {
   local response status
   response=$(api POST /api/sites "{\"site\":\"$1\",\"template\":\"php\"}")
@@ -216,9 +233,13 @@ for delay in $BROKER_KILL_DELAYS; do
       ! site_present "$site" || fail "failed creation of $site left its directory or location record"
       [[ -z $identity ]] || fail "failed creation of $site left a placement for $identity"
       if account_present "$site"; then
-        [[ -f /etc/stepanel/account-creation/$site && ! -L /etc/stepanel/account-creation/$site ]] ||
-          fail "failed creation of $site left unjournaled Unix account, group, or home state; refusing to retry"
-        pass "round $round: found journaled account state for recovery before retry"
+        if [[ -f /etc/stepanel/account-creation/$site && ! -L /etc/stepanel/account-creation/$site ]]; then
+          pass "round $round: found journaled account state for recovery before retry"
+        elif account_is_managed "$site"; then
+          pass "round $round: found a complete managed account to reuse before retry"
+        else
+          fail "failed creation of $site left unjournaled or unverifiable Unix account, group, or home state; refusing to retry"
+        fi
       else
         account_status=$?
         (( account_status == 1 )) || fail "could not verify whether failed creation of $site left Unix account artifacts (status $account_status)"
