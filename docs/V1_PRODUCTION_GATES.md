@@ -43,7 +43,7 @@ The large 500-site KVM rerun [50631786447](https://github.com/cyberducttape/SteP
 on `0cd9251f` remains in progress. Repository and Ubuntu checks do not close
 the 500-site latency failure or broader production certification gates.
 
-**Account quota retirement and current-source checks (2026-12-20, 15:51 UTC, source
+**Account quota retirement and current-source checks (2026-12-20, 15:52 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
 identity snapshot through recovery and clears the deleted UID's user quota
 before it removes the durable deletion journal. A quota-enabled installed-host
@@ -57,10 +57,10 @@ passed. The real ext4 quota run
 is still in its installed-host step; the XFS run is queued behind it. The
 latest-source six-host install matrix
 [50642403589](https://github.com/cyberducttape/StePanel/actions/runs/50642403589)
-has its Rocky 9/Caddy installed-host smoke running and is building the
-AlmaLinux 9/Apache guest; Ubuntu 24.04/Apache is building its archive, and
-AlmaLinux 9/Caddy and Ubuntu 24.04/Caddy are in their installed-host smoke;
-Rocky 9/Apache remains queued. The N-1 matrix
+has passed Rocky 9/Caddy. AlmaLinux 9/Apache is building its guest;
+Ubuntu 24.04/Apache is building its archive; AlmaLinux 9/Caddy and Ubuntu
+24.04/Caddy are in their installed-host smoke; Rocky 9/Apache is queued. The
+N-1 matrix
 [50642376586](https://github.com/cyberducttape/StePanel/actions/runs/50642376586)
 has passed the v0.6.0 no-interruption and v0.7.0 verification-interruption
 container cases plus the v0.7.0 QEMU no-interruption case. The five remaining
