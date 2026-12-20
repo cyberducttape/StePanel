@@ -567,7 +567,7 @@ wait_python_listener() {
     python_listener_owned "$1" "$2" && return 0
     sleep 0.2
   done
-  echo "Python application did not acquire port $2 in $1; check for an occupied port and inspect journalctl -u $1. The previous release will be restored." >&2
+  echo "Python application did not acquire port $2 in $1; check for an occupied port and inspect journalctl -u $1." >&2
   # Capture the failed generation before rollback replaces its unit and
   # virtualenv. Post-rollback logs otherwise describe the working release.
   systemctl show "$1" -p ActiveState -p SubState -p MainPID -p ControlGroup --no-pager >&2 || true
@@ -940,20 +940,45 @@ EOF
     fi
     venv_to_use=$venv; [[ -z $venv_stage ]] || venv_to_use=$venv_stage
     python_venv_matches_version "$venv_to_use" "$version" || { cleanup_python_stage; echo "Python $version virtualenv is not ready" >&2; exit 1; }
-    unit_path="/etc/systemd/system/$unit"; unit_backup=$(mktemp) || { cleanup_python_stage; echo 'could not stage the previous Python unit' >&2; exit 1; }; unit_existed=0
+    unit_path="/etc/systemd/system/$unit"; unit_backup=$(mktemp) || { cleanup_python_stage; echo 'could not stage the previous Python unit' >&2; exit 1; }; unit_existed=0; previous_port=
     if [[ -f $unit_path && ! -L $unit_path ]]; then
       cp -p "$unit_path" "$unit_backup" || { rm -f "$unit_backup"; cleanup_python_stage; echo 'could not save the previous Python unit' >&2; exit 1; }
       unit_existed=1
+      previous_port=$(sed -n 's/^ExecStart=.*--bind 127\.0\.0\.1:\([0-9]\{1,5\}\) .*/\1/p' "$unit_backup" | head -n 1)
     fi
     rollback_python_deployment() {
-      cleanup_python_stage
+      local rollback_failed=0
+      cleanup_python_stage || rollback_failed=1
       systemctl stop "$unit" 2>/dev/null || true
-      rollback_python_venv
-      systemd_lock
-      if (( unit_existed )); then mv -f "$unit_backup" "$unit_path"; else rm -f "$unit_path"; systemctl --no-reload disable "$unit" 2>/dev/null || true; fi
-      systemctl daemon-reload || true
-      systemd_unlock
-      if (( was_active )); then systemctl restart "$unit" 2>/dev/null || true; fi
+      unit_running "$unit" && rollback_failed=1
+      rollback_python_venv || rollback_failed=1
+      if ! systemd_lock; then
+        echo "could not acquire the systemd lock while rolling back $unit" >&2
+        return 1
+      fi
+      if (( unit_existed )); then
+        mv -f "$unit_backup" "$unit_path" || rollback_failed=1
+      else
+        rm -f "$unit_path" || rollback_failed=1
+        systemctl --no-reload disable "$unit" 2>/dev/null || rollback_failed=1
+      fi
+      systemctl daemon-reload || rollback_failed=1
+      systemd_unlock || rollback_failed=1
+      if (( was_active )); then
+        if [[ ! $previous_port =~ ^[0-9]{1,5}$ ]]; then
+          echo "the previous Python unit for $unit has no verifiable listening port" >&2
+          rollback_failed=1
+        elif ! systemctl restart "$unit"; then
+          rollback_failed=1
+        elif ! wait_python_listener "$unit" "$previous_port"; then
+          rollback_failed=1
+        fi
+      fi
+      if (( rollback_failed )); then
+        echo "Python application rollback was incomplete for $unit; inspect the unit and journal before retrying." >&2
+        return 1
+      fi
+      return 0
     }
     staged=$(mktemp "/etc/systemd/system/.stepanel-python.XXXXXX") || { rm -f "$unit_backup"; cleanup_python_stage; echo 'could not stage the Python unit' >&2; exit 1; }
     tenant_egress=$(tenant_egress_policy) || { rm -f "$staged" "$unit_backup"; cleanup_python_stage; exit 1; }
@@ -1045,32 +1070,44 @@ EOF
     if (( was_active )); then
       if ! systemctl restart "$unit"; then
         diagnose_python_start_failure "$unit" "$port"
-        rollback_python_deployment
+        if rollback_python_deployment; then
+          echo 'Python application restart failed; the previous release was restored.' >&2
+        else
+          echo 'Python application restart failed and the previous release could not be verified after rollback.' >&2
+        fi
         rm -f "$unit_backup"
-        echo 'Python application restart failed; the previous release was restored.' >&2
         exit 1
       fi
     else
       if ! enable_units "$unit" || ! systemctl start "$unit"; then
         diagnose_python_start_failure "$unit" "$port"
-        rollback_python_deployment
+        if rollback_python_deployment; then
+          echo 'Python application start failed; the previous release state was restored.' >&2
+        else
+          echo 'Python application start failed and the previous release state could not be verified after rollback.' >&2
+        fi
         rm -f "$unit_backup"
-        echo 'Python application start failed; the previous release state was restored.' >&2
         exit 1
       fi
     fi
     # Verify that this unit actually owns the requested listening socket.
     if ! systemctl is-active --quiet "$unit"; then
       diagnose_python_start_failure "$unit" "$port"
-      rollback_python_deployment
+      if rollback_python_deployment; then
+        echo 'Python application did not become active; the previous release was restored.' >&2
+      else
+        echo 'Python application did not become active and rollback could not verify the previous release.' >&2
+      fi
       rm -f "$unit_backup"
-      echo 'Python application did not become active; the previous release was restored.' >&2
       exit 1
     fi
     if ! wait_python_listener "$unit" "$port"; then
-      rollback_python_deployment
+      if rollback_python_deployment; then
+        echo 'Python application did not acquire its requested port; the previous release was restored.' >&2
+      else
+        echo 'Python application did not acquire its requested port; rollback could not verify the previous release.' >&2
+      fi
       rm -f "$unit_backup"
-      echo 'Python application did not acquire its requested port; the previous release was restored.' >&2
       exit 1
     fi
     rm -f "$unit_backup"
