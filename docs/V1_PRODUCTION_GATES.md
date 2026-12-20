@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 20:35 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 20:43 UTC, product source `c92f0a90`):**
 The earlier Ubuntu 24.04/Caddy installed-host run
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 found that a failed Python candidate start left the restored, previously
@@ -70,9 +70,7 @@ Exact-source CI
 passed all three jobs, including sharded race tests. CodeQL
 [50671485552](https://github.com/cyberducttape/StePanel/actions/runs/50671485552)
 passed on `e5f841f6`, which has identical product code to `c92f0a90`. The
-current-source Ubuntu installed-host smoke
-[50671298395](https://github.com/cyberducttape/StePanel/actions/runs/50671298395)
-is complete. The six-host install matrix
+six-host install matrix
 [50671350644](https://github.com/cyberducttape/StePanel/actions/runs/50671350644),
 N-1 upgrade matrix
 [50671352730](https://github.com/cyberducttape/StePanel/actions/runs/50671352730),
@@ -86,15 +84,22 @@ were triggered on `c92f0a90`. Six N-1 cases have passed: interrupted
 container upgrades from v0.6.0 and v0.7.0, non-interrupted container upgrades
 from both versions, and both v0.6.0 and v0.7.0 QEMU filesystem-migration
 guest-loss scenarios. Two QEMU scenarios remain active.
-Three six-host combinations have passed: AlmaLinux 9 with Caddy, AlmaLinux 9
-with Apache, and Rocky Linux 9 with Apache. Their uploaded logs include a
-passing app lifecycle smoke and one-iteration recovery matrix. The other three
-host combinations remain active. Quota installation is running.
-The exact-source capacity profile remains pending because its non-cancelling
-workflow concurrency group is occupied by older KVM run
+The exact-source six-host install matrix
+[50671350644](https://github.com/cyberducttape/StePanel/actions/runs/50671350644)
+passed all six Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 Apache/Caddy
+combinations. Each host completed one installation and recovery iteration;
+this is not repeated recovery certification. Quota installation is still
+running, and the 20-repeat recovery cohort is active across six host shards.
+
+The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
-on source `57a038e0`, which is still in its boot/install/capacity step. The
-recovery cohort has started five host jobs; one shard remains queued.
+failed on older source `57a038e0`: two PHP requests timed out at the 15-second
+read limit outside the planned restart window. Its artifact recorded a
+1,742.68 ms peak `vda` write latency and queue depth 129.45, but does not
+establish that storage caused those timeouts. See the [reviewed report](./lab-results/2026-12-20-capacity-large-failed-57a038e0.md).
+The exact-source 500-site capacity run
+[50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472)
+has started on `c92f0a90`; results are not yet available.
 
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
