@@ -45,15 +45,18 @@ and trusted HTTPS remained pending. The 25-site KVM capacity profile
 passed with 8,039 site-page requests, 285 database-backed writes, two heavy
 backups, and readiness restored 2.1 seconds after a planned service restart.
 The 500-site KVM profile [50590304924](https://github.com/cyberducttape/StePanel/actions/runs/50590304924)
-is still in progress on older source. A later lab-only change on `65fb4521`
+is still in progress on older source. A later lab-only change on `fe32a1fa`
 retains per-device disk latency, busy time, throughput, queue depth, and timed
-resource samples in the capacity report; it removes an ambiguous aggregate
-busy-percentage field. Its 32 targeted capacity tests and the diagnostic
-monitor lifecycle test pass. The exact-source large KVM profile
-[50599176224](https://github.com/cyberducttape/StePanel/actions/runs/50599176224)
-is pending behind the older run. Earlier pending profiles on `3c2e66c5` and
-`0fdceb7c` were canceled before starting when GitHub's concurrency group
-admitted a newer source. The previous 500-site PHP timeouts, restricted LXC/Virtuozzo
+resource samples to per-run JSONL in the diagnostics directory, flushed after
+each sample and synced every 30 seconds; persistence errors fail the profile
+with an explicit diagnostic. It also removes an ambiguous aggregate busy-
+percentage field. Its 33 targeted capacity tests and the diagnostic monitor
+lifecycle test pass. The exact-source large KVM profile
+[50599731932](https://github.com/cyberducttape/StePanel/actions/runs/50599731932)
+is pending behind the older run. Earlier pending profiles on `3c2e66c5`,
+`0fdceb7c`, and `65fb4521` were canceled before starting when GitHub's
+concurrency group admitted a newer source. The previous 500-site PHP timeouts,
+restricted LXC/Virtuozzo
 compatibility, external connectivity, repeated recovery, and physical power-
 loss behavior remain unresolved. Production remains **NO-GO**.
 
