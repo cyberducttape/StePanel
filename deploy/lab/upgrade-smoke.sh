@@ -301,11 +301,22 @@ SQL
 # candidate upgrade. The daily interval avoids racing the disposable smoke.
 admin_login_jar "$upgrade_backup_schedule_cookies"
 upgrade_backup_schedule_csrf=$(awk '$6 == "stepanel_csrf" {print $7}' "$upgrade_backup_schedule_cookies")
-curl --fail --silent --show-error --max-time 30 -X PUT \
+if ! schedule_response=$(curl --silent --show-error --max-time 30 -X PUT \
   -b "$upgrade_backup_schedule_cookies" -H "X-CSRF-Token: $upgrade_backup_schedule_csrf" \
   -H 'Content-Type: application/json' \
   --data "{\"site\":\"$legacy_site\",\"interval_minutes\":1440,\"keep_last\":11,\"include_databases\":false}" \
-  http://127.0.0.1:8090/api/backup-schedules >/dev/null
+  -w '\n%{http_code}' http://127.0.0.1:8090/api/backup-schedules); then
+  echo 'could not create the pre-upgrade customer backup schedule: request failed' >&2
+  exit 1
+fi
+schedule_status=${schedule_response##*$'\n'}
+schedule_body=${schedule_response%$'\n'*}
+[[ $schedule_status == 200 ]] || {
+  printf 'could not create the pre-upgrade customer backup schedule (HTTP %s): %s\n' \
+    "$schedule_status" "$schedule_body" >&2
+  exit 1
+}
+assert_legacy_backup_schedule
 fi
 assert_populated_upgrade_fixture() {
   [[ $(<"$legacy_site_root/index.html") == "$legacy_site_marker" ]] || {
