@@ -53,6 +53,46 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_linux_pressure_stall_parser_keeps_averages_and_totals(self):
+        parsed = capacity_profile.pressure_stats(
+            "some avg10=1.25 avg60=0.50 avg300=0.10 total=123456\n"
+            "full avg10=0.05 avg60=0.02 avg300=0.01 total=456\n"
+            "unknown avg10=99 total=999\n"
+            "some avg10=bad total=not-a-number\n"
+        )
+        self.assertEqual(parsed, {
+            "some_avg10": 1.25,
+            "some_avg60": 0.5,
+            "some_avg300": 0.1,
+            "some_total": 123456,
+            "full_avg10": 0.05,
+            "full_avg60": 0.02,
+            "full_avg300": 0.01,
+            "full_total": 456,
+        })
+
+    def test_linux_pressure_stall_percentage_uses_interval_microseconds(self):
+        self.assertEqual(capacity_profile.pressure_stall_pct(300_000, 100_000, 2), 10.0)
+        self.assertEqual(capacity_profile.pressure_stall_pct(100, 200, 1), 0)
+        self.assertIsNone(capacity_profile.pressure_stall_pct(100, None, 1))
+
+    def test_diskstats_parser_aggregates_whole_devices_and_ignores_partitions(self):
+        parsed = capacity_profile.parse_diskstats(
+            "8 0 sda 100 0 2000 50 80 0 4000 90 2 120 160\n"
+            "8 1 sda1 900 0 9000 50 800 0 8000 90 2 120 160\n"
+            "259 0 nvme0n1 10 0 100 5 20 0 400 8 0 13 20\n"
+        )
+        self.assertEqual(parsed, {
+            "reads": 110,
+            "read_sectors": 2100,
+            "read_ms": 55,
+            "writes": 100,
+            "write_sectors": 4400,
+            "write_ms": 98,
+            "io_ms": 133,
+            "weighted_io_ms": 180,
+        })
+
     def test_backup_poll_retries_connection_refusal_only_inside_restart_window(self):
         class FakePanel:
             def call(self, *_args):

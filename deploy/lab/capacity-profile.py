@@ -782,16 +782,75 @@ def read_job_state_during_restart(panel, job_id, restart, now=None):
         return None
 
 
-def disk_sectors():
-    """Sectors read and written by whole disks (not partitions)."""
-    read = written = 0
-    with open("/proc/diskstats") as stats:
-        for line in stats:
-            parts = line.split()
-            if len(parts) > 9 and WHOLE_DISK.match(parts[2]):
-                read += int(parts[5])
-                written += int(parts[9])
-    return read, written
+def disk_stats():
+    """I/O counters for whole disks, including service and busy time."""
+    with open("/proc/diskstats", encoding="ascii") as stats:
+        return parse_diskstats(stats.read())
+
+
+def parse_diskstats(text):
+    """Aggregate whole-device disk counters from /proc/diskstats text."""
+    counters = {
+        "reads": 0, "read_sectors": 0, "read_ms": 0,
+        "writes": 0, "write_sectors": 0, "write_ms": 0,
+        "io_ms": 0, "weighted_io_ms": 0,
+    }
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) > 13 and WHOLE_DISK.match(parts[2]):
+            counters["reads"] += int(parts[3])
+            counters["read_sectors"] += int(parts[5])
+            counters["read_ms"] += int(parts[6])
+            counters["writes"] += int(parts[7])
+            counters["write_sectors"] += int(parts[9])
+            counters["write_ms"] += int(parts[10])
+            counters["io_ms"] += int(parts[12])
+            counters["weighted_io_ms"] += int(parts[13])
+    return counters
+
+
+def pressure_stats(text):
+    """Parse Linux PSI some/full averages and cumulative stall time."""
+    result = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if not fields or fields[0] not in ("some", "full"):
+            continue
+        values = {}
+        for field in fields[1:]:
+            key, separator, value = field.partition("=")
+            if separator:
+                values[key] = value
+        for key in ("avg10", "avg60", "avg300", "total"):
+            raw = values.get(key)
+            if raw is None:
+                continue
+            try:
+                result[f"{fields[0]}_{key}"] = int(raw) if key == "total" else float(raw)
+            except ValueError:
+                continue
+    return result
+
+
+def read_pressure():
+    """Read CPU, memory, and I/O pressure stall information when available."""
+    result = {}
+    for resource in ("cpu", "memory", "io"):
+        try:
+            with open(f"/proc/pressure/{resource}", encoding="ascii") as handle:
+                parsed = pressure_stats(handle.read())
+        except OSError:
+            continue
+        for key, value in parsed.items():
+            result[f"{resource}_{key}"] = value
+    return result
+
+
+def pressure_stall_pct(current_total, previous_total, elapsed_s):
+    """Convert a PSI total-time delta (microseconds) to interval percent."""
+    if previous_total is None:
+        return None
+    return round(max(0, current_total - previous_total) / (max(elapsed_s, 0.001) * 10_000), 2)
 
 
 class Sampler(threading.Thread):
@@ -801,17 +860,23 @@ class Sampler(threading.Thread):
 
     def run(self):
         last_total, last_idle = proc_cpu()
-        last_read, last_written = disk_sectors()
+        last_disk = disk_stats()
+        last_pressure = read_pressure()
         last_time = time.time()
         while not self.stop.wait(2):
             total, idle = proc_cpu()
-            read, written = disk_sectors()
+            disk = disk_stats()
             now = time.time()
             with open("/proc/meminfo") as meminfo:
                 memory = {line.split(":")[0]: int(line.split()[1]) for line in meminfo}
             elapsed = max(now - last_time, 0.001)
+            def delta(key):
+                return max(0, disk[key] - last_disk[key])
+
+            read_count, write_count = delta("reads"), delta("writes")
+            elapsed_ms = elapsed * 1000
             fpm_fds, fpm_fd_limit, fpm_children = fpm_master_stats()
-            self.samples.append({
+            sample = {
                 "fpm_master_fds": fpm_fds,
                 "fpm_master_fd_limit": fpm_fd_limit,
                 "fpm_children": fpm_children,
@@ -821,10 +886,25 @@ class Sampler(threading.Thread):
                 "panel_worker_rss_mib": rss_mib("/opt/stepanel/stepanel"),
                 "php_fpm_rss_mib": rss_mib("php-fpm"),
                 "mariadb_rss_mib": rss_mib("mariadbd"),
-                "disk_read_mib_s": round((read - last_read) * 512 / 1048576 / elapsed, 1),
-                "disk_write_mib_s": round((written - last_written) * 512 / 1048576 / elapsed, 1),
-            })
-            last_total, last_idle, last_read, last_written, last_time = total, idle, read, written, now
+                "disk_read_mib_s": round(delta("read_sectors") * 512 / 1048576 / elapsed, 1),
+                "disk_write_mib_s": round(delta("write_sectors") * 512 / 1048576 / elapsed, 1),
+                "disk_read_await_ms": round(delta("read_ms") / read_count, 2) if read_count else 0,
+                "disk_write_await_ms": round(delta("write_ms") / write_count, 2) if write_count else 0,
+                "disk_io_busy_pct": round(delta("io_ms") / elapsed_ms * 100, 1),
+                "disk_weighted_queue_depth": round(delta("weighted_io_ms") / elapsed_ms, 2),
+            }
+            pressure = read_pressure()
+            for key, value in pressure.items():
+                if key.endswith("_total"):
+                    previous = last_pressure.get(key)
+                    stall_pct = pressure_stall_pct(value, previous, elapsed)
+                    if stall_pct is not None:
+                        sample[key.removesuffix("_total") + "_stall_pct"] = stall_pct
+                else:
+                    sample[key] = value
+            self.samples.append(sample)
+            last_total, last_idle, last_disk, last_pressure, last_time = (
+                total, idle, disk, pressure, now)
 
 
 def main():
@@ -1355,7 +1435,11 @@ def main():
         "resources": {
             key: {"max": max(s[key] for s in sampler.samples), "mean": round(sum(s[key] for s in sampler.samples) / len(sampler.samples), 1)}
             for key in ("cpu_pct", "panel_worker_rss_mib", "php_fpm_rss_mib", "mariadb_rss_mib", "disk_read_mib_s", "disk_write_mib_s",
-                        "fpm_master_fds", "fpm_master_fd_limit", "fpm_children")
+                        "disk_read_await_ms", "disk_write_await_ms", "disk_io_busy_pct", "disk_weighted_queue_depth",
+                        "cpu_some_avg10", "cpu_some_stall_pct", "memory_some_avg10", "memory_some_stall_pct",
+                        "memory_full_avg10", "memory_full_stall_pct", "io_some_avg10", "io_some_stall_pct",
+                        "io_full_avg10", "io_full_stall_pct", "fpm_master_fds", "fpm_master_fd_limit", "fpm_children")
+            if any(key in sample for sample in sampler.samples)
         } if sampler.samples else {},
         "min_mem_available_mib": min((s["mem_available_mib"] for s in sampler.samples), default=None),
         "control_plane_lock_errors": lock_error_count,
@@ -1399,6 +1483,18 @@ def main():
           f"Static file probe (no PHP, {static['path']}): {static['errors']} of {static['total']} requests failed.")
     print(f"\nMinimum available memory: {report['min_mem_available_mib']} MiB. Control-plane database-lock errors in the panel and worker journals: {lock_error_count}.")
     fpm_resources = report["resources"]
+    disk_resources = ("disk_read_await_ms", "disk_write_await_ms", "disk_io_busy_pct", "disk_weighted_queue_depth")
+    if any(key in fpm_resources for key in disk_resources):
+        disk_summary = ", ".join(
+            f"{key} max {fpm_resources[key]['max']}" for key in disk_resources if key in fpm_resources)
+        print(f"Disk I/O latency and queue: {disk_summary}.")
+    pressure_resources = ("cpu_some_avg10", "cpu_some_stall_pct", "memory_some_avg10", "memory_some_stall_pct",
+                          "memory_full_avg10", "memory_full_stall_pct", "io_some_avg10", "io_some_stall_pct",
+                          "io_full_avg10", "io_full_stall_pct")
+    pressure_summary = ", ".join(
+        f"{key} max {fpm_resources[key]['max']}%" for key in pressure_resources if key in fpm_resources)
+    if pressure_summary:
+        print(f"Linux pressure stall: {pressure_summary}.")
     if "fpm_master_fds" in fpm_resources:
         print(f"\nPHP-FPM master descriptors: peak {fpm_resources['fpm_master_fds']['max']} of a {fpm_resources['fpm_master_fd_limit']['max']} limit; peak live children {fpm_resources['fpm_children']['max']}.")
     print(f"PHP-FPM master warnings during measurement: {fpm_errors['counts']}")
