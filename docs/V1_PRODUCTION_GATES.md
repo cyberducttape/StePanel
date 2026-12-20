@@ -34,10 +34,13 @@ account interruption attempts. See the [reviewed six-host report](./lab-results/
 Project quotas were unavailable, so Git deployment refused safely; public DNS
 and trusted HTTPS remained pending. The 25-site KVM capacity profile
 [50583475619](https://github.com/cyberducttape/StePanel/actions/runs/50583475619)
-is still running. The current-source 500-site profile
+passed: 8,039 site-page requests and 285 database-backed writes succeeded,
+both heavy backups completed, and readiness returned 2.1 seconds after the
+planned service restart. See the [reviewed small-profile report](./lab-results/2026-12-20-capacity-small-4384ae19.md).
+The current-source 500-site profile
 [50590304924](https://github.com/cyberducttape/StePanel/actions/runs/50590304924)
-has started, while an older pre-routing-fix large run was canceled to release
-the main-ref workflow slot. The prior 500-site PHP timeout issue, restricted
+is running; an older pre-routing-fix large run was canceled to release the
+main-ref workflow slot. The prior 500-site PHP timeout issue, restricted
 LXC/Virtuozzo compatibility, external connectivity, and physical power-loss
 behavior remain unresolved. Production remains **NO-GO** pending those broader
 gates.
