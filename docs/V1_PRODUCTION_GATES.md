@@ -43,7 +43,7 @@ The large 500-site KVM rerun [50631786447](https://github.com/cyberducttape/SteP
 on `0cd9251f` remains in progress. Repository and Ubuntu checks do not close
 the 500-site latency failure or broader production certification gates.
 
-**Account quota retirement and current-source checks (2026-12-20, 15:46 UTC, source
+**Account quota retirement and current-source checks (2026-12-20, 15:51 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
 identity snapshot through recovery and clears the deleted UID's user quota
 before it removes the durable deletion journal. A quota-enabled installed-host
@@ -63,9 +63,9 @@ AlmaLinux 9/Caddy and Ubuntu 24.04/Caddy are in their installed-host smoke;
 Rocky 9/Apache remains queued. The N-1 matrix
 [50642376586](https://github.com/cyberducttape/StePanel/actions/runs/50642376586)
 has passed the v0.6.0 no-interruption and v0.7.0 verification-interruption
-container cases. Four QEMU cases are active, one other container case is
-active, and the last container case is queued. No active case has reported a
-failure yet, and neither matrix has completed. The
+container cases plus the v0.7.0 QEMU no-interruption case. The five remaining
+N-1 cases are active. No active case has reported a failure yet, and neither
+matrix has completed. The
 large-capacity run above is also still active without a measured result.
 These runs do not change the production **NO-GO** decision until they finish
 and their outputs are reviewed.
