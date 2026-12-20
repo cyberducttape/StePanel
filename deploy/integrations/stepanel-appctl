@@ -941,11 +941,18 @@ EOF
     fi
     venv_to_use=$venv; [[ -z $venv_stage ]] || venv_to_use=$venv_stage
     python_venv_matches_version "$venv_to_use" "$version" || { cleanup_python_stage; echo "Python $version virtualenv is not ready" >&2; exit 1; }
-    unit_path="/etc/systemd/system/$unit"; unit_backup=$(mktemp) || { cleanup_python_stage; echo 'could not stage the previous Python unit' >&2; exit 1; }; unit_existed=0; previous_port=
+    unit_path="/etc/systemd/system/$unit"; unit_backup=$(mktemp) || { cleanup_python_stage; echo 'could not stage the previous Python unit' >&2; exit 1; }; unit_existed=0; unit_enable_state=absent; previous_port=
     if [[ -f $unit_path && ! -L $unit_path ]]; then
       cp -p "$unit_path" "$unit_backup" || { rm -f "$unit_backup"; cleanup_python_stage; echo 'could not save the previous Python unit' >&2; exit 1; }
       unit_existed=1
       previous_port=$(sed -n 's/^ExecStart=.*--bind 127\.0\.0\.1:\([0-9]\{1,5\}\) .*/\1/p' "$unit_backup" | head -n 1)
+      unit_enable_state=$(systemctl is-enabled "$unit" 2>/dev/null) || true
+      if [[ $unit_enable_state != enabled && $unit_enable_state != disabled ]]; then
+        rm -f "$unit_backup"
+        cleanup_python_stage
+        echo "could not verify the previous enablement state of $unit ($unit_enable_state)" >&2
+        exit 1
+      fi
     fi
     rollback_python_deployment() {
       local rollback_failed=0
@@ -961,6 +968,10 @@ EOF
         mv -f "$unit_backup" "$unit_path" || rollback_failed=1
       else
         rm -f "$unit_path" || rollback_failed=1
+      fi
+      if [[ $unit_enable_state == enabled ]]; then
+        systemctl --no-reload enable "$unit" || rollback_failed=1
+      elif [[ $unit_enable_state == disabled || $unit_enable_state == absent ]]; then
         systemctl --no-reload disable "$unit" 2>/dev/null || rollback_failed=1
       fi
       systemctl daemon-reload || rollback_failed=1
