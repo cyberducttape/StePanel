@@ -28,4 +28,16 @@ for unit in deploy/stepanel-root-broker.service deploy/lab/stepanel-root-broker.
   grep -Fxq 'NoNewPrivileges=true' "$root/$unit"
   grep -Fxq 'ExecStartPre=/usr/local/sbin/stepanel-userctl --self-test-mounts' "$root/$unit"
 done
+# The broker gate must exercise the mount operations account deletion relies
+# on, under the loaded unit's full sandbox, rather than only testing that an
+# unshare syscall succeeds in a transient unit with a reduced policy.
+awk '/^account_mount_namespace_self_test\(\) \{/,/^\}/' \
+  "$root/deploy/integrations/stepanel-userctl" > "$work/self-test"
+grep -Fq 'mktemp -d /run/stepanel-mount-selftest.XXXXXX' "$work/self-test"
+grep -Fq 'unshare --mount --propagation private -- bash -Eeuo pipefail -c' "$work/self-test"
+grep -Fq 'mount --bind "$1/source" "$1/target"' "$work/self-test"
+grep -Fq 'mountpoint -q "$1/target"' "$work/self-test"
+grep -Fq 'umount "$1/target"' "$work/self-test"
+grep -Fq '! mountpoint -q "$1/target"' "$work/self-test"
+grep -Fq 'rm -rf -- "$work"' "$work/self-test"
 echo 'account namespace prerequisite tests passed'
