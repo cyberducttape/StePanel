@@ -182,6 +182,26 @@ The exact-source 500-site capacity run
 was later cancelled after the occupied-port rollback failure was reproduced
 on that source; the current-source rerun is tracked above.
 
+**Six-host current-source install result (2026-12-20 22:43 UTC; product
+source `4da96b58`):** The exact-source installation matrix
+[50686428604](https://github.com/cyberducttape/StePanel/actions/runs/50686428604)
+passed all six Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 combinations with
+Apache and Caddy plus MariaDB. Each host completed the installed-host recovery
+smoke, broker and readiness checks, and one recovery-matrix iteration. The
+installed WordPress recovery proof passed with observed RTOs from 3.766 to
+9.356 seconds. Both Ubuntu runs also confirmed that an occupied Python port
+fails with diagnostics while preserving the previous working release. The
+artifact logs are available from the workflow run. This is one iteration per
+combination on disposable systemd containers; it does not establish repeated
+recovery reliability, KVM or physical-host behavior, quota enforcement, or
+public DNS and trusted HTTPS. The N-1 upgrade run
+[50686448467](https://github.com/cyberducttape/StePanel/actions/runs/50686448467),
+20-repeat cohort
+[50688578280](https://github.com/cyberducttape/StePanel/actions/runs/50688578280),
+and 500-site KVM profile
+[50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
+remain open. Production remains **NO-GO**.
+
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
 completed with four of six combinations passing; both Ubuntu 24.04 shards
