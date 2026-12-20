@@ -244,9 +244,11 @@ if [[ ! -v STEPANEL_DB_PASSWORD ]]; then
   database_password_source=${STEPANEL_DB_PASSWORD_FILE:-/etc/stepanel-db.password}
   if [[ -e $database_password_source || -L $database_password_source ]]; then
     [[ -f $database_password_source && ! -L $database_password_source ]] || { echo 'Database password credential must be a regular file.' >&2; exit 1; }
-    [[ $(stat -c %u "$database_password_source") == 0 ]] || { echo 'Database password credential must be root-owned.' >&2; exit 1; }
-    database_password_mode=$(stat -c %a "$database_password_source")
-    [[ $database_password_mode =~ ^[0-7]{3,4}$ && $(( 8#$database_password_mode & 077 )) == 0 ]] || { echo 'Database password credential must not be group/world accessible.' >&2; exit 1; }
+    database_password_metadata=$(stat -c '%u:%G:%a' "$database_password_source")
+    case "$database_password_metadata" in
+      0:root:600|0:root:0600|0:"$APP_USER":640|0:"$APP_USER":0640) ;;
+      *) echo "Database password credential must be root:root mode 0600 or root:$APP_USER mode 0640." >&2; exit 1 ;;
+    esac
     [[ $(stat -c %s "$database_password_source") -le 4096 ]] || { echo 'Database password credential exceeds 4 KiB.' >&2; exit 1; }
     STEPANEL_DB_PASSWORD=$(<"$database_password_source")
   fi
