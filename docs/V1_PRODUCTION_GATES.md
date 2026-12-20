@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 21:24 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 21:29 UTC, product source `c92f0a90`):**
 The earlier Ubuntu 24.04/Caddy installed-host run
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 found that a failed Python candidate start left the restored, previously
@@ -107,6 +107,16 @@ See the [exact-source report](./lab-results/2026-12-20-repository-production-gat
 These repository and synthetic load checks do not replace installed-host
 recovery repetition, external connectivity, physical power-loss, or the
 500-site capacity run.
+
+The supported fresh-install release channel remains an explicit adoption
+gate. `scripts/get-stepanel.sh` rejects `--stable` until a release passes the
+production gates. The public release inventory currently lists v0.7.0 as
+Operator Beta, v0.8 as a prerelease with no assets, and `edge-builds` as a
+prerelease; this does not provide a production-certified stable fresh-install
+channel. No release was published while the installation, capacity, repeated
+recovery, and external-connectivity gates remain open. See the [release
+inventory](https://github.com/cyberducttape/StePanel/releases) and the
+[bootstrap channel check](../scripts/get-stepanel.sh).
 
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
