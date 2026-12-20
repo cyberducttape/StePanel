@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 20:43 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 21:24 UTC, product source `c92f0a90`):**
 The earlier Ubuntu 24.04/Caddy installed-host run
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 found that a failed Python candidate start left the restored, previously
@@ -80,10 +80,7 @@ ext4 quota install
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472),
 and 20-repeat recovery cohort
 [50671357695](https://github.com/cyberducttape/StePanel/actions/runs/50671357695)
-were triggered on `c92f0a90`. Six N-1 cases have passed: interrupted
-container upgrades from v0.6.0 and v0.7.0, non-interrupted container upgrades
-from both versions, and both v0.6.0 and v0.7.0 QEMU filesystem-migration
-guest-loss scenarios. Two QEMU scenarios remain active.
+were triggered on `c92f0a90`.
 The exact-source six-host install matrix
 [50671350644](https://github.com/cyberducttape/StePanel/actions/runs/50671350644)
 passed all six Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 Apache/Caddy
@@ -97,6 +94,19 @@ passed with and without interruption, and both QEMU filesystem-migration
 guest-loss cases and both no-interruption QEMU upgrades passed. This closes
 the upgrade matrix for this source and test environment; it does not establish
 rollback against every customer workload or platform.
+
+The repository production gate passed on the exact current checkout
+`3a952c5e`, with Go 1.26.12 on Fedora 45. It passed `go vet`, the complete
+coverage-enabled suite and every configured package floor, all four root race
+shards, workflow-interruption and package race tests, synthetic recovery
+drills, benchmarks, 200-site mixed load, documentation checks, and installer,
+quota, release-workflow, action-pin, and asset contracts. Overall Go coverage
+was 62.9%. The 200-site mixed-load probe completed 180 requests across four
+readers and 20 backup jobs; average latency was 20.6 ms and p95 was 116.7 ms.
+See the [exact-source report](./lab-results/2026-12-20-repository-production-gate-3a952c5e.md).
+These repository and synthetic load checks do not replace installed-host
+recovery repetition, external connectivity, physical power-loss, or the
+500-site capacity run.
 
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
