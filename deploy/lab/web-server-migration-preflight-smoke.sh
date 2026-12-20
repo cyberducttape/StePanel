@@ -36,7 +36,20 @@ same_server_log=$(mktemp)
 migration_refusal_log=$(mktemp)
 authorized_migration_log=$(mktemp)
 migration_run_log=$(mktemp)
-trap 'rm -f -- "$same_server_log" "$migration_refusal_log" "$authorized_migration_log" "$migration_run_log"' EXIT
+rollback_dir=''
+restore_candidate_binary() {
+  if [[ -n $rollback_dir && -f $rollback_dir/stepanel.real ]]; then
+    cp --preserve=mode,ownership,timestamps -- "$rollback_dir/stepanel.real" \
+      "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/stepanel"
+  fi
+  [[ -z $rollback_dir ]] || rm -rf -- "$rollback_dir"
+}
+cleanup() {
+  restore_candidate_binary
+  rm -f -- "$same_server_log" "$migration_refusal_log" \
+    "$authorized_migration_log" "$migration_run_log"
+}
+trap cleanup EXIT
 
 STEPANEL_WEBSERVER=apache ./install.sh --unsafe-lab --dry-run >"$same_server_log" 2>&1 || {
   cat "$same_server_log" >&2
@@ -145,11 +158,40 @@ grep -Fxq 'STEPANEL_WEBSERVER="caddy"' "$panel_env"
 grep -Fxq 'STEPANEL_WEB_SERVER_MANAGED="caddy"' "$panel_env"
 echo 'authorized Apache-to-Caddy migration kept the customer route serving'
 
-run_authorized_migration apache
-wait_for_customer_site apache2.service
-systemctl is-enabled --quiet apache2.service
-! systemctl is-active --quiet caddy.service
-! systemctl is-enabled --quiet caddy.service
-grep -Fxq 'STEPANEL_WEBSERVER="apache"' "$panel_env"
-grep -Fxq 'STEPANEL_WEB_SERVER_MANAGED="apache2"' "$panel_env"
-echo 'authorized Caddy-to-Apache migration restored the original service choice and customer route'
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+rollback_dir="$repo_root/broken"
+[[ ! -e $rollback_dir ]] || {
+  echo "refusing to overwrite pre-existing disposable broken-candidate path $rollback_dir" >&2
+  exit 1
+}
+install -d -m 0755 -- "$rollback_dir"
+cp --preserve=mode,ownership,timestamps -- "$repo_root/stepanel" "$rollback_dir/stepanel.real"
+cp -- "$repo_root/deploy/lab/broken-candidate.sh" "$repo_root/stepanel"
+chmod 0755 "$repo_root/stepanel"
+env_hash=$(sha256sum -- "$panel_env")
+caddy_config_hash=$(sha256sum -- /etc/caddy/Caddyfile)
+if STEPANEL_WEBSERVER=apache ./install.sh --unsafe-lab --migrate-web-server \
+  >"$migration_run_log" 2>&1; then
+  echo 'deliberately broken Apache migration candidate unexpectedly succeeded' >&2
+  exit 1
+fi
+restore_candidate_binary
+rollback_dir=''
+[[ $(sha256sum -- "$panel_env") == "$env_hash" ]] || {
+  echo 'failed Apache migration rollback changed StePanel environment configuration' >&2
+  exit 1
+}
+[[ $(sha256sum -- /etc/caddy/Caddyfile) == "$caddy_config_hash" ]] || {
+  echo 'failed Apache migration rollback changed the original Caddy configuration' >&2
+  exit 1
+}
+systemctl is-active --quiet caddy.service
+systemctl is-enabled --quiet caddy.service
+! systemctl is-active --quiet apache2.service
+! systemctl is-enabled --quiet apache2.service
+compgen -G '/var/lib/ste-panel/stepanel-control.db.failed-upgrade-*' >/dev/null || {
+  echo 'broken migration did not reach service health validation and database rollback' >&2
+  exit 1
+}
+wait_for_customer_site caddy.service
+echo 'failed Apache migration restored Caddy service, environment, routing and customer response'
