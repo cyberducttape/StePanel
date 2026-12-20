@@ -24,6 +24,7 @@ on:
       - 'web/static/cpmove.js'
       - 'web/static/jobs.js'
       - 'deploy/lab/customer-site-smoke.sh'
+      - 'deploy/lab/deploy-recovery-smoke.sh'
       - 'deploy/lab/install-smoke.sh'
       - '.github/workflows/quota-install-smoke.yml'
       - 'tests/e2e/**'

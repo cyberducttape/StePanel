@@ -201,4 +201,67 @@ if find "$journal_root" -maxdepth 1 -type f -name 'release-activation-*.json' -p
   exit 1
 fi
 
-echo "deploy recovery smoke passed ($service was killed at $DEPLOY_KILL_AT and original site content was restored)"
+echo "interrupted deploy recovery passed ($service was killed at $DEPLOY_KILL_AT and original site content was restored)"
+
+# Prove a normal Git activation works after recovery as well. On SELinux hosts,
+# this exercises the label transition from the service-created staging tree to
+# the live document root instead of relabeling the test fixture ourselves.
+set +e
+followup_queued=$(curl --silent --show-error --max-time 120 \
+  -H "Cookie: $cookie_header" \
+  -H "X-CSRF-Token: $csrf" \
+  -H 'Content-Type: application/json' \
+  --data "$(git_deploy_request)" \
+  "$PANEL/api/sites/git-deploy")
+followup_request_status=$?
+set -e
+(( followup_request_status == 0 )) || {
+  echo "follow-up Git deployment request failed (curl status $followup_request_status)" >&2
+  exit 1
+}
+followup_job_id=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("job_id", ""))' \
+  "$followup_queued" 2>/dev/null || true)
+[[ -n $followup_job_id ]] || {
+  echo "follow-up Git deployment did not return a durable job: $followup_queued" >&2
+  exit 1
+}
+followup_state=
+followup_job=
+for _ in $(seq 1 300); do
+  followup_job=$(curl --silent --max-time 10 -H "Cookie: $cookie_header" \
+    "$PANEL/api/jobs/$followup_job_id" || true)
+  followup_state=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("state", ""))' \
+    "$followup_job" 2>/dev/null || true)
+  case $followup_state in
+    completed) break ;;
+    failed|dead-letter|cancelled)
+      echo "follow-up Git deployment ended as '$followup_state': $followup_job" >&2
+      exit 1
+      ;;
+  esac
+  sleep 1
+done
+[[ $followup_state == completed ]] || {
+  echo "follow-up Git deployment did not complete within 300 seconds: ${followup_job:-status unavailable}" >&2
+  exit 1
+}
+deployed_file=$(find "$public" -maxdepth 3 -type f -print -quit)
+[[ -n $deployed_file ]] || { echo 'successful Git deployment published no regular files' >&2; exit 1; }
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+  command -v getenforce >/dev/null 2>&1 || { echo 'Git deployment SELinux smoke requires getenforce' >&2; exit 77; }
+  [[ $(getenforce) == Enforcing ]] || { echo 'Git deployment SELinux smoke requires SELinux enforcing mode' >&2; exit 1; }
+  command -v matchpathcon >/dev/null 2>&1 || { echo 'Git deployment SELinux smoke requires matchpathcon' >&2; exit 77; }
+  inspected=0
+  while IFS= read -r -d '' deployed_file; do
+    matchpathcon -V "$deployed_file" >/dev/null || {
+      echo "Git-deployed file has an invalid SELinux label: $deployed_file" >&2
+      exit 1
+    }
+    inspected=$((inspected + 1))
+  done < <(find "$public" -type f -print0)
+  (( inspected > 0 )) || { echo 'Git deployment SELinux smoke inspected no files' >&2; exit 1; }
+  echo "Git deployment SELinux labels passed in enforcing mode ($inspected files)"
+else
+  echo 'Git deployment SELinux label check not applicable: SELinux is not enabled'
+fi
+echo "follow-up Git deployment passed after recovery (job $followup_job_id)"
