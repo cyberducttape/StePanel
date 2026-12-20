@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 import urllib.error
@@ -54,6 +55,58 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_selinux_mount_check_requires_selinuxfs_at_runtime_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            mount = Path(temporary, "selinux mount")
+            mount.mkdir()
+            mountinfo = Path(temporary, "mountinfo")
+
+            # A present /sys/fs/selinux-like directory is not sufficient.
+            mountinfo.write_text(
+                "36 25 0:32 / /other rw,nosuid - selinuxfs selinuxfs rw\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(capacity_profile.selinuxfs_is_mounted(
+                str(mount), str(mountinfo)
+            ))
+
+            # mountinfo escapes spaces in mount points as octal sequences.
+            escaped_mount = mount.as_posix().replace(" ", chr(92) + "040")
+            mountinfo.write_text(
+                f"36 25 0:32 / {escaped_mount} "
+                "rw,nosuid - selinuxfs selinuxfs rw\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(capacity_profile.selinuxfs_is_mounted(
+                str(mount), str(mountinfo)
+            ))
+
+    def test_selinux_restore_skips_unmounted_selinux_and_times_out(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            mount = Path(temporary, "selinux")
+            mount.mkdir()
+            mountinfo = Path(temporary, "mountinfo")
+            mountinfo.write_text("", encoding="utf-8")
+            with patch.object(capacity_profile.subprocess, "run") as run:
+                capacity_profile.restore_selinux_context(
+                    str(Path(temporary, "probe.php")), str(mount), str(mountinfo)
+                )
+                run.assert_not_called()
+
+            mountinfo.write_text(
+                f"36 25 0:32 / {mount} rw,nosuid - selinuxfs selinuxfs rw\n",
+                encoding="utf-8",
+            )
+            with patch.object(
+                capacity_profile.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired("restorecon", 30),
+            ):
+                with self.assertRaisesRegex(SystemExit, "timed out after 30 seconds"):
+                    capacity_profile.restore_selinux_context(
+                        str(Path(temporary, "probe.php")), str(mount), str(mountinfo)
+                    )
+
     def test_linux_pressure_stall_parser_keeps_averages_and_totals(self):
         parsed = capacity_profile.pressure_stats(
             "some avg10=1.25 avg60=0.50 avg300=0.10 total=123456\n"
