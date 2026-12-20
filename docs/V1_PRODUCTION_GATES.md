@@ -91,7 +91,12 @@ installed-host run [50546449543](https://github.com/cyberducttape/StePanel/actio
 and the large KVM capacity run
 [50546623223](https://github.com/cyberducttape/StePanel/actions/runs/50546623223)
 have not completed. The earlier capacity run [50537628115](https://github.com/cyberducttape/StePanel/actions/runs/50537628115)
-is still running from source `a6db97b1`; it does not exercise these changes.
+completed with failure from source `a6db97b1`: after creating 500 sites and
+1,500 aliases, its initial database-backed PHP probe received the `Site ready`
+placeholder with HTTP 200, before workload measurement. The artifact had no
+matching SELinux AVC denial, so the cause remains unestablished. A newer
+capacity run on `a2630c52` is queued; neither run supplies capacity evidence.
+See the [failure report](./lab-results/2026-12-20-capacity-large-failed-a6db97b1.md).
 The failed run [50505167055](https://github.com/cyberducttape/StePanel/actions/runs/50505167055)
 spent 9,249 seconds creating 500 sites and 1,500 aliases before the PHP
 database fixture returned the placeholder page. Its captured journals contain
