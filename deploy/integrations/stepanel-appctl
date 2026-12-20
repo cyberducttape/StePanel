@@ -1115,7 +1115,11 @@ EOF
     fi
     if ! wait_python_listener "$unit" "$port"; then
       if rollback_python_deployment; then
-        echo 'Python application did not acquire its requested port; the previous release was restored.' >&2
+        if (( was_active )); then
+          echo 'Python application did not acquire its requested port; the previous release was restored.' >&2
+        else
+          echo 'Python application did not acquire its requested port; the previous release state was restored.' >&2
+        fi
       else
         echo 'Python application did not acquire its requested port; rollback could not verify the previous release.' >&2
       fi
