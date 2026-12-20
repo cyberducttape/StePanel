@@ -5,6 +5,16 @@
 **Host:** Rocky Linux 9 KVM, four logical CPUs  
 **Result:** workload completed successfully; one run, not production certification
 
+## Installed-host checks before load
+
+The same guest completed the 24-check installation phase with SELinux
+enforcing. Its SFTP upload, cPanel/cpmove imports, backup and restore, and
+WordPress recovery smokes passed; the checks validate expected labels when
+SELinux is active. The Git release smoke explicitly reported that its
+activated-file SELinux labels passed. These checks cover representative upload,
+migration, restore, and deployment paths on this Rocky guest, not every
+customer workflow or SELinux policy.
+
 ## Workload
 
 - 500 PHP sites, 2,000 domains, and 100 hosting accounts.

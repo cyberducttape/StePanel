@@ -43,7 +43,9 @@ The large 500-site KVM rerun [50631786447](https://github.com/cyberducttape/SteP
 completed on `0cd9251f`: 70,093 website requests and 3,708 database-backed PHP
 writes completed with no errors outside the planned panel restart window.
 Two concurrent 512 MiB backups completed and readiness returned in 3.3 seconds
-after restart. See the [reviewed report](./lab-results/2026-12-20-capacity-large-0cd9251f.md).
+after restart. Its 24-check installed-host phase ran with SELinux enforcing and
+covered SFTP upload, cPanel/cpmove import, backup/restore, WordPress recovery,
+and Git deployment label checks. See the [reviewed report](./lab-results/2026-12-20-capacity-large-0cd9251f.md).
 This closes the previous timeout as a reproducible current-code failure for
 this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
