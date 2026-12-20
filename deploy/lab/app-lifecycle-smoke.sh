@@ -589,6 +589,59 @@ PY
     exit 1
   }
   wait_python_serving || { echo 'disabled-state rollback did not preserve the previous working release' >&2; exit 1; }
+
+  # Concurrent replacements of one site must serialize across unit and
+  # service operations; both requests should complete with one healthy unit.
+  read -r concurrent_port_a concurrent_port_b < <(python3 - <<'PY'
+import socket
+ports = []
+while len(ports) < 2:
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    listener.close()
+    if port not in ports:
+        ports.append(port)
+print(*ports)
+PY
+  )
+  [[ $concurrent_port_a != "$concurrent_port_b" &&
+     $concurrent_port_a != "$python_port" &&
+     $concurrent_port_b != "$python_port" &&
+     $concurrent_port_a != "$collision_port" &&
+     $concurrent_port_b != "$collision_port" ]] || {
+    echo 'concurrent Python deployment fixture selected duplicate or occupied ports' >&2
+    exit 1
+  }
+  concurrent_log_a="$work/python-concurrent-a.log"
+  concurrent_log_b="$work/python-concurrent-b.log"
+  "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$concurrent_port_a" 1 >"$concurrent_log_a" 2>&1 &
+  concurrent_pid_a=$!
+  "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$concurrent_port_b" 1 >"$concurrent_log_b" 2>&1 &
+  concurrent_pid_b=$!
+  concurrent_status_a=0
+  concurrent_status_b=0
+  wait "$concurrent_pid_a" || concurrent_status_a=$?
+  wait "$concurrent_pid_b" || concurrent_status_b=$?
+  if (( concurrent_status_a != 0 || concurrent_status_b != 0 )); then
+    printf 'concurrent Python deployment A (status %s):\n' "$concurrent_status_a" >&2
+    cat "$concurrent_log_a" >&2
+    printf 'concurrent Python deployment B (status %s):\n' "$concurrent_status_b" >&2
+    cat "$concurrent_log_b" >&2
+    exit 1
+  fi
+  unit_path="/etc/systemd/system/stepanel-app-$site-python.service"
+  unit_port=$(sed -n 's/^ExecStart=.*--bind 127\.0\.0\.1:\([0-9][0-9]*\) .*/\1/p' "$unit_path" | head -n 1)
+  [[ $unit_port == "$concurrent_port_a" || $unit_port == "$concurrent_port_b" ]] || {
+    echo "concurrent Python deployments left an unexpected unit port: $unit_port" >&2
+    exit 1
+  }
+  python_port=$unit_port
+  [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || {
+    echo 'concurrent Python deployments left the application inactive' >&2
+    exit 1
+  }
+  wait_python_serving || { echo 'concurrent Python deployments did not leave one complete release serving' >&2; exit 1; }
   kill "$collision_listener_pid" 2>/dev/null || true
   wait "$collision_listener_pid" 2>/dev/null || true
   collision_listener_pid=
