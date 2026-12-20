@@ -52,21 +52,27 @@ other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
 **Current-source status (2026-12-20 20:24 UTC, product source `c92f0a90`):**
-The exact-source Ubuntu 24.04/Caddy installed-host smoke
+The earlier Ubuntu 24.04/Caddy installed-host run
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
-completed with failure in the Python occupied-port rollback drill. It found
-that a failed candidate start left the restored, previously disabled unit in
-systemd's failed state. Product commit `344b20eb` clears that transient state
-when rollback restores an inactive generation; `c92f0a90` limits that
-operation to cases where the previous unit file existed. The test reports both
-observed active and enabled states on failure. Exact-source CI
+found that a failed Python candidate start left the restored, previously
+disabled unit in systemd's failed state. Product commit `344b20eb` clears that
+transient state when rollback restores an inactive generation; `c92f0a90`
+limits that operation to cases where the previous unit file existed. The
+current-source Ubuntu 24.04/Caddy installed-host smoke
+[50671298395](https://github.com/cyberducttape/StePanel/actions/runs/50671298395)
+passed in 32m59s. Its uploaded log explicitly confirms an occupied-port
+replacement failed with diagnostics and preserved the previous working Python
+release; the app lifecycle smoke and one-iteration recovery matrix also passed.
+It completed the installed WordPress HTTPS/database recovery proof in 4,827
+ms. This is one host result, not repeated or multi-host certification.
+Exact-source CI
 [50671298381](https://github.com/cyberducttape/StePanel/actions/runs/50671298381)
 passed all three jobs, including sharded race tests. CodeQL
 [50671485552](https://github.com/cyberducttape/StePanel/actions/runs/50671485552)
 passed on `e5f841f6`, which has identical product code to `c92f0a90`. The
 current-source Ubuntu installed-host smoke
 [50671298395](https://github.com/cyberducttape/StePanel/actions/runs/50671298395)
-remains in progress. The six-host install matrix
+is complete. The six-host install matrix
 [50671350644](https://github.com/cyberducttape/StePanel/actions/runs/50671350644),
 N-1 upgrade matrix
 [50671352730](https://github.com/cyberducttape/StePanel/actions/runs/50671352730),
