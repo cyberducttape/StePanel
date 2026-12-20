@@ -134,9 +134,8 @@ occupied-port failure preserved and served the previous Python release; the
 full app lifecycle smoke, including disabled-unit rollback, concurrent
 deployments, and restart checks, passed. It does not exercise host-kernel
 nftables or establish KVM compatibility. The current-main six-host matrix is
-still running, and the N-1 and 500-site current-main runs remain queued or
-pending. Production remains **NO-GO** pending that evidence and the remaining
-external and repeated-recovery gates.
+still running. Production remains **NO-GO** pending the current-source
+matrices and the remaining external and repeated-recovery gates.
 
 **Current-main verification follow-up (2026-12-20 22:12 UTC, source
 `4da96b58`):** Exact-source CI
@@ -151,9 +150,26 @@ is running; the N-1 matrix
 [50686448467](https://github.com/cyberducttape/StePanel/actions/runs/50686448467)
 is queued, and a 500-site capacity rerun
 [50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
-is pending. The app rollback path still needs its installed-host occupied-port
-assertion to pass. Production remains **NO-GO**; see the
+is pending. The focused systemd-container app rollback assertion has passed on
+`80beeae2`; current-source multi-host verification remains open. Production
+remains **NO-GO**; see the
 [rollback follow-up report](./lab-results/2026-12-20-python-app-rollback-80beeae2.md).
+
+**Stale-run replacement (2026-12-20 22:28 UTC):** The capacity run
+[50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472)
+and the 20-repeat recovery cohort
+[50671357695](https://github.com/cyberducttape/StePanel/actions/runs/50671357695)
+on `c92f0a90` were cancelled because that source predates the Python rollback
+fix and its quota-enabled installation smoke reproduced the disabled-unit
+rollback failure. Neither cancelled run counts as capacity or repeated-
+recovery evidence. The 500-site run
+[50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
+is now active on `4da96b58`; the 20-repeat recovery cohort
+[50688578280](https://github.com/cyberducttape/StePanel/actions/runs/50688578280)
+is queued on `340a653b`, which has the same product code as `4da96b58`. The
+six-host install matrix remains active and the N-1 matrix queued on
+`4da96b58`. These runs must complete successfully before their respective
+gates can close.
 
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
@@ -163,7 +179,8 @@ read limit outside the planned restart window. Its artifact recorded a
 establish that storage caused those timeouts. See the [reviewed report](./lab-results/2026-12-20-capacity-large-failed-57a038e0.md).
 The exact-source 500-site capacity run
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472)
-has started on `c92f0a90`; results are not yet available.
+was later cancelled after the occupied-port rollback failure was reproduced
+on that source; the current-source rerun is tracked above.
 
 The preceding six-host run
 [50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
