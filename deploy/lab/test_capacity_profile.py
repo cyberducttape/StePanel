@@ -4,6 +4,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,6 +53,30 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_backup_poll_retries_connection_refusal_only_inside_restart_window(self):
+        class FakePanel:
+            def call(self, *_args):
+                raise urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+
+        restart = {"started": 100, "ready": None, "error": None}
+        self.assertIsNone(capacity_profile.read_job_state_during_restart(
+            FakePanel(), "backup-1", restart, now=101))
+
+        restart["error"] = "the host was not ready after restart"
+        with self.assertRaisesRegex(SystemExit, "failed panel restart"):
+            capacity_profile.read_job_state_during_restart(
+                FakePanel(), "backup-1", restart, now=102)
+
+        restart["error"] = None
+        with self.assertRaisesRegex(SystemExit, "did not become ready within 300s"):
+            capacity_profile.read_job_state_during_restart(
+                FakePanel(), "backup-1", restart, now=401)
+
+        restart["started"] = None
+        with self.assertRaises(urllib.error.URLError):
+            capacity_profile.read_job_state_during_restart(
+                FakePanel(), "backup-1", restart, now=402)
+
     def test_database_probe_creation_is_caddy_group_readable_and_private_to_others(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "probe.php"

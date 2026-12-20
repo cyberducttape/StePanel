@@ -757,6 +757,31 @@ def summarize_runtime_metrics(samples):
     }
 
 
+def read_job_state_during_restart(panel, job_id, restart, now=None):
+    """Allow job polling to cross only the deliberate service restart gap."""
+    now = time.time() if now is None else now
+    try:
+        return panel.call("GET", "/api/jobs/" + job_id)
+    except OSError as error:
+        started = restart["started"]
+        if started is None or restart["ready"] is not None:
+            raise
+        if restart["error"]:
+            raise SystemExit(
+                f"could not poll backup {job_id} during a failed panel restart: "
+                f"{restart['error']} ({error})"
+            ) from error
+        if now - started > 300:
+            raise SystemExit(
+                f"could not poll backup {job_id}: panel did not become ready "
+                f"within 300s after restart ({error})"
+            ) from error
+        # The restart thread owns readiness verification and will record a
+        # failure after its bounded deadline. Treat this one short connection
+        # gap as expected, then let the caller retry on its next polling tick.
+        return None
+
+
 def disk_sectors():
     """Sectors read and written by whole disks (not partitions)."""
     read = written = 0
@@ -1153,7 +1178,10 @@ def main():
         for job in heavy_jobs:
             if "state" in job:
                 continue
-            status, state = panel.call("GET", "/api/jobs/" + job["job"])
+            result = read_job_state_during_restart(panel, job["job"], restart)
+            if result is None:
+                continue
+            status, state = result
             if status == 200 and isinstance(state, dict):
                 record_heavy_job_state(job, state, time.time())
         remaining = measurement_deadline - time.time()
@@ -1174,7 +1202,11 @@ def main():
     for job in heavy_jobs:
         job_deadline = time.time() + DURATION * 4
         while "running_at" not in job:
-            status, state = panel.call("GET", "/api/jobs/" + job["job"])
+            result = read_job_state_during_restart(panel, job["job"], restart)
+            if result is None:
+                time.sleep(0.5)
+                continue
+            status, state = result
             if status == 200 and isinstance(state, dict):
                 record_heavy_job_state(job, state, time.time())
             if "running_at" not in job:
