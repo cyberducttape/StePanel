@@ -139,10 +139,13 @@ site_present() { [[ -e /var/www/sites/$1 || -e $(site_location "$1") ]]; }
 # Checking only the document root and placement misses a stranded Unix user,
 # private group, home directory, or lifecycle journal after broker loss.
 account_present() {
-  local user=$1
-  getent passwd "$user" >/dev/null || getent group "$user" >/dev/null ||
-    [[ -e /home/$user || -L /home/$user ||
-       -e /etc/stepanel/account-creation/$user || -L /etc/stepanel/account-creation/$user ]]
+  local user=$1 passwd_entries group_entries
+  passwd_entries=$(getent passwd) || return 2
+  group_entries=$(getent group) || return 2
+  awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$passwd_entries" && return 0
+  awk -F: -v user="$user" '$1 == user { found=1 } END { exit !found }' <<<"$group_entries" && return 0
+  [[ -e /home/$user || -L /home/$user ||
+     -e /etc/stepanel/account-creation/$user || -L /etc/stepanel/account-creation/$user ]]
 }
 
 create_site() {
@@ -212,7 +215,12 @@ for delay in $BROKER_KILL_DELAYS; do
     *)
       ! site_present "$site" || fail "failed creation of $site left its directory or location record"
       [[ -z $identity ]] || fail "failed creation of $site left a placement for $identity"
-      ! account_present "$site" || fail "failed creation of $site left its Unix account, group, home, or lifecycle state; refusing to retry"
+      if account_present "$site"; then
+        fail "failed creation of $site left its Unix account, group, home, or lifecycle state; refusing to retry"
+      else
+        account_status=$?
+        (( account_status == 1 )) || fail "could not verify whether failed creation of $site left Unix account artifacts (status $account_status)"
+      fi
       pass "round $round: creation ended $state and left nothing behind; creating it again"
       job=$(create_site "$site")
       state=$(wait_terminal "$job") || fail "repeat creation of $site did not finish ($state)"
