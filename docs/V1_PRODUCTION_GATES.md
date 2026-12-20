@@ -25,14 +25,22 @@ completed all eight v0.6.0/v0.7.0 scenarios successfully on source `b03f89a1`,
 including the QEMU filesystem-migration guest-loss cases. The exact-source
 Ubuntu 24.04/Caddy/MariaDB installed-host smoke
 [50581722517](https://github.com/cyberducttape/StePanel/actions/runs/50581722517)
-also passed on `4384ae19`. At the time of this update, the six-host matrix
+also passed on `4384ae19`. The exact-source six-host matrix
 [50583601845](https://github.com/cyberducttape/StePanel/actions/runs/50583601845)
-and 25-site KVM capacity profile
+also passed Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 with Apache and Caddy.
+Each host passed one recovery-matrix iteration, database-backed WordPress
+recovery (4.563–9.338 s in these disposable guests), SFTP/FTPS smoke, and 24
+account interruption attempts. See the [reviewed six-host report](./lab-results/2026-12-20-six-host-install-4384ae19.md).
+Project quotas were unavailable, so Git deployment refused safely; public DNS
+and trusted HTTPS remained pending. The 25-site KVM capacity profile
 [50583475619](https://github.com/cyberducttape/StePanel/actions/runs/50583475619)
-were still running. These results do not resolve the previously observed
-timeouts in the 500-site PHP workload, restricted LXC/Virtuozzo compatibility,
-external connectivity, or physical power-loss behavior. Production remains
-**NO-GO** pending those broader gates.
+is still running. The current-source 500-site profile
+[50590304924](https://github.com/cyberducttape/StePanel/actions/runs/50590304924)
+has started, while an older pre-routing-fix large run was canceled to release
+the main-ref workflow slot. The prior 500-site PHP timeout issue, restricted
+LXC/Virtuozzo compatibility, external connectivity, and physical power-loss
+behavior remain unresolved. Production remains **NO-GO** pending those broader
+gates.
 
 **Current-source stabilization follow-up (2026-12-19):** Product source
 `c92b8fa2` passed CI, CodeQL, and its exact-source Ubuntu installed-host smoke;
