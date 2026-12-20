@@ -51,21 +51,37 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source CI status (2026-12-20 18:25 UTC, source `b1ad90b4`):** CI
-integration [50660899405](https://github.com/cyberducttape/StePanel/actions/runs/50660899405)
-passed all three jobs, including sharded race tests, Go 1.26.12 tests and
-coverage, and UI end-to-end checks. CodeQL
-[50660899473](https://github.com/cyberducttape/StePanel/actions/runs/50660899473)
-also passed. The exact-source installed-host run
-[50660899416](https://github.com/cyberducttape/StePanel/actions/runs/50660899416)
-is still queued. Older quota and capacity KVM runs
+**Current-source status (2026-12-20 18:50 UTC, product source `c6b69e81`):**
+the current-source install smoke
+[50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374),
+CI integration
+[50664963340](https://github.com/cyberducttape/StePanel/actions/runs/50664963340),
+CodeQL
+[50664963342](https://github.com/cyberducttape/StePanel/actions/runs/50664963342),
+and release evidence
+[50664968435](https://github.com/cyberducttape/StePanel/actions/runs/50664968435)
+are pending or queued. `c6b69e81` distinguishes active-release from
+disabled-release rollback diagnostics after a Python app fails to acquire an
+occupied port; the installed-host run must verify the old unit file and
+disabled state after rollback.
+
+The older six-host run
+[50654720053](https://github.com/cyberducttape/StePanel/actions/runs/50654720053)
+is still running: AlmaLinux Caddy and Rocky Linux Caddy/Apache completed, while
+both Ubuntu 24.04 shards failed in the Python occupied-port disabled-unit
+rollback assertion. The artifacts show the listener collision and the
+assertion output; the current-source run has not yet started, so the rollback
+fix is unverified. The N-1 run
+[50654384930](https://github.com/cyberducttape/StePanel/actions/runs/50654384930)
+has six of eight scenarios complete; its two v0.6.0 QEMU scenarios remain in
+progress. The older ext4 quota and KVM capacity runs
 [50659295851](https://github.com/cyberducttape/StePanel/actions/runs/50659295851)
 and [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
-remain in progress. Current-source ext4 quota and 500-site capacity reruns
+remain in progress. The current-source ext4 quota and 500-site capacity runs
 [50662391038](https://github.com/cyberducttape/StePanel/actions/runs/50662391038)
 and [50661957105](https://github.com/cyberducttape/StePanel/actions/runs/50661957105)
-are queued behind them. The production gate remains **NO-GO** until installed-
-host, quota, and repeated capacity evidence is reviewed.
+are pending behind them. Production remains **NO-GO** until current-source
+installed-host, upgrade, quota, and capacity evidence is complete and reviewed.
 
 **Account quota retirement and current-source checks (2026-12-20, 16:02 UTC, source
 `2797779a`):** Account deletion now keeps its original UID and home-filesystem
