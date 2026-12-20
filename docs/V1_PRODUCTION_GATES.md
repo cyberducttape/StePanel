@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 20:10 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 20:19 UTC, product source `c92f0a90`):**
 The exact-source Ubuntu 24.04/Caddy installed-host smoke
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 completed with failure in the Python occupied-port rollback drill. It found
@@ -76,8 +76,10 @@ ext4 quota install
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472),
 and 20-repeat recovery cohort
 [50671357695](https://github.com/cyberducttape/StePanel/actions/runs/50671357695)
-were triggered on `c92f0a90`. The N-1 matrix has passed two container
-interruption scenarios; its remaining container and QEMU cases are running.
+were triggered on `c92f0a90`. Four N-1 cases have passed: interrupted
+container upgrades from v0.6.0 and v0.7.0, a non-interrupted v0.6.0 container
+upgrade, and the v0.7.0 QEMU filesystem-migration guest-loss scenario. Four
+remaining container and QEMU cases are running.
 The six-host matrix has started host jobs, and quota installation is running.
 The capacity profile remains pending and the recovery cohort is queued.
 
