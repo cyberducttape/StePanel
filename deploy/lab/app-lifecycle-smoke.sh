@@ -574,9 +574,11 @@ PY
     printf 'disabled-unit collision did not report restored state: %s\n' "$disabled_collision_output" >&2
     exit 1
   }
-  [[ $(systemctl is-active "stepanel-app-$site-python.service" || true) == inactive &&
-     $(systemctl is-enabled "stepanel-app-$site-python.service" || true) == disabled ]] || {
-    echo 'Python rollback changed the previous disabled unit state' >&2
+  disabled_active_state=$(systemctl is-active "stepanel-app-$site-python.service" || true)
+  disabled_enable_state=$(systemctl is-enabled "stepanel-app-$site-python.service" || true)
+  [[ $disabled_active_state == inactive && $disabled_enable_state == disabled ]] || {
+    printf 'Python rollback changed the previous disabled unit state (active=%s enabled=%s)\n' \
+      "$disabled_active_state" "$disabled_enable_state" >&2
     exit 1
   }
   grep -Fq "127.0.0.1:$python_port" "/etc/systemd/system/stepanel-app-$site-python.service" || {

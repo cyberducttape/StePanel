@@ -985,6 +985,12 @@ EOF
         elif ! wait_python_listener "$unit" "$previous_port"; then
           rollback_failed=1
         fi
+      else
+        # A failed candidate start leaves the unit in systemd's failed state
+        # even after stop. Clear that transient result so rollback restores an
+        # actually inactive previous generation (and so a later start reports
+        # its own result rather than the failed candidate's).
+        systemctl reset-failed "$unit" || rollback_failed=1
       fi
       if (( rollback_failed )); then
         echo "Python application rollback was incomplete for $unit; inspect the unit and journal before retrying." >&2
