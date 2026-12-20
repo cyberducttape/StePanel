@@ -94,6 +94,7 @@ export STEPANEL_OFFSITE_TARGET=local:/tmp/stepanel-offsite
 # protection remains part of that test.
 admin_login_jar() {
   local jar=$1 totp
+  wait_ready 'panel before administrator login'
   sleep $((31 - $(date +%s) % 30))
   totp=$(python3 -c '
 import base64, hashlib, hmac, struct, sys, time
@@ -1037,7 +1038,43 @@ PY
   echo "post-upgrade rollback to $previous_version passed"
 
   # The rolled-back host must accept the same upgrade again.
-  (cd "$candidate_root" && ./install.sh --unsafe-lab)
+  if ! (cd "$candidate_root" && ./install.sh --unsafe-lab); then
+    echo 'repeat upgrade after rollback failed; audit chain diagnostics follow (event details omitted):' >&2
+    stat -c '%n mode=%a uid=%u gid=%g size=%s' \
+      /var/lib/ste-panel/audit.jsonl /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
+    python3 - /var/lib/ste-panel/audit.jsonl <<'PY' >&2 || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as audit:
+        events = [json.loads(line) for line in audit if line.strip()]
+except Exception as exc:
+    print(f"unable to read audit events: {type(exc).__name__}: {exc}")
+    raise SystemExit(0)
+
+for event in events[-5:]:
+    print(json.dumps({key: event.get(key) for key in (
+        "sequence", "actor", "action", "target", "previous_hash", "hash"
+    )}, sort_keys=True))
+if not events:
+    print("audit event log is empty")
+PY
+    python3 - /var/lib/ste-panel/audit.jsonl.state <<'PY' >&2 || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as state_file:
+        state = json.load(state_file)
+    print(json.dumps({key: state.get(key) for key in (
+        "version", "sequence", "hash", "first_sequence", "first_previous_hash"
+    )}, sort_keys=True))
+except Exception as exc:
+    print(f"unable to read audit state: {type(exc).__name__}: {exc}")
+PY
+    exit 1
+  fi
   systemctl is-active --quiet stepanel.service stepanel-worker.service
   wait_ready 'the candidate after upgrading the rolled-back host'
   assert_populated_upgrade_fixture
