@@ -989,8 +989,12 @@ EOF
         # A failed candidate start leaves the unit in systemd's failed state
         # even after stop. Clear that transient result so rollback restores an
         # actually inactive previous generation (and so a later start reports
-        # its own result rather than the failed candidate's).
-        systemctl reset-failed "$unit" || rollback_failed=1
+        # its own result rather than the failed candidate's). A first-time
+        # deployment removes its unit file during rollback, so there is no
+        # previous unit state to clear in that case.
+        if (( unit_existed )); then
+          systemctl reset-failed "$unit" || rollback_failed=1
+        fi
       fi
       if (( rollback_failed )); then
         echo "Python application rollback was incomplete for $unit; inspect the unit and journal before retrying." >&2
