@@ -51,7 +51,7 @@ this workload; it does not certify interruption-free restarts, repeatability,
 other host shapes, or a production capacity envelope. Production remains
 **NO-GO**.
 
-**Current-source status (2026-12-20 20:24 UTC, product source `c92f0a90`):**
+**Current-source status (2026-12-20 20:35 UTC, product source `c92f0a90`):**
 The earlier Ubuntu 24.04/Caddy installed-host run
 [50664963374](https://github.com/cyberducttape/StePanel/actions/runs/50664963374)
 found that a failed Python candidate start left the restored, previously
@@ -86,7 +86,10 @@ were triggered on `c92f0a90`. Six N-1 cases have passed: interrupted
 container upgrades from v0.6.0 and v0.7.0, non-interrupted container upgrades
 from both versions, and both v0.6.0 and v0.7.0 QEMU filesystem-migration
 guest-loss scenarios. Two QEMU scenarios remain active.
-The six-host matrix has started host jobs, and quota installation is running.
+Three six-host combinations have passed: AlmaLinux 9 with Caddy, AlmaLinux 9
+with Apache, and Rocky Linux 9 with Apache. Their uploaded logs include a
+passing app lifecycle smoke and one-iteration recovery matrix. The other three
+host combinations remain active. Quota installation is running.
 The exact-source capacity profile remains pending because its non-cancelling
 workflow concurrency group is occupied by older KVM run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
