@@ -35,7 +35,8 @@ unit_hash=$(sha256sum -- "$apache_unit")
 same_server_log=$(mktemp)
 migration_refusal_log=$(mktemp)
 authorized_migration_log=$(mktemp)
-trap 'rm -f -- "$same_server_log" "$migration_refusal_log" "$authorized_migration_log"' EXIT
+migration_run_log=$(mktemp)
+trap 'rm -f -- "$same_server_log" "$migration_refusal_log" "$authorized_migration_log" "$migration_run_log"' EXIT
 
 STEPANEL_WEBSERVER=apache ./install.sh --unsafe-lab --dry-run >"$same_server_log" 2>&1 || {
   cat "$same_server_log" >&2
@@ -95,3 +96,60 @@ systemctl is-enabled --quiet apache2
 [[ $(sha256sum -- "$panel_env") == "$env_hash" ]]
 [[ $(sha256sum -- "$apache_unit") == "$unit_hash" ]]
 echo 'web-server migration preflight preserved Apache and its configuration; Caddy migration requires --migrate-web-server'
+
+probe_customer_site() {
+  local body
+  body=$(curl --noproxy '*' --insecure --location --fail --silent --show-error \
+    --max-redirs 3 --max-time 10 \
+    --resolve ci-smoke.localhost:80:127.0.0.1 \
+    --resolve ci-smoke.localhost:443:127.0.0.1 \
+    http://ci-smoke.localhost/) || return 1
+  [[ $body == smoke ]]
+}
+
+wait_for_customer_site() {
+  local service=$1
+  for _ in {1..60}; do
+    if systemctl is-active --quiet "$service" && probe_customer_site; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "web-server migration did not restore ci-smoke.localhost through $service" >&2
+  systemctl status apache2.service caddy.service --no-pager >&2 || true
+  journalctl -u apache2.service -u caddy.service --no-pager -n 100 >&2 || true
+  return 1
+}
+
+run_authorized_migration() {
+  local target=$1
+  if ! STEPANEL_WEBSERVER=$target ./install.sh --unsafe-lab --migrate-web-server \
+    >"$migration_run_log" 2>&1; then
+    echo "authorized migration to $target failed; installer output follows (credential values redacted):" >&2
+    sed -E 's/^([^=]*(PASSWORD|TOKEN|SECRET|KEY)[^=]*=).*/\1[redacted]/I' \
+      "$migration_run_log" | tail -n 120 >&2
+    return 1
+  fi
+}
+
+probe_customer_site || {
+  echo 'the original Apache service stopped serving the migration fixture before the transition test' >&2
+  exit 1
+}
+run_authorized_migration caddy
+wait_for_customer_site caddy.service
+systemctl is-enabled --quiet caddy.service
+! systemctl is-active --quiet apache2.service
+! systemctl is-enabled --quiet apache2.service
+grep -Fxq 'STEPANEL_WEBSERVER="caddy"' "$panel_env"
+grep -Fxq 'STEPANEL_WEB_SERVER_MANAGED="caddy"' "$panel_env"
+echo 'authorized Apache-to-Caddy migration kept the customer route serving'
+
+run_authorized_migration apache
+wait_for_customer_site apache2.service
+systemctl is-enabled --quiet apache2.service
+! systemctl is-active --quiet caddy.service
+! systemctl is-enabled --quiet caddy.service
+grep -Fxq 'STEPANEL_WEBSERVER="apache"' "$panel_env"
+grep -Fxq 'STEPANEL_WEB_SERVER_MANAGED="apache2"' "$panel_env"
+echo 'authorized Caddy-to-Apache migration restored the original service choice and customer route'
