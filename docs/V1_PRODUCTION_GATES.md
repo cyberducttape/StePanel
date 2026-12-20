@@ -14,6 +14,26 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
+**Latest repository and upgrade evidence (2026-12-20):** The exact-source
+repository production gate passed on `4384ae19`; the complete Go suite,
+coverage floors, four race shards, workflow interruption tests, recovery
+drills, benchmark, and 200-site mixed load all passed. The focused Caddy ACL
+contract also passed after supplying its `acl` test dependency. See the
+[reviewed gate report](./lab-results/2026-12-20-repository-production-gate-4384ae19.md).
+The N-1 run [50581210822](https://github.com/cyberducttape/StePanel/actions/runs/50581210822)
+completed all eight v0.6.0/v0.7.0 scenarios successfully on source `b03f89a1`,
+including the QEMU filesystem-migration guest-loss cases. The exact-source
+Ubuntu 24.04/Caddy/MariaDB installed-host smoke
+[50581722517](https://github.com/cyberducttape/StePanel/actions/runs/50581722517)
+also passed on `4384ae19`. At the time of this update, the six-host matrix
+[50583601845](https://github.com/cyberducttape/StePanel/actions/runs/50583601845)
+and 25-site KVM capacity profile
+[50583475619](https://github.com/cyberducttape/StePanel/actions/runs/50583475619)
+were still running. These results do not resolve the previously observed
+timeouts in the 500-site PHP workload, restricted LXC/Virtuozzo compatibility,
+external connectivity, or physical power-loss behavior. Production remains
+**NO-GO** pending those broader gates.
+
 **Current-source stabilization follow-up (2026-12-19):** Product source
 `c92b8fa2` passed CI, CodeQL, and its exact-source Ubuntu installed-host smoke;
 database-backed WordPress recovery measured **6,568 ms** RTO. The later
