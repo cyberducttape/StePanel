@@ -343,6 +343,23 @@
     // but it should not block the first website or its first recovery proof.
     if (isAdmin && alertVerificationStep) steps.push(alertVerificationStep);
 
+    // Administrator sign-in protection is reported by installation progress;
+    // without that answer the step is not shown rather than guessed.
+    const fleet = fleetResult?.status === 'fulfilled' ? fleetResult.value : null;
+    if (isAdmin && fleet && typeof fleet.administrator_mfa_enabled === 'boolean') {
+      steps.push(fleet.administrator_mfa_enabled
+        ? {
+          title: 'Protect administrator sign-in',
+          detail: 'Administrator sign-in requires an authenticator code.',
+          href: '#security', label: 'Review security', state: 'done',
+        }
+        : {
+          title: 'Protect administrator sign-in',
+          detail: 'Administrator sign-in does not require an authenticator code. Set STEPANEL_ADMIN_TOTP_SECRET as described in the installation guide, add the secret to your authenticator app, and restart StePanel.',
+          href: '#security', label: 'Review security', state: 'attention',
+        });
+    }
+
     // A first workload is needed to collect backup evidence. Let site creation
     // proceed when core health is ready, only first-workload checks are
     // pending, or alert configuration is the sole health blocker. Keep other

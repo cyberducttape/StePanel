@@ -525,3 +525,26 @@ func TestInstallationProgressCountsOnlyApplicationRestoreTests(t *testing.T) {
 		t.Fatalf("recovery snapshot attributed an older restore to the newest backup: %+v", got)
 	}
 }
+
+// The first-run checklist reads administrator MFA from installation
+// progress; it must follow the configured sign-in, not a default.
+func TestInstallationProgressReportsAdministratorMFA(t *testing.T) {
+	f := newRecoveryFixture(t)
+	for _, enabled := range []bool{false, true} {
+		f.app.Auth.Enabled, f.app.Auth.TOTPEnabled = true, enabled
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/install/progress", nil)
+		request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, "admin"))
+		f.app.installationProgress(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("progress = %d %s", response.Code, response.Body.String())
+		}
+		var decoded installationProgressResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.AdministratorMFAEnabled != enabled {
+			t.Fatalf("administrator_mfa_enabled = %v, want %v", decoded.AdministratorMFAEnabled, enabled)
+		}
+	}
+}

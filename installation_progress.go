@@ -27,7 +27,10 @@ type installationProgressResponse struct {
 	NotificationTestComplete                  bool                   `json:"notification_test_complete"`
 	LastNotificationTest                      *time.Time             `json:"last_notification_test,omitempty"`
 	NotificationTestDetail                    string                 `json:"notification_test_detail"`
-	CheckedAt                                 time.Time              `json:"checked_at"`
+	// AdministratorMFAEnabled reports whether the administrator sign-in
+	// requires an authenticator code.
+	AdministratorMFAEnabled bool      `json:"administrator_mfa_enabled"`
+	CheckedAt               time.Time `json:"checked_at"`
 }
 
 type recoverySiteProgress struct {
@@ -190,6 +193,7 @@ func (a *App) installationProgress(w http.ResponseWriter, r *http.Request) {
 		NotificationTestComplete:                  notificationStatus.Complete,
 		LastNotificationTest:                      notificationStatus.TestedAt,
 		NotificationTestDetail:                    notificationStatus.Detail,
+		AdministratorMFAEnabled:                   a.Auth.Enabled && a.Auth.TOTPEnabled,
 		CheckedAt:                                 time.Now().UTC(),
 	})
 }
