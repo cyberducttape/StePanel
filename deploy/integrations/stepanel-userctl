@@ -82,6 +82,28 @@ account_mount_namespace_self_test() {
   rm -rf -- "$work"
 }
 
+remove_journaled_home() {
+  local user=$1 record passwd_line snapshot_user uid home_identity device inode home
+  home="$stepanel_home_root/$user"
+  [[ -e $home || -L $home ]] || return 0
+  account_deletion_marker "$user" || {
+    echo "home $home has no deletion identity snapshot; operator verification is required" >&2
+    return 1
+  }
+  record=$(cat -- "$account_creation_markers/$user") || return 1
+  passwd_line=$(sed -n '2p' <<<"$record")
+  IFS=: read -r snapshot_user _ uid _ _ _ _ <<<"$passwd_line"
+  home_identity=$(sed -n '4p' <<<"$record")
+  [[ $snapshot_user == "$user" && $uid =~ ^[0-9]+$ &&
+     $home_identity =~ ^[0-9]+:[0-9]+$ ]] || {
+    echo "home $home has an incomplete or invalid deletion identity snapshot" >&2
+    return 1
+  }
+  device=${home_identity%%:*}
+  inode=${home_identity#*:}
+  /usr/local/sbin/stepanel-root account-home-remove "$user" "$uid" "$device" "$inode"
+}
+
 # account_sites USER lists the sites whose location record names USER.
 account_sites() {
   local user=$1 record site entries content key value owner directory
@@ -625,7 +647,7 @@ remove_partial_account() {
   echo "removing hosting account user $user left by an interrupted $operation" >&2
   pkill -KILL -u "$user" 2>/dev/null || true
   if [[ -d $home && ! -L $home ]]; then
-    rm -rf --one-file-system -- "$home"
+    remove_journaled_home "$user" || return 1
     refuse_mounted "$home" || return 1
   fi
   if ! userdel "$user"; then
@@ -795,7 +817,7 @@ remove_deleted_home() {
   fi
   refuse_mounted "$home" || return 1
   echo "removing home $home left by an interrupted deletion of $1" >&2
-  rm -rf --one-file-system -- "$home" || echo "could not fully remove $home" >&2
+  remove_journaled_home "$1"
 }
 
 # account_deletion_remains USER prints why USER's deletion is not finished,
@@ -1041,7 +1063,7 @@ case "$action" in
     if [[ -d $home && ! -L $home ]]; then
       # Checked again: a mount made since keeps the home and the marker.
       refuse_mounted "$home" || exit 1
-      rm -rf --one-file-system -- "$home"
+      remove_journaled_home "$user" || exit 1
       refuse_mounted "$home" || exit 1
     fi
     # userdel can report a failure after removing the user (for example a

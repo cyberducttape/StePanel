@@ -38,6 +38,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "identity-repair" {
 		os.Exit(runIdentityRepair(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "account-home-remove" {
+		os.Exit(runAccountHomeRemove(os.Args[2:]))
+	}
 	webRootFlag := flag.String("webroot", "/var/www", "Web root directory")
 	controlPlaneDBFlag := flag.String("control-plane-db", os.Getenv("STEPANEL_CONTROL_PLANE_DB"), "SQLite control-plane database used for fencing")
 	recoveryRootFlag := flag.String("recovery-root", os.Getenv("STEPANEL_RECOVERY_ROOT"), "durable recovery journal root")
@@ -101,6 +104,33 @@ func main() {
 	}
 
 	serveRequests(broker, os.Stdin, os.Stdout, logger)
+}
+
+func runAccountHomeRemove(args []string) int {
+	if len(args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: stepanel-root account-home-remove USER UID DEVICE INODE")
+		return 64
+	}
+	uid, err := strconv.ParseUint(args[1], 10, 32)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid account UID")
+		return 64
+	}
+	device, err := strconv.ParseUint(args[2], 10, 64)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid account home device identity")
+		return 64
+	}
+	inode, err := strconv.ParseUint(args[3], 10, 64)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid account home inode identity")
+		return 64
+	}
+	if err := rootbroker.RemoveAccountHome("/home", args[0], uint32(uid), device, inode); err != nil {
+		fmt.Fprintf(os.Stderr, "safe account home removal failed: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func runHealthCheck() error {
