@@ -79,6 +79,7 @@ orchestration:
 | `deployment` | Durable deployment-history state |
 | `doctor` | Server inventory types and analysis for the migration doctor |
 | `domainname` | The single host-name validator and IDNA policy |
+| `htaccess` | Translation of the supported Apache `.htaccess` subset into Caddy directives (the migration handler remains in the root `htaccess.go`) |
 | `helper` | Bounded subprocess execution (`RunCapped`), safe paths, atomic writes, process locks |
 | `http` | Route-class HTTP timeout configuration, including the event-stream class |
 | `importer` | Archive analysis and extraction for generic archive imports |

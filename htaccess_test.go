@@ -20,38 +20,6 @@ RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule . /index.php [L]
 </IfModule>`
 
-func TestTranslateHTAccessWordPressAndRedirect(t *testing.T) {
-	conversion, err := translateHTAccess(wordpressHTAccess + "\nRedirect permanent /old https://example.test/new\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(conversion.Warnings) != 0 || !strings.Contains(conversion.CaddyDirectives, "try_files {path}") || !strings.Contains(conversion.CaddyDirectives, "redir /old https://example.test/new 301") {
-		t.Fatalf("conversion = %#v", conversion)
-	}
-}
-
-func TestTranslateHTAccessReportsUnsupportedDirectives(t *testing.T) {
-	conversion, err := translateHTAccess("AllowOverride All\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(conversion.Warnings) != 1 || conversion.Supported != 0 {
-		t.Fatalf("conversion = %#v", conversion)
-	}
-}
-
-func TestTranslateHTAccessRejectsAmbiguousRedirectTargets(t *testing.T) {
-	for _, target := range []string{"//evil.example/path", "/safe#caddy-comment", "https://example.test/path#fragment"} {
-		conversion, err := translateHTAccess("Redirect /old " + target + "\n")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(conversion.Warnings) != 1 || conversion.CaddyDirectives != "" {
-			t.Fatalf("target %q conversion = %#v", target, conversion)
-		}
-	}
-}
-
 func TestHTAccessApplyFailsClosedOnWarnings(t *testing.T) {
 	app := &App{Config: Config{WebServer: "caddy"}, Auth: Auth{}}
 	request := httptest.NewRequest(http.MethodPost, "/api/caddy/htaccess", strings.NewReader(`{"site":"demo","domain":"demo.example.test","content":"Deny from all","action":"apply"}`))
