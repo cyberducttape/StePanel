@@ -107,8 +107,8 @@ func main() {
 }
 
 func runAccountHomeRemove(args []string) int {
-	if len(args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: stepanel-root account-home-remove USER UID DEVICE INODE")
+	if len(args) != 5 {
+		fmt.Fprintln(os.Stderr, "usage: stepanel-root account-home-remove USER UID GID DEVICE INODE")
 		return 64
 	}
 	uid, err := strconv.ParseUint(args[1], 10, 32)
@@ -116,17 +116,22 @@ func runAccountHomeRemove(args []string) int {
 		fmt.Fprintln(os.Stderr, "invalid account UID")
 		return 64
 	}
-	device, err := strconv.ParseUint(args[2], 10, 64)
+	gid, err := strconv.ParseUint(args[2], 10, 32)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid account GID")
+		return 64
+	}
+	device, err := strconv.ParseUint(args[3], 10, 64)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "invalid account home device identity")
 		return 64
 	}
-	inode, err := strconv.ParseUint(args[3], 10, 64)
+	inode, err := strconv.ParseUint(args[4], 10, 64)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "invalid account home inode identity")
 		return 64
 	}
-	if err := rootbroker.RemoveAccountHome("/home", args[0], uint32(uid), device, inode); err != nil {
+	if err := rootbroker.RemoveAccountHome("/home", args[0], uint32(uid), uint32(gid), device, inode); err != nil {
 		fmt.Fprintf(os.Stderr, "safe account home removal failed: %v\n", err)
 		return 1
 	}

@@ -83,7 +83,7 @@ account_mount_namespace_self_test() {
 }
 
 remove_journaled_home() {
-  local user=$1 record passwd_line snapshot_user uid home_identity device inode home
+  local user=$1 record passwd_line snapshot_user uid gid home_identity device inode home
   home="$stepanel_home_root/$user"
   [[ -e $home || -L $home ]] || return 0
   account_deletion_marker "$user" || {
@@ -92,16 +92,16 @@ remove_journaled_home() {
   }
   record=$(cat -- "$account_creation_markers/$user") || return 1
   passwd_line=$(sed -n '2p' <<<"$record")
-  IFS=: read -r snapshot_user _ uid _ _ _ _ <<<"$passwd_line"
+  IFS=: read -r snapshot_user _ uid gid _ _ _ <<<"$passwd_line"
   home_identity=$(sed -n '4p' <<<"$record")
-  [[ $snapshot_user == "$user" && $uid =~ ^[0-9]+$ &&
+  [[ $snapshot_user == "$user" && $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ &&
      $home_identity =~ ^[0-9]+:[0-9]+$ ]] || {
     echo "home $home has an incomplete or invalid deletion identity snapshot" >&2
     return 1
   }
   device=${home_identity%%:*}
   inode=${home_identity#*:}
-  /usr/local/sbin/stepanel-root account-home-remove "$user" "$uid" "$device" "$inode"
+  /usr/local/sbin/stepanel-root account-home-remove "$user" "$uid" "$gid" "$device" "$inode"
 }
 
 # account_sites USER lists the sites whose location record names USER.

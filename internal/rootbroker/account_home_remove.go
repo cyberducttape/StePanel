@@ -21,7 +21,7 @@ const accountHomeRemoveBatch = 128
 //
 // A missing home is an idempotent success. Every present home must match the
 // deletion journal's UID, device and inode before removal begins.
-func RemoveAccountHome(homeRoot, user string, uid uint32, device, inode uint64) error {
+func RemoveAccountHome(homeRoot, user string, uid, gid uint32, device, inode uint64) error {
 	if err := sitelayout.ValidUnixUser(user); err != nil {
 		return fmt.Errorf("invalid account home owner: %w", err)
 	}
@@ -41,7 +41,7 @@ func RemoveAccountHome(homeRoot, user string, uid uint32, device, inode uint64) 
 		}
 		return fmt.Errorf("inspect account home: %w", err)
 	}
-	if initial.Mode&unix.S_IFMT != unix.S_IFDIR || initial.Uid != uid ||
+	if initial.Mode&unix.S_IFMT != unix.S_IFDIR || initial.Uid != uid || initial.Gid != gid ||
 		uint64(initial.Dev) != device || initial.Ino != inode {
 		return errors.New("account home does not match its deletion identity snapshot")
 	}
