@@ -65,6 +65,33 @@ repository checks and one Rocky KVM install do not close external
 connectivity, trusted HTTPS/login, repeated recovery, quota-platform, or
 500-site capacity gates. Production remains **NO-GO**.
 
+**Hosted gate queue update (2026-12-21 17:54 UTC; supersedes the earlier
+queued/in-progress wording above):** `main` is at `6d4e2994`, which adds
+deterministic recovery cases for a replacement same-name group and a
+replacement residual home. The changed smoke script passes `bash -n` and
+`git diff --check`; its destructive installed-host cases have not run yet.
+Exact-commit CI integration
+[50862371262](https://github.com/cyberducttape/StePanel/actions/runs/50862371262),
+installation smoke
+[50862371017](https://github.com/cyberducttape/StePanel/actions/runs/50862371017),
+and CodeQL
+[50862370817](https://github.com/cyberducttape/StePanel/actions/runs/50862370817)
+are queued. The quota-enabled ext4 run
+[50845154428](https://github.com/cyberducttape/StePanel/actions/runs/50845154428)
+is in its guest boot/install step; it has not completed. The XFS run
+[50859828826](https://github.com/cyberducttape/StePanel/actions/runs/50859828826)
+is pending. The eight-case N-1 matrix
+[50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828),
+six-host install matrix
+[50859704600](https://github.com/cyberducttape/StePanel/actions/runs/50859704600),
+20-repeat recovery cohort
+[50859762910](https://github.com/cyberducttape/StePanel/actions/runs/50859762910),
+and capacity diagnostic rerun
+[50861688523](https://github.com/cyberducttape/StePanel/actions/runs/50861688523)
+remain queued. None of these pending runs is evidence of a pass. External
+connectivity and production recovery/capacity certification remain open;
+production is **NO-GO**.
+
 **Large-capacity diagnostic follow-up (2026-12-21 17:44 UTC):** Inspection of
 the raw artifact from the failed 500-site run
 [50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
