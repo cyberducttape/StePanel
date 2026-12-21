@@ -22,6 +22,16 @@ stall data are available. The complete Go suite passed locally on `a2ca6087`
 with Go 1.26.12 after setting `TMPDIR=/run/user/1000`; this avoids this host's
 `/tmp` quota and keeps Unix socket test paths within the kernel limit.
 
+CI integration
+[50781276119](https://github.com/cyberducttape/StePanel/actions/runs/50781276119)
+has completed its `test (1.26.12)` and `ui-e2e` jobs successfully on `a2ca6087`.
+The Go test job passed its database restore, real tmpfs ENOSPC, vulnerability,
+container, Helm, Kubernetes, and Terraform checks. The sharded race-test job is
+still queued, so this run is not yet a complete CI pass. The current-source
+installation smoke
+[50781276131](https://github.com/cyberducttape/StePanel/actions/runs/50781276131)
+is also queued.
+
 The six-host installation matrix
 [50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
 completed successfully on source `f49c16e3`, with the same product code as
