@@ -17,7 +17,7 @@ grep -Fq "site_entries=\$(install_count_directory_entries /var/www/sites)" "$ROO
 
 # Simulate release ownership metadata without chown/root privileges. Keep
 # real filesystem/type/mode checks; production uses the system stat and id.
-fixture_data= foreign_path= foreign_uid=0
+fixture_data='' foreign_path='' foreign_uid=0
 stat() {
   if [[ $1 == -c && ( $2 == %u || $2 == %g ) ]]; then
     local target=${*: -1}

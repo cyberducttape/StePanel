@@ -19,7 +19,9 @@ lz4_module=github.com/pierrec/lz4/v4@v4.1.34
 go_bin=${GO:-go}
 command -v -- "$go_bin" >/dev/null 2>&1 || { echo 'Go is required to build the release Caddy binary.' >&2; exit 1; }
 go_bin=$(command -v -- "$go_bin")
-export PATH="$(dirname "$go_bin"):$PATH"
+go_bin_dir=$(dirname "$go_bin")
+PATH="$go_bin_dir:$PATH"
+export PATH
 tool_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-tools.XXXXXX")
 patch_workspace=
 cleanup_build_workspaces() {
