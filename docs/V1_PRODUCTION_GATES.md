@@ -84,8 +84,10 @@ all 39 tests when run directly or through unittest discovery. This improves
 the next run's diagnostic evidence; it does not close
 the capacity gate. The previous run's markdown summary artifact was empty, so
 the KVM harness now falls back to its captured capacity log when the guest has
-not written a separate Markdown report. A new exact-source large KVM run is
-still required.
+not written a separate Markdown report. A new large KVM run using the
+updated diagnostics was dispatched on `19ccf990` as
+[50861688523](https://github.com/cyberducttape/StePanel/actions/runs/50861688523)
+and is queued.
 
 **Prior hosted-run snapshot (2026-12-21 15:55 UTC, source `295e09d4`):** The
 application change at that snapshot fixed the observed Python application rollback race where
