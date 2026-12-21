@@ -639,4 +639,56 @@ if "$helper" account-ensure "$u" >"$work/out" 2>&1; then fail 'ensure deleted or
 groupdel "$u"; rm -f -- "$markers/$u"
 pass 'existing unrelated accounts, system accounts and groups in use were left unchanged; replaced private GIDs were preserved'
 
+# 13. A deletion journal must not authorize cleanup of a same-name group or
+# home directory recreated by an administrator after the original account
+# disappeared. Keep the original identity and home metadata in the durable
+# record, then independently replace each artifact and verify recovery fails
+# without touching the replacement.
+stage_deletion_snapshot() {
+  local user=$1 passwd_entry group_entry metadata device inode uid gid
+  passwd_entry=$(getent passwd "$user") || fail "could not snapshot $user passwd entry"
+  group_entry=$(getent group "$user" || true)
+  metadata=$(stat -c '%d:%i:%u:%g' -- "$home_root/$user") || fail "could not snapshot $user home identity"
+  IFS=: read -r device inode uid gid <<<"$metadata"
+  printf 'delete\n%s\n%s\n%s:%s\n%s:%s\n' \
+    "$passwd_entry" "${group_entry:-missing}" "$device" "$inode" "$uid" "$gid" \
+    > "$markers/$user"
+  sync -- "$markers/$user" || fail "could not persist $user deletion fixture"
+}
+
+name 29; u=$REPLY; ensure "$u"; stage_deletion_snapshot "$u"
+original_gid=$(getent group "$u" | cut -d: -f3)
+userdel "$u" || fail 'could not stage a missing user with a deletion journal'
+groupdel "$u" 2>/dev/null || true
+replacement_gid=$((original_gid + 1))
+replacement_group_entries=$(getent group) || fail 'could not enumerate groups for replacement identity test'
+while awk -F: -v gid="$replacement_gid" '$3 == gid { found=1 } END { exit found ? 0 : 1 }' <<<"$replacement_group_entries"; do
+  replacement_gid=$((replacement_gid + 1))
+done
+groupadd --gid "$replacement_gid" "$u"
+if "$helper" account-delete "$u" >"$work/replacement-group.out" 2>&1; then
+  fail 'deletion recovery accepted a replacement same-name group'
+fi
+[[ $(getent group "$u" | cut -d: -f3) == "$replacement_gid" && -d $home_root/$u && -f $markers/$u ]] || \
+  fail 'replacement group recovery changed its group, original home or journal'
+groupdel "$u" || fail 'could not remove the replacement group fixture'
+rm -rf --one-file-system -- "${home_root:?}/${u:?}"
+rm -f -- "$markers/$u"
+
+name 30; u=$REPLY; ensure "$u"; stage_deletion_snapshot "$u"
+userdel "$u" || fail 'could not stage home replacement fixture'
+groupdel "$u" 2>/dev/null || true
+saved_home="$work/original-home-$u"
+mv -- "$home_root/$u" "$saved_home"
+install -d -o root -g root -m 0711 "$home_root/$u"
+printf 'administrator replacement\n' > "$home_root/$u/keep"
+if "$helper" account-delete "$u" >"$work/replacement-home.out" 2>&1; then
+  fail 'deletion recovery accepted a replacement residual home'
+fi
+[[ -f $home_root/$u/keep && -d $saved_home && -f $markers/$u ]] || \
+  fail 'replacement home recovery changed either home or cleared its journal'
+rm -rf --one-file-system -- "${home_root:?}/${u:?}" "$saved_home"
+rm -f -- "$markers/$u"
+pass 'deletion recovery preserved replacement same-name groups and replacement homes for operator review'
+
 echo 'userctl interruption smoke passed'
