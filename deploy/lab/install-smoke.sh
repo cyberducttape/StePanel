@@ -457,8 +457,13 @@ PY
       echo "could not inspect Git stage project quota $project_id after rejected write" >&2
       exit 1
     }
+    quota_global_free_after=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]')
+    [[ $quota_global_free_after =~ ^[0-9]+$ ]] || {
+      echo "could not verify global free space after the XFS project quota rejection: ${quota_global_free_after:-unknown}" >&2
+      exit 1
+    }
     if ! printf '%s\n' "$quota_report_after" | \
-        python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_xfs_enospc_is_project_quota_exhaustion; verify_xfs_enospc_is_project_quota_exhaustion(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), 700 * 1024)' "$project_id" "$quota_global_free_bytes"
+        python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_xfs_enospc_is_project_quota_exhaustion; verify_xfs_enospc_is_project_quota_exhaustion(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), 700 * 1024)' "$project_id" "$quota_global_free_after"
     then
       echo "XFS returned ENOSPC, but global free space and the project quota do not prove quota exhaustion for project $project_id" >&2
       exit 1
