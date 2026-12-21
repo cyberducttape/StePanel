@@ -14,61 +14,60 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest source and hosted evidence (2026-12-21 10:54 UTC):** Product code
-is `666accb7`; migration-test follow-up `9565e4a7` changed the installed
-probe to verify Caddy directly over HTTPS. The latest commit `a2ca6087` changes
-capacity diagnostics only and reports whether CPU, memory, and I/O pressure
-stall data are available. The complete Go suite passed locally on `a2ca6087`
-with Go 1.26.12 after setting `TMPDIR=/run/user/1000`; this avoids this host's
-`/tmp` quota and keeps Unix socket test paths within the kernel limit.
+**Latest source and hosted evidence (2026-12-21 15:50 UTC):** The latest
+application change is `295e09d4`. It fixes the observed Python application rollback race where
+systemd can unload a disabled unit between the `LoadState` query and
+`reset-failed`. A regression test covers that transition and confirms that a
+reset failure is still fatal when the unit remains loaded. The focused test
+passed locally. ShellCheck is not installed in this workspace; exact-source CI
+is queued and must provide that check.
 
 CI integration
-[50781276119](https://github.com/cyberducttape/StePanel/actions/runs/50781276119)
-has completed its `test (1.26.12)` and `ui-e2e` jobs successfully on `a2ca6087`.
-The Go test job passed its database restore, real tmpfs ENOSPC, vulnerability,
-container, Helm, Kubernetes, and Terraform checks. The sharded race-test job is
-still queued, so this run is not yet a complete CI pass. The current-source
+[50838354401](https://github.com/cyberducttape/StePanel/actions/runs/50838354401),
 installation smoke
-[50781276131](https://github.com/cyberducttape/StePanel/actions/runs/50781276131)
-is also queued.
+[50838354293](https://github.com/cyberducttape/StePanel/actions/runs/50838354293),
+and CodeQL
+[50838354337](https://github.com/cyberducttape/StePanel/actions/runs/50838354337)
+are queued for `295e09d4`. The previous CI integration run
+[50781276119](https://github.com/cyberducttape/StePanel/actions/runs/50781276119)
+completed successfully on `a2ca6087`, including Go tests, UI E2E, and sharded
+race tests; it does not validate the current rollback fix.
 
-The six-host installation matrix
-[50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
-completed successfully on source `f49c16e3`, with the same product code as
-`a2ca6087`. Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 each passed with
-Apache and Caddy. Every artifact records a successful userctl interruption
-smoke, one recovery-matrix iteration, and a database-backed installed
-WordPress recovery proof; observed recovery times ranged from 3.896 to 8.813
-seconds. The Ubuntu/Apache artifact confirms default upgrade/install behavior
-preserved Apache, explicit Apache-to-Caddy migration served the customer route,
-and an intentionally failed reverse migration restored Caddy, its environment,
-routing, and the customer response. This closes the six-host one-iteration
-installation matrix and focused migration/rollback smoke. It does not close
-repeated recovery, external login, or other platform and workload gates.
-
-The current-source N-1 upgrade matrix
+The N-1 upgrade matrix
 [50777828391](https://github.com/cyberducttape/StePanel/actions/runs/50777828391)
-is still running; container and QEMU cases have started, but the complete
-matrix has no final result yet. The 20-repeat six-host recovery cohort
+completed all eight v0.6.0/v0.7.0 container and QEMU scenarios successfully on
+`02e9c266`, including interrupted upgrades and guest-loss filesystem migration
+recovery. This is strong upgrade evidence, but predates the current source and
+does not replace final current-source installation verification. The 20-repeat
+six-host recovery cohort
 [50777012043](https://github.com/cyberducttape/StePanel/actions/runs/50777012043)
-is also still running its first iteration, so no repeat certification is
-claimed. The ext4 quota install
-[50777911807](https://github.com/cyberducttape/StePanel/actions/runs/50777911807)
-is in progress and the XFS run
-[50777917372](https://github.com/cyberducttape/StePanel/actions/runs/50777917372)
-is pending.
+has completed iteration 1/20 across all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy
+hosts successfully; iteration 2 is in progress.
 
-The previous 500-site KVM profile
-[50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
-failed after five PHP requests timed out at 15 seconds outside the planned
-panel restart window. The static probe had zero errors and MariaDB-backed PHP
-reported 3,152 committed writes with no write failures. Sampled PHP-FPM metrics
-showed no saturated pool or listen queue. Disk write-await peaked at 994 ms and
-CPU approached 100% during parts of the run; the artifact does not establish a
-single cause. The latest-product-source KVM rerun
+Quota evidence is not green. The ext4 smoke
+[50777911807](https://github.com/cyberducttape/StePanel/actions/runs/50777911807)
+confirmed project-quota enforcement with `EDQUOT`, then failed in the Python
+occupied-port rollback smoke. A rerun on `51eef65b`
+[50798481549](https://github.com/cyberducttape/StePanel/actions/runs/50798481549)
+reproduced the same systemd unload race. The XFS run
+[50777917372](https://github.com/cyberducttape/StePanel/actions/runs/50777917372)
+failed because the write returned `ENOSPC` before the expected `EDQUOT`; that
+fixture must be corrected and the quota behavior reverified. Fresh ext4
+[50838377693](https://github.com/cyberducttape/StePanel/actions/runs/50838377693)
+and XFS
+[50838384044](https://github.com/cyberducttape/StePanel/actions/runs/50838384044)
+runs are queued against `295e09d4`.
+
+The latest 500-site KVM capacity run
 [50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
-is in progress. The production capacity gate remains open until its result is
-reviewed and the capacity envelope is repeatable.
+failed. It completed the 600-second workload, served 66,004 PHP requests and
+3,592 confirmed MariaDB writes, and had zero PHP HTTP errors or FPM pool
+saturation. It still recorded successful PHP requests taking up to 13.3
+seconds, disk write-await up to 1,389 ms, queue depth up to 156, and a
+`/readyz` deadline breach during heavy backup I/O. The controlled panel restart
+caused a 4-second interruption, but the out-of-window readiness failure and
+severe I/O tail latencies keep the capacity gate open. Instrumentation has
+narrowed the evidence; it has not established or resolved the root cause.
 
 CI integration
 [50770559823](https://github.com/cyberducttape/StePanel/actions/runs/50770559823)
