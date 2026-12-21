@@ -596,12 +596,16 @@ paths:
         domain; it installs WordPress with a dedicated database identity,
         managed HTTPS, baseline hardening, an integrity-verified database
         backup, and a daily backup schedule. Archive integrity does not claim
-        an application-level recovery rehearsal. The git and node templates
-        create an empty site and queue the same deployment job as
-        /api/sites/git-deploy or /api/deployments behind the creation
-        job; it runs once the site exists and its ID is returned as
-        deployment_job_id. The git template accepts public HTTPS repositories
-        only, because an SSH deploy key is generated for an existing site.
+        an application-level recovery rehearsal. The git template creates an
+        empty site; the node template creates one with a dependency-free
+        starter application. Both validate the deployment with the rules of
+        /api/sites/git-deploy or /api/deployments, and the creation job
+        queues that deployment just before it commits; the deployment runs
+        only if the creation job completed, and the creation job's output
+        names it as deployment_job_id. A deployment that cannot be queued
+        fails and rolls back the creation. The git template accepts public
+        HTTPS repositories only, because an SSH deploy key is generated for
+        an existing site.
         A failed or interrupted creation removes everything it created.
         Accepts an optional Idempotency-Key header.
       requestBody:
@@ -625,7 +629,7 @@ paths:
                 port: {type: integer, minimum: 1024, maximum: 65535, description: Required for node; the application's port}
                 backend: {type: string, description: Required for node; the application's local http URL}
       responses:
-        '202': {description: Creation job queued, with job_id and status_url; git and node also return deployment_job_id and deployment_status_url}
+        '202': {description: Creation job queued, with job_id and status_url; for git and node the creation job's output names deployment_job_id}
         '403': {description: Authentication, tenant authorization, or CSRF requirement failed}
         '409': {description: Site already exists}
         '422': {description: Invalid site name or unsupported template}

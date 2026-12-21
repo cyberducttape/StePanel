@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,7 +88,7 @@ Commands:
   alerts configure email|webhook | alerts clear
   status | doctor [--production] [--json] | capabilities
     (doctor without STEPANEL_TOKEN checks this host's installation only)
-  sites list | site inspect NAME | site create --site NAME [--template php|wordpress]
+  sites list | site inspect NAME | site create --site NAME [--template `+strings.Join(siteTemplateNames, "|")+`]
   backup list [--site NAME] | backup create --site NAME [--include-databases] [--wait]
   restore files|database|staging ... (live restores require exact confirmation)
   migration inspect --file ARCHIVE | migration plan --upload-id ID --username NAME [--restore-databases] | migration import --upload-id ID --username NAME --confirm IMPORT --preview-token TOKEN
@@ -230,10 +231,18 @@ func run(base, token string, args []string, stdin io.Reader, stdout, stderr io.W
 	return fmt.Errorf("unsupported command; run stepanelctl help")
 }
 
+// siteTemplateNames lists the templates POST /api/sites accepts, for help
+// text and flag validation. The server remains the authority.
+var siteTemplateNames = []string{"php", "wordpress", "git", "node"}
+
+// deployingSiteTemplates are the templates whose creation queues a
+// deployment that --wait must also follow.
+var deployingSiteTemplates = map[string]bool{"git": true, "node": true}
+
 func createSite(c *stepanel.Client, ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("site create", flag.ContinueOnError)
 	site := fs.String("site", "", "site name")
-	template := fs.String("template", "php", "php, wordpress, git, or node")
+	template := fs.String("template", "php", strings.Join(siteTemplateNames, ", "))
 	domain := fs.String("domain", "", "WordPress or Node domain")
 	repository := fs.String("repository", "", "git: public HTTPS .git repository URL")
 	ref := fs.String("ref", "", "git: branch, tag, or commit (default main)")
@@ -282,14 +291,39 @@ func createSite(c *stepanel.Client, ctx context.Context, args []string, stdin io
 		}
 		payload["domain"], payload["node_version"], payload["port"], payload["backend"] = *domain, *nodeVersion, *port, *backend
 	}
+	if !slices.Contains(siteTemplateNames, *template) {
+		return fmt.Errorf("unsupported --template %q; use one of %s", *template, strings.Join(siteTemplateNames, ", "))
+	}
 	resp, err := c.JSONOperation(ctx, "createSite", payload, keyHeader(*key))
 	if err != nil {
 		return err
 	}
-	if *wait {
-		return emitAndWatch(c, ctx, resp, out)
+	if !*wait {
+		return emit(resp, out)
 	}
-	return emit(resp, out)
+	jobID, err := emitAccepted(resp, out)
+	if err != nil {
+		return err
+	}
+	final, err := watchJob(c, ctx, jobID, out)
+	if err != nil || !deployingSiteTemplates[*template] {
+		return err
+	}
+	// A git or node creation queues its deployment; --wait succeeds only
+	// when that deployment also completes.
+	var created struct {
+		Output struct {
+			DeploymentJobID string `json:"deployment_job_id"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(final, &created); err != nil {
+		return fmt.Errorf("decode site creation result: %w", err)
+	}
+	if created.Output.DeploymentJobID == "" {
+		return errors.New("the site was created but its result names no deployment job; deploy the site before relying on it")
+	}
+	_, err = watchJob(c, ctx, created.Output.DeploymentJobID, out)
+	return err
 }
 
 func createBackup(c *stepanel.Client, ctx context.Context, args []string, out io.Writer) error {
@@ -748,32 +782,52 @@ func responseError(r *stepanel.Response) error {
 	return fmt.Errorf("StePanel returned HTTP %d (request %s): %s", r.Status, r.RequestID, strings.TrimSpace(string(body)))
 }
 func watch(c *stepanel.Client, ctx context.Context, id string, out io.Writer) error {
-	return watchPath(c, ctx, "/api/v1/jobs/"+urlPath(id), out)
+	_, err := watchJob(c, ctx, id, out)
+	return err
 }
+
+// watchJob waits for a durable job and returns its final status body.
+func watchJob(c *stepanel.Client, ctx context.Context, id string, out io.Writer) ([]byte, error) {
+	return watchPathBody(c, ctx, "/api/v1/jobs/"+urlPath(id), out)
+}
+
 func emitAndWatch(c *stepanel.Client, ctx context.Context, r *stepanel.Response, out io.Writer) error {
-	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	jobID, err := emitAccepted(r, out)
 	if err != nil {
 		return err
 	}
+	return watch(c, ctx, jobID, out)
+}
+
+// emitAccepted prints an accepted operation response and returns its job ID.
+func emitAccepted(r *stepanel.Response, out io.Writer) (string, error) {
+	defer r.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
 	if r.Status < 200 || r.Status >= 300 {
-		return fmt.Errorf("StePanel returned HTTP %d (request %s): %s", r.Status, r.RequestID, strings.TrimSpace(string(body)))
+		return "", fmt.Errorf("StePanel returned HTTP %d (request %s): %s", r.Status, r.RequestID, strings.TrimSpace(string(body)))
 	}
 	if _, err = out.Write(append(body, '\n')); err != nil {
-		return err
+		return "", err
 	}
 	var accepted struct {
 		JobID string `json:"job_id"`
 	}
 	if err = json.Unmarshal(body, &accepted); err != nil {
-		return err
+		return "", err
 	}
 	if accepted.JobID == "" {
-		return errors.New("response did not include a durable job_id")
+		return "", errors.New("response did not include a durable job_id")
 	}
-	return watch(c, ctx, accepted.JobID, out)
+	return accepted.JobID, nil
 }
 func watchPath(c *stepanel.Client, ctx context.Context, p string, out io.Writer) error {
+	_, err := watchPathBody(c, ctx, p, out)
+	return err
+}
+func watchPathBody(c *stepanel.Client, ctx context.Context, p string, out io.Writer) ([]byte, error) {
 	deadline := time.NewTimer(24 * time.Hour)
 	defer deadline.Stop()
 	ticker := time.NewTicker(time.Second)
@@ -781,35 +835,35 @@ func watchPath(c *stepanel.Client, ctx context.Context, p string, out io.Writer)
 	for {
 		r, err := c.Do(ctx, http.MethodGet, p, nil, "", nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body, readErr := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 		r.Body.Close()
 		if readErr != nil {
-			return readErr
+			return nil, readErr
 		}
 		if r.Status < 200 || r.Status >= 300 {
-			return fmt.Errorf("job status HTTP %d (request %s): %s", r.Status, r.RequestID, strings.TrimSpace(string(body)))
+			return nil, fmt.Errorf("job status HTTP %d (request %s): %s", r.Status, r.RequestID, strings.TrimSpace(string(body)))
 		}
 		var job struct {
 			State string `json:"state"`
 		}
 		if err = json.Unmarshal(body, &job); err != nil {
-			return err
+			return nil, err
 		}
 		switch job.State {
 		case "completed", "failed", "dead-letter", "cancelled":
 			_, err = out.Write(append(body, '\n'))
 			if job.State != "completed" && err == nil {
-				return fmt.Errorf("job ended in state %s", job.State)
+				return body, fmt.Errorf("job ended in state %s", job.State)
 			}
-			return err
+			return body, err
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-deadline.C:
-			return errors.New("timed out waiting for job; it remains available through jobs watch")
+			return nil, errors.New("timed out waiting for job; it remains available through jobs watch")
 		case <-ticker.C:
 		}
 	}

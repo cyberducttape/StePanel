@@ -1778,8 +1778,11 @@ These items do not silently become release claims. They are tracked separately:
   installed-host customer WordPress run that serves HTTP needs a DNS TXT
   answer in the lab and is open. Git and Node site templates: implemented
   (`"template": "git"` and `"node"`; `site_creation_deployment.go`,
-  `site_creation_deployment_test.go`). Each queues the existing Git or Node
-  deployment job behind `site.create`; installed-host evidence is open.
+  `site_creation_deployment_test.go`). The creation job queues the existing
+  Git or Node deployment job before it commits and the deployment runs only
+  if creation completed; a Node site starts with a starter application, and
+  `stepanel-appctl apply` waits for the application to accept connections.
+  Installed-host evidence is open.
 - The operator-supplied `STEPANEL_RECOVERY_PROOF_COMMAND` hook remains
   available for non-WordPress applications. It receives `<site> <stage>`,
   and a rehearsal records the `application` level only when the command

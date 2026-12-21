@@ -156,6 +156,9 @@ type siteOperationPayload struct {
 	// WebhookGeneration is the webhook secret generation that authenticated
 	// a queued delivery (never the secret itself).
 	WebhookGeneration int64 `json:"webhook_generation,omitempty"`
+	// RequiresJob names the site.create job that queued this operation; the
+	// operation runs only if that job completed (site_creation_deployment.go).
+	RequiresJob string `json:"requires_job,omitempty"`
 	queuedSession
 }
 
@@ -331,6 +334,9 @@ func (a *App) handleSiteOperationJob(ctx context.Context, item Job) ([]byte, err
 	}
 	if item.Progress > 0 {
 		return nil, a.recoverInterruptedSiteOperation(ctx, payload.Site)
+	}
+	if err := a.requireCompletedSiteCreation(payload.RequiresJob, payload.Site); err != nil {
+		return nil, err
 	}
 	deadline, err := siteOperationDeadline(route.timeout)
 	if err != nil {

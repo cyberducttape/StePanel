@@ -251,10 +251,13 @@ curl -fsS -X POST -H "Authorization: Bearer $STEPANEL_TOKEN" \
 `git`, or `node`. A `git` site needs `repository` (a public HTTPS `.git` URL on
 an allowed host) and optionally `ref` (default `main`). A `node` site needs
 `domain`, `node_version`, `port`, and `backend`, as for `POST /api/deployments`;
-a customer must have verified the domain for the site first. Both create an
-empty site and queue the deployment behind the creation job, which runs it once
-the site exists; the response adds `deployment_job_id` and
-`deployment_status_url`. An SSH repository needs the site's deploy key, so
+a customer must have verified the domain for the site first. A `git` site
+starts empty; a `node` site starts with a dependency-free starter application
+(`package.json` and `server.js`) to replace with your own. The creation job
+queues the deployment just before it commits and names it as
+`deployment_job_id` in its output; the deployment runs only if creation
+completed, and `stepanelctl site create --wait` follows both jobs. An SSH
+repository needs the site's deploy key, so
 create such a site with `php`, add its key at the provider, then deploy with
 `/api/sites/git-deploy`. Creation of a `php` or `git` site does not publish
 a route. Publish a route with `/api/sites/deploy`; customer requests must also

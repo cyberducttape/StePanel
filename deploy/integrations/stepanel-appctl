@@ -635,6 +635,27 @@ diagnose_python_start_failure() {
   journalctl -u "$unit" -n 40 --no-pager >&2 || true
 }
 
+# wait_for_app_ready UNIT PORT waits until something accepts TCP connections
+# on 127.0.0.1:PORT while UNIT stays active, then checks it is still active a
+# moment later. With owner routing loaded, only a listener in UNIT's cgroup
+# can accept the connection. Reports the unit's recent log on failure.
+wait_for_app_ready() {
+  local unit=$1 port=$2 limit=${STEPANEL_APP_READY_SECONDS:-30} waited=0 log
+  [[ $limit =~ ^[0-9]+$ ]] && (( limit >= 1 && limit <= 300 )) || limit=30
+  while (( waited < limit )); do
+    if timeout 3 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"' _ "$port" 2>/dev/null; then
+      sleep 2
+      systemctl is-active --quiet "$unit" && return 0
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  log=$(journalctl -u "$unit" -n 5 --no-pager -o cat 2>/dev/null | tr '\n' ' ' | tr -cd '[:print:]' | cut -c1-400 || true)
+  echo "the application did not start: nothing in $unit accepted connections on 127.0.0.1:$port within ${limit}s. Check that it listens on the PORT environment variable.${log:+ Recent log: $log}" >&2
+  return 1
+}
+
 unit_running() {
   local state
   state=$(systemctl show "$1" --property=ActiveState --value 2>/dev/null || true)
@@ -768,6 +789,9 @@ case "$action" in
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $port =~ ^[0-9]+$ ]] || { echo 'invalid app parameters' >&2; exit 1; }
     (( port >= 1024 && port <= 65535 )) || { echo 'invalid app port' >&2; exit 1; }
     [[ $root == "$public_root" ]] || { echo 'invalid app root' >&2; exit 1; }
+    # The unit runs "npm start" here: refuse an application that cannot start
+    # instead of publishing a unit that fails after reporting success.
+    [[ -f $root/package.json && ! -L $root/package.json ]] || { echo "the site has no package.json in its document root; upload the application (with an npm start script) before deploying" >&2; exit 1; }
     # Resolve the exact installed runtime now and run it by absolute path:
     # the unit must never fall back to another node or npm on the host when
     # the requested version is missing or broken.
@@ -859,8 +883,10 @@ EOF
         exit 1
       fi
     fi
-    # Verify the service is active
-    if ! systemctl is-active --quiet "$unit"; then
+    # The application must accept connections on its port and still be
+    # running afterwards: "active" alone is reported before npm discovers a
+    # missing or broken application.
+    if ! wait_for_app_ready "$unit" "$port"; then
       rollback
       exit 1
     fi

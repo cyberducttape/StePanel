@@ -11,11 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/cyberducttape/StePanel/internal/domainname"
 	"github.com/cyberducttape/StePanel/internal/operations"
 )
 
@@ -30,6 +28,9 @@ type nodeDeploymentRequest struct {
 	TenantBound bool   `json:"tenant_bound,omitempty"`
 	Token       bool   `json:"token,omitempty"`
 	TokenID     string `json:"token_id,omitempty"`
+	// RequiresJob names the site.create job that queued this deployment; it
+	// runs only if that job completed (site_creation_deployment.go).
+	RequiresJob string `json:"requires_job,omitempty"`
 	queuedSession
 	Stage    string                  `json:"stage,omitempty"`
 	Snapshot *nodeDeploymentSnapshot `json:"recovery_snapshot,omitempty"`
@@ -66,25 +67,17 @@ func (a *App) startNodeDeployment(w http.ResponseWriter, r *http.Request) {
 	// accept them from the deployment API request body.
 	input.Token = false
 	input.TokenID = ""
+	input.RequiresJob = ""
 	input.queuedSession = queuedSession{}
 	input.Stage = ""
 	input.Snapshot = nil
 	input.Site = safeUser(input.Site)
-	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
-	input.Version = strings.TrimSpace(input.Version)
-	input.Backend = strings.TrimSpace(input.Backend)
-	if input.Site == "" || len(input.Domain)+len(input.Site) > 220 || !domainname.Valid(input.Domain) || !nodeVersionPattern.MatchString(input.Version) || input.Port < 1024 || input.Port > 65535 {
-		http.Error(w, "invalid deployment", http.StatusUnprocessableEntity)
+	fields := nodeDeploymentFields{Domain: input.Domain, Version: input.Version, Port: input.Port, Backend: input.Backend}
+	if rejection := validateNodeDeploymentFields(input.Site, &fields); rejection != nil {
+		writeDeploymentRejection(w, r, rejection)
 		return
 	}
-	if _, err := localBackend("http://127.0.0.1:" + strconv.Itoa(input.Port)); err != nil {
-		writePublicError(w, r, http.StatusUnprocessableEntity, publicError("invalid_backend", "the deployment backend is invalid", err))
-		return
-	}
-	if _, err := localBackend(input.Backend); err != nil {
-		writePublicError(w, r, http.StatusUnprocessableEntity, publicError("invalid_backend", "the deployment backend is invalid", err))
-		return
-	}
+	input.Domain, input.Version, input.Backend = fields.Domain, fields.Version, fields.Backend
 	access, ok := a.requireSiteAccess(w, r, input.Site, "site is not assigned to this account", http.StatusForbidden)
 	if !ok {
 		return
@@ -97,17 +90,13 @@ func (a *App) startNodeDeployment(w http.ResponseWriter, r *http.Request) {
 			writePublicError(w, r, http.StatusForbidden, publicError("domain_not_verified", "verify ownership of this domain for the site before deploying to it", errors.New("domain is not a verified claim of the site")))
 			return
 		}
-		if err := customerNodeBackendAllowed(input.Backend, input.Port); err != nil {
-			writePublicError(w, r, http.StatusUnprocessableEntity, publicError("invalid_backend", "the deployment backend must be the application's own port on localhost", err))
+		if rejection := checkCustomerNodeBackend(fields); rejection != nil {
+			writeDeploymentRejection(w, r, rejection)
 			return
 		}
 	}
-	if err := appPortConflict(a.Config, input.Site, appPortKindNode, input.Port); err != nil {
-		if errors.Is(err, errAppPortTaken) {
-			writePublicError(w, r, http.StatusConflict, publicError("port_unavailable", "the application port is not available", err))
-		} else {
-			http.Error(w, "unable to check the application port", http.StatusInternalServerError)
-		}
+	if rejection := checkNodeDeploymentPort(a.Config, input.Site, input.Port); rejection != nil {
+		writeDeploymentRejection(w, r, rejection)
 		return
 	}
 	input.TenantID = access.TenantID()
@@ -151,6 +140,11 @@ func (a *App) handleNodeDeploymentJob(ctx context.Context, item Job) ([]byte, er
 	var input nodeDeploymentRequest
 	if err := json.Unmarshal(item.Payload, &input); err != nil {
 		return nil, fmt.Errorf("decode node deployment: %w", err)
+	}
+	if input.Stage == "" {
+		if err := a.requireCompletedSiteCreation(input.RequiresJob, input.Site); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := a.authorizeDurableSiteJobForTenant(input.Site, input.Actor, input.TenantID, input.TenantBound, false); err != nil {
 		return nil, err

@@ -3688,17 +3688,25 @@ function wordpressPasswordResetForm(site, ctx) {
       const explicitAddon = kind === 'addon' || kind === 'subdomain';
       const automaticAddon = kind === '' && !isAdministrator && currentActiveSiteCount > 0;
       const placementNeedsDomain = explicitAddon || automaticAddon;
-      if (wordpressFields) wordpressFields.hidden = !wordpress;
+      // A hidden fieldset is also disabled, so its inputs never take part
+      // in native validation for another template.
+      if (wordpressFields) {
+        wordpressFields.hidden = !wordpress;
+        wordpressFields.disabled = !wordpress;
+      }
       Object.entries(deploymentFieldsets).forEach(([name, fieldset]) => {
         if (!fieldset) return;
         const selected = templateSelect.value === name;
         fieldset.hidden = !selected;
+        fieldset.disabled = !selected;
         deploymentRequired[name].forEach((field) => { if (createForm.elements[field]) createForm.elements[field].required = selected; });
       });
       domainInput.required = wordpress || templateSelect.value === 'node' || placementNeedsDomain;
       if (domainHint) {
         domainHint.textContent = wordpress
           ? 'Enter only the domain, such as example.com, without https:// or a path. Before creating WordPress, make sure the domain points to this server and web traffic is allowed.'
+          : templateSelect.value === 'node'
+            ? 'Required. Enter the domain visitors will use to reach the application, such as app.example.com, without https:// or a path. StePanel routes it to the application’s local port.'
           : placementNeedsDomain
             ? 'Required for this addon or subdomain. Enter only the domain, such as shop.example.com, without https:// or a path. After setup, point the domain to your hosting server.'
             : 'A domain is optional for a blank primary website. Leaving it empty means the new site does not connect a domain yet. Add one from the Domains tab later, or enter only a domain such as example.com without https:// or a path.';
@@ -3809,12 +3817,19 @@ function wordpressPasswordResetForm(site, ctx) {
             el('a', { href: workspaceHash(site, 'backups') }, 'Review backups'),
             document.createTextNode('.'),
           );
-        } else if (queued.deployment_job_id) {
-          createStatus.textContent = `${site} exists. Deploying ${template === 'git' ? 'the repository' : 'the Node.js application'}…`;
-          const deploymentJob = await window.StepanelJobs.wait(queued.deployment_job_id);
-          if (deploymentJob.state === 'completed') {
+        } else if (template === 'git' || template === 'node') {
+          // The creation job queues the deployment before it commits and
+          // names it in its result.
+          let deploymentJob = null;
+          if (result.deployment_job_id) {
+            createStatus.textContent = `${site} exists. Deploying ${template === 'git' ? 'the repository' : 'the Node.js application'}…`;
+            deploymentJob = await window.StepanelJobs.wait(result.deployment_job_id);
+          }
+          if (!deploymentJob) {
+            createStatus.textContent = `${site} was created, but its result names no deployment job. Deploy the site from its workspace.`;
+          } else if (deploymentJob.state === 'completed') {
             createStatus.replaceChildren(
-              document.createTextNode(template === 'git' ? `${site} is ready and the repository is deployed. To connect a domain, open ` : `${site} is ready and the Node.js application is deployed. Check its route in `),
+              document.createTextNode(template === 'git' ? `${site} is ready and the repository is deployed. To connect a domain, open ` : `${site} is ready and its starter application is answering. Replace package.json and server.js with your application, then deploy again. Check its route in `),
               el('a', { href: workspaceHash(site, 'domains') }, 'Domains'),
               document.createTextNode('.'),
             );
@@ -3825,8 +3840,6 @@ function wordpressPasswordResetForm(site, ctx) {
               document.createTextNode(', then deploy again from the site.'),
             );
           }
-        } else if (queued.deployment_error) {
-          createStatus.textContent = `${site} is ready. ${queued.deployment_error}`;
         } else {
           createStatus.replaceChildren(
             document.createTextNode(`${site} is ready. `),

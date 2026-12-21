@@ -45,10 +45,11 @@ type siteTemplate struct {
 var siteTemplates = map[string]siteTemplate{
 	"php":       {description: "blank PHP site", populate: populateBlankPHPSite},
 	"wordpress": {description: "new WordPress site", populate: populateEmptyWordPressSite},
-	// Git and Node sites start empty; the deployment queued behind the
-	// creation job fills them (site_creation_deployment.go).
+	// A Git site starts empty and its deployment fills it. A Node site
+	// starts with a dependency-free starter application, so the deployment
+	// that follows creation has something to run (site_creation_deployment.go).
 	"git":  {description: "new Git-deployed site", populate: populateEmptyWordPressSite},
-	"node": {description: "new Node.js site", populate: populateEmptyWordPressSite},
+	"node": {description: "new Node.js site", populate: populateNodeStarterSite},
 }
 
 type wordpressProvisioningCapability struct {
@@ -135,6 +136,73 @@ func populateBlankPHPSite(_ context.Context, _ *App, _ string, staging string) e
 		return fmt.Errorf("sync index.php: %w", err)
 	}
 	return file.Close()
+}
+
+// nodeStarterPackage and nodeStarterServer are the starter application of a
+// new Node.js site: no dependencies, listening on the port the application
+// unit sets in PORT. They name no product or domain.
+const nodeStarterPackage = `{
+  "name": "starter-application",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Starter application created with the site. Replace it with your own.",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
+`
+
+const nodeStarterServer = `'use strict';
+// Starter application created with the site. Replace it with your own; keep
+// listening on the port in the PORT environment variable.
+const http = require('node:http');
+
+const port = Number(process.env.PORT);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error('PORT must be set to the application port.');
+  process.exit(1);
+}
+
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('This application is running.\n');
+}).listen(port, '127.0.0.1', () => {
+  console.log('Listening on 127.0.0.1:' + port);
+});
+`
+
+func populateNodeStarterSite(_ context.Context, _ *App, _ string, staging string) error {
+	root, err := os.OpenRoot(staging)
+	if err != nil {
+		return fmt.Errorf("open site staging: %w", err)
+	}
+	defer root.Close()
+	for _, file := range []struct{ name, content string }{{"package.json", nodeStarterPackage}, {"server.js", nodeStarterServer}} {
+		if err := writeNewStagedFile(root, file.name, file.content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeNewStagedFile creates name in a staging root and syncs it.
+func writeNewStagedFile(root *os.Root, name, content string) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", name, err)
+	}
+	if _, err := file.WriteString(content); err != nil {
+		_ = file.Close() // best-effort: the write already failed and staging is discarded
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close() // best-effort: the sync already failed and staging is discarded
+		return fmt.Errorf("sync %s: %w", name, err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", name, err)
+	}
+	return nil
 }
 
 func wordpressDatabaseName(site string) string {
@@ -276,6 +344,9 @@ type durableSiteCreationRequest struct {
 	// so a retry with the same Idempotency-Key replays the original job
 	// even after the site exists, and a different request is refused.
 	RequestDigest string `json:"request_digest,omitempty"`
+	// Deployment is the git or node template's deployment, queued by the
+	// creation job before it commits (site_creation_deployment.go).
+	Deployment *siteCreationDeploymentPlan `json:"deployment,omitempty"`
 }
 
 // siteCreationRequestDigest is the SHA-256 of the normalized creation
@@ -342,10 +413,8 @@ func (a *App) replaySiteCreation(w http.ResponseWriter, site, operationKey, dige
 		return true
 	}
 	response := map[string]string{"job_id": job.ID, "site": queued.Site, "template": queued.Template, "status_url": "/api/jobs/" + job.ID}
-	if kind := siteCreationDeploymentKind(queued.Template); kind != "" {
-		if deploymentJob, found, err := a.Jobs.IdempotentJob(kind, site, siteCreationDeploymentKey(operationKey)); err == nil && found {
-			addSiteCreationDeployment(response, deploymentJob)
-		}
+	if siteCreationDeploymentKind(queued.Template) != "" {
+		response["deployment"] = "queued by the creation job when the site is ready; its job ID is deployment_job_id in the creation job's output"
 	}
 	if queued.Account != "" {
 		placement := sitelayout.Placement{Site: queued.Site, Account: queued.Account, UnixUser: queued.Account, Kind: sitelayout.Kind(queued.Kind), Directory: queued.Directory}
@@ -384,6 +453,8 @@ type SiteCreationResult struct {
 	RecoverySHA256     string    `json:"recovery_sha256,omitempty"`
 	RecoveryEvidence   string    `json:"recovery_evidence,omitempty"`
 	BackupSchedule     string    `json:"backup_schedule,omitempty"`
+	// DeploymentJobID is the git or node deployment this creation queued.
+	DeploymentJobID string `json:"deployment_job_id,omitempty"`
 }
 
 // sites serves GET (list) and POST (create) on /api/sites.
@@ -468,13 +539,8 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 	deploymentKind := siteCreationDeploymentKind(input.Template)
 	deployment := siteCreationDeploymentInput{Repository: input.Repository, Ref: input.Ref, Domain: input.Domain, NodeVersion: input.NodeVersion, Port: input.Port, Backend: input.Backend}
 	if deploymentKind != "" {
-		if err := a.validateSiteCreationDeployment(r, input.Site, input.Template, &deployment); err != nil {
-			var rejected *siteCreationDeploymentError
-			if errors.As(err, &rejected) {
-				writePublicError(w, r, rejected.status, publicError(rejected.code, rejected.message, err))
-			} else {
-				http.Error(w, "invalid deployment", http.StatusUnprocessableEntity)
-			}
+		if rejection := a.validateSiteCreationDeployment(r, input.Site, input.Template, &deployment); rejection != nil {
+			writeDeploymentRejection(w, r, rejection)
 			return
 		}
 		input.Domain = deployment.Domain
@@ -597,6 +663,18 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := durableSiteCreationRequest{Site: input.Site, Template: input.Template, Actor: a.Auth.AuditActor(r), TenantID: tenantID, TenantBound: tenantBound, CustomerProvisioning: !admin, WordPress: wordpress, RequestDigest: requestDigest, ReservationGenerations: reservationGenerations}
+	if deploymentKind != "" {
+		plan, err := a.siteCreationDeploymentPlanFor(r, input.Site, input.Template, tenantID, deployment)
+		if err != nil {
+			if assigned {
+				a.releaseSiteReservation(actor, input.Site, reservationTenant, reservationGenerations)
+			}
+			log.Printf("plan deployment for new %s site %s: %v", input.Template, input.Site, err)
+			http.Error(w, "the site's deployment could not be prepared; submit the request again", http.StatusServiceUnavailable)
+			return
+		}
+		request.Deployment = plan
+	}
 	if placed {
 		request.Account, request.Kind, request.Directory = placement.Account, string(placement.Kind), placement.Directory
 	}
@@ -618,20 +696,7 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	response := map[string]string{"job_id": job.ID, "site": input.Site, "template": input.Template, "status_url": "/api/jobs/" + job.ID}
 	if deploymentKind != "" {
-		// Queued after site.create, so the deployment runs once the site
-		// exists. Creation is already durable: if this fails, the site is
-		// still created and the response says how to deploy it.
-		deploymentPayload, err := a.siteCreationDeploymentPayload(r, input.Site, input.Template, tenantID, deployment)
-		var deploymentJob Job
-		if err == nil {
-			deploymentJob, _, err = a.Jobs.EnqueueIdempotent(deploymentKind, input.Site, siteCreationDeploymentKey(operationKey), deploymentPayload, siteCreationDeploymentAttempts(deploymentKind))
-		}
-		if err != nil {
-			log.Printf("queue deployment for new %s site %s: %v", input.Template, input.Site, err)
-			response["deployment_error"] = "The site is being created, but its deployment could not be queued. Deploy it after creation finishes."
-		} else {
-			addSiteCreationDeployment(response, deploymentJob)
-		}
+		response["deployment"] = "queued by the creation job when the site is ready; its job ID is deployment_job_id in the creation job's output"
 	}
 	if placed {
 		response["account"], response["kind"], response["document_root"] = placement.Account, string(placement.Kind), placement.DocRoot(a.Config.HomeRoot)
@@ -747,6 +812,13 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 		lockKeys = append(lockKeys, "vhost:"+siteVHostConfigName(a.Config.WebServer, req.Site, req.WordPress.Domain))
 	} else if req.Template == "wordpress" {
 		return nil, errors.New("WordPress provisioning details are missing")
+	}
+	if kind := siteCreationDeploymentKind(req.Template); kind != "" {
+		if req.Deployment == nil || req.Deployment.Kind != kind {
+			return nil, doNotRetry(fmt.Errorf("the %s site's deployment plan is missing", req.Template))
+		}
+	} else if req.Deployment != nil {
+		return nil, doNotRetry(errors.New("site creation payload has a deployment its template does not use"))
 	}
 	operationCtx, release, err := a.acquireSiteMutationLocksContext(ctx, lockKeys...)
 	if err != nil {
@@ -986,12 +1058,22 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 	} else if req.Template == "git" {
 		result.NextSteps = []string{"The Git deployment queued with this site publishes the repository next; follow its deployment job.", "Publish a route for the site with POST /api/sites/deploy"}
 	} else if req.Template == "node" {
-		result.NextSteps = []string{"The Node.js deployment queued with this site configures the application and its route next; follow its deployment job."}
+		result.NextSteps = []string{"The Node.js deployment queued with this site starts the starter application and routes the domain to it next; follow its deployment job.", "Replace package.json and server.js in the site's files with your application, then deploy again."}
 	} else {
 		result.NextSteps = []string{"Publish a route for the site with POST /api/sites/deploy"}
 	}
 	if err := operationCtx.Err(); err != nil {
 		return nil, err
+	}
+	if req.Deployment != nil {
+		// Queued before the commit, so a deployment that cannot be queued
+		// rolls the creation back. It names this job and runs only once
+		// this job has completed.
+		deploymentJob, err := a.queueSiteCreationDeployment(item.ID, req.Site, req.Template, req.Deployment)
+		if err != nil {
+			return nil, fmt.Errorf("queue the site's deployment: %w", err)
+		}
+		result.DeploymentJobID = deploymentJob.ID
 	}
 	if err := txn.Commit(); err != nil {
 		return nil, fmt.Errorf("commit site creation transaction: %w", err)

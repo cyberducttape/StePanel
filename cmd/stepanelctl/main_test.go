@@ -907,3 +907,60 @@ func TestDoctorWithoutTokenRunsHostChecks(t *testing.T) {
 		t.Fatalf("doctor --help without token = %v, host checks ran = %v", err, ran)
 	}
 }
+
+// site create --wait for a deploying template succeeds only when the
+// deployment the creation queued also completes.
+func TestSiteCreateWaitFollowsTheDeploymentJob(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		creation    string
+		deployment  string
+		wantErr     string
+		wantPolling bool
+	}{
+		{name: "deployment completes", creation: `{"state":"completed","output":{"deployment_job_id":"deploy-1"}}`, deployment: `{"state":"completed"}`, wantPolling: true},
+		{name: "deployment fails", creation: `{"state":"completed","output":{"deployment_job_id":"deploy-1"}}`, deployment: `{"state":"failed","error":"npm start failed"}`, wantErr: "failed", wantPolling: true},
+		{name: "deployment missing", creation: `{"state":"completed","output":{}}`, wantErr: "names no deployment job"},
+		{name: "creation fails", creation: `{"state":"failed"}`, wantErr: "failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			deploymentPolled := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sites"):
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte(`{"job_id":"create-1","site":"app","template":"node"}`))
+				case r.URL.Path == "/api/v1/jobs/create-1":
+					_, _ = w.Write([]byte(test.creation))
+				case r.URL.Path == "/api/v1/jobs/deploy-1":
+					deploymentPolled = true
+					_, _ = w.Write([]byte(test.deployment))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			var output bytes.Buffer
+			args := []string{"--site", "app", "--template", "node", "--domain", "app.example.test", "--node-version", "22.11.0", "--port", "3000", "--backend", "http://127.0.0.1:3000", "--wait"}
+			err := createSite(stepanel.New(server.URL, "test-token"), context.Background(), args, nil, &output)
+			if test.wantErr == "" && err != nil {
+				t.Fatalf("createSite: %v", err)
+			}
+			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("createSite error = %v, want %q", err, test.wantErr)
+			}
+			if deploymentPolled != test.wantPolling {
+				t.Fatalf("deployment polled = %v, want %v", deploymentPolled, test.wantPolling)
+			}
+		})
+	}
+}
+
+func TestSiteCreateRejectsUnknownTemplate(t *testing.T) {
+	err := createSite(stepanel.New("http://127.0.0.1:1", "test-token"), context.Background(), []string{"--site", "app", "--template", "cobol"}, nil, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "unsupported --template") {
+		t.Fatalf("err = %v", err)
+	}
+}
