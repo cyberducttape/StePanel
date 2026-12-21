@@ -92,6 +92,21 @@ remain queued. None of these pending runs is evidence of a pass. External
 connectivity and production recovery/capacity certification remain open;
 production is **NO-GO**.
 
+**Rocky KVM account-recovery run (2026-12-21 18:27 UTC):** The local Rocky 9
+KVM install phase passed 24 smoke/matrix checks in 1,635 seconds. The account
+interruption smoke passed all deterministic lifecycle phases, 20 confirmed
+random SIGKILL interruptions, NSS/site inventory failures, mount and placement
+races, foreign-account protections, and the newly added replacement-group and
+replacement-home cases. The full recovery matrix was disabled for this
+focused run; Python 3.12/3.13 runtime migration was unavailable, and this one
+host does not close repeated recovery or platform coverage. See the
+[run report](./lab-results/2026-12-21-rocky-account-replacement-6d4e2994.md).
+Reviewing the run also found that the local KVM harness copied two untracked
+host directories into its guest source archive. The packager now archives
+committed files plus tracked edits only; its regression test passed locally.
+The host run predates that harness fix and is recorded with this limitation.
+The change does not close the queued hosted matrices or production **NO-GO**.
+
 **Large-capacity diagnostic follow-up (2026-12-21 17:44 UTC):** Inspection of
 the raw artifact from the failed 500-site run
 [50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
