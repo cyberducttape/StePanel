@@ -14,99 +14,62 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest source and hosted evidence (2026-12-21, product source `666accb7`,
-current harness/documentation source `9565e4a7`):** `666accb7` contains the
-Apache staging-auth permission fix and the Caddy migration compatibility
-adjustment. Follow-up `9565e4a7` changes the migration smoke to probe Caddy
-directly over HTTPS and verify the migrated auth identity/hash; it also
-records current evidence here. CI integration
-[50723679422](https://github.com/cyberducttape/StePanel/actions/runs/50723679422),
-CodeQL
-[50723679353](https://github.com/cyberducttape/StePanel/actions/runs/50723679353),
-Edge binary publication
-[50725694398](https://github.com/cyberducttape/StePanel/actions/runs/50725694398),
-and release evidence
-[50726929004](https://github.com/cyberducttape/StePanel/actions/runs/50726929004)
-passed. The single Ubuntu 24.04/Caddy/MariaDB installed-host smoke
-[50722925957](https://github.com/cyberducttape/StePanel/actions/runs/50722925957)
-passed on `707aef52`, which has the same product code as `666accb7`; this is
-Caddy-profile evidence and does not exercise Apache-to-Caddy migration. The
-six-host run on `666accb7`
-[50727544692](https://github.com/cyberducttape/StePanel/actions/runs/50727544692)
-passed five combinations but failed the Ubuntu 24.04/Apache shard: after
-authorized migration Caddy was active, but the authenticated customer probe
-returned HTTP 401. The focused migration rerun documented below passes, but the
-six-host matrix still needs to finish on current source.
+**Latest source and hosted evidence (2026-12-21 10:54 UTC):** Product code
+is `666accb7`; migration-test follow-up `9565e4a7` changed the installed
+probe to verify Caddy directly over HTTPS. The latest commit `a2ca6087` changes
+capacity diagnostics only and reports whether CPU, memory, and I/O pressure
+stall data are available. The complete Go suite passed locally on `a2ca6087`
+with Go 1.26.12 after setting `TMPDIR=/run/user/1000`; this avoids this host's
+`/tmp` quota and keeps Unix socket test paths within the kernel limit.
 
-The current-source N-1 upgrade
-[50727548519](https://github.com/cyberducttape/StePanel/actions/runs/50727548519),
-passed all eight v0.6.0/v0.7.0 container and QEMU scenarios. The first
-iteration of the current-source 20-repeat recovery cohort
-[50727613431](https://github.com/cyberducttape/StePanel/actions/runs/50727613431)
-failed on the same Ubuntu/Apache migration check; the other five host shards
-passed that iteration. A 500-site KVM capacity run
-[50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977),
-failed after the 10-minute measured workload: five PHP requests timed out at
-15 seconds outside the planned panel restart window. The static probe had zero
-errors, MariaDB-backed PHP reported 3,152 committed writes and zero write
-failures, and sampled PHP-FPM metrics showed no saturated pool or listen
-queue. The artifact records disk write-await up to 994 ms and CPU near 100%
-for parts of the run, but does not establish a single cause. This is a real
-capacity failure, not certified capacity evidence. A latest-source rerun
+The six-host installation matrix
+[50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
+completed successfully on source `f49c16e3`, with the same product code as
+`a2ca6087`. Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 each passed with
+Apache and Caddy. Every artifact records a successful userctl interruption
+smoke, one recovery-matrix iteration, and a database-backed installed
+WordPress recovery proof; observed recovery times ranged from 3.896 to 8.813
+seconds. The Ubuntu/Apache artifact confirms default upgrade/install behavior
+preserved Apache, explicit Apache-to-Caddy migration served the customer route,
+and an intentionally failed reverse migration restored Caddy, its environment,
+routing, and the customer response. This closes the six-host one-iteration
+installation matrix and focused migration/rollback smoke. It does not close
+repeated recovery, external login, or other platform and workload gates.
+
+The current-source N-1 upgrade matrix
+[50777828391](https://github.com/cyberducttape/StePanel/actions/runs/50777828391)
+is still running; container and QEMU cases have started, but the complete
+matrix has no final result yet. The 20-repeat six-host recovery cohort
+[50777012043](https://github.com/cyberducttape/StePanel/actions/runs/50777012043)
+is also still running its first iteration, so no repeat certification is
+claimed. The ext4 quota install
+[50777911807](https://github.com/cyberducttape/StePanel/actions/runs/50777911807)
+is in progress and the XFS run
+[50777917372](https://github.com/cyberducttape/StePanel/actions/runs/50777917372)
+is pending.
+
+The previous 500-site KVM profile
+[50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
+failed after five PHP requests timed out at 15 seconds outside the planned
+panel restart window. The static probe had zero errors and MariaDB-backed PHP
+reported 3,152 committed writes with no write failures. Sampled PHP-FPM metrics
+showed no saturated pool or listen queue. Disk write-await peaked at 994 ms and
+CPU approached 100% during parts of the run; the artifact does not establish a
+single cause. The latest-product-source KVM rerun
 [50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
-has been queued to establish whether it reproduces. A follow-up smoke change
-now probes Caddy directly over HTTPS and asserts the exact auth identity and
-hash were carried into the migrated route; shell syntax and ShellCheck passed
-locally, and the installed-host run succeeded. Older-source capacity and
-recovery runs do not close current-source gates. On `9565e4a7`, documentation checks
-[50770559718](https://github.com/cyberducttape/StePanel/actions/runs/50770559718)
-passed. The documentation-only follow-up `e229dc87` also passed CodeQL
-[50770954734](https://github.com/cyberducttape/StePanel/actions/runs/50770954734)
-and documentation checks
-[50770954639](https://github.com/cyberducttape/StePanel/actions/runs/50770954639).
+is in progress. The production capacity gate remains open until its result is
+reviewed and the capacity envelope is repeatable.
+
 CI integration
 [50770559823](https://github.com/cyberducttape/StePanel/actions/runs/50770559823)
-passed all jobs, including race shards. The focused Ubuntu/Apache installed-host rerun
+passed all jobs, including race shards, on `9565e4a7` product-equivalent
+source. The focused Ubuntu/Apache migration run
 [50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460)
-and push-triggered Ubuntu/Caddy smoke
+and Caddy run
 [50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639)
-were still running. A local reproduction with the release Caddy binary and an
-Apache-style `$2y$` hash confirmed the harness cause: curl following Caddy's
-HTTP-to-HTTPS redirect returned 401, while the same credentials sent directly
-to HTTPS returned 200. This establishes that the earlier migration failure
-was in the probe's redirect behavior; the installed-host run still needs to
-prove the migrated route works in the full installer transaction. On the
-documentation-only follow-up `f49c16e3`, CodeQL
-[50775084696](https://github.com/cyberducttape/StePanel/actions/runs/50775084696),
-documentation checks
-[50775084814](https://github.com/cyberducttape/StePanel/actions/runs/50775084814),
-and release-evidence generation
-[50775226199](https://github.com/cyberducttape/StePanel/actions/runs/50775226199)
-passed. The later exact-code Ubuntu 24.04/Caddy installed-host smoke
-[50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639)
-also passed. Its uploaded diagnostics record a successful WordPress database
-outage and recovery proof (4.374 s), fail-closed account inventory checks, and
-safe rollback after an occupied Python application port. It is Caddy-profile
-evidence and does not exercise Apache-to-Caddy migration. The focused Ubuntu
-24.04/Apache installed-host smoke
-[50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460)
-also passed. Its uploaded diagnostics confirm that the authorized migration
-preserved the exact Apache staging-auth identity and hash in the Caddy route,
-kept the customer route protected and serving, and disabled Apache. A
-deliberately failed reverse migration restored the original environment,
-Caddy configuration, customer route, active service, and customer response.
-That run also passed the randomized account-interruption smoke and installed
-WordPress database recovery proof (6.537 s). This closes the focused
-Ubuntu/Apache migration and rollback smoke on code identical to this source;
-the six-host installation matrix
-[50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
-was still running. The 500-site KVM profile
-[50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
-failed with five PHP request timeouts; the latest-source rerun
-[50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
-is queued. These checks are not complete results. Public DNS, trusted
-external HTTPS/login, repeat recovery reliability, and a measured capacity
-envelope remain unproven. Production remains **NO-GO**.
+also passed with the same product code. Public DNS, trusted external
+HTTPS/login, repeated recovery reliability, quota evidence, and measured
+capacity remain open; production is **NO-GO**.
 
 **Latest repository and hosted evidence (2026-12-20):** On source
 `3c2e66c5`, the local repository production gate passed with Go 1.26.12: the
