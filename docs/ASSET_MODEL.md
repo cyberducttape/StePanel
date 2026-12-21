@@ -20,6 +20,11 @@ This embeds:
 - `web/index.html` - Main dashboard
 - `web/static/*.css` - Stylesheets (app.css, import.css, workspace.css)
 - `web/static/*.js` - Client scripts (nav.js, sites.js, dashboard.js, etc.)
+  - The site workspace is `sites.js` plus the `sites-*.js` scripts it
+    builds on. Pages load `sites-kit.js` first, then `sites-wordpress.js`,
+    `sites-recovery.js`, `sites-hosting.js`, `sites-operations.js`, and
+    `sites-overview.js`, then `sites.js`; a script loaded out of order throws
+    when it reads a name that is not registered yet.
 
 ## Installation Behavior
 
