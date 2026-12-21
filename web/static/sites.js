@@ -3411,6 +3411,10 @@ function wordpressPasswordResetForm(site, ctx) {
     const templateSelect = createForm.elements.template;
     const siteKindSelect = createForm.elements.kind;
     const wordpressFields = createForm.querySelector('#wordpressCreateFields');
+    // Git and Node templates (operator dashboard only) queue a deployment
+    // behind the creation job.
+    const deploymentFieldsets = { git: createForm.querySelector('#gitCreateFields'), node: createForm.querySelector('#nodeCreateFields') };
+    const deploymentRequired = { git: ['repository'], node: ['node_version', 'port', 'backend'] };
     if (wordpressFields && publicIPv4 && !isAdministrator) {
       const publicIPv4Status = el('output', { role: 'status', 'aria-live': 'polite' });
       wordpressFields.append(el('p', { className: 'import-note' }, [
@@ -3685,7 +3689,13 @@ function wordpressPasswordResetForm(site, ctx) {
       const automaticAddon = kind === '' && !isAdministrator && currentActiveSiteCount > 0;
       const placementNeedsDomain = explicitAddon || automaticAddon;
       if (wordpressFields) wordpressFields.hidden = !wordpress;
-      domainInput.required = wordpress || placementNeedsDomain;
+      Object.entries(deploymentFieldsets).forEach(([name, fieldset]) => {
+        if (!fieldset) return;
+        const selected = templateSelect.value === name;
+        fieldset.hidden = !selected;
+        deploymentRequired[name].forEach((field) => { if (createForm.elements[field]) createForm.elements[field].required = selected; });
+      });
+      domainInput.required = wordpress || templateSelect.value === 'node' || placementNeedsDomain;
       if (domainHint) {
         domainHint.textContent = wordpress
           ? 'Enter only the domain, such as example.com, without https:// or a path. Before creating WordPress, make sure the domain points to this server and web traffic is allowed.'
@@ -3747,7 +3757,12 @@ function wordpressPasswordResetForm(site, ctx) {
       }
       createStatus.textContent = `Queuing ${site}…`;
       let queued = null;
-      const createRequest = { site, template, ...placement, ...wordpress };
+      const deployment = template === 'git'
+        ? { repository: optional('repository'), ...(optional('ref') ? { ref: optional('ref') } : {}) }
+        : template === 'node'
+          ? { node_version: optional('node_version'), port: Number(optional('port')), backend: optional('backend') }
+          : {};
+      const createRequest = { site, template, ...placement, ...wordpress, ...deployment };
       try {
         const operation = await api.postOperation('/api/sites', createRequest);
         // The customer confirms the password was saved before starting this
@@ -3794,6 +3809,24 @@ function wordpressPasswordResetForm(site, ctx) {
             el('a', { href: workspaceHash(site, 'backups') }, 'Review backups'),
             document.createTextNode('.'),
           );
+        } else if (queued.deployment_job_id) {
+          createStatus.textContent = `${site} exists. Deploying ${template === 'git' ? 'the repository' : 'the Node.js application'}…`;
+          const deploymentJob = await window.StepanelJobs.wait(queued.deployment_job_id);
+          if (deploymentJob.state === 'completed') {
+            createStatus.replaceChildren(
+              document.createTextNode(template === 'git' ? `${site} is ready and the repository is deployed. To connect a domain, open ` : `${site} is ready and the Node.js application is deployed. Check its route in `),
+              el('a', { href: workspaceHash(site, 'domains') }, 'Domains'),
+              document.createTextNode('.'),
+            );
+          } else {
+            createStatus.replaceChildren(
+              document.createTextNode(`${site} was created, but its deployment did not finish (${deploymentJob.state}).${deploymentJob.error ? ` ${deploymentJob.error}.` : ''} Review `),
+              el('a', { href: '#jobs' }, 'Recent jobs'),
+              document.createTextNode(', then deploy again from the site.'),
+            );
+          }
+        } else if (queued.deployment_error) {
+          createStatus.textContent = `${site} is ready. ${queued.deployment_error}`;
         } else {
           createStatus.replaceChildren(
             document.createTextNode(`${site} is ready. `),

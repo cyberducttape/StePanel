@@ -1765,8 +1765,10 @@ These items do not silently become release claims. They are tracked separately:
 
 - Reversible site suspend/resume with reason, audit event, and capability
   reporting. Implemented for Caddy and Apache (ADR-0008; `site_suspension.go`,
-  `site_suspension_test.go`); installed-host evidence and the operator UI are
-  open.
+  `site_suspension_test.go`). The operator UI is implemented: the site list
+  marks suspended sites and each site's Settings tab suspends, resumes, and
+  retries with a recorded reason (`web/static/sites.js`). Installed-host
+  evidence is open.
 - First-class blank PHP, WordPress, Git, and Node site creation workflows.
   Blank PHP sites: implemented (`POST /api/sites`, durable `site.create` job,
   `site_creation_test.go`). WordPress sites: implemented (`"template":
