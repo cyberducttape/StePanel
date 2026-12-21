@@ -14,21 +14,24 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest source and hosted evidence (2026-12-21 15:50 UTC):** The latest
+**Latest source and hosted evidence (2026-12-21 15:55 UTC):** The latest
 application change is `295e09d4`. It fixes the observed Python application rollback race where
 systemd can unload a disabled unit between the `LoadState` query and
 `reset-failed`. A regression test covers that transition and confirms that a
 reset failure is still fatal when the unit remains loaded. The focused test
-passed locally. ShellCheck is not installed in this workspace; exact-source CI
-is queued and must provide that check.
+passed locally; ShellCheck 0.11.0 and `bash -n` passed using the cached
+containerized ShellCheck tool.
 
-CI integration
-[50838354401](https://github.com/cyberducttape/StePanel/actions/runs/50838354401),
+Exact-source CI integration
+[50839495663](https://github.com/cyberducttape/StePanel/actions/runs/50839495663),
+CodeQL
+[50839495591](https://github.com/cyberducttape/StePanel/actions/runs/50839495591),
+and the previous CI integration run
+[50838354401](https://github.com/cyberducttape/StePanel/actions/runs/50838354401)
+are queued for commits containing `295e09d4` and its test follow-up. The
 installation smoke
 [50838354293](https://github.com/cyberducttape/StePanel/actions/runs/50838354293),
-and CodeQL
-[50838354337](https://github.com/cyberducttape/StePanel/actions/runs/50838354337)
-are queued for `295e09d4`. The previous CI integration run
+was dispatched on `295e09d4`. The previous successful CI integration run
 [50781276119](https://github.com/cyberducttape/StePanel/actions/runs/50781276119)
 completed successfully on `a2ca6087`, including Go tests, UI E2E, and sharded
 race tests; it does not validate the current rollback fix.
