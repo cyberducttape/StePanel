@@ -56,13 +56,13 @@ passed. The documentation-only follow-up `e229dc87` also passed CodeQL
 [50770954734](https://github.com/cyberducttape/StePanel/actions/runs/50770954734)
 and documentation checks
 [50770954639](https://github.com/cyberducttape/StePanel/actions/runs/50770954639).
-The focused Ubuntu/Apache installed-host rerun
+CI integration
+[50770559823](https://github.com/cyberducttape/StePanel/actions/runs/50770559823)
+passed all jobs, including race shards. The focused Ubuntu/Apache installed-host rerun
 [50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460)
-and CI integration
-[50770559823](https://github.com/cyberducttape/StePanel/actions/runs/50770559823),
-were running at this update. The push-triggered Ubuntu/Caddy smoke
+and push-triggered Ubuntu/Caddy smoke
 [50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639)
-was still queued. Public DNS, trusted external HTTPS/login, repeat recovery
+were still running. Public DNS, trusted external HTTPS/login, repeat recovery
 reliability, and a measured capacity envelope remain unproven. Production
 remains **NO-GO**.
 
