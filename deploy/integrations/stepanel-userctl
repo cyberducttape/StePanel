@@ -82,8 +82,12 @@ account_mount_namespace_self_test() {
   rm -rf -- "$work"
 }
 
+stepanel_root_account_home_remove() {
+  /usr/local/sbin/stepanel-root account-home-remove "$@"
+}
+
 remove_journaled_home() {
-  local user=$1 record passwd_line snapshot_user uid gid home_identity device inode home
+  local user=$1 record passwd_line snapshot_user account_uid account_gid home_identity home_owner owner_uid owner_gid device inode home
   home="$stepanel_home_root/$user"
   [[ -e $home || -L $home ]] || return 0
   account_deletion_marker "$user" || {
@@ -92,16 +96,18 @@ remove_journaled_home() {
   }
   record=$(cat -- "$account_creation_markers/$user") || return 1
   passwd_line=$(sed -n '2p' <<<"$record")
-  IFS=: read -r snapshot_user _ uid gid _ _ _ <<<"$passwd_line"
+  IFS=: read -r snapshot_user _ account_uid account_gid _ _ _ <<<"$passwd_line"
   home_identity=$(sed -n '4p' <<<"$record")
-  [[ $snapshot_user == "$user" && $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ &&
-     $home_identity =~ ^[0-9]+:[0-9]+$ ]] || {
+  home_owner=$(sed -n '5p' <<<"$record")
+  IFS=: read -r owner_uid owner_gid <<<"$home_owner"
+  [[ $snapshot_user == "$user" && $account_uid =~ ^[0-9]+$ && $account_gid =~ ^[0-9]+$ &&
+     $home_identity =~ ^[0-9]+:[0-9]+$ && $owner_uid =~ ^[0-9]+$ && $owner_gid =~ ^[0-9]+$ ]] || {
     echo "home $home has an incomplete or invalid deletion identity snapshot" >&2
     return 1
   }
   device=${home_identity%%:*}
   inode=${home_identity#*:}
-  /usr/local/sbin/stepanel-root account-home-remove "$user" "$uid" "$gid" "$device" "$inode"
+  stepanel_root_account_home_remove "$user" "$owner_uid" "$owner_gid" "$device" "$inode"
 }
 
 # account_sites USER lists the sites whose location record names USER.
@@ -150,7 +156,7 @@ account_creation_marker() {
 # begin_account_creation USER [delete] records the current lifecycle phase
 # durably before any change to the Unix identity or home.
 begin_account_creation() {
-  local marker="$account_creation_markers/$1" nonce current entry group home_identity passwd_entries group_entries
+  local marker="$account_creation_markers/$1" nonce current entry group home_identity home_owner home_metadata home_device home_inode home_uid home_gid passwd_entries group_entries
   [[ ! -L $account_creation_markers ]] || { echo 'the account creation marker directory is unsafe' >&2; exit 1; }
   install -d -m 0700 -o root -g root "$account_creation_markers"
   [[ ! -L $marker ]] || { echo "the creation marker for $1 is unsafe" >&2; exit 1; }
@@ -184,12 +190,19 @@ begin_account_creation() {
     fi
     home="$stepanel_home_root/$1"
     if [[ -d $home && ! -L $home ]]; then
-      home_identity=$(stat -c '%d:%i' -- "$home") || return 1
-      [[ $home_identity =~ ^[0-9]+:[0-9]+$ ]] || return 1
+      home_metadata=$(stat -c '%d:%i:%u:%g' -- "$home") || return 1
+      # Split the stable four-field stat result without resolving the path a
+      # second time; the home-owner snapshot lets recovery safely handle a
+      # partially provisioned root-owned home as well as a finished account.
+      IFS=: read -r home_device home_inode home_uid home_gid <<<"$home_metadata"
+      home_identity="$home_device:$home_inode"
+      home_owner="$home_uid:$home_gid"
+      [[ $home_identity =~ ^[0-9]+:[0-9]+$ && $home_owner =~ ^[0-9]+:[0-9]+$ ]] || return 1
     else
       home_identity=absent
+      home_owner=absent
     fi
-    if ! printf 'delete\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" > "$marker.tmp"; then
+    if ! printf 'delete\n%s\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" "$home_owner" > "$marker.tmp"; then
       rm -f -- "$marker.tmp" || true
       echo "could not write account deletion journal for $1" >&2
       return 1
@@ -313,7 +326,7 @@ account_snapshot_contains() {
 # complete passwd entry. Older empty markers retain their stricter group and
 # home checks in partial_account_removable.
 account_journal_identity_valid() {
-  local user=$1 record entry comment token expected expected_group expected_gid home home_identity current_group group_by_gid passwd_entries group_entries inventory_status
+  local user=$1 record entry comment token expected expected_group expected_gid home home_identity home_owner current_group group_by_gid passwd_entries group_entries inventory_status
   account_creation_marker "$user" || return 0
   record=$(cat -- "$account_creation_markers/$user") || return 1
   if [[ $record =~ ^create\ (reserved|group-pending|group-created|user-pending|user-created|locked|provisioning|verified)\ ([0-9]+)\ ([0-9a-f]{32})$ ]]; then
@@ -353,7 +366,10 @@ account_journal_identity_valid() {
     expected=$(sed -n '2p' <<<"$record")
     expected_group=$(sed -n '3p' <<<"$record")
     home_identity=$(sed -n '4p' <<<"$record")
-    [[ $expected == *:* && ( $expected_group == missing || $expected_group == *:* ) && ( $home_identity == absent || $home_identity =~ ^[0-9]+:[0-9]+$ ) ]] || {
+    home_owner=$(sed -n '5p' <<<"$record")
+    [[ $expected == *:* && ( $expected_group == missing || $expected_group == *:* ) &&
+       ( ( $home_identity == absent && ( -z $home_owner || $home_owner == absent ) ) ||
+         ( $home_identity =~ ^[0-9]+:[0-9]+$ && $home_owner =~ ^[0-9]+:[0-9]+$ ) ) ]] || {
       echo "account $user has an ambiguous legacy deletion journal; operator verification is required" >&2
       return 1
     }
@@ -367,7 +383,9 @@ account_journal_identity_valid() {
     fi
     home="$stepanel_home_root/$user"
     if [[ -e $home || -L $home ]]; then
-      [[ $home_identity != absent && -d $home && ! -L $home && $(stat -c '%d:%i' -- "$home") == "$home_identity" ]] || {
+      [[ $home_identity =~ ^[0-9]+:[0-9]+$ && -d $home && ! -L $home &&
+         $(stat -c '%d:%i' -- "$home") == "$home_identity" &&
+         $(stat -c '%u:%g' -- "$home") == "$home_owner" ]] || {
         echo "home $home does not match its deletion journal; operator verification is required" >&2
         return 1
       }

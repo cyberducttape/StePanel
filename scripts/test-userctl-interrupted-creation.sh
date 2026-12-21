@@ -29,6 +29,8 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^account_primary_gid_exists\(\) \{/,/^\}/
      /^home_mounts\(\) \{/,/^\}/
      /^refuse_mounted\(\) \{/,/^\}/
+     /^stepanel_root_account_home_remove\(\) \{/,/^\}/
+     /^remove_journaled_home\(\) \{/,/^\}/
      /^remove_partial_account\(\) \{/,/^\}/
      /^repair_interrupted_creation\(\) \{/,/^\}/
      /^remove_deleted_home\(\) \{/,/^\}/
@@ -38,11 +40,22 @@ awk '/^account_sites\(\) \{/,/^\}/
      /^complete_account_deletion\(\) \{/,/^\}/' "$helper" > "$work/functions.sh"
 for name in account_sites account_creation_marker begin_account_creation advance_account_creation account_deletion_marker account_snapshot_contains account_journal_identity_valid finish_account_creation login_defs_min verify_account_provisioned account_select_private_gid account_passwd_inventory account_group_inventory \
   partial_account_removable partial_group_removable account_primary_gid_exists home_mounts refuse_mounted remove_partial_account repair_interrupted_creation \
-  remove_deleted_home account_deletion_remains account_quota_device_for_path retire_deleted_account_quota complete_account_deletion; do
+  stepanel_root_account_home_remove remove_journaled_home remove_deleted_home account_deletion_remains account_quota_device_for_path retire_deleted_account_quota complete_account_deletion; do
   grep -q "^$name()" "$work/functions.sh" || fail "$name was not found in stepanel-userctl"
 done
 # shellcheck source=/dev/null
 . "$work/functions.sh"
+
+# The account-home implementation is tested in Go. This test exercises the
+# journal-to-helper arguments while keeping every deletion inside its temp
+# fixture.
+stepanel_root_account_home_remove() {
+  local user=$1 owner_uid=$2 owner_gid=$3 device=$4 inode=$5
+  [[ $stepanel_home_root == "$work/home" && $user =~ ^[a-z_][a-z0-9_-]{0,31}$ &&
+     $owner_uid =~ ^[0-9]+$ &&
+     $owner_gid =~ ^[0-9]+$ && $device =~ ^[0-9]+$ && $inode =~ ^[0-9]+$ ]] || return 1
+  rm -rf -- "${stepanel_home_root:?}/${user:?}"
+}
 
 # Model trusted root-owned registry metadata while keeping these tests
 # unprivileged. Real content, type, link and mode checks still run.
@@ -60,6 +73,12 @@ stub_stat() {
     printf '0:%s\n' "$(command stat -c %a -- "${*: -1}")"
   elif [[ ${1:-} == -c && ${2:-} == '%u' ]]; then
     printf '%s\n' "$owner"
+  elif [[ ${1:-} == -c && ${2:-} == '%u:%g' ]]; then
+    printf '%s:%s\n' "$owner" "$owner"
+  elif [[ ${1:-} == -c && ${2:-} == '%d:%i:%u:%g' ]]; then
+    local device_inode
+    device_inode=$(command stat -c '%d:%i' -- "${*: -1}") || return 1
+    printf '%s:%s:%s:%s\n' "${device_inode%%:*}" "${device_inode#*:}" "$owner" "$owner"
   else
     command stat "$@"
   fi
@@ -382,6 +401,17 @@ remove_deleted_home acct
 unset -f stat
 install_registry_stat
 [[ ! -e $stepanel_home_root/acct ]] || fail 'journaled original residual home was not removed'
+# A partially provisioned root-owned home is removable only when that exact
+# owner, device, and inode were recorded before deletion began.
+reset; partial acct; mkdir -p "$stepanel_home_root/acct/public_html"; marker acct
+stat() { stub_stat 0 "$@"; }
+begin_account_creation acct delete
+[[ $(sed -n '5p' "$account_creation_markers/acct") == '0:0' ]] || fail 'deletion journal did not retain the root-owned home identity'
+: > "$passwd_db"; : > "$group_db"
+remove_deleted_home acct
+unset -f stat
+install_registry_stat
+[[ ! -e $stepanel_home_root/acct ]] || fail 'the journaled root-owned partial home was not removed'
 # A home that is a link, a file, or a directory a live user owns stays, and
 # so does the marker: the deletion is reported unfinished, never complete.
 reset; stage_legacy_delete_marker acct; mkdir "$work/target"; ln -s "$work/target" "$stepanel_home_root/acct"
@@ -580,10 +610,10 @@ done
 # account-delete refuses a home with mounted storage before it commits to
 # the deletion, and checks again right before removing it (STP-1211-021).
 (( $(grep -n -m1 'refuse_mounted "$home" || exit 1' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete commits to deleting a home before checking it for mounts'
-grep -q 'refuse_mounted "$home" || exit 1' <<<"$(grep -B1 'rm -rf --one-file-system -- "$home"' <<<"$delete")" || fail 'account-delete removes the home without checking it for mounts right before'
+grep -q 'refuse_mounted "$home" || exit 1' <<<"$(grep -B1 'remove_journaled_home "$user" || exit 1' <<<"$delete")" || fail 'account-delete removes the home without checking it for mounts right before'
 grep -q '^stepanel_mountinfo=/proc/self/mountinfo$' "$helper" || fail 'the mount table is not read from the kernel'
 # account-delete commits to the deletion before it removes anything.
-(( $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'rm -rf' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete removes the home before recording its deletion marker'
+(( $(grep -n -m1 'begin_account_creation "$user" delete' <<<"$delete" | cut -d: -f1) < $(grep -n -m1 'remove_journaled_home "$user"' <<<"$delete" | cut -d: -f1) )) || fail 'account-delete removes the home before recording its deletion marker'
 
 
 echo 'userctl interrupted-creation contract passed'

@@ -135,7 +135,7 @@ stage_account_phase() {
   fail "unknown account lifecycle phase $phase"
 }
 deletion_marker() {
-  local user=$1 entry group home_identity
+  local user=$1 entry group home_metadata home_identity home_owner home_device home_inode home_uid home_gid
   entry=$(getent passwd "$user") || fail "cannot snapshot $user before staging interrupted deletion"
   if group=$(getent group "$user"); then
     :
@@ -143,12 +143,16 @@ deletion_marker() {
     group=missing
   fi
   if [[ -d $home_root/$user && ! -L $home_root/$user ]]; then
-    home_identity=$(stat -c '%d:%i' -- "$home_root/$user") || fail "cannot snapshot $user home"
+    home_metadata=$(stat -c '%d:%i:%u:%g' -- "$home_root/$user") || fail "cannot snapshot $user home"
+    IFS=: read -r home_device home_inode home_uid home_gid <<<"$home_metadata"
+    home_identity="$home_device:$home_inode"
+    home_owner="$home_uid:$home_gid"
   else
     home_identity=absent
+    home_owner=absent
   fi
   install -d -m 0700 -o root -g root "$markers"
-  printf 'delete\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" > "$markers/$user"
+  printf 'delete\n%s\n%s\n%s\n%s\n' "$entry" "$group" "$home_identity" "$home_owner" > "$markers/$user"
 }
 # password_state USER prints L (locked) or P (usable); EL prints LK and PS.
 password_state() { passwd -S "$1" | awk '{ print substr($2, 1, 1) }'; }
