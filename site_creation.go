@@ -347,6 +347,10 @@ type durableSiteCreationRequest struct {
 	// Deployment is the git or node template's deployment, queued by the
 	// creation job before it commits (site_creation_deployment.go).
 	Deployment *siteCreationDeploymentPlan `json:"deployment,omitempty"`
+	// Committing is written just before the creation commits. A retry of
+	// the same job whose site exists uses it to recognize its own committed
+	// creation and return the recorded result.
+	Committing *siteCreationCheckpoint `json:"committing,omitempty"`
 }
 
 // siteCreationRequestDigest is the SHA-256 of the normalized creation
@@ -847,6 +851,12 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 	if exists, err := a.siteExists(req.Site); err != nil {
 		return nil, fmt.Errorf("inspect site: %w", err)
 	} else if exists {
+		// An earlier attempt of this job may have committed and then lost
+		// its worker before the job was marked completed.
+		if output, ok := a.committedSiteCreationResult(req); ok {
+			creationCompleted = true
+			return output, nil
+		}
 		return nil, fmt.Errorf("site %q already exists", req.Site)
 	}
 	// A new site never inherits webhook authorization left under its name
@@ -1065,15 +1075,36 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 	if err := operationCtx.Err(); err != nil {
 		return nil, err
 	}
+	rootIdentity, err := siteRootIdentity(a.Config, req.Site)
+	if err != nil {
+		return nil, fmt.Errorf("record the new site's identity: %w", err)
+	}
 	if req.Deployment != nil {
 		// Queued before the commit, so a deployment that cannot be queued
-		// rolls the creation back. It names this job and runs only once
-		// this job has completed.
-		deploymentJob, err := a.queueSiteCreationDeployment(item.ID, req.Site, req.Template, req.Deployment)
+		// rolls the creation back. It names this job and the new site root,
+		// and runs only once this job has completed and that root is still
+		// the site's.
+		deploymentJob, err := a.queueSiteCreationDeployment(item.ID, req.Site, req.Template, rootIdentity, req.Deployment)
 		if err != nil {
 			return nil, fmt.Errorf("queue the site's deployment: %w", err)
 		}
 		result.DeploymentJobID = deploymentJob.ID
+	}
+	output, err := json.Marshal(result)
+	if err != nil {
+		return nil, fmt.Errorf("encode site creation result: %w", err)
+	}
+	if item.LeaseToken != "" {
+		// Unleased invocations (tooling and unit tests) cannot be retried by
+		// a worker and have no claim to checkpoint.
+		req.Committing = &siteCreationCheckpoint{TransactionID: txn.ID, RootIdentity: rootIdentity, Result: output}
+		checkpoint, err := json.Marshal(req)
+		if err != nil {
+			return nil, fmt.Errorf("encode site creation checkpoint: %w", err)
+		}
+		if err := a.Jobs.UpdateClaimPayload(item.ID, item.LeaseToken, checkpoint); err != nil {
+			return nil, fmt.Errorf("record site creation checkpoint: %w", err)
+		}
 	}
 	if err := txn.Commit(); err != nil {
 		return nil, fmt.Errorf("commit site creation transaction: %w", err)
@@ -1084,5 +1115,5 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 		a.MetadataCache.InvalidateSite(req.Site)
 	}
 	creationCompleted = true
-	return json.Marshal(result)
+	return output, nil
 }

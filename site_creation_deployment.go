@@ -8,11 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
+	"github.com/cyberducttape/StePanel/internal/recovery"
 )
 
 // Git and Node site templates create a site and then deploy into it.
@@ -304,7 +308,10 @@ func (a *App) siteCreationDeploymentPlanFor(r *http.Request, site, template, ten
 // queueSiteCreationDeployment queues a creation job's planned deployment,
 // naming the creation job as the parent that must complete first. It is
 // idempotent across attempts of the same creation job.
-func (a *App) queueSiteCreationDeployment(creationJobID, site, template string, plan *siteCreationDeploymentPlan) (Job, error) {
+func (a *App) queueSiteCreationDeployment(creationJobID, site, template, rootIdentity string, plan *siteCreationDeploymentPlan) (Job, error) {
+	if rootIdentity == "" {
+		return Job{}, errors.New("the new site root's identity is required")
+	}
 	if plan == nil || plan.Kind == "" || plan.Kind != siteCreationDeploymentKind(template) {
 		return Job{}, fmt.Errorf("the %s template's deployment plan is missing or invalid", template)
 	}
@@ -316,14 +323,14 @@ func (a *App) queueSiteCreationDeployment(creationJobID, site, template string, 
 		if err = json.Unmarshal(plan.Payload, &operation); err != nil || operation.Operation != "git.deploy" || operation.Site != site {
 			return Job{}, errors.New("the Git deployment plan does not match the site")
 		}
-		operation.RequiresJob = creationJobID
+		operation.RequiresJob, operation.RequiresSiteRoot = creationJobID, rootIdentity
 		payload, err = json.Marshal(operation)
 	case "node.deployment":
 		var deployment nodeDeploymentRequest
 		if err = json.Unmarshal(plan.Payload, &deployment); err != nil || deployment.Site != site {
 			return Job{}, errors.New("the Node deployment plan does not match the site")
 		}
-		deployment.RequiresJob = creationJobID
+		deployment.RequiresJob, deployment.RequiresSiteRoot = creationJobID, rootIdentity
 		payload, err = json.Marshal(deployment)
 	}
 	if err != nil {
@@ -335,10 +342,15 @@ func (a *App) queueSiteCreationDeployment(creationJobID, site, template string, 
 
 // requireCompletedSiteCreation is the deployment side of the dependency: a
 // deployment queued by a creation job runs only if that job completed and
-// created this site. It returns nil when no parent is named.
-func (a *App) requireCompletedSiteCreation(parentJobID, site string) error {
+// the site root it created is still the site's, so a site deleted and
+// created again in the meantime is never deployed into. It returns nil when
+// no parent is named.
+func (a *App) requireCompletedSiteCreation(parentJobID, site, rootIdentity string) error {
 	if parentJobID == "" {
 		return nil
+	}
+	if rootIdentity == "" {
+		return doNotRetry(errors.New("the deployment does not name the site root its creation made"))
 	}
 	parent, found, err := a.Jobs.GetWithError(parentJobID)
 	if err != nil {
@@ -350,5 +362,61 @@ func (a *App) requireCompletedSiteCreation(parentJobID, site string) error {
 	if parent.State != "completed" {
 		return doNotRetry(fmt.Errorf("the site creation this deployment depends on did not complete (%s); the deployment was not run", parent.State))
 	}
+	current, err := siteRootIdentity(a.Config, site)
+	if err != nil {
+		return doNotRetry(fmt.Errorf("inspect the site root this deployment depends on: %w", err))
+	}
+	if current != rootIdentity {
+		return doNotRetry(errors.New("the site was replaced after the creation that queued this deployment; the deployment was not run"))
+	}
 	return nil
+}
+
+// siteCreationCheckpoint records a creation about to commit: its recovery
+// transaction, the identity of the site root it published, and its result.
+type siteCreationCheckpoint struct {
+	TransactionID string          `json:"transaction_id"`
+	RootIdentity  string          `json:"root_identity"`
+	Result        json.RawMessage `json:"result"`
+}
+
+// committedSiteCreationResult returns the recorded result when an earlier
+// attempt of this creation job committed: its recovery transaction is
+// committed for this site and the site root is the one it published. Any
+// doubt returns false, and the caller reports that the site exists.
+func (a *App) committedSiteCreationResult(req durableSiteCreationRequest) ([]byte, bool) {
+	checkpoint := req.Committing
+	if checkpoint == nil || checkpoint.RootIdentity == "" || len(checkpoint.Result) == 0 || a.Config.RecoveryRoot == "" {
+		return nil, false
+	}
+	if checkpoint.TransactionID == "" || filepath.Base(checkpoint.TransactionID) != checkpoint.TransactionID || strings.HasPrefix(checkpoint.TransactionID, ".") {
+		return nil, false
+	}
+	txn, err := loadSiteTransaction(filepath.Join(a.Config.RecoveryRoot, checkpoint.TransactionID))
+	if err != nil || txn.Site != req.Site || txn.State != recovery.SiteTransactionCommitted {
+		return nil, false
+	}
+	current, err := siteRootIdentity(a.Config, req.Site)
+	if err != nil || current != checkpoint.RootIdentity {
+		return nil, false
+	}
+	return checkpoint.Result, true
+}
+
+// siteRootIdentity names the site's document root by device and inode, so a
+// root removed and created again under the same path is told apart.
+func siteRootIdentity(cfg Config, site string) (string, error) {
+	root, err := siteDocRoot(cfg, site)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return "", err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() {
+		return "", errors.New("site root is not a directory")
+	}
+	return fmt.Sprintf("%d:%d", uint64(stat.Dev), stat.Ino), nil
 }

@@ -121,7 +121,10 @@ func TestSiteCreationJobQueuesItsDeploymentWithItselfAsParent(t *testing.T) {
 		t.Fatalf("deployment payload = %+v", payload)
 	}
 	// A retried attempt of the same creation job finds the same deployment.
-	again, err := f.app.queueSiteCreationDeployment(create.ID, "nodesite", "node", mustCreationPlan(t, f.app, create))
+	if payload.RequiresSiteRoot == "" {
+		t.Fatal("deployment does not name the site root its creation made")
+	}
+	again, err := f.app.queueSiteCreationDeployment(create.ID, "nodesite", "node", payload.RequiresSiteRoot, mustCreationPlan(t, f.app, create))
 	if err != nil || again.ID != deploy.ID {
 		t.Fatalf("requeue = %s, %v; want %s", again.ID, err, deploy.ID)
 	}
@@ -152,15 +155,15 @@ func TestDeploymentRunsOnlyAfterItsCreationCompleted(t *testing.T) {
 	f := newSiteCreationFixture(t, "")
 	body := `{"site":"depsite","template":"node","domain":"dep.example.test","node_version":"22.11.0","port":3300,"backend":"http://127.0.0.1:3300"}`
 	_, create, _ := queuedCreation(t, f.app, postSiteCreateWithKey(t, f.app, body, "admin", ""))
-	deploy, err := f.app.queueSiteCreationDeployment(create.ID, "depsite", "node", mustCreationPlan(t, f.app, create))
+	deploy, err := f.app.queueSiteCreationDeployment(create.ID, "depsite", "node", "1:1", mustCreationPlan(t, f.app, create))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.app.requireCompletedSiteCreation(create.ID, "depsite"); err == nil {
+	if err := f.app.requireCompletedSiteCreation(create.ID, "depsite", "1:1"); err == nil {
 		t.Fatal("a deployment may run while its creation is still queued")
 	}
 	finishJob(t, f.app, create.ID, "failed")
-	err = f.app.requireCompletedSiteCreation(create.ID, "depsite")
+	err = f.app.requireCompletedSiteCreation(create.ID, "depsite", "1:1")
 	if err == nil || !isNonRetryableJobError(err) || !strings.Contains(err.Error(), "did not complete") {
 		t.Fatalf("failed parent error = %v", err)
 	}
@@ -168,33 +171,111 @@ func TestDeploymentRunsOnlyAfterItsCreationCompleted(t *testing.T) {
 	if _, err := f.app.handleNodeDeploymentJob(context.Background(), deploy); err == nil || !strings.Contains(err.Error(), "did not complete") {
 		t.Fatalf("deployment after failed creation = %v", err)
 	}
-	if err := f.app.requireCompletedSiteCreation("missing-job", "depsite"); err == nil || !isNonRetryableJobError(err) {
+	if err := f.app.requireCompletedSiteCreation("missing-job", "depsite", "1:1"); err == nil || !isNonRetryableJobError(err) {
 		t.Fatalf("missing parent error = %v", err)
 	}
-	if err := f.app.requireCompletedSiteCreation(create.ID, "othersite"); err == nil {
+	if err := f.app.requireCompletedSiteCreation(create.ID, "othersite", "1:1"); err == nil {
 		t.Fatal("a parent for another site was accepted")
 	}
-	if err := f.app.requireCompletedSiteCreation("", "depsite"); err != nil {
+	if err := f.app.requireCompletedSiteCreation("", "depsite", ""); err != nil {
 		t.Fatalf("a standalone deployment has no parent: %v", err)
 	}
 }
 
-func TestCompletedCreationReleasesItsDeployment(t *testing.T) {
+func TestCompletedCreationReleasesItsDeploymentUntilTheSiteIsReplaced(t *testing.T) {
 	f := newSiteCreationFixture(t, "")
 	f.app.Config.GitAllowedHosts = "github.com"
 	body := `{"site":"okgit","template":"git","repository":"https://github.com/example/app.git"}`
 	_, create, _ := queuedCreation(t, f.app, postSiteCreateWithKey(t, f.app, body, "admin", ""))
-	deploy, err := f.app.queueSiteCreationDeployment(create.ID, "okgit", "git", mustCreationPlan(t, f.app, create))
+	output, err := f.app.handleSiteCreation(context.Background(), create)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var result SiteCreationResult
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatal(err)
+	}
+	deploy, ok := f.app.Jobs.Get(result.DeploymentJobID)
+	if !ok {
+		t.Fatalf("deployment job %q not found", result.DeploymentJobID)
+	}
 	var operation siteOperationPayload
-	if err := json.Unmarshal(deploy.Payload, &operation); err != nil || operation.RequiresJob != create.ID {
+	if err := json.Unmarshal(deploy.Payload, &operation); err != nil || operation.RequiresJob != create.ID || operation.RequiresSiteRoot == "" {
 		t.Fatalf("git deployment payload = %+v, %v", operation, err)
 	}
 	finishJob(t, f.app, create.ID, "completed")
-	if err := f.app.requireCompletedSiteCreation(create.ID, "okgit"); err != nil {
+	if err := f.app.requireCompletedSiteCreation(create.ID, "okgit", operation.RequiresSiteRoot); err != nil {
 		t.Fatalf("completed parent: %v", err)
+	}
+	// The site is removed and created again under the same name before the
+	// deployment runs: the deployment must not run against the new site.
+	public := filepath.Join(f.webRoot, "sites", "okgit", "public")
+	if err := os.RemoveAll(public); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(public, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err = f.app.requireCompletedSiteCreation(create.ID, "okgit", operation.RequiresSiteRoot)
+	if err == nil || !isNonRetryableJobError(err) || !strings.Contains(err.Error(), "replaced") {
+		t.Fatalf("replaced site error = %v", err)
+	}
+}
+
+// A worker lost after the creation committed leaves the job running; the
+// retry finds its own committed creation and returns the recorded result
+// instead of failing because the site exists.
+func TestRetriedCreationReturnsItsCommittedResult(t *testing.T) {
+	f := newSiteCreationFixture(t, "")
+	_, create, _ := queuedCreation(t, f.app, postSiteCreateWithKey(t, f.app, `{"site":"resume","template":"node","domain":"resume.example.test","node_version":"22.11.0","port":3400,"backend":"http://127.0.0.1:3400"}`, "admin", ""))
+	claimed, ok, err := f.app.Jobs.Claim(create.ID, "worker-1")
+	if err != nil || !ok {
+		t.Fatalf("claim: %v, %v", ok, err)
+	}
+	first, err := f.app.handleSiteCreation(context.Background(), claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The worker dies here, before the job is marked completed.
+	persisted, ok := f.app.Jobs.Get(create.ID)
+	if !ok {
+		t.Fatal("creation job disappeared")
+	}
+	var checkpointed durableSiteCreationRequest
+	if err := json.Unmarshal(persisted.Payload, &checkpointed); err != nil || checkpointed.Committing == nil {
+		t.Fatalf("checkpoint = %+v, %v", checkpointed.Committing, err)
+	}
+	retry := claimed
+	retry.Payload = persisted.Payload
+	second, err := f.app.handleSiteCreation(context.Background(), retry)
+	if err != nil {
+		t.Fatalf("retry after commit: %v", err)
+	}
+	if string(second) != string(first) {
+		t.Fatalf("retry result = %s, want %s", second, first)
+	}
+	// Without its committed transaction, the checkpoint proves nothing.
+	forged := checkpointed
+	forged.Committing = &siteCreationCheckpoint{TransactionID: "missing", RootIdentity: checkpointed.Committing.RootIdentity, Result: checkpointed.Committing.Result}
+	if _, ok := f.app.committedSiteCreationResult(forged); ok {
+		t.Fatal("a checkpoint without a committed transaction was accepted")
+	}
+	for _, id := range []string{"../escape", ".hidden", ""} {
+		forged.Committing.TransactionID = id
+		if _, ok := f.app.committedSiteCreationResult(forged); ok {
+			t.Fatalf("transaction ID %q was accepted", id)
+		}
+	}
+	// A site replaced after the commit is not this job's creation.
+	public := filepath.Join(f.webRoot, "sites", "resume", "public")
+	if err := os.RemoveAll(public); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(public, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.handleSiteCreation(context.Background(), retry); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("retry against a replaced site = %v, want already exists", err)
 	}
 }
 

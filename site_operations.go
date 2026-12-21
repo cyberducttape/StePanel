@@ -159,6 +159,8 @@ type siteOperationPayload struct {
 	// RequiresJob names the site.create job that queued this operation; the
 	// operation runs only if that job completed (site_creation_deployment.go).
 	RequiresJob string `json:"requires_job,omitempty"`
+	// RequiresSiteRoot is the identity of the site root that job created.
+	RequiresSiteRoot string `json:"requires_site_root,omitempty"`
 	queuedSession
 }
 
@@ -335,7 +337,7 @@ func (a *App) handleSiteOperationJob(ctx context.Context, item Job) ([]byte, err
 	if item.Progress > 0 {
 		return nil, a.recoverInterruptedSiteOperation(ctx, payload.Site)
 	}
-	if err := a.requireCompletedSiteCreation(payload.RequiresJob, payload.Site); err != nil {
+	if err := a.requireCompletedSiteCreation(payload.RequiresJob, payload.Site, payload.RequiresSiteRoot); err != nil {
 		return nil, err
 	}
 	deadline, err := siteOperationDeadline(route.timeout)

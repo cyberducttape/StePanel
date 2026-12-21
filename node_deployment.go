@@ -31,6 +31,8 @@ type nodeDeploymentRequest struct {
 	// RequiresJob names the site.create job that queued this deployment; it
 	// runs only if that job completed (site_creation_deployment.go).
 	RequiresJob string `json:"requires_job,omitempty"`
+	// RequiresSiteRoot is the identity of the site root that job created.
+	RequiresSiteRoot string `json:"requires_site_root,omitempty"`
 	queuedSession
 	Stage    string                  `json:"stage,omitempty"`
 	Snapshot *nodeDeploymentSnapshot `json:"recovery_snapshot,omitempty"`
@@ -68,6 +70,7 @@ func (a *App) startNodeDeployment(w http.ResponseWriter, r *http.Request) {
 	input.Token = false
 	input.TokenID = ""
 	input.RequiresJob = ""
+	input.RequiresSiteRoot = ""
 	input.queuedSession = queuedSession{}
 	input.Stage = ""
 	input.Snapshot = nil
@@ -142,7 +145,7 @@ func (a *App) handleNodeDeploymentJob(ctx context.Context, item Job) ([]byte, er
 		return nil, fmt.Errorf("decode node deployment: %w", err)
 	}
 	if input.Stage == "" {
-		if err := a.requireCompletedSiteCreation(input.RequiresJob, input.Site); err != nil {
+		if err := a.requireCompletedSiteCreation(input.RequiresJob, input.Site, input.RequiresSiteRoot); err != nil {
 			return nil, err
 		}
 	}
