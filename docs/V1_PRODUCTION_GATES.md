@@ -74,8 +74,13 @@ documentation checks
 [50775084814](https://github.com/cyberducttape/StePanel/actions/runs/50775084814),
 and release-evidence generation
 [50775226199](https://github.com/cyberducttape/StePanel/actions/runs/50775226199)
-passed. The focused Ubuntu/Apache run and Ubuntu/Caddy smoke remained active;
-the six-host installation matrix
+passed. The later exact-code Ubuntu 24.04/Caddy installed-host smoke
+[50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639)
+also passed. Its uploaded diagnostics record a successful WordPress database
+outage and recovery proof (4.374 s), fail-closed account inventory checks, and
+safe rollback after an occupied Python application port. It is Caddy-profile
+evidence and does not exercise Apache-to-Caddy migration. The focused Ubuntu/
+Apache run remains active; the six-host installation matrix
 [50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
 was queued, and the 500-site KVM profile
 [50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
