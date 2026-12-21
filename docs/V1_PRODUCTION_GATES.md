@@ -35,8 +35,8 @@ six-host run on `666accb7`
 [50727544692](https://github.com/cyberducttape/StePanel/actions/runs/50727544692)
 passed five combinations but failed the Ubuntu 24.04/Apache shard: after
 authorized migration Caddy was active, but the authenticated customer probe
-returned HTTP 401. The single Ubuntu/Caddy pass and this failure are distinct
-results; migration is not certified.
+returned HTTP 401. The focused migration rerun documented below passes, but the
+six-host matrix still needs to finish on current source.
 
 The current-source N-1 upgrade
 [50727548519](https://github.com/cyberducttape/StePanel/actions/runs/50727548519),
@@ -46,11 +46,19 @@ iteration of the current-source 20-repeat recovery cohort
 failed on the same Ubuntu/Apache migration check; the other five host shards
 passed that iteration. A 500-site KVM capacity run
 [50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977),
-was still running. A follow-up smoke change now probes Caddy directly over
-HTTPS and asserts the exact auth identity and hash were carried into the
-migrated route; shell syntax and ShellCheck passed locally, and an
-installed-host rerun is still required. Older-source capacity and recovery runs do not close current-source
-gates. On `9565e4a7`, documentation checks
+failed after the 10-minute measured workload: five PHP requests timed out at
+15 seconds outside the planned panel restart window. The static probe had zero
+errors, MariaDB-backed PHP reported 3,152 committed writes and zero write
+failures, and sampled PHP-FPM metrics showed no saturated pool or listen
+queue. The artifact records disk write-await up to 994 ms and CPU near 100%
+for parts of the run, but does not establish a single cause. This is a real
+capacity failure, not certified capacity evidence. A latest-source rerun
+[50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
+has been queued to establish whether it reproduces. A follow-up smoke change
+now probes Caddy directly over HTTPS and asserts the exact auth identity and
+hash were carried into the migrated route; shell syntax and ShellCheck passed
+locally, and the installed-host run succeeded. Older-source capacity and
+recovery runs do not close current-source gates. On `9565e4a7`, documentation checks
 [50770559718](https://github.com/cyberducttape/StePanel/actions/runs/50770559718)
 passed. The documentation-only follow-up `e229dc87` also passed CodeQL
 [50770954734](https://github.com/cyberducttape/StePanel/actions/runs/50770954734)
@@ -92,9 +100,11 @@ WordPress database recovery proof (6.537 s). This closes the focused
 Ubuntu/Apache migration and rollback smoke on code identical to this source;
 the six-host installation matrix
 [50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
-was queued, and the 500-site KVM profile
+was still running. The 500-site KVM profile
 [50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
-was still running. These checks are not complete results. Public DNS, trusted
+failed with five PHP request timeouts; the latest-source rerun
+[50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
+is queued. These checks are not complete results. Public DNS, trusted
 external HTTPS/login, repeat recovery reliability, and a measured capacity
 envelope remain unproven. Production remains **NO-GO**.
 
