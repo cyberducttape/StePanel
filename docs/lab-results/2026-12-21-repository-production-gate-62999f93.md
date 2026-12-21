@@ -33,14 +33,14 @@ per-user `/tmp` quota was exhausted.
 ## Limits
 
 This verifies repository contracts on one Fedora development host. It does not
-replace installed-host or hosted CI evidence. At 19:25 UTC, all eight N-1
-scenario jobs for current-code-equivalent source showed success in their
-individual GitHub job records, including the four v0.6.0/v0.7.0 QEMU upgrade
-and guest-loss cases. The workflow summary still reported `in_progress` with
-an update timestamp from 18:35 UTC; its workflow-level conclusion had not
-refreshed. Current-source hosted CI, installation, CodeQL, and documentation
-workflows were queued. Three of the six-host installation jobs were active and
-three queued; capacity and ext4 quota runs were active; the 20-repeat recovery
-cohort was queued. External DNS and trusted HTTPS/login, repeated installed-host
+replace installed-host or hosted CI evidence. At 19:24:40 UTC, the N-1
+workflow [50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828)
+completed successfully on code-equivalent source `a0c86c74`. All eight
+v0.6.0/v0.7.0 container and QEMU scenarios passed, including interrupted
+verification, filesystem-migration guest loss, rollback, and second upgrade.
+Current-source hosted CI, installation, CodeQL, and documentation workflows
+were queued. Three of the six-host installation jobs were active and three
+queued; capacity and ext4 quota runs were active; the 20-repeat recovery cohort
+was queued. External DNS and trusted HTTPS/login, repeated installed-host
 recovery, quota platform certification, and the 500-site capacity gate remain
 open. Production remains **NO-GO**.
