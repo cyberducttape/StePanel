@@ -149,7 +149,7 @@ migrate_legacy_routes() {
 # location before any Caddy route is created.
 plan_apache_routes() {
   local source_dir route route_base domain document_root domain_slug site
-  local owner mode
+  local owner mode auth_user auth_hash auth_file auth_type auth_type_count auth_path_count
   local -a source_dirs=(/etc/apache2/stepanel-sites /etc/httpd/conf.d/stepanel-sites)
   for source_dir in "${source_dirs[@]}"; do
     [[ -d $source_dir ]] || continue
@@ -187,12 +187,40 @@ plan_apache_routes() {
       site=${route_base#site-}
       site=${site%-${domain_slug}.conf}
       [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "Apache route has an invalid site name: $route" >&2; return 1; }
+      auth_type_count=$(awk 'tolower($1) == "authtype" { n++ } END { print n+0 }' "$route") || return 1
+      auth_path_count=$(awk 'tolower($1) == "authuserfile" { if (NF != 2 || ++n != 1) exit 1; value=$2 } END { if (n > 1) exit 1; if (n == 1) print value }' "$route") || {
+        echo "Apache route has an ambiguous AuthUserFile: $route" >&2
+        return 1
+      }
+      auth_user=''
+      auth_hash=''
+      auth_type=$(awk 'tolower($1) == "authtype" { if (NF != 2 || ++n != 1) exit 1; value=tolower($2) } END { if (n > 1) exit 1; if (n == 1) print value }' "$route") || return 1
+      if (( auth_type_count > 0 )) || [[ -n $auth_path_count ]]; then
+        [[ $auth_type_count == 1 && $auth_type == basic && $auth_path_count == "$source_dir/.stepanel-auth-$site" ]] || {
+          echo "Apache route has unsupported or ambiguous authentication: $route" >&2
+          return 1
+        }
+        auth_file=$auth_path_count
+        [[ -f $auth_file && ! -L $auth_file && $(stat -c '%u' -- "$auth_file") == 0 && $(( 8#$(stat -c '%a' -- "$auth_file") & 077 )) == 0 ]] || {
+          echo "Apache route authentication file is missing or unsafe: $auth_file" >&2
+          return 1
+        }
+        auth_user=$(awk -F: 'NF == 2 { if (++n != 1) exit 1; user=$1; hash=$2 } END { if (n != 1) exit 1; print user }' "$auth_file") || {
+          echo "Apache route authentication file has an invalid format: $auth_file" >&2
+          return 1
+        }
+        auth_hash=$(awk -F: 'NF == 2 { if (++n != 1) exit 1; hash=$2 } END { if (n != 1) exit 1; print hash }' "$auth_file") || return 1
+        [[ $auth_user =~ ^[A-Za-z0-9._-]{1,64}$ && $auth_hash =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]] || {
+          echo "Apache route authentication credentials cannot be represented safely in Caddy: $auth_file" >&2
+          return 1
+        }
+      fi
       stepanel_site_location "$site" || return 1
       [[ $document_root == "$public_root" ]] || {
         echo "Apache DocumentRoot does not match the authoritative site location: $route" >&2
         return 1
       }
-      printf '%s\t%s\n' "$site" "$domain"
+      printf '%s|%s|%s|%s\n' "$site" "$domain" "$auth_user" "$auth_hash"
     done
   done
 }
@@ -208,13 +236,17 @@ if [[ $action == migrate-apache ]]; then
   plan=$(mktemp /run/stepanel-apache-route-plan.XXXXXX) || exit 1
   trap 'rm -f -- "$plan"' EXIT
   plan_apache_routes > "$plan" || exit 1
-  while IFS=$'\t' read -r site domain; do
+  while IFS='|' read -r site domain auth_user auth_hash; do
     [[ -n $site && -n $domain ]] || continue
     echo "Migrating managed Apache route $domain for site $site to Caddy."
     # Release the wrapper lock while the regular apply action takes the same
     # lock, then reacquire it before processing the next route.
     flock -u 9
-    "$0" apply "$site" "$domain"
+    if [[ -n $auth_user ]]; then
+      "$0" apply-auth "$site" "$domain" "$auth_user" "$auth_hash"
+    else
+      "$0" apply "$site" "$domain"
+    fi
     flock -x 9
   done < "$plan"
   echo "Apache route migration completed for $(wc -l < "$plan") managed route(s)."

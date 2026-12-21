@@ -12,12 +12,21 @@ set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
+site=ci-smoke
 apache_config=/etc/apache2/sites-available/stepanel.conf
 panel_env=/etc/ste-panel.env
 [[ -f $apache_config && ! -L $apache_config && -f $panel_env && ! -L $panel_env ]] || {
   echo 'managed Apache configuration or StePanel environment is missing' >&2
   exit 1
 }
+command -v htpasswd >/dev/null 2>&1 || {
+  echo 'web-server migration smoke requires htpasswd from apache2-utils' >&2
+  exit 77
+}
+auth_user=stepanel-migration-smoke
+auth_password="migration-smoke-${RANDOM}-${RANDOM}"
+auth_hash=$(htpasswd -nbB "$auth_user" "$auth_password" | cut -d: -f2-) || exit 1
+/usr/local/sbin/stepanel-vhostctl apply-auth "$site" ci-smoke.localhost "$auth_user" "$auth_hash"
 systemctl is-active --quiet apache2
 systemctl is-enabled --quiet apache2
 grep -Fxq 'STEPANEL_WEBSERVER="apache"' "$panel_env"
@@ -133,10 +142,21 @@ probe_customer_site() {
   local body
   body=$(curl --noproxy '*' --insecure --location --fail --silent --show-error \
     --max-redirs 3 --max-time 10 \
+    --user "$auth_user:$auth_password" \
     --resolve ci-smoke.localhost:80:127.0.0.1 \
     --resolve ci-smoke.localhost:443:127.0.0.1 \
     http://ci-smoke.localhost/) || return 1
   [[ $body == smoke ]]
+}
+
+probe_authentication_required() {
+  local status
+  status=$(curl --noproxy '*' --insecure --silent --output /dev/null --write-out '%{http_code}' \
+    --location --max-redirs 3 --max-time 10 \
+    --resolve ci-smoke.localhost:80:127.0.0.1 \
+    --resolve ci-smoke.localhost:443:127.0.0.1 \
+    http://ci-smoke.localhost/) || return 1
+  [[ $status == 401 ]]
 }
 
 wait_for_customer_site() {
@@ -168,8 +188,16 @@ probe_customer_site || {
   echo 'the original Apache service stopped serving the migration fixture before the transition test' >&2
   exit 1
 }
+probe_authentication_required || {
+  echo 'Apache staging authentication was not required before migration' >&2
+  exit 1
+}
 run_authorized_migration caddy
 wait_for_customer_site caddy.service
+probe_authentication_required || {
+  echo 'Caddy migration did not preserve the customer route authentication requirement' >&2
+  exit 1
+}
 systemctl is-enabled --quiet caddy.service
 ! systemctl is-active --quiet apache2.service
 ! systemctl is-enabled --quiet apache2.service
