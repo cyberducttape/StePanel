@@ -6,18 +6,6 @@ root=/etc/caddy/stepanel.d
 service=caddy
 action=${1:-}
 command -v caddy >/dev/null 2>&1 || { echo 'caddy is unavailable' >&2; exit 1; }
-web_group_config=/etc/ste-panel.env
-[[ -f $web_group_config && ! -L $web_group_config &&
-   $(stat -c '%u' -- "$web_group_config") == 0 &&
-   $(( 8#$(stat -c '%a' -- "$web_group_config") & 077 )) == 0 ]] || {
-  echo 'authoritative web group configuration is unavailable or unsafe' >&2
-  exit 1
-}
-web_group=$(sed -n 's/^STEPANEL_WEB_GROUP="\([a-z_][a-z0-9_-]*\)"$/\1/p' "$web_group_config")
-[[ $web_group =~ ^[a-z_][a-z0-9_-]*$ ]] && getent group "$web_group" >/dev/null || {
-  echo 'configured web server group is invalid' >&2
-  exit 1
-}
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for Caddy configuration locking' >&2; exit 1; }
 command -v findmnt >/dev/null 2>&1 || { echo 'findmnt is required for Caddy filesystem isolation' >&2; exit 1; }
 command -v systemd-escape >/dev/null 2>&1 || { echo 'systemd-escape is required for Caddy filesystem isolation' >&2; exit 1; }
@@ -164,6 +152,23 @@ plan_apache_routes() {
   local owner mode auth_user auth_hash auth_file auth_type auth_type_count auth_path_count
   local auth_owner auth_group auth_mode
   local -a source_dirs=(/etc/apache2/stepanel-sites /etc/httpd/conf.d/stepanel-sites)
+  web_group=''
+  web_group_config=/etc/ste-panel.env
+  if [[ -e $web_group_config || -L $web_group_config ]]; then
+    [[ -f $web_group_config && ! -L $web_group_config &&
+       $(stat -c '%u' -- "$web_group_config") == 0 &&
+       $(( 8#$(stat -c '%a' -- "$web_group_config") & 077 )) == 0 ]] || {
+      echo 'authoritative web group configuration is unavailable or unsafe' >&2
+      return 1
+    }
+    web_group=$(sed -n 's/^STEPANEL_WEB_GROUP="\([a-z_][a-z0-9_-]*\)"$/\1/p' "$web_group_config")
+    if [[ -n $web_group ]]; then
+      [[ $web_group =~ ^[a-z_][a-z0-9_-]*$ ]] && getent group "$web_group" >/dev/null || {
+        echo 'configured web server group is invalid' >&2
+        return 1
+      }
+    fi
+  fi
   for source_dir in "${source_dirs[@]}"; do
     [[ -d $source_dir ]] || continue
     [[ ! -L $source_dir && $(stat -c '%u:%a' -- "$source_dir") == 0:755 ]] || {
@@ -218,7 +223,7 @@ plan_apache_routes() {
         auth_group=$(stat -c '%G' -- "$auth_file" 2>/dev/null) || auth_group=''
         auth_mode=$(stat -c '%a' -- "$auth_file" 2>/dev/null) || auth_mode=''
         [[ -f $auth_file && ! -L $auth_file && $auth_owner == root &&
-           ( ( $auth_group == "$web_group" && $auth_mode == 640 ) ||
+           ( ( -n $web_group && $auth_group == "$web_group" && $auth_mode == 640 ) ||
              ( $auth_group == root && $auth_mode == 600 ) ) ]] || {
           echo "Apache route authentication file is missing or unsafe: $auth_file" >&2
           return 1
@@ -669,6 +674,9 @@ fi
 socket=
 selected_version=
 profile="$php_state/runtime.env"
+web_group_config=/etc/ste-panel.env
+[[ -f $web_group_config && ! -L $web_group_config ]] || { echo 'authoritative web identity configuration is unavailable' >&2; exit 1; }
+[[ $(stat -c %u "$web_group_config") == 0 && $(( 8#$(stat -c %a "$web_group_config") & 077 )) == 0 ]] || { echo 'authoritative web identity configuration is not root-owned and private' >&2; exit 1; }
 socket_root=$(sed -n 's/^STEPANEL_PHP_SOCKET_ROOT="\(\/[^"[:space:]]*\)"$/\1/p' "$web_group_config")
 [[ $socket_root == /* && $socket_root != *$'\n'* && $socket_root != *$'\r'* && $socket_root != *' '* ]] || { echo 'authoritative PHP socket root is invalid' >&2; exit 1; }
 [[ ! -f $profile || -L $profile ]] || selected_version=$(awk -F= '$1 == "php_version" { gsub(/['"'"'\047]/, "", $2); print $2; exit }' "$profile")
