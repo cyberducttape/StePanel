@@ -40,10 +40,13 @@ itself prove a defect in the current product tree.
 
 The exact-source large KVM run
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472)
-started on product source `c92f0a90` after the older run released the
-workflow's non-cancelling concurrency group. It must complete and be reviewed
-before drawing conclusions about current-source capacity. No request timeout
-was increased to make the current-source run pass.
+on product source `c92f0a90` was later cancelled by the workflow owner after
+2h41m; it produced an artifact but no completed capacity result. A new
+500-site run on current source `3c663bc0`
+([50711747072](https://github.com/cyberducttape/StePanel/actions/runs/50711747072))
+has been queued. Review a completed current-source run before drawing
+conclusions about capacity. No request timeout was increased to make a run
+pass.
 
 The [failed run artifacts](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
 include `capacity-report.json`, resource samples, `iostat`, `pidstat`, cgroup,

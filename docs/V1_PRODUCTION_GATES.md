@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-20
+**Last Updated:** 2026-12-21
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -13,6 +13,23 @@ historical and must not be treated as current approval.
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
+
+**Current-source follow-up (2026-12-21, source `3c663bc0`):** The repository
+production gate passed on Fedora 45 with Go 1.26.12. Overall coverage was
+62.9%; all package floors, race shards, recovery drills, benchmarks, 200-site
+mixed load, documentation, quota, and shell checks passed. The exact-source
+report is [here](./lab-results/2026-12-20-repository-production-gate-3c663bc0.md).
+The exact-source CI run
+[50711093900](https://github.com/cyberducttape/StePanel/actions/runs/50711093900)
+was queued, CodeQL
+[50711093826](https://github.com/cyberducttape/StePanel/actions/runs/50711093826)
+was in progress, and the six-host installation
+[50711680240](https://github.com/cyberducttape/StePanel/actions/runs/50711680240),
+N-1 upgrade
+[50711714270](https://github.com/cyberducttape/StePanel/actions/runs/50711714270),
+and 500-site KVM profile
+[50711747072](https://github.com/cyberducttape/StePanel/actions/runs/50711747072)
+were queued. These hosted gates are not complete; the NO-GO decision remains.
 
 **Latest repository and hosted evidence (2026-12-20):** On source
 `3c2e66c5`, the local repository production gate passed with Go 1.26.12: the
