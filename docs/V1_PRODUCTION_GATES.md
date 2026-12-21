@@ -26,22 +26,44 @@ customer-site/quota checks. The account lifecycle smoke passed. The Python
 not installed on this Rocky image. This is one KVM install host, not the
 complete six-host installation matrix or N-1 upgrade matrix.
 
-Exact-source hosted verification for `4f9c6f60` is still running or queued:
-CI integration [50845154295](https://github.com/cyberducttape/StePanel/actions/runs/50845154295)
-and installation smoke
+**Current-source repository and hosted verification (2026-12-21 17:37 UTC,
+source `ad49012d`):** The repository production gate passed locally on this
+checkout: `go vet`, the full Go suite, 62.9% overall coverage and every
+configured package floor, all four root race shards, workflow interruption
+and package race tests, synthetic recovery drills, control-plane benchmarks,
+200-site mixed load, and the documentation, workflow, quota, action-pin, and
+asset contracts. The 200-site probe averaged 23.4 ms, had 124.0 ms p95 and a
+185.7 ms maximum. The product code is unchanged from `4f9c6f60`; the two
+subsequent commits only updated this gate record.
+
+Exact-source CI integration
+[50845154295](https://github.com/cyberducttape/StePanel/actions/runs/50845154295),
+CodeQL
+[50845154347](https://github.com/cyberducttape/StePanel/actions/runs/50845154347),
+and release evidence
+[50845167448](https://github.com/cyberducttape/StePanel/actions/runs/50845167448)
+passed on `4f9c6f60`. The push-triggered installation smoke
 [50845154396](https://github.com/cyberducttape/StePanel/actions/runs/50845154396)
-are queued; CodeQL
-[50845154347](https://github.com/cyberducttape/StePanel/actions/runs/50845154347)
-is in progress; quota-enabled install
-[50845154428](https://github.com/cyberducttape/StePanel/actions/runs/50845154428)
-is pending; and release evidence
-[50845168999](https://github.com/cyberducttape/StePanel/actions/runs/50845168999)
-is pending. None of these runs counts as a pass yet. The local KVM result
-does not close the open external-connectivity, trusted HTTPS/login,
-repeat-recovery, quota-platform, or 500-site capacity gates. Production
-remains **NO-GO**. A fresh N-1 upgrade matrix was dispatched on this source
-as [50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828)
-and is queued; the most recent completed N-1 matrix predates `4f9c6f60`.
+has only its default Ubuntu/Caddy host queued. A full six-host install matrix
+was dispatched on `ad49012d` as
+[50859704600](https://github.com/cyberducttape/StePanel/actions/runs/50859704600)
+and remains queued. The fresh N-1 matrix
+[50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828)
+is in progress on `a0c86c74`, whose only changes from `4f9c6f60` are
+documentation updates. A 20-repeat six-host recovery cohort was dispatched on
+`ad49012d` as
+[50859762910](https://github.com/cyberducttape/StePanel/actions/runs/50859762910)
+and remains queued.
+
+Quota evidence remains open. The ext4 dispatch
+[50859822786](https://github.com/cyberducttape/StePanel/actions/runs/50859822786)
+was cancelled when the xfs run was dispatched into the same non-cancelling
+concurrency group; the XFS run
+[50859828826](https://github.com/cyberducttape/StePanel/actions/runs/50859828826)
+is pending. The ext4 run must be resubmitted after the XFS run finishes. Local
+repository checks and one Rocky KVM install do not close external
+connectivity, trusted HTTPS/login, repeated recovery, quota-platform, or
+500-site capacity gates. Production remains **NO-GO**.
 
 **Prior hosted-run snapshot (2026-12-21 15:55 UTC, source `295e09d4`):** The
 application change at that snapshot fixed the observed Python application rollback race where
