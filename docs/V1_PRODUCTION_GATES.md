@@ -52,17 +52,19 @@ migrated route; shell syntax and ShellCheck passed locally, and an
 installed-host rerun is still required. Older-source capacity and recovery runs do not close current-source
 gates. On `9565e4a7`, documentation checks
 [50770559718](https://github.com/cyberducttape/StePanel/actions/runs/50770559718)
-passed. The focused Ubuntu/Apache installed-host rerun
-[50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460),
-push-triggered Ubuntu/Caddy smoke
-[50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639),
-CI integration
+passed. The documentation-only follow-up `e229dc87` also passed CodeQL
+[50770954734](https://github.com/cyberducttape/StePanel/actions/runs/50770954734)
+and documentation checks
+[50770954639](https://github.com/cyberducttape/StePanel/actions/runs/50770954639).
+The focused Ubuntu/Apache installed-host rerun
+[50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460)
+and CI integration
 [50770559823](https://github.com/cyberducttape/StePanel/actions/runs/50770559823),
-and CodeQL
-[50770559613](https://github.com/cyberducttape/StePanel/actions/runs/50770559613)
-were queued at this update. Public DNS, trusted external HTTPS/login, repeat
-recovery reliability, and a measured capacity envelope remain unproven.
-Production remains **NO-GO**.
+were running at this update. The push-triggered Ubuntu/Caddy smoke
+[50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639)
+was still queued. Public DNS, trusted external HTTPS/login, repeat recovery
+reliability, and a measured capacity envelope remain unproven. Production
+remains **NO-GO**.
 
 **Latest repository and hosted evidence (2026-12-20):** On source
 `3c2e66c5`, the local repository production gate passed with Go 1.26.12: the
