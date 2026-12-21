@@ -117,3 +117,60 @@ func TestRemoveAccountHomeRejectsSameFilesystemBindMount(t *testing.T) {
 		t.Fatalf("mounted source changed: contents=%q err=%v", contents, err)
 	}
 }
+
+// A tenant can nest directories deeper than the broker's descriptor limit.
+// Removal must hold a bounded number of descriptors so such a home is still
+// removable.
+func TestRemoveAccountHomeRemovesTreesDeeperThanTheDescriptorLimit(t *testing.T) {
+	homeRoot := t.TempDir()
+	home := filepath.Join(homeRoot, "account")
+	const depth = 600
+	deepest := home
+	for range depth {
+		deepest = filepath.Join(deepest, "d")
+	}
+	if err := os.MkdirAll(deepest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Siblings at several levels check that the walk resumes each parent
+	// after returning from a subdirectory.
+	level := home
+	for i := range depth {
+		if i%50 == 0 {
+			if err := os.Mkdir(filepath.Join(level, "sibling"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(level, "sibling", "f"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(level, "file"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		level = filepath.Join(level, "d")
+	}
+	uid, gid, device, inode := accountHomeIdentity(t, home)
+
+	var limit unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	lowered := limit
+	lowered.Cur = 256
+	if lowered.Cur > limit.Max {
+		lowered.Cur = limit.Max
+	}
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &lowered); err != nil {
+		t.Fatal(err)
+	}
+	err := RemoveAccountHome(homeRoot, "account", uid, gid, device, inode)
+	if restoreErr := unix.Setrlimit(unix.RLIMIT_NOFILE, &limit); restoreErr != nil {
+		t.Fatal(restoreErr)
+	}
+	if err != nil {
+		t.Fatalf("RemoveAccountHome deep tree: %v", err)
+	}
+	if _, err := os.Lstat(home); !os.IsNotExist(err) {
+		t.Fatalf("home remains or has unexpected stat error: %v", err)
+	}
+}
