@@ -3,10 +3,9 @@ set -Eeuo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-awk '/^python_listener_owned\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" > "$work/functions"
-awk '/^reset_failed_python_unit\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" >> "$work/functions"
+command awk '/^python_listener_owned\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" > "$work/functions"
+command awk '/^reset_failed_python_unit\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" >> "$work/functions"
 . "$work/functions"
-current_group=$(awk -F: 'NR==1 {print $3}' /proc/self/cgroup)
 # A normal test runner may use the root cgroup; emulate a named unit by
 # rewriting only the proc-cgroup read. The socket PID and group must match.
 ss() { printf 'LISTEN 0 128 127.0.0.1:8000 *:* users:(("gunicorn",pid=%s,fd=5))\n' "$$"; }
@@ -54,8 +53,6 @@ fi
 # systemd may unload a stopped, disabled unit after show reports loaded but
 # before reset-failed runs. Confirm that this race is harmless only when the
 # post-failure inspection sees not-found.
-show_calls=0
-reset_calls=0
 systemctl() {
   case $1 in
     show)
