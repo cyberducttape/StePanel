@@ -36,11 +36,11 @@ and release evidence
 remain pending. The separate capacity diagnostic run
 [50861688523](https://github.com/cyberducttape/StePanel/actions/runs/50861688523)
 is still in progress on older source `19ccf990`; it is not evidence for
-`7f8ea47f`. The prior N-1 matrix result is also on an earlier source and does
-not replace an exact-current-source matrix. Installed-host matrices,
-quota-platform certification, repeated recovery, trusted public DNS/HTTPS and
-external login, and production capacity certification remain open; production
-is **NO-GO**.
+`7f8ea47f`. The N-1 matrix on code-equivalent source `a0c86c74` passed all
+eight upgrade scenarios, as confirmed by exact-source release evidence.
+Installed-host matrices, quota-platform certification, repeated recovery,
+trusted public DNS/HTTPS and external login, and production capacity
+certification remain open; production is **NO-GO**.
 
 At 19:26 UTC, the N-1 workflow
 [50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828)
