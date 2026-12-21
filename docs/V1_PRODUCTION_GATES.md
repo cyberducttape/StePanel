@@ -25,14 +25,17 @@ recorded 24.4 ms average, 114.0 ms p95, and 191.1 ms maximum latency. The
 [exact-source report](./lab-results/2026-12-21-repository-production-gate-62999f93.md)
 records the full scope and limits.
 
-At 19:11 UTC, current-source hosted CI integration, installation smoke,
-CodeQL, and documentation workflows were queued. The N-1 matrix had passed six
-of eight cases; two QEMU scenarios remained in progress. The capacity and
-quota-enabled ext4 runs were still active; the six-host installation and
-20-repeat recovery cohorts were queued. These pending jobs do not count as
-passes. Installed-host recovery repetition, quota platform certification,
-external DNS/trusted HTTPS/login, and capacity certification remain open;
-production remains **NO-GO**.
+At 19:25 UTC, all eight N-1 scenario job records show success, including the
+four v0.6.0/v0.7.0 QEMU upgrade and guest-loss cases. The workflow summary
+endpoint still says `in_progress` with an update timestamp from 18:35 UTC, so
+the individual completed job records are documented as scenario evidence and
+the workflow-level conclusion remains unrefreshed. Current-source hosted CI
+integration, installation smoke, CodeQL, and documentation workflows were
+queued. Three of the six-host installation jobs are active and three are
+queued; the capacity and quota-enabled ext4 runs are active, and the 20-repeat
+recovery cohort is queued. Installed-host recovery repetition, quota platform
+certification, external DNS/trusted HTTPS/login, and capacity certification
+remain open; production remains **NO-GO**.
 
 **Current-source Rocky KVM install follow-up (2026-12-21 17:03 UTC, source
 `4f9c6f60`):** A focused Rocky Linux 9 KVM run completed boot and install
