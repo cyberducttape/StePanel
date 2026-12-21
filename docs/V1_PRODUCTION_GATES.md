@@ -14,8 +14,35 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest source and hosted evidence (2026-12-21 15:55 UTC):** The latest
-application change is `295e09d4`. It fixes the observed Python application rollback race where
+**Current-source Rocky KVM install follow-up (2026-12-21 17:03 UTC, source
+`4f9c6f60`):** A focused Rocky Linux 9 KVM run completed boot and install
+smoke successfully. The guest booted with user and project quotas enabled; the
+install phase completed 24 smoke/matrix checks in 1,665 seconds. This included
+account lifecycle recovery after all deterministic phases, 19 randomized
+SIGKILL interruptions, simultaneous account operations, fail-closed inventory
+checks, mount creation while deletion waited, root-broker interruption, and
+customer-site/quota checks. The account lifecycle smoke passed. The Python
+3.12/3.13 runtime-change subtest was skipped because those interpreters are
+not installed on this Rocky image. This is one KVM install host, not the
+complete six-host installation matrix or N-1 upgrade matrix.
+
+Exact-source hosted verification for `4f9c6f60` is still running or queued:
+CI integration [50845154295](https://github.com/cyberducttape/StePanel/actions/runs/50845154295)
+and installation smoke
+[50845154396](https://github.com/cyberducttape/StePanel/actions/runs/50845154396)
+are queued; CodeQL
+[50845154347](https://github.com/cyberducttape/StePanel/actions/runs/50845154347)
+is in progress; quota-enabled install
+[50845154428](https://github.com/cyberducttape/StePanel/actions/runs/50845154428)
+is pending; and release evidence
+[50845168999](https://github.com/cyberducttape/StePanel/actions/runs/50845168999)
+is pending. None of these runs counts as a pass yet. The local KVM result
+does not close the open external-connectivity, trusted HTTPS/login,
+repeat-recovery, quota-platform, or 500-site capacity gates. Production
+remains **NO-GO**.
+
+**Prior hosted-run snapshot (2026-12-21 15:55 UTC, source `295e09d4`):** The
+application change at that snapshot fixed the observed Python application rollback race where
 systemd can unload a disabled unit between the `LoadState` query and
 `reset-failed`. A regression test covers that transition and confirms that a
 reset failure is still fatal when the unit remains loaded. The focused test
