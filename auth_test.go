@@ -672,6 +672,52 @@ func TestLogoutRevokesPersistedSession(t *testing.T) {
 	}
 }
 
+// A browser ignores a Secure Set-Cookie sent over plain HTTP, so logout
+// must clear the cookies with the same Secure attribute login set them with.
+func TestLogoutClearsCookiesWithLoginSecureAttribute(t *testing.T) {
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
+	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
+	t.Setenv("STEPANEL_SESSION_SECRET", "12345678901234567890123456789012")
+	for _, secure := range []bool{false, true} {
+		auth, err := NewAuth(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.SecureCookies = secure
+		login := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin&password=correct+horse+battery+staple"))
+		login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		loginResponse := httptest.NewRecorder()
+		auth.Login(loginResponse, login)
+		cookies := loginResponse.Result().Cookies()
+		var csrf string
+		for _, cookie := range cookies {
+			if cookie.Name == "stepanel_csrf" {
+				csrf = cookie.Value
+			}
+		}
+		logout := httptest.NewRequest(http.MethodPost, "/logout", strings.NewReader("csrf="+csrf))
+		logout.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, cookie := range cookies {
+			logout.AddCookie(cookie)
+		}
+		logoutResponse := httptest.NewRecorder()
+		auth.Logout(logoutResponse, logout)
+		cleared := map[string]bool{}
+		for _, cookie := range logoutResponse.Result().Cookies() {
+			if cookie.MaxAge >= 0 {
+				continue
+			}
+			cleared[cookie.Name] = true
+			if cookie.Secure != secure {
+				t.Fatalf("SecureCookies=%v: logout cleared %s with Secure=%v", secure, cookie.Name, cookie.Secure)
+			}
+		}
+		if !cleared["stepanel_session"] || !cleared["stepanel_csrf"] {
+			t.Fatalf("SecureCookies=%v: logout did not clear both cookies: %v", secure, cleared)
+		}
+	}
+}
+
 func TestPasswordRotationInvalidatesSession(t *testing.T) {
 	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
 	t.Setenv("STEPANEL_ADMIN_PASSWORD_HASH", "")
