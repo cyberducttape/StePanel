@@ -14,16 +14,33 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Exact-source repository gate (2026-12-21 19:10 UTC, source `62999f93`):**
-The repository production gate passed on the current commit with Go 1.26.12.
-It passed `go vet`, the full coverage-enabled Go suite (62.9% overall and all
-package floors), all four root-package race shards, workflow interruption and
-remaining package race tests, synthetic recovery drills, control-plane
+**Exact-source repository gate (2026-12-21 20:22 UTC, source `7f8ea47f`):**
+`bash scripts/production-gate.sh` passed locally with Go 1.26.12. This covered
+`go vet`, the full coverage-enabled Go suite (62.9% overall and every
+configured package floor), all four root race shards, workflow-interruption
+and remaining package race tests, synthetic recovery drills, control-plane
 benchmarks, 200-site mixed load, documentation/workflow/quota/action-pin
 contracts, asset validation, and shell syntax checks. The mixed-load test
-recorded 24.4 ms average, 114.0 ms p95, and 191.1 ms maximum latency. The
-[exact-source report](./lab-results/2026-12-21-repository-production-gate-62999f93.md)
-records the full scope and limits.
+recorded 19.1 ms average, 67.5 ms p95, and 119.2 ms maximum latency. The
+recovery drills passed all four repository-level scenarios. These are local
+repository tests, not installed-host, power-loss, external-connectivity, or
+capacity certification.
+
+Exact-source hosted CI integration [50886892394](https://github.com/cyberducttape/StePanel/actions/runs/50886892394)
+and CodeQL [50886892495](https://github.com/cyberducttape/StePanel/actions/runs/50886892495)
+remain queued; the ext4 quota run
+[50886892601](https://github.com/cyberducttape/StePanel/actions/runs/50886892601),
+Edge binaries [50886905053](https://github.com/cyberducttape/StePanel/actions/runs/50886905053),
+and release evidence
+[50886904949](https://github.com/cyberducttape/StePanel/actions/runs/50886904949)
+remain pending. The separate capacity diagnostic run
+[50861688523](https://github.com/cyberducttape/StePanel/actions/runs/50861688523)
+is still in progress on older source `19ccf990`; it is not evidence for
+`7f8ea47f`. The prior N-1 matrix result is also on an earlier source and does
+not replace an exact-current-source matrix. Installed-host matrices,
+quota-platform certification, repeated recovery, trusted public DNS/HTTPS and
+external login, and production capacity certification remain open; production
+is **NO-GO**.
 
 At 19:26 UTC, the N-1 workflow
 [50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828)

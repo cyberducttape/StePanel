@@ -3,10 +3,17 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-12-18
+**Last reviewed:** 2026-12-21
 
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere.
+
+The repository production gate passed locally on source `7f8ea47f` on
+2026-12-21. Exact-source hosted CI and quota runs are still queued or pending,
+and the installed-host, repeated recovery, external connectivity, and
+production capacity gates remain open. See the
+[authoritative gate tracker](./V1_PRODUCTION_GATES.md); production remains
+**NO-GO**.
 
 ## Where to find what
 
