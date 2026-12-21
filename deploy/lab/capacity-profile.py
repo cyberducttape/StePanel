@@ -544,6 +544,21 @@ def parse_site_runtime_diagnostic(body, site_name, now=None):
     }
 
 
+def site_runtime_evidence(status, seconds, domain, metrics_body, metrics_sampled_at, now=None):
+    """Attach the nearest FPM snapshot to failed and slow successful requests."""
+    if 200 <= status < 400 and seconds < 1:
+        return None
+    if metrics_body is None:
+        return None
+    now = time.time() if now is None else now
+    evidence = parse_site_runtime_diagnostic(
+        metrics_body, domain.split(".", 1)[0], now=now)
+    evidence["scrape_age_s"] = (
+        round(max(0, now - metrics_sampled_at), 1)
+        if metrics_sampled_at is not None else None)
+    return evidence
+
+
 def add_route(panel, name, domain):
     status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
     if status != 200:
@@ -1169,16 +1184,15 @@ def main():
         while not stop.is_set():
             domain = random.choice(domains)
             status, seconds, detail, timings = site_get(domain)
-            runtime_evidence = None
-            if not 200 <= status < 400:
+            if not 200 <= status < 400 or seconds >= 1:
                 with lock:
                     metrics_body = latest_runtime_metrics["body"]
                     metrics_sampled_at = latest_runtime_metrics["sampled_at"]
-                if metrics_body is not None:
-                    runtime_evidence = parse_site_runtime_diagnostic(
-                        metrics_body, domain.split(".", 1)[0], now=time.time())
-                    runtime_evidence["scrape_age_s"] = round(
-                        time.time() - metrics_sampled_at, 1)
+            else:
+                metrics_body = None
+                metrics_sampled_at = None
+            runtime_evidence = site_runtime_evidence(
+                status, seconds, domain, metrics_body, metrics_sampled_at)
             with lock:
                 completed_at = time.time()
                 site_results.append((completed_at, status, seconds, timings))
@@ -1192,6 +1206,7 @@ def main():
                         "status": status,
                         "latency_ms": round(seconds * 1000, 1),
                         "phase_ms": phase_ms,
+                        "runtime_evidence": runtime_evidence,
                     })
                 if not 200 <= status < 400 and len(site_failures) < 50:
                     site_failures.append({"t": round(time.time() - measurement_started, 1), "domain": domain,

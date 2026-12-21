@@ -366,6 +366,9 @@ if has_phase capacity; then
     | tar -xf - -C "$run_dir/capacity-diagnostics" 2>/dev/null || true
   guest 'sudo cat /var/log/stepanel-cert/capacity-report.md' > "$run_dir/capacity-report.md" 2>/dev/null || true
   guest 'sudo cat /var/log/stepanel-cert/capacity-report.json' > "$run_dir/capacity-report.json" 2>/dev/null || true
+  if [[ ! -s $run_dir/capacity-report.md && -s $run_dir/capacity.log ]]; then
+    cp -- "$run_dir/capacity.log" "$run_dir/capacity-report.md"
+  fi
 fi
 
 # --- Abrupt guest loss while idle -------------------------------------------

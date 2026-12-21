@@ -560,9 +560,24 @@ class CapacityProbeTest(unittest.TestCase):
             {"site": "cap-003", "sampled": False},
         )
 
+    def test_slow_success_and_failure_keep_nearest_site_runtime_evidence(self):
+        body = "\n".join([
+            'stepanel_site_fpm_probe_up{site="cap-001"} 1',
+            'stepanel_site_fpm_listen_queue{site="cap-001",php_version="8.4"} 2',
+            'stepanel_site_fpm_sample_timestamp_seconds{site="cap-001"} 900',
+        ])
+        slow = capacity_profile.site_runtime_evidence(
+            200, 13.2, "cap-001.localhost", body, 1000, now=1010)
+        self.assertEqual(slow["site"], "cap-001")
+        self.assertEqual(slow["fpm_listen_queue"], 2)
+        self.assertEqual(slow["fpm_sample_age_s"], 110)
+        self.assertEqual(slow["scrape_age_s"], 10)
 
-if __name__ == "__main__":
-    unittest.main()
+        failed = capacity_profile.site_runtime_evidence(
+            503, 1.1, "cap-001.localhost", body, 1000, now=1010)
+        self.assertEqual(failed, slow)
+        self.assertIsNone(capacity_profile.site_runtime_evidence(
+            200, 0.1, "cap-001.localhost", body, 1000, now=1010))
 
 
 class RequestTimelineTest(unittest.TestCase):
@@ -663,3 +678,7 @@ class ScheduledAndRestartTests(unittest.TestCase):
         # Jobs that started before measurement are not counted.
         count, problems = capacity_profile.scheduled_job_findings([job("cap-000", 5)], ["cap-000"], base + 3600, 150)
         self.assertEqual(count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -65,6 +65,28 @@ repository checks and one Rocky KVM install do not close external
 connectivity, trusted HTTPS/login, repeated recovery, quota-platform, or
 500-site capacity gates. Production remains **NO-GO**.
 
+**Large-capacity diagnostic follow-up (2026-12-21 17:44 UTC):** Inspection of
+the raw artifact from the failed 500-site run
+[50779296358](https://github.com/cyberducttape/StePanel/actions/runs/50779296358)
+(`52ddb7cf`) confirms the cause is still undetermined. Two slow successful
+PHP requests (11.7 s at t=127.7 and 13.3 s at t=357.9) occurred with sampled
+CPU around 39% and disk write-await below 1 ms. The readiness failure at
+t=202 coincided with a separate disk write-await sample of 546 ms and queue
+depth 21.1. All 504 FPM pools were sampled in 39 scrapes with no reported
+saturation, but the oldest per-site FPM observation was 79 seconds old, so a
+short-lived queue event was not excluded. These measurements are correlations,
+not a root-cause finding.
+
+The capacity profiler now attaches the nearest site-specific FPM status and
+both FPM-sample and metrics-scrape ages to each failed request and each slow
+successful request (at least one second). Its focused Python test suite passes
+all 39 tests when run directly or through unittest discovery. This improves
+the next run's diagnostic evidence; it does not close
+the capacity gate. The previous run's markdown summary artifact was empty, so
+the KVM harness now falls back to its captured capacity log when the guest has
+not written a separate Markdown report. A new exact-source large KVM run is
+still required.
+
 **Prior hosted-run snapshot (2026-12-21 15:55 UTC, source `295e09d4`):** The
 application change at that snapshot fixed the observed Python application rollback race where
 systemd can unload a disabled unit between the `LoadState` query and
