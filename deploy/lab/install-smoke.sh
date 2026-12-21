@@ -412,10 +412,20 @@ if [[ ${STEPANEL_QUOTA_SMOKE:-0} == 1 ]]; then
     echo "Git stage project quota $project_id was not configured at exactly 1 MiB" >&2
     exit 1
   fi
+  quota_fstype=$(findmnt -no FSTYPE -T "$quota_mount")
+  [[ $quota_fstype == ext4 || $quota_fstype == xfs ]] || {
+    echo "unexpected Git staging quota filesystem: $quota_fstype" >&2
+    exit 1
+  }
+  quota_global_free_bytes=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]')
+  [[ $quota_global_free_bytes =~ ^[0-9]+$ ]] && (( quota_global_free_bytes >= 4 * 700 * 1024 )) || {
+    echo "quota smoke needs at least 2.8 MiB of free filesystem space; found ${quota_global_free_bytes:-unknown} bytes" >&2
+    exit 1
+  }
   runuser -u stepanel -- touch "$quota_stage/panel-acl-test"
   runuser -u "$site_user" -- dd if=/dev/zero of="$quota_stage/first.bin" bs=700K count=1 conv=fsync status=none
   setpriv --reuid=65534 --regid=65534 --groups="$web_gid" -- test -r "$quota_stage/first.bin"
-  if ! runuser -u "$site_user" -- python3 - "$quota_stage/second.bin" <<'PY'
+  if ! STEPANEL_QUOTA_FSTYPE="$quota_fstype" runuser -u "$site_user" -- python3 - "$quota_stage/second.bin" <<'PY'
 import errno, os, sys
 path = sys.argv[1]
 try:
@@ -427,6 +437,12 @@ except OSError as error:
     if error.errno == errno.EDQUOT:
         print("project quota rejected aggregate write with EDQUOT")
         raise SystemExit(0)
+    # XFS project quota exhaustion is reported as ENOSPC on supported kernels.
+    # The caller independently checks mount-wide free space and the project's
+    # reported remaining quota before counting this as a quota result.
+    if error.errno == errno.ENOSPC and os.environ.get("STEPANEL_QUOTA_FSTYPE") == "xfs":
+        print("XFS project quota rejected aggregate write with ENOSPC")
+        raise SystemExit(0)
     print(f"quota write failed for a reason other than EDQUOT: errno={error.errno}: {error}", file=sys.stderr)
     raise SystemExit(2)
 print("aggregate project quota allowed two individually sub-limit files", file=sys.stderr)
@@ -435,6 +451,18 @@ PY
   then
     echo 'project quota enforcement did not produce the expected EDQUOT result' >&2
     exit 1
+  fi
+  if [[ $quota_fstype == xfs ]]; then
+    quota_report_after=$(repquota -P -n -v -O csv "$quota_mount") || {
+      echo "could not inspect Git stage project quota $project_id after rejected write" >&2
+      exit 1
+    }
+    if ! printf '%s\n' "$quota_report_after" | \
+        python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_xfs_enospc_is_project_quota_exhaustion; verify_xfs_enospc_is_project_quota_exhaustion(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), 700 * 1024)' "$project_id" "$quota_global_free_bytes"
+    then
+      echo "XFS returned ENOSPC, but global free space and the project quota do not prove quota exhaustion for project $project_id" >&2
+      exit 1
+    fi
   fi
   /usr/local/sbin/stepanel-gitctl stage-clear "$site" "$site_user" "$quota_stage" "$project_id"
   rm -rf -- "$quota_stage"

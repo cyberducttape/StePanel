@@ -32,6 +32,52 @@ def verify_project_hard_limit(report, project_id, expected_hard_kib):
     return actual_hard_kib
 
 
+def verify_xfs_enospc_is_project_quota_exhaustion(
+    report, project_id, expected_hard_kib, global_free_bytes, requested_bytes
+):
+    reader = csv.DictReader(io.StringIO(report))
+    required = {"Project", "BlockUsed", "BlockHardLimit"}
+    if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+        raise ValueError(f"repquota CSV has unexpected columns: {reader.fieldnames!r}")
+
+    matches = [row for row in reader if row.get("Project") == f"#{project_id}"]
+    if len(matches) != 1:
+        raise ValueError(
+            f"repquota returned {len(matches)} records for project {project_id}"
+        )
+
+    try:
+        actual_used_kib = int(matches[0]["BlockUsed"])
+        actual_hard_kib = int(matches[0]["BlockHardLimit"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"repquota returned invalid project block usage: {matches[0]!r}: {error}"
+        ) from error
+
+    if actual_hard_kib != expected_hard_kib:
+        raise ValueError(
+            f"project {project_id} hard limit is {actual_hard_kib} KiB; "
+            f"expected {expected_hard_kib} KiB"
+        )
+    if actual_used_kib > expected_hard_kib:
+        raise ValueError(
+            f"project {project_id} usage is {actual_used_kib} KiB, above its "
+            f"{expected_hard_kib} KiB hard limit"
+        )
+    if global_free_bytes < requested_bytes:
+        raise ValueError(
+            f"filesystem has only {global_free_bytes} bytes free for a "
+            f"{requested_bytes}-byte write; physical space exhaustion is possible"
+        )
+    remaining_quota_bytes = (expected_hard_kib - actual_used_kib) * 1024
+    if remaining_quota_bytes >= requested_bytes:
+        raise ValueError(
+            f"project {project_id} has {remaining_quota_bytes} quota bytes left "
+            f"for a {requested_bytes}-byte write; project quota exhaustion is not proven"
+        )
+    return remaining_quota_bytes
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2 or not argv[0].isdigit() or not argv[1].isdigit():

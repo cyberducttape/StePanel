@@ -3,7 +3,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from project_quota_report import verify_project_hard_limit
+from project_quota_report import (
+    verify_project_hard_limit,
+    verify_xfs_enospc_is_project_quota_exhaustion,
+)
 
 
 HEADER = (
@@ -35,6 +38,29 @@ class ProjectQuotaReportTests(unittest.TestCase):
     def test_malformed_report_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unexpected columns"):
             verify_project_hard_limit("Project,Hard\n#1000000000,1024\n", "1000000000", 1024)
+
+    def test_xfs_enospc_is_attributed_to_project_quota(self):
+        report = HEADER + f"{PROJECT},ok,ok,700,0,1024,,1,0,0,\n"
+        self.assertEqual(
+            324 * 1024,
+            verify_xfs_enospc_is_project_quota_exhaustion(
+                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024
+            ),
+        )
+
+    def test_xfs_enospc_with_physical_space_exhausted_is_rejected(self):
+        report = HEADER + f"{PROJECT},ok,ok,700,0,1024,,1,0,0,\n"
+        with self.assertRaisesRegex(ValueError, "physical space exhaustion is possible"):
+            verify_xfs_enospc_is_project_quota_exhaustion(
+                report, "1000000000", 1024, 100, 700 * 1024
+            )
+
+    def test_xfs_enospc_with_available_project_quota_is_rejected(self):
+        report = HEADER + f"{PROJECT},ok,ok,100,0,1024,,1,0,0,\n"
+        with self.assertRaisesRegex(ValueError, "project quota exhaustion is not proven"):
+            verify_xfs_enospc_is_project_quota_exhaustion(
+                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024
+            )
 
 
 if __name__ == "__main__":
