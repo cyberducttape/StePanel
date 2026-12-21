@@ -39,7 +39,9 @@ is pending; and release evidence
 is pending. None of these runs counts as a pass yet. The local KVM result
 does not close the open external-connectivity, trusted HTTPS/login,
 repeat-recovery, quota-platform, or 500-site capacity gates. Production
-remains **NO-GO**.
+remains **NO-GO**. A fresh N-1 upgrade matrix was dispatched on this source
+as [50853406828](https://github.com/cyberducttape/StePanel/actions/runs/50853406828)
+and is queued; the most recent completed N-1 matrix predates `4f9c6f60`.
 
 **Prior hosted-run snapshot (2026-12-21 15:55 UTC, source `295e09d4`):** The
 application change at that snapshot fixed the observed Python application rollback race where
