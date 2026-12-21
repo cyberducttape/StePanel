@@ -274,6 +274,7 @@ fi
 grep -Fq 'Welcome to StePanel' <<<"$out"
 grep -Fq 'Check server compatibility (recommended, read-only)' <<<"$out"
 grep -Fq 'latest tested build on a disposable staging server' <<<"$out"
+grep -Fq 'A versioned Operator Beta release exists, but it is not supported for' <<<"$out"
 grep -Fq 'STAGING ONLY selected' <<<"$out"
 grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
 [[ ! -s $log ]]

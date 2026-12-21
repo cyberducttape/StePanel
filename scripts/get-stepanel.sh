@@ -55,8 +55,9 @@ Choose what you would like to do:
   4) Advanced installation options
   q) Quit
 
-The tested build is the Edge channel, restricted to staging. A versioned
-Operator Beta is not published yet; production installation remains gated.
+The tested fresh-install flow uses the Edge channel and is restricted to
+staging. A versioned Operator Beta release exists, but it is not supported for
+fresh installation; production installation remains gated.
 MENU
     if ! IFS= read -r -u "$menu_fd" -p 'Selection [1-4/q]: ' selection; then
       exec {menu_fd}<&-
