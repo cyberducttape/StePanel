@@ -67,10 +67,21 @@ Apache-style `$2y$` hash confirmed the harness cause: curl following Caddy's
 HTTP-to-HTTPS redirect returned 401, while the same credentials sent directly
 to HTTPS returned 200. This establishes that the earlier migration failure
 was in the probe's redirect behavior; the installed-host run still needs to
-prove the migrated route works in the full installer transaction. Public DNS,
-trusted external HTTPS/login, repeat recovery
-reliability, and a measured capacity envelope remain unproven. Production
-remains **NO-GO**.
+prove the migrated route works in the full installer transaction. On the
+documentation-only follow-up `f49c16e3`, CodeQL
+[50775084696](https://github.com/cyberducttape/StePanel/actions/runs/50775084696),
+documentation checks
+[50775084814](https://github.com/cyberducttape/StePanel/actions/runs/50775084814),
+and release-evidence generation
+[50775226199](https://github.com/cyberducttape/StePanel/actions/runs/50775226199)
+passed. The focused Ubuntu/Apache run and Ubuntu/Caddy smoke remained active;
+the six-host installation matrix
+[50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
+was queued, and the 500-site KVM profile
+[50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
+was still running. These checks are not complete results. Public DNS, trusted
+external HTTPS/login, repeat recovery reliability, and a measured capacity
+envelope remain unproven. Production remains **NO-GO**.
 
 **Latest repository and hosted evidence (2026-12-20):** On source
 `3c2e66c5`, the local repository production gate passed with Go 1.26.12: the
