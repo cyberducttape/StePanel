@@ -14,10 +14,12 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest source and hosted evidence (2026-12-21, source `666accb7`):** This
-source contains the Apache staging-auth permission fix and the Caddy migration
-compatibility adjustment; `666accb7` itself changes only the related source
-contract assertion. CI integration
+**Latest source and hosted evidence (2026-12-21, product source `666accb7`,
+current harness/documentation source `9565e4a7`):** `666accb7` contains the
+Apache staging-auth permission fix and the Caddy migration compatibility
+adjustment. Follow-up `9565e4a7` changes the migration smoke to probe Caddy
+directly over HTTPS and verify the migrated auth identity/hash; it also
+records current evidence here. CI integration
 [50723679422](https://github.com/cyberducttape/StePanel/actions/runs/50723679422),
 CodeQL
 [50723679353](https://github.com/cyberducttape/StePanel/actions/runs/50723679353),
@@ -48,8 +50,19 @@ was still running. A follow-up smoke change now probes Caddy directly over
 HTTPS and asserts the exact auth identity and hash were carried into the
 migrated route; shell syntax and ShellCheck passed locally, and an
 installed-host rerun is still required. Older-source capacity and recovery runs do not close current-source
-gates. Public DNS, trusted external HTTPS/login, repeat recovery reliability,
-and a measured capacity envelope remain unproven. Production remains **NO-GO**.
+gates. On `9565e4a7`, documentation checks
+[50770559718](https://github.com/cyberducttape/StePanel/actions/runs/50770559718)
+passed. The focused Ubuntu/Apache installed-host rerun
+[50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460),
+push-triggered Ubuntu/Caddy smoke
+[50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639),
+CI integration
+[50770559823](https://github.com/cyberducttape/StePanel/actions/runs/50770559823),
+and CodeQL
+[50770559613](https://github.com/cyberducttape/StePanel/actions/runs/50770559613)
+were queued at this update. Public DNS, trusted external HTTPS/login, repeat
+recovery reliability, and a measured capacity envelope remain unproven.
+Production remains **NO-GO**.
 
 **Latest repository and hosted evidence (2026-12-20):** On source
 `3c2e66c5`, the local repository production gate passed with Go 1.26.12: the
