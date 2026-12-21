@@ -79,8 +79,18 @@ passed. The later exact-code Ubuntu 24.04/Caddy installed-host smoke
 also passed. Its uploaded diagnostics record a successful WordPress database
 outage and recovery proof (4.374 s), fail-closed account inventory checks, and
 safe rollback after an occupied Python application port. It is Caddy-profile
-evidence and does not exercise Apache-to-Caddy migration. The focused Ubuntu/
-Apache run remains active; the six-host installation matrix
+evidence and does not exercise Apache-to-Caddy migration. The focused Ubuntu
+24.04/Apache installed-host smoke
+[50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460)
+also passed. Its uploaded diagnostics confirm that the authorized migration
+preserved the exact Apache staging-auth identity and hash in the Caddy route,
+kept the customer route protected and serving, and disabled Apache. A
+deliberately failed reverse migration restored the original environment,
+Caddy configuration, customer route, active service, and customer response.
+That run also passed the randomized account-interruption smoke and installed
+WordPress database recovery proof (6.537 s). This closes the focused
+Ubuntu/Apache migration and rollback smoke on code identical to this source;
+the six-host installation matrix
 [50775167146](https://github.com/cyberducttape/StePanel/actions/runs/50775167146)
 was queued, and the 500-site KVM profile
 [50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977)
