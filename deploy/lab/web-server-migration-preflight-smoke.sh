@@ -15,6 +15,7 @@ cd "$root"
 site=ci-smoke
 apache_config=/etc/apache2/sites-available/stepanel.conf
 panel_env=/etc/ste-panel.env
+caddy_route_path="/etc/caddy/stepanel.d/site-${site}-ci-smoke_localhost.caddy"
 [[ -f $apache_config && ! -L $apache_config && -f $panel_env && ! -L $panel_env ]] || {
   echo 'managed Apache configuration or StePanel environment is missing' >&2
   exit 1
@@ -146,13 +147,14 @@ systemctl is-enabled --quiet apache2
 echo 'web-server migration preflight preserved Apache and its configuration; Caddy migration requires --migrate-web-server'
 
 probe_customer_site() {
-  local body
+  local scheme=${1:-http} body
+  [[ $scheme == http || $scheme == https ]] || return 2
   body=$(curl --noproxy '*' --insecure --location --fail --silent --show-error \
     --max-redirs 3 --max-time 10 \
     --user "$auth_user:$auth_password" \
     --resolve ci-smoke.localhost:80:127.0.0.1 \
     --resolve ci-smoke.localhost:443:127.0.0.1 \
-    http://ci-smoke.localhost/) || return 1
+    "$scheme://ci-smoke.localhost/") || return 1
   [[ $body == smoke ]]
 }
 
@@ -167,9 +169,10 @@ probe_authentication_required() {
 }
 
 wait_for_customer_site() {
-  local service=$1
+  local service=$1 scheme=http
+  [[ $service != caddy.service ]] || scheme=https
   for _ in {1..60}; do
-    if systemctl is-active --quiet "$service" && probe_customer_site; then
+    if systemctl is-active --quiet "$service" && probe_customer_site "$scheme"; then
       return 0
     fi
     sleep 1
@@ -200,6 +203,14 @@ probe_authentication_required || {
   exit 1
 }
 run_authorized_migration caddy
+if [[ ! -f $caddy_route_path || -L $caddy_route_path ]] ||
+   ! grep -Fq -- "$auth_user $auth_hash" "$caddy_route_path"; then
+  echo 'Apache-to-Caddy migration did not preserve the exact staging authentication identity and hash' >&2
+  if [[ -f $caddy_route_path && ! -L $caddy_route_path ]]; then
+    sed -E 's/\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}/[bcrypt-redacted]/g' "$caddy_route_path" >&2
+  fi
+  exit 1
+fi
 wait_for_customer_site caddy.service
 probe_authentication_required || {
   echo 'Caddy migration did not preserve the customer route authentication requirement' >&2
@@ -229,7 +240,6 @@ cp -- "$repo_root/deploy/lab/broken-candidate.sh" "$repo_root/stepanel"
 chmod 0755 "$repo_root/stepanel"
 env_hash=$(sha256sum -- "$panel_env")
 caddy_config_hash=$(sha256sum -- /etc/caddy/Caddyfile)
-caddy_route_path="/etc/caddy/stepanel.d/site-${site}-ci-smoke_localhost.caddy"
 [[ -f $caddy_route_path && ! -L $caddy_route_path ]] || {
   echo 'Apache customer route was not materialized as a managed Caddy route' >&2
   exit 1

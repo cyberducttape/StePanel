@@ -14,22 +14,42 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current-source follow-up (2026-12-21, source `3c663bc0`):** The repository
-production gate passed on Fedora 45 with Go 1.26.12. Overall coverage was
-62.9%; all package floors, race shards, recovery drills, benchmarks, 200-site
-mixed load, documentation, quota, and shell checks passed. The exact-source
-report is [here](./lab-results/2026-12-20-repository-production-gate-3c663bc0.md).
-The exact-source CI run
-[50711093900](https://github.com/cyberducttape/StePanel/actions/runs/50711093900)
-was queued, CodeQL
-[50711093826](https://github.com/cyberducttape/StePanel/actions/runs/50711093826)
-was in progress, and the six-host installation
-[50711680240](https://github.com/cyberducttape/StePanel/actions/runs/50711680240),
-N-1 upgrade
-[50711714270](https://github.com/cyberducttape/StePanel/actions/runs/50711714270),
-and 500-site KVM profile
-[50711747072](https://github.com/cyberducttape/StePanel/actions/runs/50711747072)
-were queued. These hosted gates are not complete; the NO-GO decision remains.
+**Latest source and hosted evidence (2026-12-21, source `666accb7`):** This
+source contains the Apache staging-auth permission fix and the Caddy migration
+compatibility adjustment; `666accb7` itself changes only the related source
+contract assertion. CI integration
+[50723679422](https://github.com/cyberducttape/StePanel/actions/runs/50723679422),
+CodeQL
+[50723679353](https://github.com/cyberducttape/StePanel/actions/runs/50723679353),
+Edge binary publication
+[50725694398](https://github.com/cyberducttape/StePanel/actions/runs/50725694398),
+and release evidence
+[50726929004](https://github.com/cyberducttape/StePanel/actions/runs/50726929004)
+passed. The single Ubuntu 24.04/Caddy/MariaDB installed-host smoke
+[50722925957](https://github.com/cyberducttape/StePanel/actions/runs/50722925957)
+passed on `707aef52`, which has the same product code as `666accb7`; this is
+Caddy-profile evidence and does not exercise Apache-to-Caddy migration. The
+six-host run on `666accb7`
+[50727544692](https://github.com/cyberducttape/StePanel/actions/runs/50727544692)
+passed five combinations but failed the Ubuntu 24.04/Apache shard: after
+authorized migration Caddy was active, but the authenticated customer probe
+returned HTTP 401. The single Ubuntu/Caddy pass and this failure are distinct
+results; migration is not certified.
+
+The current-source N-1 upgrade
+[50727548519](https://github.com/cyberducttape/StePanel/actions/runs/50727548519),
+passed all eight v0.6.0/v0.7.0 container and QEMU scenarios. The first
+iteration of the current-source 20-repeat recovery cohort
+[50727613431](https://github.com/cyberducttape/StePanel/actions/runs/50727613431)
+failed on the same Ubuntu/Apache migration check; the other five host shards
+passed that iteration. A 500-site KVM capacity run
+[50727551977](https://github.com/cyberducttape/StePanel/actions/runs/50727551977),
+was still running. A follow-up smoke change now probes Caddy directly over
+HTTPS and asserts the exact auth identity and hash were carried into the
+migrated route; shell syntax and ShellCheck passed locally, and an
+installed-host rerun is still required. Older-source capacity and recovery runs do not close current-source
+gates. Public DNS, trusted external HTTPS/login, repeat recovery reliability,
+and a measured capacity envelope remain unproven. Production remains **NO-GO**.
 
 **Latest repository and hosted evidence (2026-12-20):** On source
 `3c2e66c5`, the local repository production gate passed with Go 1.26.12: the

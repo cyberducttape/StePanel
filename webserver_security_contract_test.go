@@ -303,6 +303,14 @@ func TestApacheStagingAuthIsReadableOnlyByConfiguredWebGroup(t *testing.T) {
 	if !strings.Contains(smoke, `== "root:$web_group:640"`) {
 		t.Fatal("installed-host migration smoke must verify Apache Basic Auth file ownership and mode")
 	}
+	if !strings.Contains(smoke, `grep -Fq -- "$auth_user $auth_hash" "$caddy_route_path"`) ||
+		!strings.Contains(smoke, `[bcrypt-redacted]`) {
+		t.Fatal("installed-host migration smoke must verify the migrated Caddy route preserves its exact auth identity without logging the hash")
+	}
+	if !strings.Contains(smoke, `local service=$1 scheme=http`) ||
+		!strings.Contains(smoke, `[[ $service != caddy.service ]] || scheme=https`) {
+		t.Fatal("authenticated migration probes must use HTTPS directly for Caddy to avoid redirect credential loss")
+	}
 }
 
 func TestCaddyLegacyViewCleanupNeverRemovesMountedSiteDocumentRoot(t *testing.T) {
