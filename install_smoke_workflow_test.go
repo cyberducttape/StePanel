@@ -103,7 +103,7 @@ func TestInstalledSmokeCoversExistingApacheAndPartialMailServices(t *testing.T) 
 			name: "installed fixture",
 			text: string(script),
 			want: []string{
-				"apache2 dovecot-core", "./install.sh --unsafe-lab", "--take-over-host",
+				"apache2 apache2-utils dovecot-core", "./install.sh --unsafe-lab", "--take-over-host",
 				"legacy-customer-content-preserved", "legacy_mail_sha",
 				"STEPANEL_INSTALL_MAIL=1", "STEPANEL_ACTIVATE_MAIL=0",
 				"systemctl is-active --quiet apache2", "systemctl is-enabled --quiet dovecot",
