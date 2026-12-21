@@ -87,7 +87,9 @@ if [[ ${STEPANEL_INSTALLER_PREEXISTING_APACHE_SMOKE:-0} == 1 ]]; then
     exit 1
   }
   export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y apache2 dovecot-core
+  # htpasswd is exercised by the web-server migration smoke. Keep its
+  # provider package in the disposable lab setup rather than production deps.
+  apt-get install -y apache2 apache2-utils dovecot-core
   legacy_vhost=/etc/apache2/sites-available/legacy-customer.conf
   legacy_root=/srv/legacy-customer/public
   install -d -m 0755 "$legacy_root"
