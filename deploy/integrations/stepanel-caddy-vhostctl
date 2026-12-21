@@ -24,9 +24,11 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 # the trusted helper that the installer just installed.
 permissions_lib=/usr/local/lib/stepanel/caddy-legacy-permissions.sh
 if [[ ! -f $permissions_lib ]]; then permissions_lib="$(dirname -- "$0")/../lib/caddy-legacy-permissions.sh"; fi
-[[ -f $permissions_lib && ! -L $permissions_lib && $(stat -c '%u' -- "$permissions_lib") == 0 && $(( 8#$(stat -c '%a' -- "$permissions_lib") & 022 )) == 0 ]] || { echo 'Caddy legacy permission library is missing or unsafe' >&2; exit 1; }
-# shellcheck source=../lib/caddy-legacy-permissions.sh
-. "$permissions_lib"
+if [[ $action != plan-apache ]]; then
+  [[ -f $permissions_lib && ! -L $permissions_lib && $(stat -c '%u' -- "$permissions_lib") == 0 && $(( 8#$(stat -c '%a' -- "$permissions_lib") & 022 )) == 0 ]] || { echo 'Caddy legacy permission library is missing or unsafe' >&2; exit 1; }
+  # shellcheck source=../lib/caddy-legacy-permissions.sh
+  . "$permissions_lib"
+fi
 
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 view_mount_changed=0
@@ -140,6 +142,84 @@ migrate_legacy_routes() {
   echo "Caddy route migration inspected $inspected managed route(s) and migrated ${#migrated[@]}."
   rm -rf -- "$work"
 }
+
+# plan_apache_routes accepts only the dedicated, root-owned StePanel Apache
+# route directories. It maps each generated filename back to one exact
+# ServerName and verifies the DocumentRoot against the authoritative site
+# location before any Caddy route is created.
+plan_apache_routes() {
+  local source_dir route route_base domain document_root domain_slug site
+  local owner mode
+  local -a source_dirs=(/etc/apache2/stepanel-sites /etc/httpd/conf.d/stepanel-sites)
+  for source_dir in "${source_dirs[@]}"; do
+    [[ -d $source_dir ]] || continue
+    [[ ! -L $source_dir && $(stat -c '%u:%a' -- "$source_dir") == 0:755 ]] || {
+      echo "refusing unsafe Apache route directory $source_dir" >&2
+      return 1
+    }
+    for route in "$source_dir"/site-*.conf; do
+      [[ -e $route || -L $route ]] || continue
+      [[ -f $route && ! -L $route ]] || { echo "refusing unsafe Apache route $route" >&2; return 1; }
+      owner=$(stat -c '%u' -- "$route") || return 1
+      mode=$(stat -c '%a' -- "$route") || return 1
+      [[ $owner == 0 && $(( 8#$mode & 022 )) == 0 ]] || {
+        echo "refusing non-root-owned or writable Apache route $route" >&2
+        return 1
+      }
+      domain=$(awk 'tolower($1) == "servername" { if (NF != 2 || ++n != 1) exit 1; value=tolower($2) } END { if (n != 1) exit 1; print value }' "$route") || {
+        echo "Apache route has an ambiguous ServerName: $route" >&2
+        return 1
+      }
+      document_root=$(awk 'tolower($1) == "documentroot" { if (NF != 2 || ++n != 1) exit 1; value=$2 } END { if (n != 1) exit 1; print value }' "$route") || {
+        echo "Apache route has an ambiguous DocumentRoot: $route" >&2
+        return 1
+      }
+      [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || {
+        echo "Apache route has an invalid ServerName: $route" >&2
+        return 1
+      }
+      route_base=${route##*/}
+      domain_slug=${domain//./_}
+      [[ $route_base == site-*-${domain_slug}.conf ]] || {
+        echo "Apache route filename does not match its ServerName: $route" >&2
+        return 1
+      }
+      site=${route_base#site-}
+      site=${site%-${domain_slug}.conf}
+      [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "Apache route has an invalid site name: $route" >&2; return 1; }
+      stepanel_site_location "$site" || return 1
+      [[ $document_root == "$public_root" ]] || {
+        echo "Apache DocumentRoot does not match the authoritative site location: $route" >&2
+        return 1
+      }
+      printf '%s\t%s\n' "$site" "$domain"
+    done
+  done
+}
+
+if [[ $action == plan-apache ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl plan-apache' >&2; exit 64; }
+  plan_apache_routes
+  exit $?
+fi
+
+if [[ $action == migrate-apache ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-apache' >&2; exit 64; }
+  plan=$(mktemp /run/stepanel-apache-route-plan.XXXXXX) || exit 1
+  trap 'rm -f -- "$plan"' EXIT
+  plan_apache_routes > "$plan" || exit 1
+  while IFS=$'\t' read -r site domain; do
+    [[ -n $site && -n $domain ]] || continue
+    echo "Migrating managed Apache route $domain for site $site to Caddy."
+    # Release the wrapper lock while the regular apply action takes the same
+    # lock, then reacquire it before processing the next route.
+    flock -u 9
+    "$0" apply "$site" "$domain"
+    flock -x 9
+  done < "$plan"
+  echo "Apache route migration completed for $(wc -l < "$plan") managed route(s)."
+  exit 0
+fi
 
 write_static_cache_block() {
   printf '%s\n' \

@@ -1352,6 +1352,7 @@ chmod 0700 "$INSTALL_TXN"
 # shellcheck source=deploy/lib/control-plane-txn.sh
 . "$ROOT_DIR/deploy/lib/control-plane-txn.sh"
 declare -a TXN_TARGETS=() TXN_BACKUPS=() TXN_EXISTED=() TXN_TEMPS=()
+declare -a APACHE_CADDY_MIGRATION_SITES=() APACHE_CADDY_MIGRATION_DOMAINS=()
 INSTALL_COMMITTED=0
 STEPANEL_WAS_ACTIVE=0
 STEPANEL_WAS_ENABLED=0
@@ -1455,6 +1456,20 @@ rollback_install() {
   if (( UPGRADE_DRAIN_ACTIVE )); then
     upgrade_cli upgrade-drain end "$DATA_DIR/stepanel-control.db" || echo 'Could not clear the upgrade drain; it expires on its own.' >&2
   fi
+  # Caddy routes added during an authorized Apache migration also create
+  # isolated view mount units. Remove those through the managed helper before
+  # restoring the route-file snapshots, so rollback removes the mount units
+  # and returns the original Apache service with no orphaned Caddy views.
+  for index in "${!APACHE_CADDY_MIGRATION_SITES[@]}"; do
+    migration_site=${APACHE_CADDY_MIGRATION_SITES[$index]}
+    migration_domain=${APACHE_CADDY_MIGRATION_DOMAINS[$index]}
+    migration_route="/etc/caddy/stepanel.d/site-${migration_site}-${migration_domain//./_}.caddy"
+    [[ -e $migration_route || -L $migration_route ]] || continue
+    if [[ -x /usr/local/sbin/stepanel-vhostctl ]] && ! /usr/local/sbin/stepanel-vhostctl delete "site-${migration_site}-${migration_domain//./_}.caddy" "$migration_domain"; then
+      HOST_SERVICE_RESTORE_FAILURES+=(apache-caddy-route-cleanup)
+      echo "Could not remove migrated Caddy route $migration_domain during rollback; inspect its route and view mount." >&2
+    fi
+  done
   for (( index=${#TXN_TARGETS[@]}-1; index>=0; index-- )); do
     rm -f "${TXN_TARGETS[$index]}"
     if [[ ${TXN_EXISTED[$index]} == 1 ]]; then cp -a "${TXN_BACKUPS[$index]}" "${TXN_TARGETS[$index]}"; fi
@@ -1651,6 +1666,28 @@ elif [[ "$WEB_SERVER" == "caddy" ]]; then
     [[ -e $caddy_route || -L $caddy_route ]] || continue
     managed_targets+=("$caddy_route")
   done
+  if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *' apache2 '* || " ${MIGRATING_WEB_SERVICES[*]} " == *' httpd '* ]]; then
+    apache_route_plan="$INSTALL_TXN/apache-route-plan.tsv"
+    bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" plan-apache > "$apache_route_plan" || {
+      echo 'Could not validate existing StePanel Apache routes for the authorized Caddy migration.' >&2
+      exit 1
+    }
+    while IFS=$'\t' read -r migration_site migration_domain; do
+      [[ -n $migration_site && -n $migration_domain ]] || continue
+      [[ $migration_site =~ ^[a-z0-9_-]{1,32}$ && $migration_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || {
+        echo 'Apache route migration plan contained an invalid site or domain.' >&2
+        exit 1
+      }
+      migration_target="$VHOST_ROOT/site-${migration_site}-${migration_domain//./_}.caddy"
+      [[ ! -e $migration_target && ! -L $migration_target ]] || {
+        echo "Caddy route $migration_target already exists; refusing to replace it during Apache migration." >&2
+        exit 1
+      }
+      APACHE_CADDY_MIGRATION_SITES+=("$migration_site")
+      APACHE_CADDY_MIGRATION_DOMAINS+=("$migration_domain")
+      managed_targets+=("$migration_target")
+    done < "$apache_route_plan"
+  fi
 fi
 if [[ "$INSTALL_TLS" == "1" && "$WEB_SERVER" == "apache" ]]; then managed_targets+=(/usr/local/sbin/stepanel-certbot); fi
 if [[ -n "$FPM_LENS_BINARY" ]]; then managed_targets+=(/usr/local/bin/fpm-lens); fi
@@ -2039,6 +2076,9 @@ EOF
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
   systemctl restart caddy
+  if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *' apache2 '* || " ${MIGRATING_WEB_SERVICES[*]} " == *' httpd '* ]]; then
+    /usr/local/sbin/stepanel-vhostctl migrate-apache
+  fi
   /usr/local/sbin/stepanel-vhostctl cache-sync
 fi
 install_journal_record filesystem_migration started manual "recursive app/data ownership and later site ACL updates are not reversed by file/database rollback"
