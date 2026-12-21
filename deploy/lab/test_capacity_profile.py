@@ -167,6 +167,27 @@ class CapacityProbeTest(unittest.TestCase):
         self.assertEqual(capacity_profile.pressure_stall_pct(100, 200, 1), 0)
         self.assertIsNone(capacity_profile.pressure_stall_pct(100, None, 1))
 
+    def test_linux_pressure_reader_reports_missing_sources(self):
+        with patch("builtins.open", side_effect=OSError("pressure unavailable")):
+            metrics, availability = capacity_profile.read_pressure()
+
+        self.assertEqual(metrics, {})
+        self.assertEqual(set(availability), {"cpu", "memory", "io"})
+        for source in availability.values():
+            self.assertFalse(source["available"])
+            self.assertIn("pressure unavailable", source["error"])
+
+    def test_linux_pressure_reader_reports_available_metrics(self):
+        from unittest.mock import mock_open
+
+        content = "some avg10=0.25 avg60=0.10 avg300=0.05 total=1000\n"
+        with patch("builtins.open", mock_open(read_data=content)):
+            metrics, availability = capacity_profile.read_pressure()
+
+        self.assertEqual(metrics["cpu_some_avg10"], 0.25)
+        self.assertTrue(all(source["available"] for source in availability.values()))
+        self.assertTrue(all(source["error"] is None for source in availability.values()))
+
     def test_diskstats_parser_aggregates_whole_devices_and_ignores_partitions(self):
         parsed = capacity_profile.parse_diskstats(
             "8 0 sda 100 0 2000 50 80 0 4000 90 2 120 160\n"

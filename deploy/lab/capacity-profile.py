@@ -887,17 +887,27 @@ def pressure_stats(text):
 
 
 def read_pressure():
-    """Read CPU, memory, and I/O pressure stall information when available."""
+    """Return pressure metrics and per-resource availability diagnostics."""
     result = {}
+    availability = {}
     for resource in ("cpu", "memory", "io"):
+        path = f"/proc/pressure/{resource}"
         try:
-            with open(f"/proc/pressure/{resource}", encoding="ascii") as handle:
+            with open(path, encoding="ascii") as handle:
                 parsed = pressure_stats(handle.read())
-        except OSError:
+        except OSError as error:
+            availability[resource] = {
+                "available": False,
+                "error": f"{type(error).__name__}: {error}",
+            }
             continue
+        availability[resource] = {
+            "available": bool(parsed),
+            "error": None if parsed else "pressure file contained no recognized metrics",
+        }
         for key, value in parsed.items():
             result[f"{resource}_{key}"] = value
-    return result
+    return result, availability
 
 
 def pressure_stall_pct(current_total, previous_total, elapsed_s):
@@ -912,6 +922,7 @@ class Sampler(threading.Thread):
         super().__init__(daemon=True)
         self.stop, self.samples = stop, []
         self.error = None
+        self.pressure_availability = {}
         sample_dir = os.path.dirname(sample_path)
         if sample_dir:
             os.makedirs(sample_dir, exist_ok=True)
@@ -926,7 +937,8 @@ class Sampler(threading.Thread):
     def run(self):
         last_total, last_idle = proc_cpu()
         last_disk, last_disk_devices = disk_stats()
-        last_pressure = read_pressure()
+        last_pressure, last_pressure_availability = read_pressure()
+        self.pressure_availability = last_pressure_availability
         last_time = time.time()
         while not self.stop.wait(2):
             total, idle = proc_cpu()
@@ -962,7 +974,9 @@ class Sampler(threading.Thread):
                     if name in last_disk_devices
                 },
             }
-            pressure = read_pressure()
+            pressure, pressure_availability = read_pressure()
+            self.pressure_availability = pressure_availability
+            sample["pressure_availability"] = pressure_availability
             for key, value in pressure.items():
                 if key.endswith("_total"):
                     previous = last_pressure.get(key)
@@ -1539,6 +1553,7 @@ def main():
         } if sampler.samples else {},
         "disk_devices": summarize_disk_devices(sampler.samples),
         "resource_samples": sampler.samples,
+        "pressure_availability": sampler.pressure_availability,
         "min_mem_available_mib": min((s["mem_available_mib"] for s in sampler.samples), default=None),
         "control_plane_lock_errors": lock_error_count,
         "fpm_log_errors": fpm_errors,
@@ -1603,6 +1618,9 @@ def main():
         f"{key} max {fpm_resources[key]['max']}%" for key in pressure_resources if key in fpm_resources)
     if pressure_summary:
         print(f"Linux pressure stall: {pressure_summary}.")
+    print("Linux pressure stall sources: " + ", ".join(
+        f"{resource}={'available' if details['available'] else details['error']}"
+        for resource, details in report["pressure_availability"].items()) + ".")
     if "fpm_master_fds" in fpm_resources:
         print(f"\nPHP-FPM master descriptors: peak {fpm_resources['fpm_master_fds']['max']} of a {fpm_resources['fpm_master_fd_limit']['max']} limit; peak live children {fpm_resources['fpm_children']['max']}.")
     print(f"PHP-FPM master warnings during measurement: {fpm_errors['counts']}")
