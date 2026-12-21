@@ -296,7 +296,8 @@ func TestApacheStagingAuthIsReadableOnlyByConfiguredWebGroup(t *testing.T) {
 			t.Fatalf("Apache staging authentication must install a web-readable protected hash: missing %q", required)
 		}
 	}
-	if !strings.Contains(caddy, `( $auth_group == "$web_group" && $auth_mode == 640 )`) {
+	if !strings.Contains(caddy, `$auth_group == "$web_group" && $auth_mode == 640`) ||
+		!strings.Contains(caddy, `$auth_group == root && $auth_mode == 600`) {
 		t.Fatal("Apache-to-Caddy migration must accept only a root-owned hash readable by the configured web group")
 	}
 	if !strings.Contains(smoke, `== "root:$web_group:640"`) {
