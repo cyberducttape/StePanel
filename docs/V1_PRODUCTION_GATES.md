@@ -146,14 +146,40 @@ and release evidence
 [50685425221](https://github.com/cyberducttape/StePanel/actions/runs/50685425221)
 passed. The six-host install matrix
 [50686428604](https://github.com/cyberducttape/StePanel/actions/runs/50686428604)
-is running; the N-1 matrix
+passed all six Ubuntu 24.04, AlmaLinux 9, and Rocky Linux 9 combinations. The
+N-1 matrix
 [50686448467](https://github.com/cyberducttape/StePanel/actions/runs/50686448467)
-is queued, and a 500-site capacity rerun
+also completed all eight v0.6.0/v0.7.0 container and QEMU scenarios,
+including both QEMU filesystem-migration guest-loss cases. A 500-site
+capacity rerun
 [50686732183](https://github.com/cyberducttape/StePanel/actions/runs/50686732183)
-is pending. The focused systemd-container app rollback assertion has passed on
-`80beeae2`; current-source multi-host verification remains open. Production
-remains **NO-GO**; see the
+remains active. The focused systemd-container app rollback assertion has
+passed on `80beeae2`; current-source multi-host verification remains open.
+Production remains **NO-GO**; see the
 [rollback follow-up report](./lab-results/2026-12-20-python-app-rollback-80beeae2.md).
+
+**Installer credential and migration verification (2026-12-21 00:07 UTC,
+source `1c810072`):** The installed-host migration test exposed a mismatch:
+the installer wrote its database password file as root:`stepanel` mode 0640,
+then rejected that same mode on a subsequent preflight. The validator now
+accepts only root:root mode 0600 or root:`stepanel` mode 0640 and rejects
+group-writable or foreign-group files. The regression smoke is designed to
+check both accepted and rejected modes, exercise an authorized
+Apache-to-Caddy transition, and inject a failed reverse migration to check
+that rollback restores the Caddy service, environment, and customer route.
+Exact-source CI
+[50696873052](https://github.com/cyberducttape/StePanel/actions/runs/50696873052)
+and CodeQL
+[50696873094](https://github.com/cyberducttape/StePanel/actions/runs/50696873094)
+passed. The single-host install smoke
+[50696873061](https://github.com/cyberducttape/StePanel/actions/runs/50696873061)
+is running; the six-host matrix
+[50697395647](https://github.com/cyberducttape/StePanel/actions/runs/50697395647)
+is pending, and the current-source N-1 matrix
+[50697385083](https://github.com/cyberducttape/StePanel/actions/runs/50697385083)
+is active. The current source has not yet passed those installed-host gates.
+The older-source capacity run and repeated recovery cohort remain open.
+Production remains **NO-GO**.
 
 **Stale-run replacement (2026-12-20 22:28 UTC):** The capacity run
 [50671355472](https://github.com/cyberducttape/StePanel/actions/runs/50671355472)
@@ -167,9 +193,9 @@ recovery evidence. The 500-site run
 is now active on `4da96b58`; the 20-repeat recovery cohort
 [50688578280](https://github.com/cyberducttape/StePanel/actions/runs/50688578280)
 is queued on `340a653b`, which has the same product code as `4da96b58`. The
-six-host install matrix remains active and the N-1 matrix queued on
-`4da96b58`. These runs must complete successfully before their respective
-gates can close.
+six-host install matrix and N-1 matrix on `4da96b58` are now complete as
+recorded above. The capacity and repeated-recovery runs must complete
+successfully before their respective gates can close.
 
 The previous KVM capacity run
 [50645778341](https://github.com/cyberducttape/StePanel/actions/runs/50645778341)
