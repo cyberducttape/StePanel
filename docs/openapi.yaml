@@ -596,9 +596,14 @@ paths:
         domain; it installs WordPress with a dedicated database identity,
         managed HTTPS, baseline hardening, an integrity-verified database
         backup, and a daily backup schedule. Archive integrity does not claim
-        an application-level recovery rehearsal. A failed or interrupted
-        creation removes everything it created. Accepts an optional
-        Idempotency-Key header.
+        an application-level recovery rehearsal. The git and node templates
+        create an empty site and queue the same deployment job as
+        /api/sites/git-deploy or /api/deployments behind the creation
+        job; it runs once the site exists and its ID is returned as
+        deployment_job_id. The git template accepts public HTTPS repositories
+        only, because an SSH deploy key is generated for an existing site.
+        A failed or interrupted creation removes everything it created.
+        Accepts an optional Idempotency-Key header.
       requestBody:
         required: true
         content:
@@ -608,14 +613,19 @@ paths:
               required: [site]
               properties:
                 site: {type: string, pattern: '^[a-z0-9_-]{1,32}$'}
-                template: {type: string, enum: [php, wordpress], default: php}
-                domain: {type: string, format: hostname, description: Required for WordPress}
+                template: {type: string, enum: [php, wordpress, git, node], default: php}
+                domain: {type: string, format: hostname, description: Required for WordPress and Node}
                 title: {type: string, maxLength: 150, description: Required for WordPress}
                 admin_user: {type: string, maxLength: 60, description: Required for WordPress}
                 admin_email: {type: string, format: email, description: Required for WordPress}
                 admin_password: {type: string, minLength: 20, maxLength: 128, writeOnly: true, description: Required for WordPress; carried encrypted in the durable job payload}
+                repository: {type: string, description: Required for git; a public HTTPS .git URL on an allowed host}
+                ref: {type: string, maxLength: 128, default: main, description: Git branch, tag, or commit for git}
+                node_version: {type: string, pattern: '^v?[0-9]+\.[0-9]+\.[0-9]+$', description: Required for node}
+                port: {type: integer, minimum: 1024, maximum: 65535, description: Required for node; the application's port}
+                backend: {type: string, description: Required for node; the application's local http URL}
       responses:
-        '202': {description: Creation job queued, with job_id and status_url}
+        '202': {description: Creation job queued, with job_id and status_url; git and node also return deployment_job_id and deployment_status_url}
         '403': {description: Authentication, tenant authorization, or CSRF requirement failed}
         '409': {description: Site already exists}
         '422': {description: Invalid site name or unsupported template}

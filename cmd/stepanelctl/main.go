@@ -233,8 +233,13 @@ func run(base, token string, args []string, stdin io.Reader, stdout, stderr io.W
 func createSite(c *stepanel.Client, ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("site create", flag.ContinueOnError)
 	site := fs.String("site", "", "site name")
-	template := fs.String("template", "php", "php or wordpress")
-	domain := fs.String("domain", "", "WordPress domain")
+	template := fs.String("template", "php", "php, wordpress, git, or node")
+	domain := fs.String("domain", "", "WordPress or Node domain")
+	repository := fs.String("repository", "", "git: public HTTPS .git repository URL")
+	ref := fs.String("ref", "", "git: branch, tag, or commit (default main)")
+	nodeVersion := fs.String("node-version", "", "node: Node.js version, for example 22.11.0")
+	port := fs.Int("port", 0, "node: application port")
+	backend := fs.String("backend", "", "node: application's local http URL")
 	title := fs.String("title", "", "WordPress title")
 	user := fs.String("admin-user", "", "WordPress administrator")
 	email := fs.String("admin-email", "", "WordPress administrator email")
@@ -261,6 +266,21 @@ func createSite(c *stepanel.Client, ctx context.Context, args []string, stdin io
 			return errors.New("password from stdin must be 20–128 bytes")
 		}
 		payload["domain"], payload["title"], payload["admin_user"], payload["admin_email"], payload["admin_password"] = *domain, *title, *user, *email, pass
+	}
+	switch *template {
+	case "git":
+		if *repository == "" {
+			return errors.New("a git site requires --repository")
+		}
+		payload["repository"] = *repository
+		if *ref != "" {
+			payload["ref"] = *ref
+		}
+	case "node":
+		if *domain == "" || *nodeVersion == "" || *port == 0 || *backend == "" {
+			return errors.New("a node site requires --domain, --node-version, --port, and --backend")
+		}
+		payload["domain"], payload["node_version"], payload["port"], payload["backend"] = *domain, *nodeVersion, *port, *backend
 	}
 	resp, err := c.JSONOperation(ctx, "createSite", payload, keyHeader(*key))
 	if err != nil {

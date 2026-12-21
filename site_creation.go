@@ -45,6 +45,10 @@ type siteTemplate struct {
 var siteTemplates = map[string]siteTemplate{
 	"php":       {description: "blank PHP site", populate: populateBlankPHPSite},
 	"wordpress": {description: "new WordPress site", populate: populateEmptyWordPressSite},
+	// Git and Node sites start empty; the deployment queued behind the
+	// creation job fills them (site_creation_deployment.go).
+	"git":  {description: "new Git-deployed site", populate: populateEmptyWordPressSite},
+	"node": {description: "new Node.js site", populate: populateEmptyWordPressSite},
 }
 
 type wordpressProvisioningCapability struct {
@@ -338,6 +342,11 @@ func (a *App) replaySiteCreation(w http.ResponseWriter, site, operationKey, dige
 		return true
 	}
 	response := map[string]string{"job_id": job.ID, "site": queued.Site, "template": queued.Template, "status_url": "/api/jobs/" + job.ID}
+	if kind := siteCreationDeploymentKind(queued.Template); kind != "" {
+		if deploymentJob, found, err := a.Jobs.IdempotentJob(kind, site, siteCreationDeploymentKey(operationKey)); err == nil && found {
+			addSiteCreationDeployment(response, deploymentJob)
+		}
+	}
 	if queued.Account != "" {
 		placement := sitelayout.Placement{Site: queued.Site, Account: queued.Account, UnixUser: queued.Account, Kind: sitelayout.Kind(queued.Kind), Directory: queued.Directory}
 		response["account"], response["kind"], response["document_root"] = queued.Account, queued.Kind, placement.DocRoot(a.Config.HomeRoot)
@@ -424,6 +433,14 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 		AdminUser     string `json:"admin_user"`
 		AdminEmail    string `json:"admin_email"`
 		AdminPassword string `json:"admin_password"`
+		// Repository and Ref are the git template's source.
+		Repository string `json:"repository"`
+		Ref        string `json:"ref"`
+		// NodeVersion, Port and Backend configure the node template's
+		// application; Domain is the route it publishes.
+		NodeVersion string `json:"node_version"`
+		Port        int    `json:"port"`
+		Backend     string `json:"backend"`
 	}
 	if err := decodeJSON(w, r, 4096, &input); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
@@ -448,7 +465,22 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 	// retry must get that job back, not "site already exists".
 	// The digest covers only non-secret fields; the administrator password
 	// is compared with the queued job's own copy instead of being hashed.
-	requestDigest := siteCreationRequestDigest(a.Auth.AuditActor(r), input.Site, input.Template, strings.TrimSpace(input.Account), strings.TrimSpace(input.Kind), strings.ToLower(strings.TrimSpace(input.Domain)), strings.TrimSpace(input.Title), strings.TrimSpace(input.AdminUser), strings.TrimSpace(input.AdminEmail))
+	deploymentKind := siteCreationDeploymentKind(input.Template)
+	deployment := siteCreationDeploymentInput{Repository: input.Repository, Ref: input.Ref, Domain: input.Domain, NodeVersion: input.NodeVersion, Port: input.Port, Backend: input.Backend}
+	if deploymentKind != "" {
+		if err := a.validateSiteCreationDeployment(r, input.Site, input.Template, &deployment); err != nil {
+			var rejected *siteCreationDeploymentError
+			if errors.As(err, &rejected) {
+				writePublicError(w, r, rejected.status, publicError(rejected.code, rejected.message, err))
+			} else {
+				http.Error(w, "invalid deployment", http.StatusUnprocessableEntity)
+			}
+			return
+		}
+		input.Domain = deployment.Domain
+	}
+	digestFields := []string{input.Site, input.Template, strings.TrimSpace(input.Account), strings.TrimSpace(input.Kind), strings.ToLower(strings.TrimSpace(input.Domain)), strings.TrimSpace(input.Title), strings.TrimSpace(input.AdminUser), strings.TrimSpace(input.AdminEmail)}
+	requestDigest := siteCreationRequestDigest(a.Auth.AuditActor(r), append(digestFields, deployment.digestFields(input.Template)...)...)
 	if a.replaySiteCreation(w, input.Site, operationKey, requestDigest, input.AdminPassword) {
 		return
 	}
@@ -585,6 +617,22 @@ func (a *App) siteCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]string{"job_id": job.ID, "site": input.Site, "template": input.Template, "status_url": "/api/jobs/" + job.ID}
+	if deploymentKind != "" {
+		// Queued after site.create, so the deployment runs once the site
+		// exists. Creation is already durable: if this fails, the site is
+		// still created and the response says how to deploy it.
+		deploymentPayload, err := a.siteCreationDeploymentPayload(r, input.Site, input.Template, tenantID, deployment)
+		var deploymentJob Job
+		if err == nil {
+			deploymentJob, _, err = a.Jobs.EnqueueIdempotent(deploymentKind, input.Site, siteCreationDeploymentKey(operationKey), deploymentPayload, siteCreationDeploymentAttempts(deploymentKind))
+		}
+		if err != nil {
+			log.Printf("queue deployment for new %s site %s: %v", input.Template, input.Site, err)
+			response["deployment_error"] = "The site is being created, but its deployment could not be queued. Deploy it after creation finishes."
+		} else {
+			addSiteCreationDeployment(response, deploymentJob)
+		}
+	}
 	if placed {
 		response["account"], response["kind"], response["document_root"] = placement.Account, string(placement.Kind), placement.DocRoot(a.Config.HomeRoot)
 	}
@@ -935,6 +983,10 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 		backupScheduleCreated = true
 		result.BackupSchedule = "daily; keep last 7; include database"
 		result.NextSteps = []string{"Open the new domain over HTTPS and complete an application smoke check.", "The documented recovery point is " + result.RecoveryPoint + "; daily database-inclusive backups are scheduled."}
+	} else if req.Template == "git" {
+		result.NextSteps = []string{"The Git deployment queued with this site publishes the repository next; follow its deployment job.", "Publish a route for the site with POST /api/sites/deploy"}
+	} else if req.Template == "node" {
+		result.NextSteps = []string{"The Node.js deployment queued with this site configures the application and its route next; follow its deployment job."}
 	} else {
 		result.NextSteps = []string{"Publish a route for the site with POST /api/sites/deploy"}
 	}
