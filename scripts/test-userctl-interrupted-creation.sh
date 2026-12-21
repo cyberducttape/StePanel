@@ -367,6 +367,15 @@ reset; partial acct; mkdir "$stepanel_home_root/acct"; begin_account_creation ac
 repair_interrupted_creation acct
 ! grep -q '^acct:' "$passwd_db" || fail 'a user left without its home by an interrupted deletion was kept'
 ! account_creation_marker acct || fail 'the deletion marker survived its completion'
+# An older deletion journal without a home-owner field remains recoverable
+# when its snapshotted home is already absent; no residual path is adopted.
+reset; partial acct; mkdir "$stepanel_home_root/acct"; begin_account_creation acct delete
+head -n 4 "$account_creation_markers/acct" > "$work/legacy-marker"
+mv "$work/legacy-marker" "$account_creation_markers/acct"
+rm -rf -- "$stepanel_home_root/acct"
+repair_interrupted_creation acct
+! grep -q '^acct:' "$passwd_db" || fail 'an old journal with an absent home left the Unix user behind'
+! account_creation_marker acct || fail 'an old journal with an absent home was not retired'
 # Killed inside userdel, after the passwd entry went and before the group
 # did (seen on a real host): an ambiguous legacy journal is retained for
 # operator review instead of deleting a same-name replacement group.
