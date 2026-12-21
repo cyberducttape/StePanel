@@ -588,14 +588,33 @@ wait_python_listener() {
 # the restored unit is loaded; preserve rollback failure on inspection errors
 # or invalid unit states.
 reset_failed_python_unit() {
-  local unit=$1 load_state
+  local unit=$1 load_state reset_output reset_status
   load_state=$(systemctl show "$unit" --property=LoadState --value) || {
     echo "could not inspect the restored Python unit $unit load state" >&2
     return 1
   }
   case $load_state in
     loaded|stub|merged)
-      systemctl reset-failed "$unit"
+      if reset_output=$(systemctl reset-failed "$unit" 2>&1); then
+        return 0
+      else
+        reset_status=$?
+      fi
+      # A stopped, disabled unit can be unloaded between the load-state query
+      # and reset-failed. That race is harmless only when a second inspection
+      # confirms the unit is now absent; preserve the original error for every
+      # other state or inspection failure.
+      load_state=$(systemctl show "$unit" --property=LoadState --value) || {
+        printf 'could not recheck Python unit %s after reset-failed failed (exit %s): %s\n' \
+          "$unit" "$reset_status" "$reset_output" >&2
+        return 1
+      }
+      if [[ $load_state == not-found ]]; then
+        return 0
+      fi
+      printf 'could not reset failed Python unit %s (exit %s, load state %s): %s\n' \
+        "$unit" "$reset_status" "$load_state" "$reset_output" >&2
+      return 1
       ;;
     not-found)
       return 0
