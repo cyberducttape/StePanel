@@ -62,7 +62,13 @@ passed all jobs, including race shards. The focused Ubuntu/Apache installed-host
 [50770579460](https://github.com/cyberducttape/StePanel/actions/runs/50770579460)
 and push-triggered Ubuntu/Caddy smoke
 [50770559639](https://github.com/cyberducttape/StePanel/actions/runs/50770559639)
-were still running. Public DNS, trusted external HTTPS/login, repeat recovery
+were still running. A local reproduction with the release Caddy binary and an
+Apache-style `$2y$` hash confirmed the harness cause: curl following Caddy's
+HTTP-to-HTTPS redirect returned 401, while the same credentials sent directly
+to HTTPS returned 200. This establishes that the earlier migration failure
+was in the probe's redirect behavior; the installed-host run still needs to
+prove the migrated route works in the full installer transaction. Public DNS,
+trusted external HTTPS/login, repeat recovery
 reliability, and a measured capacity envelope remain unproven. Production
 remains **NO-GO**.
 
