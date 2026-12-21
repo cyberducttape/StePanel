@@ -1672,7 +1672,7 @@ elif [[ "$WEB_SERVER" == "caddy" ]]; then
       echo 'Could not validate existing StePanel Apache routes for the authorized Caddy migration.' >&2
       exit 1
     }
-    while IFS='|' read -r migration_site migration_domain migration_auth_user migration_auth_hash; do
+    while IFS='|' read -r migration_site migration_domain _ _; do
       [[ -n $migration_site && -n $migration_domain ]] || continue
       [[ $migration_site =~ ^[a-z0-9_-]{1,32}$ && $migration_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || {
         echo 'Apache route migration plan contained an invalid site or domain.' >&2
