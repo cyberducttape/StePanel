@@ -72,7 +72,7 @@ func Translate(content string) (Conversion, error) {
 		case len(fields) >= 3 && strings.EqualFold(fields[0], "RewriteRule") && (fields[1] == `^index\.php$` || fields[1] == `^index.php$`) && fields[2] == "-" && strings.Contains(strings.ToUpper(strings.Join(fields[3:], " ")), "[L"):
 			result.Supported++
 			conditionFile, conditionDirectory = false, false
-		case len(fields) >= 3 && strings.EqualFold(fields[0], "RewriteRule") && isFrontControllerTarget(fields[2]) && conditionFile && conditionDirectory:
+		case conditionFile && conditionDirectory && isCanonicalFrontController(fields):
 			if !frontControllerAdded {
 				directives = append(directives, "try_files {path} {path}/ /index.php?{query}")
 				frontControllerAdded = true
@@ -103,9 +103,30 @@ func Translate(content string) (Conversion, error) {
 	return result, nil
 }
 
-func isFrontControllerTarget(target string) bool {
-	target = strings.SplitN(target, "?", 2)[0]
-	return target == "/index.php" || target == "index.php"
+// frontControllerPatterns are the RewriteRule patterns that send every
+// request to the front controller. A pattern that selects a subset of paths
+// (such as ^blog/(.*)$) is not one of them: Caddy's try_files would route
+// every path instead.
+var frontControllerPatterns = map[string]bool{".": true, "^": true, ".*": true, "^.*$": true, "^(.*)$": true, "^/?(.*)$": true}
+
+// frontControllerFlags are the flag sets a translated front-controller rule
+// may carry. Apache passes the original query string through when the
+// substitution has none, which is what /index.php?{query} does.
+var frontControllerFlags = map[string]bool{"[L]": true, "[END]": true, "[L,QSA]": true, "[QSA,L]": true, "[END,QSA]": true, "[QSA,END]": true}
+
+// isCanonicalFrontController reports whether fields are a RewriteRule that
+// try_files {path} {path}/ /index.php?{query} reproduces exactly: every path
+// matched, the substitution exactly index.php (no query string, path info
+// or backreference), and only flags with the same meaning. Anything else is
+// left for manual review.
+func isCanonicalFrontController(fields []string) bool {
+	if len(fields) != 4 || !strings.EqualFold(fields[0], "RewriteRule") {
+		return false
+	}
+	if !frontControllerPatterns[fields[1]] || (fields[2] != "/index.php" && fields[2] != "index.php") {
+		return false
+	}
+	return frontControllerFlags[strings.ToUpper(fields[3])]
 }
 
 func translateRedirect(fields []string) (string, bool) {
