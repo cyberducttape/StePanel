@@ -14,6 +14,26 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
+**Exact-source repository gate (2026-12-21 19:10 UTC, source `62999f93`):**
+The repository production gate passed on the current commit with Go 1.26.12.
+It passed `go vet`, the full coverage-enabled Go suite (62.9% overall and all
+package floors), all four root-package race shards, workflow interruption and
+remaining package race tests, synthetic recovery drills, control-plane
+benchmarks, 200-site mixed load, documentation/workflow/quota/action-pin
+contracts, asset validation, and shell syntax checks. The mixed-load test
+recorded 24.4 ms average, 114.0 ms p95, and 191.1 ms maximum latency. The
+[exact-source report](./lab-results/2026-12-21-repository-production-gate-62999f93.md)
+records the full scope and limits.
+
+At 19:11 UTC, current-source hosted CI integration, installation smoke,
+CodeQL, and documentation workflows were queued. The N-1 matrix had passed six
+of eight cases; two QEMU scenarios remained in progress. The capacity and
+quota-enabled ext4 runs were still active; the six-host installation and
+20-repeat recovery cohorts were queued. These pending jobs do not count as
+passes. Installed-host recovery repetition, quota platform certification,
+external DNS/trusted HTTPS/login, and capacity certification remain open;
+production remains **NO-GO**.
+
 **Current-source Rocky KVM install follow-up (2026-12-21 17:03 UTC, source
 `4f9c6f60`):** A focused Rocky Linux 9 KVM run completed boot and install
 smoke successfully. The guest booted with user and project quotas enabled; the
