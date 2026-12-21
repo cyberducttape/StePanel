@@ -284,6 +284,26 @@ func TestPHPFPMStatusIsPrivateAndEnabledForManagedPools(t *testing.T) {
 	}
 }
 
+func TestApacheStagingAuthIsReadableOnlyByConfiguredWebGroup(t *testing.T) {
+	apache := string(mustReadTestFile(t, "deploy/integrations/stepanel-vhostctl"))
+	caddy := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
+	smoke := string(mustReadTestFile(t, "deploy/lab/web-server-migration-preflight-smoke.sh"))
+	for _, required := range []string{
+		`chmod 0640 "$auth_staged"`,
+		`chown "root:$web_group" "$auth_staged"`,
+	} {
+		if !strings.Contains(apache, required) {
+			t.Fatalf("Apache staging authentication must install a web-readable protected hash: missing %q", required)
+		}
+	}
+	if !strings.Contains(caddy, `( $auth_group == "$web_group" && $auth_mode == 640 )`) {
+		t.Fatal("Apache-to-Caddy migration must accept only a root-owned hash readable by the configured web group")
+	}
+	if !strings.Contains(smoke, `== "root:$web_group:640"`) {
+		t.Fatal("installed-host migration smoke must verify Apache Basic Auth file ownership and mode")
+	}
+}
+
 func TestCaddyLegacyViewCleanupNeverRemovesMountedSiteDocumentRoot(t *testing.T) {
 	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
 	cleanupStart := strings.Index(source, "remove_legacy_view() {")

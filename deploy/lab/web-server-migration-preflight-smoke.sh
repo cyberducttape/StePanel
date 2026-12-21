@@ -27,6 +27,13 @@ auth_user=stepanel-migration-smoke
 auth_password="migration-smoke-${RANDOM}-${RANDOM}"
 auth_hash=$(htpasswd -nbB "$auth_user" "$auth_password" | cut -d: -f2-) || exit 1
 /usr/local/sbin/stepanel-vhostctl apply-auth "$site" ci-smoke.localhost "$auth_user" "$auth_hash"
+web_group=$(sed -n 's/^STEPANEL_WEB_GROUP="\([a-z_][a-z0-9_-]*\)"$/\1/p' "$panel_env")
+auth_file=/etc/apache2/stepanel-sites/.stepanel-auth-$site
+[[ $(stat -c '%U:%G:%a' -- "$auth_file") == "root:$web_group:640" ]] || {
+  echo "Apache Basic Auth file must be root-owned, readable by $web_group, and mode 0640" >&2
+  stat -c '%U:%G:%a %n' -- "$auth_file" >&2 || true
+  exit 1
+}
 systemctl is-active --quiet apache2
 systemctl is-enabled --quiet apache2
 grep -Fxq 'STEPANEL_WEBSERVER="apache"' "$panel_env"

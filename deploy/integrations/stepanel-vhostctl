@@ -4,6 +4,23 @@ set -Eeuo pipefail
 if [[ $EUID -ne 0 ]]; then echo 'must run as root' >&2; exit 1; fi
 action=${1:-}
 
+# The web server reads its Basic Auth file while handling requests. Keep the
+# bcrypt hash unavailable to other local users, but grant the configured web
+# worker group read access. The environment is root-owned installation state;
+# reject a symlink, an untrusted owner, or group/world write before trusting it.
+web_group_config=/etc/ste-panel.env
+[[ -f $web_group_config && ! -L $web_group_config &&
+   $(stat -c '%u' -- "$web_group_config") == 0 &&
+   $(( 8#$(stat -c '%a' -- "$web_group_config") & 077 )) == 0 ]] || {
+  echo 'authoritative web group configuration is unavailable or unsafe' >&2
+  exit 1
+}
+web_group=$(sed -n 's/^STEPANEL_WEB_GROUP="\([a-z_][a-z0-9_-]*\)"$/\1/p' "$web_group_config")
+[[ $web_group =~ ^[a-z_][a-z0-9_-]*$ ]] && getent group "$web_group" >/dev/null || {
+  echo 'configured web server group is invalid' >&2
+  exit 1
+}
+
 if [[ -d /etc/apache2 ]]; then
   config_root=/etc/apache2/stepanel-sites
   proxy_root=/etc/apache2/stepanel-proxy
@@ -103,8 +120,8 @@ case "$action" in
       [[ ! -f $auth_file ]] || { cp -p "$auth_file" "$auth_backup"; auth_existed=1; }
       auth_staged=$(mktemp "$config_root/.stepanel-auth.XXXXXX")
       printf '%s:%s\n' "$auth_user" "$auth_hash" > "$auth_staged"
-      chmod 0600 "$auth_staged"
-      chown root:root "$auth_staged"
+      chmod 0640 "$auth_staged"
+      chown "root:$web_group" "$auth_staged"
       mv -f "$auth_staged" "$auth_file"
     fi
     existed=0
