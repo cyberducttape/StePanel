@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1367,6 +1369,105 @@ func TestAuditLockOwnerValidationRejectsMalformedAndLiveOwners(t *testing.T) {
 		}
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("retained lock %q is missing: %v", contents, err)
+		}
+	}
+}
+
+func TestAuditDoesNotReclaimLockWhenOwnerInspectionIsUnavailable(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "audit.lock")
+	start := processStartTime(os.Getpid())
+	if start == 0 {
+		t.Fatal("could not read current process start time")
+	}
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("%d %d", os.Getpid(), start)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := auditProcessStartTime
+	auditProcessStartTime = func(int) uint64 { return 0 }
+	t.Cleanup(func() { auditProcessStartTime = original })
+	if reclaimStaleLock(path) {
+		t.Fatal("reclaimed a lock when owner liveness could not be inspected")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("lock was removed after unknown owner inspection: %v", err)
+	}
+}
+
+func TestAuditCrossProcessWritersSerializeChain(t *testing.T) {
+	logger, root := newTestLogger(t)
+	const processes = 8
+	const writesPerProcess = 4
+	commands := make([]*exec.Cmd, 0, processes)
+	outputs := make([]*bytes.Buffer, 0, processes)
+	gate := filepath.Join(root, "start-writers")
+	for i := 0; i < processes; i++ {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAuditCrossProcessWriter$")
+		cmd.Env = append(os.Environ(),
+			"STEPANEL_AUDIT_TEST_WRITER=1",
+			"STEPANEL_AUDIT_TEST_LOG="+logger.path,
+			"STEPANEL_AUDIT_TEST_KEY="+filepath.Join(root, "audit.key"),
+			"STEPANEL_AUDIT_TEST_GATE="+gate,
+			fmt.Sprintf("STEPANEL_AUDIT_TEST_WRITES=%d", writesPerProcess),
+		)
+		output := &bytes.Buffer{}
+		cmd.Stdout = output
+		cmd.Stderr = output
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		commands = append(commands, cmd)
+		outputs = append(outputs, output)
+	}
+	if err := os.WriteFile(gate, []byte("go"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, cmd := range commands {
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("cross-process audit writer failed: %v\n%s", err, outputs[i].String())
+		}
+	}
+	if err := logger.Verify(logger.path); err != nil {
+		t.Fatalf("cross-process audit chain failed verification: %v", err)
+	}
+	data, err := os.ReadFile(logger.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		t.Fatal("cross-process audit log is empty")
+	}
+	if got, want := len(strings.Split(strings.TrimSpace(string(data)), "\n")), processes*writesPerProcess; got != want {
+		t.Fatalf("cross-process event count = %d, want %d", got, want)
+	}
+}
+
+func TestAuditCrossProcessWriter(t *testing.T) {
+	if os.Getenv("STEPANEL_AUDIT_TEST_WRITER") != "1" {
+		return
+	}
+	TestSetKeyPath(os.Getenv("STEPANEL_AUDIT_TEST_KEY"))
+	logger := New(os.Getenv("STEPANEL_AUDIT_TEST_LOG"))
+	writes, err := strconv.Atoi(os.Getenv("STEPANEL_AUDIT_TEST_WRITES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := os.Getenv("STEPANEL_AUDIT_TEST_GATE")
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(gate); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for concurrent writer start gate")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for i := 0; i < writes; i++ {
+		if err := logger.Log(context.Background(), "cross-process", "writer", fmt.Sprintf("%d", i)); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

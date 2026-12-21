@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -43,19 +44,20 @@ var health Health
 var auditKeyPath = AuditKeyPath
 
 var (
-	auditMkdirAll   = os.MkdirAll
-	auditStat       = os.Lstat
-	auditCreateTemp = os.CreateTemp
-	auditRename     = os.Rename
-	auditOpen       = os.Open
-	auditOpenFile   = os.OpenFile
-	auditChmod      = func(file *os.File, mode os.FileMode) error { return file.Chmod(mode) }
-	auditWrite      = func(file *os.File, data []byte) (int, error) { return file.Write(data) }
-	auditLockWrite  = func(file *os.File, data []byte) (int, error) { return file.Write(data) }
-	auditSync       = func(file *os.File) error { return file.Sync() }
-	auditClose      = func(file *os.File) error { return file.Close() }
-	auditLockSleep  = time.Sleep
-	auditLockTries  = 300
+	auditMkdirAll         = os.MkdirAll
+	auditStat             = os.Lstat
+	auditCreateTemp       = os.CreateTemp
+	auditRename           = os.Rename
+	auditOpen             = os.Open
+	auditOpenFile         = os.OpenFile
+	auditChmod            = func(file *os.File, mode os.FileMode) error { return file.Chmod(mode) }
+	auditWrite            = func(file *os.File, data []byte) (int, error) { return file.Write(data) }
+	auditLockWrite        = func(file *os.File, data []byte) (int, error) { return file.Write(data) }
+	auditSync             = func(file *os.File) error { return file.Sync() }
+	auditClose            = func(file *os.File) error { return file.Close() }
+	auditLockSleep        = time.Sleep
+	auditLockTries        = 300
+	auditProcessStartTime = processStartTime
 )
 
 type defaultLogger struct {
@@ -391,7 +393,17 @@ func reclaimStaleLock(lockFile string) bool {
 	if bootID := kernelBootID(); len(fields) == 3 && bootID != "" && fields[2] != bootID {
 		return removeLockIfUnchanged(lockFile, judged)
 	}
-	if processStartTime(pid) == startTime {
+	observedStartTime := auditProcessStartTime(pid)
+	// An unreadable /proc entry is an unknown owner state, not evidence that
+	// the owner exited. Reclaiming on a transient inspection failure can let
+	// two service processes append from the same chain head.
+	if observedStartTime == 0 {
+		// /proc inspection can be restricted. Reclaim only when the kernel
+		// independently confirms that this PID no longer exists.
+		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			return false
+		}
+	} else if observedStartTime == startTime {
 		return false
 	}
 	return removeLockIfUnchanged(lockFile, judged)
