@@ -1845,7 +1845,7 @@ and this gate now describes the implementation as it is:
 
 **How each operation actually flows:**
 ```
-create  → site.create job (site_creation.go): SiteManager.CreateStagingLease() + template
+create  → site.create job (site_creation_job.go): SiteManager.CreateStagingLease() + template
           → broker/stepanel-sitectl prepare (account, PHP-FPM pool)
           → SiteManager.ActivateStaged() → broker seal; on failure (or after an
           unclean shutdown) broker delete + SiteManager.Delete() remove the new site

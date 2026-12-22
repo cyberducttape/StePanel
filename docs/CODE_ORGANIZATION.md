@@ -28,7 +28,9 @@ orchestration:
   `customer_panel.go` (`/panel`), `site_files.go` (file manager API)
 - **Sites and routing**: `sites.go`, `site_lifecycle.go`,
   `site_lifecycle_journal.go`, `site_lock.go`,
-  `site_creation.go`, `site_operations.go`, `site_manager_bridge.go`,
+  `site_creation.go` (the `POST /api/sites` handler), `site_creation_job.go`
+  (the `site.create` job), `site_creation_wordpress.go`, `site_templates.go`,
+  `site_creation_deployment.go`, `site_operations.go`, `site_manager_bridge.go`,
   `site_usage.go`, `domain_claims.go`,
   `certificates.go`, `node_proxy.go`, `staging.go`, `staging_cleanup.go`,
   `htaccess.go`
