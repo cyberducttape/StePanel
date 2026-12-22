@@ -823,10 +823,6 @@ func emitAccepted(r *stepanel.Response, out io.Writer) (string, error) {
 	}
 	return accepted.JobID, nil
 }
-func watchPath(c *stepanel.Client, ctx context.Context, p string, out io.Writer) error {
-	_, err := watchPathBody(c, ctx, p, out)
-	return err
-}
 func watchPathBody(c *stepanel.Client, ctx context.Context, p string, out io.Writer) ([]byte, error) {
 	deadline := time.NewTimer(24 * time.Hour)
 	defer deadline.Stop()
