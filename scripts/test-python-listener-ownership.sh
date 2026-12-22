@@ -26,66 +26,53 @@ if python_listener_owned test-python.service 8000; then echo 'foreign listener a
 ss() { printf 'LISTEN 0 128 127.0.0.1:8000 *:*\n'; }
 if python_listener_owned test-python.service 8000; then echo 'unattributed listener accepted' >&2; exit 1; fi
 
-test_load_state=loaded
-systemctl() {
-  case $1 in
-    show) printf '%s\n' "$test_load_state" ;;
-    reset-failed) printf 'reset-failed\n' >>"$work/systemctl.calls" ;;
-    *) return 1 ;;
-  esac
-}
-reset_failed_python_unit test-python.service
-[[ $(wc -l <"$work/systemctl.calls") == 1 ]] || { echo 'loaded unit was not reset' >&2; exit 1; }
-test_load_state=not-found
-reset_failed_python_unit test-python.service
-[[ $(wc -l <"$work/systemctl.calls") == 1 ]] || { echo 'unloaded unit unexpectedly reset' >&2; exit 1; }
-test_load_state=bad-state
-if reset_failed_python_unit test-python.service; then
-  echo 'invalid unit load state accepted' >&2
-  exit 1
-fi
-systemctl() { return 1; }
-if reset_failed_python_unit test-python.service; then
-  echo 'load-state inspection failure accepted' >&2
-  exit 1
-fi
-
-# systemd may unload a stopped, disabled unit after show reports loaded but
-# before reset-failed runs. Confirm that this race is harmless only when the
-# post-failure inspection sees not-found.
+# reset_failed_python_unit decides by ActiveState: only a failed unit is
+# reset. show answers --property=ActiveState, so the stub answers in order.
+states_file="$work/states"
 systemctl() {
   case $1 in
     show)
       printf 'show\n' >>"$work/systemctl.calls"
-      if [[ $(wc -l <"$work/systemctl.calls") == 1 ]]; then printf 'loaded\n'; else printf 'not-found\n'; fi
+      local state
+      state=$(head -n 1 "$states_file")
+      sed -i 1d "$states_file"
+      [[ $state == ERROR ]] && return 1
+      printf '%s\n' "$state"
       ;;
     reset-failed)
       printf 'reset-failed\n' >>"$work/systemctl.calls"
-      printf 'Failed to reset failed state: Unit not loaded.\n' >&2
-      return 1
+      if [[ ${reset_fails:-0} == 1 ]]; then printf 'Failed to reset failed state: Unit not loaded.\n' >&2; return 1; fi
       ;;
     *) return 1 ;;
   esac
 }
-: >"$work/systemctl.calls"
-reset_failed_python_unit test-python.service
-[[ $(wc -l <"$work/systemctl.calls") == 3 ]] || {
-  echo 'unit unload between state inspection and reset-failed was not recovered' >&2
-  exit 1
+run_reset() { # expected-result states... ; prints the call sequence
+  local expected=$1; shift
+  printf '%s\n' "$@" >"$states_file"
+  : >"$work/systemctl.calls"
+  if reset_failed_python_unit test-python.service 2>"$work/reset.err"; then result=ok; else result=fail; fi
+  [[ $result == "$expected" ]] || { echo "reset_failed_python_unit with states [$*] returned $result, want $expected: $(cat "$work/reset.err")" >&2; exit 1; }
+  calls=$(paste -sd, "$work/systemctl.calls")
 }
+reset_fails=0
+run_reset ok failed
+[[ $calls == show,reset-failed ]] || { echo "failed unit was not reset: $calls" >&2; exit 1; }
+# A stopped, disabled unit (the occupied-port rollback) is never reset, so
+# its unloading cannot fail the rollback.
+for state in inactive active; do
+  run_reset ok "$state"
+  [[ $calls == show ]] || { echo "$state unit was reset: $calls" >&2; exit 1; }
+done
+run_reset fail bad-state
+run_reset fail ''
+run_reset fail ERROR
+reset_fails=1
+# A reset that fails while the unit is still failed is a rollback failure.
+run_reset fail failed failed
+[[ $calls == show,reset-failed,show ]] || { echo "failed reset was not rechecked: $calls" >&2; exit 1; }
+# The failed state was cleared by something else meanwhile.
+run_reset ok failed inactive
+run_reset fail failed ERROR
+reset_fails=0
 
-# A reset failure with a still-loaded unit remains a real rollback failure.
-systemctl() {
-  case $1 in
-    show) printf 'show\n' >>"$work/systemctl.calls"; printf 'loaded\n' ;;
-    reset-failed) printf 'reset-failed\n' >>"$work/systemctl.calls"; printf 'systemd D-Bus failure\n' >&2; return 1 ;;
-    *) return 1 ;;
-  esac
-}
-: >"$work/systemctl.calls"
-if reset_failed_python_unit test-python.service; then
-  echo 'failed reset with a still-loaded unit was accepted' >&2
-  exit 1
-fi
-[[ $(wc -l <"$work/systemctl.calls") == 3 ]] || { echo 'failed reset did not recheck unit load state' >&2; exit 1; }
 echo 'Python listener ownership tests passed'

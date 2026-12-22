@@ -582,48 +582,45 @@ wait_python_listener() {
   return 1
 }
 
-# A disabled unit may have been unloaded by systemd while it was stopped. In
-# that state `reset-failed` reports "unit not loaded" even though there is no
-# failed generation left to clear. Only call it when systemd explicitly says
-# the restored unit is loaded; preserve rollback failure on inspection errors
-# or invalid unit states.
+# Only a failed unit has a failed state to clear, and systemd keeps a failed
+# unit loaded until it is reset. A stopped, disabled unit is instead unloaded
+# as soon as nothing references it: `systemctl show` loads it to answer (so
+# LoadState always reads "loaded"), and it can be unloaded again before
+# reset-failed runs, which then fails with "Unit ... not loaded". Decide by
+# the active state instead. Inspection errors, unknown states, and a reset
+# that fails while the unit is still failed remain rollback failures.
 reset_failed_python_unit() {
-  local unit=$1 load_state reset_output reset_status
-  load_state=$(systemctl show "$unit" --property=LoadState --value) || {
-    echo "could not inspect the restored Python unit $unit load state" >&2
+  local unit=$1 active_state reset_output reset_status
+  active_state=$(systemctl show "$unit" --property=ActiveState --value) || {
+    echo "could not inspect the restored Python unit $unit state" >&2
     return 1
   }
-  case $load_state in
-    loaded|stub|merged)
-      if reset_output=$(systemctl reset-failed "$unit" 2>&1); then
-        return 0
-      else
-        reset_status=$?
-      fi
-      # A stopped, disabled unit can be unloaded between the load-state query
-      # and reset-failed. That race is harmless only when a second inspection
-      # confirms the unit is now absent; preserve the original error for every
-      # other state or inspection failure.
-      load_state=$(systemctl show "$unit" --property=LoadState --value) || {
-        printf 'could not recheck Python unit %s after reset-failed failed (exit %s): %s\n' \
-          "$unit" "$reset_status" "$reset_output" >&2
-        return 1
-      }
-      if [[ $load_state == not-found ]]; then
-        return 0
-      fi
-      printf 'could not reset failed Python unit %s (exit %s, load state %s): %s\n' \
-        "$unit" "$reset_status" "$load_state" "$reset_output" >&2
-      return 1
-      ;;
-    not-found)
-      return 0
-      ;;
+  case $active_state in
+    failed) ;;
+    active|inactive|activating|deactivating|reloading|refreshing|maintenance) return 0 ;;
     *)
-      echo "unexpected load state for restored Python unit $unit: $load_state" >&2
+      echo "unexpected state for restored Python unit $unit: ${active_state:-empty}" >&2
       return 1
       ;;
   esac
+  if reset_output=$(systemctl reset-failed "$unit" 2>&1); then
+    return 0
+  else
+    reset_status=$?
+  fi
+  # Something else (a start, or another reset) may have cleared the failed
+  # state meanwhile; accept only a second inspection that no longer says so.
+  active_state=$(systemctl show "$unit" --property=ActiveState --value) || {
+    printf 'could not recheck Python unit %s after reset-failed failed (exit %s): %s\n' \
+      "$unit" "$reset_status" "$reset_output" >&2
+    return 1
+  }
+  case $active_state in
+    active|inactive|activating|deactivating|reloading|refreshing|maintenance) return 0 ;;
+  esac
+  printf 'could not reset failed Python unit %s (exit %s, state %s): %s\n' \
+    "$unit" "$reset_status" "${active_state:-empty}" "$reset_output" >&2
+  return 1
 }
 
 diagnose_python_start_failure() {
