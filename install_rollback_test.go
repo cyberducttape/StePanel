@@ -165,7 +165,19 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	if stop < 0 || begin < 0 || start < 0 || !(stop < begin && begin < start) {
 		t.Fatal("install.sh must snapshot the control-plane database after stopping services and before starting the candidate")
 	}
-	rollback := text[strings.Index(text, "rollback_install() {"):]
+	// rollback_install lives in deploy/lib/install-rollback.sh; install.sh
+	// must source it before installing it as the ERR and EXIT trap.
+	sourced := strings.Index(text, `. "$ROOT_DIR/deploy/lib/install-rollback.sh"`)
+	trap := strings.Index(text, "trap rollback_install ERR EXIT")
+	if sourced < 0 || trap < 0 || sourced > trap {
+		t.Fatal("install.sh must source deploy/lib/install-rollback.sh before trapping rollback_install")
+	}
+	library, err := os.ReadFile("deploy/lib/install-rollback.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := string(library)
+	rollback = rollback[strings.Index(rollback, "rollback_install() {"):]
 	rollback = rollback[:strings.Index(rollback, "\n}\n")]
 	stopCandidate := strings.Index(rollback, "for unit in stepanel.service stepanel-worker.service stepanel-root-broker.service")
 	restore := strings.Index(rollback, "control_plane_txn_rollback")
@@ -252,15 +264,20 @@ install_restore_service_state exim4
 		t.Fatal(err)
 	}
 	text := string(installer)
-	rollbackStart := strings.Index(text, "rollback_install() {")
+	library, err := os.ReadFile("deploy/lib/install-rollback.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollbackSource := string(library)
+	rollbackStart := strings.Index(rollbackSource, "rollback_install() {")
 	if rollbackStart < 0 {
 		t.Fatal("could not locate installer rollback function")
 	}
-	rollbackEnd := strings.Index(text[rollbackStart:], "\n}\n")
+	rollbackEnd := strings.Index(rollbackSource[rollbackStart:], "\n}\n")
 	if rollbackEnd < 0 {
 		t.Fatal("could not locate installer rollback function")
 	}
-	rollback := text[rollbackStart : rollbackStart+rollbackEnd]
+	rollback := rollbackSource[rollbackStart : rollbackStart+rollbackEnd]
 	if !strings.Contains(text, `install_capture_service_state "$web_service"`) || !strings.Contains(rollback, `install_restore_service_state "$host_service"`) {
 		t.Fatal("installer must capture host service state before mutation and restore it on pre-commit failure")
 	}

@@ -71,9 +71,16 @@ restore_early_php_pool_snapshots || fail 'installer failed to restore the pool s
 
 # Assert the actual caller records a snapshot before migration and the error
 # traps restore it. This guards the production wiring as well as the helper.
-snapshot_call=$(grep -n 'snapshot_early_php_pool "$pool_path" || return 1' "$root/install.sh" | cut -d: -f1)
-migration_call=$(grep -n 'install_php_pool_normalize_legacy_flags "$pool_path" || return 1' "$root/install.sh" | head -n 1 | cut -d: -f1)
+# normalize_legacy_php_pool_file (install-php-pool-migration.sh) is the
+# caller; install.sh's exit trap and rollback_install (install-rollback.sh)
+# restore the snapshots.
+migration_library="$root/deploy/lib/install-php-pool-migration.sh"
+grep -Fq '. "$ROOT_DIR/deploy/lib/install-php-pool-migration.sh"' "$root/install.sh" || fail 'installer does not source the PHP-FPM pool migration'
+grep -Fq 'normalize_legacy_php_pool_file "$pool_path" || exit 1' "$root/install.sh" || fail 'installer does not migrate existing PHP-FPM pools'
+snapshot_call=$(grep -n 'snapshot_early_php_pool "$pool_path" || return 1' "$migration_library" | cut -d: -f1)
+migration_call=$(grep -n 'install_php_pool_normalize_legacy_flags "$pool_path" || return 1' "$migration_library" | head -n 1 | cut -d: -f1)
 [[ -n $snapshot_call && -n $migration_call && $snapshot_call -lt $migration_call ]] || fail 'installer migration is not preceded by a durable snapshot'
-[[ $(grep -c 'restore_early_php_pool_snapshots' "$root/install.sh") -ge 2 ]] || fail 'installer error/rollback traps do not restore PHP-FPM snapshots'
+grep -q 'restore_early_php_pool_snapshots' "$root/install.sh" || fail 'installer exit trap does not restore PHP-FPM snapshots'
+grep -q 'restore_early_php_pool_snapshots' "$root/deploy/lib/install-rollback.sh" || fail 'installer rollback does not restore PHP-FPM snapshots'
 
 echo 'PHP-FPM post-rename failure was rolled back through the installer snapshot transaction'

@@ -203,3 +203,86 @@ install_php_pool_normalize_legacy_flags() {
     return 1
   fi
 }
+
+# normalize_legacy_php_pool_file converts one StePanel PHP-FPM pool before
+# package scripts can restart an upgraded PHP-FPM service; install.sh calls it
+# for each pool early in the installation. The counters and the associative
+# EARLY_PHP_POOL_VALIDATORS array are install.sh globals.
+# shellcheck disable=SC2034,SC2154
+normalize_legacy_php_pool_file() {
+  local pool_path=$1 mode version validator
+  [[ -f $pool_path && ! -L $pool_path ]] || { echo "Refusing an unsafe StePanel PHP-FPM pool path: $pool_path" >&2; return 1; }
+  grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path" || return 0
+  mode=$(stat -c '%a' -- "$pool_path") || return 1
+  [[ $(stat -c '%u' -- "$pool_path") == 0 && $(( 8#$mode & 022 )) == 0 ]] || {
+    echo "Refusing to migrate an unsafe StePanel PHP-FPM pool: $pool_path" >&2
+    return 1
+  }
+  snapshot_early_php_pool "$pool_path" || return 1
+  install_php_pool_normalize_legacy_flags "$pool_path" || return 1
+  (( INSTALL_PHP_POOL_FLAGS_CHANGED )) || return 0
+  case "$pool_path" in
+    /etc/php/*/fpm/pool.d/stepanel-*.conf)
+      version=${pool_path#/etc/php/}
+      version=${version%%/*}
+      validator=$(command -v "php-fpm$version") || {
+        echo "php-fpm$version is required to validate the migrated pool before package scripts can restart PHP-FPM" >&2
+        return 1
+      }
+      EARLY_PHP_POOL_VALIDATORS[$version]=$validator
+      ;;
+    /etc/php-fpm.d/stepanel-*.conf)
+      validator=$(command -v php-fpm) || {
+        echo 'php-fpm is required to validate the migrated pool before package scripts can restart PHP-FPM' >&2
+        return 1
+      }
+      EARLY_PHP_POOL_VALIDATORS[default]=$validator
+      ;;
+    *)
+      echo "Unexpected StePanel PHP-FPM pool path during pre-package migration: $pool_path" >&2
+      return 1
+      ;;
+  esac
+  PHP_POOL_MIGRATION_CHANGED=1
+  LEGACY_PHP_POOL_CHANGED_COUNT=$((LEGACY_PHP_POOL_CHANGED_COUNT + 1))
+}
+
+# Historical v0.7 PHP-FPM pools wrote 0/1 to php_admin_flag. PHP-FPM 8.3
+# rejects those spellings, so normalize only root-owned, StePanel-marked pool
+# files. install.sh snapshots these targets first and restores them on rollback.
+# legacy_php_pool_targets and PHP_POOL_MIGRATION_CHANGED are install.sh globals.
+# shellcheck disable=SC2034,SC2154
+migrate_legacy_php_pool_flags() {
+  local pool_path validator version
+  local -A validators_by_version=()
+  ((${#legacy_php_pool_targets[@]})) || return 0
+  install_journal_record configuration php_pool_migration_started reversible \
+    "normalizing legacy StePanel PHP-FPM boolean flags in ${#legacy_php_pool_targets[@]} pool(s)"
+  for pool_path in "${legacy_php_pool_targets[@]}"; do
+    install_php_pool_normalize_legacy_flags "$pool_path" || return 1
+    (( INSTALL_PHP_POOL_FLAGS_CHANGED )) || continue
+    case "$pool_path" in
+      /etc/php/*/fpm/pool.d/stepanel-*.conf)
+        version=${pool_path#/etc/php/}
+        version=${version%%/*}
+        validator=$(command -v "php-fpm$version") || { echo "php-fpm$version is required to validate the migrated pool" >&2; return 1; }
+        ;;
+      /etc/php-fpm.d/stepanel-*.conf)
+        validator=$(command -v php-fpm) || { echo 'php-fpm is required to validate the migrated pool' >&2; return 1; }
+        version=default
+        ;;
+      *) echo "Unexpected StePanel PHP-FPM pool path: $pool_path" >&2; return 1 ;;
+    esac
+    validators_by_version[$version]=$validator
+  done
+  if (( ${#validators_by_version[@]} )); then
+    PHP_POOL_MIGRATION_CHANGED=1
+    for version in "${!validators_by_version[@]}"; do
+      validator=${validators_by_version[$version]}
+      install_php_pool_validate_config "$validator" "$INSTALL_TXN/php-fpm-validation.log" \
+        'after package installation' || return 1
+    done
+  fi
+  install_journal_record configuration php_pool_migration_complete reversible \
+    'legacy StePanel PHP-FPM boolean settings were normalized and validated'
+}

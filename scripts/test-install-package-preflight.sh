@@ -65,8 +65,8 @@ mapfile -d '' -t dnf_optional < <(
 # actual unit rather than leave a false post-install action for
 # spamassassin.service.
 grep -Fq 'MAIL_SPAM_SERVICE=spamd' "$ROOT_DIR/install.sh"
-grep -Fq 'install_apt_packages exim4 dovecot-core dovecot-imapd spamd' "$ROOT_DIR/install.sh"
-! grep -Fq 'MAIL_SPAM_SERVICE="spamassassin"' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apt_packages exim4 dovecot-core dovecot-imapd spamd' "$ROOT_DIR/deploy/lib/install-optional-stacks.sh"
+! grep -Fq 'MAIL_SPAM_SERVICE="spamassassin"' "$ROOT_DIR/install.sh" "$ROOT_DIR/deploy/lib/install-optional-stacks.sh"
 mapfile -d '' -t no_optional < <(
   install_preflight_optional_packages apt mariadb caddy 0 0 0 0 0 0 0
 )

@@ -76,7 +76,10 @@ if ! grep -Fq 'docs/INSTALLATION.md' scripts/verify-release-artifacts.sh ||
    ! grep -Fq 'deploy/lib/install-change-plan.sh' scripts/verify-release-artifacts.sh ||
    ! grep -Fq 'deploy/lib/install-env-file.sh' scripts/verify-release-artifacts.sh ||
    ! grep -Fq 'deploy/lib/install-doctor.sh' scripts/verify-release-artifacts.sh ||
-   ! grep -Fq 'deploy/lib/install-first-login.sh' scripts/verify-release-artifacts.sh; then
+   ! grep -Fq 'deploy/lib/install-first-login.sh' scripts/verify-release-artifacts.sh ||
+   ! grep -Fq 'deploy/lib/install-rollback.sh' scripts/verify-release-artifacts.sh ||
+   ! grep -Fq 'deploy/lib/install-optional-stacks.sh' scripts/verify-release-artifacts.sh ||
+   ! grep -Fq 'deploy/lib/install-php-pool-migration.sh' scripts/verify-release-artifacts.sh; then
   echo "release artifact verification does not require the current installer support materials" >&2
   exit 1
 fi

@@ -89,6 +89,10 @@ func TestInstalledSmokeCoversExistingApacheAndPartialMailServices(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	rollback, err := os.ReadFile("deploy/lib/install-rollback.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, contract := range []struct {
 		name string
 		text string
@@ -110,13 +114,17 @@ func TestInstalledSmokeCoversExistingApacheAndPartialMailServices(t *testing.T) 
 			},
 		},
 		{
-			name: "installer rollback",
+			name: "installer service capture",
 			text: string(installer),
 			want: []string{
 				"install_capture_service_state \"$web_service\"",
 				"install_restore_service_state \"$service\"",
-				"install_restore_service_state \"$host_service\"",
 			},
+		},
+		{
+			name: "installer rollback",
+			text: string(rollback),
+			want: []string{"install_restore_service_state \"$host_service\""},
 		},
 	} {
 		for _, want := range contract.want {

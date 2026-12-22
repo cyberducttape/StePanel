@@ -164,6 +164,12 @@ records an explicit hostname-bound operator confirmation for external login;
 it does not represent that confirmation as a network probe performed by the
 host.
 
+The automatic rollback described below is `rollback_install` in
+[`deploy/lib/install-rollback.sh`](../deploy/lib/install-rollback.sh), which
+`install.sh` installs as its error and exit trap; the optional mail, FTP, and
+ModSecurity steps are in
+[`deploy/lib/install-optional-stacks.sh`](../deploy/lib/install-optional-stacks.sh).
+
 | Phase | What is recorded | Failure/recovery contract |
 | --- | --- | --- |
 | Inventory / preflight | OS ID/version, selected package manager/web server/database, installed versions of the selected web/database/PHP-FPM packages before and after package installation, detected web-service states, takeover and optional integration choices | Read-only. The journal stores a concise inventory, not a complete package/repository manifest or copies of arbitrary host configuration. |
