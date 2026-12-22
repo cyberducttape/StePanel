@@ -253,8 +253,9 @@ an allowed host) and optionally `ref` (default `main`). A `node` site needs
 `domain`, `node_version`, `port`, and `backend`, as for `POST /api/deployments`;
 a customer must have verified the domain for the site first. A `git` site
 starts empty; a `node` site starts with a dependency-free starter application
-(`package.json` and `server.js`) to replace with your own. The creation job
-queues the deployment just before it commits and names it as
+(a `package.json` with an `npm start` script and a small HTTP server) to
+replace with your own. The creation job queues the deployment just before it
+commits and names it as
 `deployment_job_id` in its output; the deployment runs only if creation
 completed, and `stepanelctl site create --wait` follows both jobs. An SSH
 repository needs the site's deploy key, so
