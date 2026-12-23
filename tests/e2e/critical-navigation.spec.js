@@ -613,6 +613,43 @@ test('site workspace restores non-secret form edits after switching tabs', async
   await expect(panel.locator('p[role="status"]')).toContainText('Passwords, tokens, and selected files must be entered again');
 });
 
+// Every workspace tab is rendered by a function one of the sites-*.js
+// scripts registers in a shared namespace. A tab whose function is missing,
+// renamed, or loaded out of order fails only when it is opened, and its
+// render error is caught and shown in the panel rather than thrown, so open
+// every tab and check both. API calls the fixture does not answer reach the
+// disposable server, where the site does not exist; an API error message in
+// a panel is expected and fine.
+test('every site workspace tab renders without script errors', async ({ page }) => {
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('dialog', (dialog) => dialog.accept());
+  const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const site = { site: 'tab-tour', routes: [], applications: [], database_count: 0 };
+  await page.route('**/api/sites/overview', (route) => route.fulfill(json({ sites: [site] })));
+  await page.route('**/api/sites/overview/tab-tour', (route) => route.fulfill(json(site)));
+
+  await page.goto('/#site=tab-tour&tab=overview');
+  const panel = page.locator('#workspace-panel');
+  const advanced = page.locator('details.workspace-advanced');
+  const tabs = ['Overview', 'Guided workflow', 'Domains', 'Runtime', 'Deployments', 'Databases', 'Backups', 'Logs', 'Workers', 'Tasks', 'Security', 'Settings'];
+  const primary = new Set(['Overview', 'Guided workflow', 'Domains', 'Databases', 'Backups']);
+  const scriptError = /is not loaded; check the order|is not defined|is not a function|Cannot read properties|is not iterable|Assignment to constant/;
+  for (const name of tabs) {
+    if (!primary.has(name) && !(await advanced.evaluate((details) => details.open))) {
+      await advanced.locator('summary').click();
+    }
+    const tab = page.getByRole('tab', { name, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(panel).not.toHaveText(/^\s*Loading…\s*$/);
+    const text = (await panel.innerText()).trim();
+    expect(text, `${name} tab rendered nothing`).not.toBe('');
+    expect(text, `${name} tab showed a script error`).not.toMatch(scriptError);
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 test('site overview makes backup failures explicit', async ({ page }) => {
   // The disposable UI harness intentionally has no host sites. Provide a
   // minimal inventory fixture so this test can exercise the site workspace
