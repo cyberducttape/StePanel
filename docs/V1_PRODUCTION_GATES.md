@@ -1782,7 +1782,12 @@ These items do not silently become release claims. They are tracked separately:
   Git or Node deployment job before it commits and the deployment runs only
   if creation completed; a Node site starts with a starter application, and
   `stepanel-appctl apply` waits for the application to accept connections.
-  Installed-host evidence is open.
+  Installed-host check: `deploy/lab/site-template-smoke.sh`, run by every
+  installation smoke, creates a site from each template and follows the
+  creation to its deployment (the Node starter must answer on its port; a
+  Git release is activated on the quota-enabled host and refused for missing
+  project quotas elsewhere). Installed-host evidence is open until that
+  check has passed on both hosts.
 - The operator-supplied `STEPANEL_RECOVERY_PROOF_COMMAND` hook remains
   available for non-WordPress applications. It receives `<site> <stage>`,
   and a rehearsal records the `application` level only when the command

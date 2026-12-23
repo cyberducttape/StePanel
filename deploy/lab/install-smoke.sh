@@ -1046,6 +1046,9 @@ set -e
 if (( app_smoke_status != 0 )); then
   exit "$app_smoke_status"
 fi
+# Create sites from the node and git templates and follow each creation to
+# the deployment it queues.
+bash /work/deploy/lab/site-template-smoke.sh
 # A customer's site lives in the customer's hosting account under the plan's
 # account quota, which needs user quotas on /home (only the quota smoke VM
 # has them; elsewhere plan enforcement suspends the account, by design).
