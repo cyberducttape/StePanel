@@ -120,13 +120,13 @@ func TestCustomerNodeDeploymentCannotProxyAnotherBackend(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
-			accounts := &AccountStore{accounts: map[string]HostingAccount{
+			accounts := newMemoryAccountStore(map[string]HostingAccount{
 				"customer": {Username: "customer", Role: "owner", Sites: []string{"shop"}},
-			}}
+			})
 			app.Accounts = accounts
 			app.Auth.Accounts = accounts
 			app.Config.AppRoot = filepath.Join(t.TempDir(), "apps")
-			verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(accounts.accounts["customer"]))
+			verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(cachedAccount(t, accounts, "customer")))
 			writeTestAppManifest(t, app.Config, "other", ".json", 4000)
 			request := tokenRequest(http.MethodPost, "/api/node/deploy", tc.body, "customer", "site:deploy")
 			response := httptest.NewRecorder()
@@ -196,7 +196,7 @@ func verifyTestDomain(t *testing.T, app *App, site, domain, tenant string) {
 func TestCustomerNodeDeploymentRequiresAVerifiedDomain(t *testing.T) {
 	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
 	account := HostingAccount{Username: "customer", Role: "owner", Sites: []string{"shop"}}
-	accounts := &AccountStore{accounts: map[string]HostingAccount{"customer": account}}
+	accounts := newMemoryAccountStore(map[string]HostingAccount{"customer": account})
 	app.Accounts = accounts
 	app.Auth.Accounts = accounts
 	app.Config.AppRoot = filepath.Join(t.TempDir(), "apps")

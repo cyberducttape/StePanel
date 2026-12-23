@@ -475,9 +475,9 @@ func TestAccountMeIsTenantScopedAndDoesNotExposeCredentials(t *testing.T) {
 }
 
 func TestAdminAccountInventoryDoesNotExposeCredentialMaterial(t *testing.T) {
-	store := &AccountStore{accounts: map[string]HostingAccount{
+	store := newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", PasswordHash: "bcrypt-hash", TOTPSecret: testTOTPSecret, RecoveryCodeHashes: []string{"hashed-code"}, Plan: "starter"},
-	}}
+	})
 	a := &App{Auth: Auth{Username: "admin"}, Accounts: store}
 	w := httptest.NewRecorder()
 	a.accounts(w, httptest.NewRequest(http.MethodGet, "/api/accounts", nil))
@@ -515,7 +515,7 @@ func TestAdminAccountInventoryBatchesDatabaseUsageAcrossTenants(t *testing.T) {
 		username := fmt.Sprintf("tenant%d", i)
 		accounts[username] = HostingAccount{Username: username, Plan: "professional", Sites: []string{fmt.Sprintf("site%d", i)}}
 	}
-	app := &App{Accounts: &AccountStore{accounts: accounts}, Config: Config{DBCtl: helper}}
+	app := &App{Accounts: newMemoryAccountStore(accounts), Config: Config{DBCtl: helper}}
 	response := app.adminAccountInventory(context.Background(), func() []HostingAccount {
 		result := make([]HostingAccount, 0, len(accounts))
 		for _, account := range accounts {

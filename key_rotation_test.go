@@ -37,7 +37,7 @@ func TestAccountKeyRotationReSealsTOTPSeeds(t *testing.T) {
 	if account, ok := rotated.Get("customer"); !ok || account.TOTPSecret != testTOTPSecret {
 		t.Fatalf("rotated account = %#v, %v", account, ok)
 	}
-	if opened := rotated.box.OpenedWithPrevious(); opened != 1 {
+	if opened := rotated.ResealedWithPreviousKey(); opened != 1 {
 		t.Fatalf("account seeds opened with the previous key = %d, want 1", opened)
 	}
 	reopened, err := OpenAccountStoreDB(db, "", rotationNewKey)

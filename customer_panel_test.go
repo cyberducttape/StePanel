@@ -20,9 +20,9 @@ func newCustomerPanelApp(t *testing.T) *App {
 	}
 	a.View, a.PanelView = dashboard, panel
 	a.Jobs = &Jobs{}
-	a.Accounts.accounts["alice"] = HostingAccount{
+	a.Accounts.SetCachedAccount(HostingAccount{
 		Username: "alice", Plan: "agency", Sites: []string{"alice", "shop", "legacy"},
-	}
+	})
 	return a
 }
 
@@ -32,9 +32,9 @@ func asCustomer(r *http.Request, user string) *http.Request {
 
 func TestCustomerPanelExplainsSitePlanLimit(t *testing.T) {
 	a := newCustomerPanelApp(t)
-	a.Accounts.accounts["alice"] = HostingAccount{
+	a.Accounts.SetCachedAccount(HostingAccount{
 		Username: "alice", Plan: "starter", Sites: []string{"alice"},
-	}
+	})
 	w := httptest.NewRecorder()
 	a.customerPanel(w, asCustomer(httptest.NewRequest(http.MethodGet, "/panel", nil), "alice"))
 	body := w.Body.String()
@@ -118,9 +118,9 @@ func TestViewerCannotCancelAssignedSiteJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	viewer := a.Accounts.accounts["alice"]
+	viewer := cachedAccount(t, a.Accounts, "alice")
 	viewer.Role = "viewer"
-	a.Accounts.accounts["alice"] = viewer
+	a.Accounts.SetCachedAccount(viewer)
 	a.Auth.Accounts = a.Accounts
 	r := httptest.NewRequest(http.MethodPost, "/api/jobs/"+job.ID, nil)
 	r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice"))

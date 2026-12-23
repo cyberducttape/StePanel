@@ -130,10 +130,10 @@ func TestLegacyTokensRetainFullAccess(t *testing.T) {
 }
 
 func TestLegacyMemberTokenIsBoundByTenantRole(t *testing.T) {
-	store := &AccountStore{accounts: map[string]HostingAccount{
+	store := newMemoryAccountStore(map[string]HostingAccount{
 		"alice":     {Username: "alice", TenantID: "alice", Role: "owner", PasswordHash: "hash", TOTPSecret: testTOTPSecret, Plan: "starter"},
 		"alice-dev": {Username: "alice-dev", TenantID: "alice", Role: "developer", PasswordHash: "hash", TOTPSecret: testTOTPSecret, Plan: "starter"},
-	}}
+	})
 	auth := Auth{Username: "admin", Accounts: store}
 	r := httptest.NewRequest("GET", "/api/test", nil)
 	ctx := context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice-dev")
@@ -150,10 +150,10 @@ func TestLegacyMemberTokenIsBoundByTenantRole(t *testing.T) {
 func TestScopedTokenIsBoundByCurrentMemberRole(t *testing.T) {
 	for _, from := range []string{"manager", "developer"} {
 		t.Run(from+" to viewer", func(t *testing.T) {
-			store := &AccountStore{accounts: map[string]HostingAccount{
+			store := newMemoryAccountStore(map[string]HostingAccount{
 				"alice":    {Username: "alice", TenantID: "alice", Role: "owner", PasswordHash: "hash", TOTPSecret: testTOTPSecret, Plan: "starter"},
 				"alice-mb": {Username: "alice-mb", TenantID: "alice", Role: from, PasswordHash: "hash", TOTPSecret: testTOTPSecret, Plan: "starter"},
-			}}
+			})
 			auth := Auth{Username: "admin", Accounts: store}
 			r := httptest.NewRequest("GET", "/api/test", nil)
 			ctx := context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice-mb")
@@ -162,9 +162,9 @@ func TestScopedTokenIsBoundByCurrentMemberRole(t *testing.T) {
 			if !auth.HasRequiredCustomerScope(r, "site:deploy") {
 				t.Fatalf("%s token lost its issued deployment scope", from)
 			}
-			member := store.accounts["alice-mb"]
+			member := cachedAccount(t, store, "alice-mb")
 			member.Role = "viewer"
-			store.accounts["alice-mb"] = member
+			store.SetCachedAccount(member)
 			if auth.HasRequiredCustomerScope(r, "site:deploy") {
 				t.Fatal("token kept deployment scope after its member was downgraded to viewer")
 			}

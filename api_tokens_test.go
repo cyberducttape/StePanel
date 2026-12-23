@@ -316,9 +316,9 @@ func TestCustomerAPIScopeGatesDeployAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &App{Config: Config{WebRoot: webRoot, AppRoot: appRoot}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Plan: "starter", Sites: []string{"owned"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 
 	requestWithScopes := func(scopes []string) *http.Request {

@@ -168,7 +168,7 @@ func openControlPlaneDBWithMaxBytes(path string, maxBytes int64) (*sql.DB, error
 		return nil, fmt.Errorf("open control-plane database: %w", err)
 	}
 	// One connection per process: transactions take it with BEGIN IMMEDIATE
-	// (sqlite_immediate.go) and code inside them relies on it being the only
+	// (internal/sqliteutil/immediate.go) and code inside them relies on it being the only
 	// one. See docs/CONTROL_PLANE_DATABASE.md before changing the pool.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
@@ -428,7 +428,7 @@ CREATE INDEX IF NOT EXISTS jobs_owner_state_idx ON jobs(owner, state, started_at
 	}),
 	// Records, per store, that every secret has been re-sealed in the
 	// context-bound format. Until then the store may still read the legacy
-	// unbound format; afterwards it refuses it (see encryption_format.go).
+	// unbound format; afterwards it refuses it (see internal/encryptionformat).
 	migration.NewMigration(11, "track context-bound encryption migration", func(tx *sql.Tx) error {
 		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS encryption_formats (
             store TEXT PRIMARY KEY,

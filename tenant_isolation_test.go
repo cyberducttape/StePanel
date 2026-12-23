@@ -14,11 +14,11 @@ import (
 )
 
 func TestCustomerTenantLockKeyIsSharedByMembers(t *testing.T) {
-	a := &App{Accounts: &AccountStore{accounts: map[string]HostingAccount{
+	a := &App{Accounts: newMemoryAccountStore(map[string]HostingAccount{
 		"alice":     {Username: "alice", TenantID: "alice", Role: "owner"},
 		"alice-dev": {Username: "alice-dev", TenantID: "alice", Role: "developer"},
 		"bob":       {Username: "bob", TenantID: "bob", Role: "owner"},
-	}}}
+	})}
 	request := func(username string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/api/test", nil)
 		return r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, username))
@@ -52,10 +52,10 @@ func TestTenantIsolationMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &App{Config: Config{WebRoot: webRoot}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 	a.Domains = &DomainClaimStore{}
 
@@ -229,10 +229,10 @@ func TestSiteOverviewListFiltersTenantInventory(t *testing.T) {
 	}
 	a := &App{Config: Config{WebRoot: webRoot}}
 	a.MetadataCache = NewMetadataCache(time.Minute)
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 	r := httptest.NewRequest(http.MethodGet, "/api/sites/overview", nil)
 	r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice"))
@@ -277,10 +277,10 @@ func TestCrossTenantDenialIsAudited(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
 
 	a := &App{Config: Config{AuditLog: auditPath}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 
 	r := httptest.NewRequest(http.MethodGet, "/api/sites/environment/bob-site", nil)
@@ -333,10 +333,10 @@ func TestSiteManageDeniesCrossTenantRouteDeletion(t *testing.T) {
 	}}
 
 	a := &App{Config: Config{VHostRoot: vhostRoot}, Routes: routes}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 
 	asUser := func(username string) *http.Request {
@@ -370,10 +370,10 @@ func TestErrorMessageLeakageDoesNotRevealResourceExistence(t *testing.T) {
 	}
 
 	a := &App{Config: Config{WebRoot: webRoot}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 
 	asAlice := func(site string) *http.Request {
@@ -416,10 +416,10 @@ func TestConcurrentCrossTenantAccessIsCorrect(t *testing.T) {
 	}
 
 	a := &App{Config: Config{WebRoot: webRoot}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 
 	asUser := func(username, site string) *http.Request {
@@ -461,10 +461,10 @@ func TestAuditLogDoesNotLeakCrossTenantTargets(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
 
 	a := &App{Config: Config{AuditLog: auditPath}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 
 	asAlice := func(site string) *http.Request {
@@ -523,10 +523,10 @@ func TestCrossTenantBackupAccessDenied(t *testing.T) {
 
 	a := &App{
 		Config: Config{WebRoot: webRoot, BackupRoot: backupRoot},
-		Accounts: &AccountStore{accounts: map[string]HostingAccount{
+		Accounts: newMemoryAccountStore(map[string]HostingAccount{
 			"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 			"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-		}},
+		}),
 		Auth: Auth{Username: "admin"},
 	}
 
@@ -557,7 +557,7 @@ func TestPlanEnforcementIsolationPerTenant(t *testing.T) {
 
 	a := &App{
 		Config: Config{WebRoot: webRoot},
-		Accounts: &AccountStore{accounts: map[string]HostingAccount{
+		Accounts: newMemoryAccountStore(map[string]HostingAccount{
 			"alice": {
 				Username: "alice",
 				Plan:     "starter",
@@ -568,7 +568,7 @@ func TestPlanEnforcementIsolationPerTenant(t *testing.T) {
 				Plan:     "starter",
 				Sites:    []string{"bob-site"},
 			},
-		}},
+		}),
 		Auth: Auth{Username: "admin"},
 	}
 
@@ -612,10 +612,10 @@ func TestTenantConcurrentAccessIsolation(t *testing.T) {
 
 	a := &App{
 		Config: Config{WebRoot: webRoot},
-		Accounts: &AccountStore{accounts: map[string]HostingAccount{
+		Accounts: newMemoryAccountStore(map[string]HostingAccount{
 			"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 			"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-		}},
+		}),
 		Auth: Auth{Username: "admin"},
 	}
 

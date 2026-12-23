@@ -138,10 +138,10 @@ func TestDifferentSiteOperationsWithoutIdempotencyKeyAreBothQueued(t *testing.T)
 
 func TestQueuedSiteOperationCannotFollowSiteToAnotherTenant(t *testing.T) {
 	app, observed := newSiteOperationFixture(t, http.StatusOK, `executed`)
-	app.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	app.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"tenant-a": {Username: "tenant-a", Plan: "professional", Sites: []string{"shop"}},
 		"tenant-b": {Username: "tenant-b", Plan: "professional"},
-	}}
+	})
 	payload, err := json.Marshal(siteOperationPayload{
 		Operation: "test.echo", Path: "/api/test/echo", Site: "shop", Actor: "admin",
 		TenantID: "tenant-a", TenantBound: true,
@@ -153,8 +153,8 @@ func TestQueuedSiteOperationCannotFollowSiteToAnotherTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The site changes tenants while the job waits in the durable queue.
-	app.Accounts.accounts["tenant-a"] = HostingAccount{Username: "tenant-a", Plan: "professional"}
-	app.Accounts.accounts["tenant-b"] = HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}}
+	app.Accounts.SetCachedAccount(HostingAccount{Username: "tenant-a", Plan: "professional"})
+	app.Accounts.SetCachedAccount(HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}})
 	item := claimSiteOperation(t, app)
 	if _, err := app.handleSiteOperationJob(context.Background(), item); err == nil || !strings.Contains(err.Error(), "ownership changed") {
 		t.Fatalf("queued operation error = %v, want tenant ownership change refusal", err)
@@ -210,9 +210,9 @@ func TestSiteOperationQueuesAndExecutesAsTheRequester(t *testing.T) {
 
 func TestSiteOperationAllowsAssignedCustomerGitDeployment(t *testing.T) {
 	app, _ := newSiteOperationFixture(t, http.StatusOK, `{"queued":true}`)
-	app.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	app.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Plan: "starter", Sites: []string{"shop"}},
-	}}
+	})
 	app.Auth.Accounts = app.Accounts
 	response := httptest.NewRecorder()
 	app.siteOperation("test.echo")(response, tokenRequest(http.MethodPost, "/api/test/echo", `{"site":"shop"}`, "customer", "deploy:write"))
@@ -225,9 +225,9 @@ func TestSiteOperationAllowsAssignedCustomerGitDeployment(t *testing.T) {
 // queued, so a read-only token cannot fill the queue with jobs that fail.
 func TestSiteOperationRequiresScopeBeforeQueueing(t *testing.T) {
 	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
-	app.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	app.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Plan: "starter", Sites: []string{"shop"}},
-	}}
+	})
 	app.Auth.Accounts = app.Accounts
 	body := `{"site":"shop","repository":"https://github.com/octocat/Hello-World.git","ref":"main"}`
 	denied := httptest.NewRecorder()

@@ -36,10 +36,10 @@ func newSiteFilesApp(t *testing.T) (*App, string) {
 		t.Fatal(err)
 	}
 	a := &App{Config: cfg, Auth: Auth{Username: "admin"}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice", "shop", "legacy"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	return a, docRoot
 }
 
@@ -60,9 +60,9 @@ func TestFileStoreRequiresResolvedSiteCapability(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "admin"))
-	resolved, ok := (&App{Auth: Auth{Username: "admin"}, Accounts: &AccountStore{accounts: map[string]HostingAccount{
+	resolved, ok := (&App{Auth: Auth{Username: "admin"}, Accounts: newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"shop"}},
-	}}}).authorizeSite(r, "shop")
+	})}).authorizeSite(r, "shop")
 	if !ok {
 		t.Fatal("administrator authorization should resolve the site capability")
 	}

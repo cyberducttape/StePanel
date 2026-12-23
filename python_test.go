@@ -24,9 +24,9 @@ func TestPythonDeployRejectsUnassignedCustomerSite(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &App{Config: Config{WebRoot: webRoot, AppRoot: appRoot}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Plan: "starter", Sites: []string{"owned"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 	body, err := json.Marshal(PythonApp{Site: "victim", Version: "3.13", EntryPoint: "app:app", Port: 8000, Workers: 1})
 	if err != nil {

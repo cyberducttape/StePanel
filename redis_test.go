@@ -43,9 +43,9 @@ func TestValidateRedisAllocation(t *testing.T) {
 // site they own (docs/SHARED_HOSTING.md).
 func TestCustomerRedisMutationsFailClosed(t *testing.T) {
 	a := &App{Config: Config{WebRoot: t.TempDir()}, Auth: Auth{Username: "admin"}, Redis: &RedisAllocationStore{values: map[string]RedisAllocation{}}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
-	}}
+	})
 	asAlice := func(r *http.Request) *http.Request {
 		return r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice"))
 	}

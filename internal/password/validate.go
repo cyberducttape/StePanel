@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // MinPasswordBytes and MaxBcryptBytes are the accepted password length range.
@@ -26,4 +28,14 @@ func Validate(value string, minimumBytes int) error {
 		return errors.New("password cannot contain NUL bytes or line breaks")
 	}
 	return nil
+}
+
+// Hash validates a password (at least one byte) and returns its bcrypt hash
+// at the default cost.
+func Hash(value string) (string, error) {
+	if err := Validate(value, 1); err != nil {
+		return "", err
+	}
+	generated, err := bcrypt.GenerateFromPassword([]byte(value), bcrypt.DefaultCost)
+	return string(generated), err
 }

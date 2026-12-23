@@ -44,14 +44,11 @@ func seedInterruptionAccount(t *testing.T, store *AccountStore, username, plan s
 		TOTPSecret:   testTOTPSecret, Plan: plan,
 		Sites: append([]string(nil), sites...), CreatedAt: time.Now().UTC(),
 	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
 	if err := validateHostingAccount(account, true); err != nil {
 		t.Fatalf("validate interruption account fixture: %v", err)
 	}
-	store.accounts[username] = account
-	if err := store.persistLocked(); err != nil {
-		delete(store.accounts, username)
+	store.SetCachedAccount(account)
+	if err := store.PersistCached(); err != nil {
 		t.Fatalf("persist interruption account fixture: %v", err)
 	}
 }

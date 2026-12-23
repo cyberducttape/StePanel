@@ -9,9 +9,9 @@ import (
 
 func TestGitDeployRejectsUnassignedCustomerSite(t *testing.T) {
 	a := &App{}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Plan: "starter", Sites: []string{"owned"}},
-	}}
+	})
 	a.Auth = Auth{Username: "admin"}
 	r := httptest.NewRequest(http.MethodPost, "/api/sites/git-deploy", nil)
 	r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "customer"))

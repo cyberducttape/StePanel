@@ -593,9 +593,7 @@ func Main() {
 	if err != nil {
 		log.Fatalf("open persistent shared-hosting account state: %v", err)
 	}
-	if accounts.box != nil {
-		auditKeyRotation(cfg, "account-totp", accounts.box.OpenedWithPrevious())
-	}
+	auditKeyRotation(cfg, "account-totp", accounts.ResealedWithPreviousKey())
 	if err := accounts.SetAdministratorUsername(auth.Username); err != nil {
 		log.Fatalf("validate administrator/customer identity boundary: %v", err)
 	}

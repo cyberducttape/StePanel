@@ -28,10 +28,10 @@ func TestStagingPromotionRejectsInvalidPairsBeforeLocking(t *testing.T) {
 
 func TestStagingPromotionRefusesCrossTenantStaging(t *testing.T) {
 	a := &App{Config: Config{WebRoot: t.TempDir()}, Auth: Auth{Username: "admin"}}
-	a.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	a.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-stg"}},
-	}}
+	})
 	for name, handler := range map[string]http.HandlerFunc{"preview": a.stagingPromotionPreview, "promote": a.stagingPromote} {
 		r := httptest.NewRequest(http.MethodPost, "/api/sites/staging/promote", strings.NewReader(`{"source":"bob-stg","site":"alice-site"}`))
 		r = r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, "alice"))

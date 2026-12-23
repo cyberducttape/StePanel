@@ -23,7 +23,7 @@ orchestration:
   helpers, normalized API errors)
 - **Authentication and accounts**: `auth.go`, `accounts.go` (account model
   aliases and the administrator accounts endpoint), `account_store.go`
-  (the account store and its persistence), `account_self_service.go`
+  (aliases for the store in `internal/accounts`), `account_self_service.go`
   (invitation acceptance and customer credential endpoints),
   `account_management.go`, `account_activity.go`, `api_tokens.go`,
   `api_token_limiter.go`, `tenancy.go`
@@ -72,7 +72,8 @@ orchestration:
   `database_restore_capacity.go`
 - **Control plane state**: `controlplane.go`, `state_persistence.go`,
   `state_file.go`,
-  `metadata_cache.go`, `encryption_format.go`
+  `metadata_cache.go`, `encryption_format.go` (aliases for
+  `internal/encryptionformat`)
 - **Security and audit**: `security.go`, `security_center.go`,
   `security_headers.go`, `malware.go`, `audit_events.go`, `audit_outbox.go`, `audit_contract.go` (see
   [AUDIT_CONTRACT.md](AUDIT_CONTRACT.md))
@@ -86,13 +87,14 @@ orchestration:
 
 | Package | Responsibility |
 |---------|----------------|
-| `accounts` | Hosting account domain model: built-in plans, account records and public summaries, tenant and role rules, validation (the account store remains in the root `account_store.go`) |
+| `accounts` | Hosting accounts: built-in plans, account records and public summaries, tenant and role rules, validation, and the account store (site assignments, invitations, sealed TOTP seeds, recovery codes, relational persistence with cross-process conflict detection) |
 | `archivesafe` | The single policy for reading untrusted archives: format detection, entry-type rules, path normalization, confined extraction |
 | `audit` | HMAC-chained audit logger, audit levels and handlers |
 | `auth` | Authentication policy independent of the HTTP assembly: login rate limiting, legacy token deprecation |
 | `backup` | Backup manifest, result, and restore request types; backup layout, staging locks, stage cleanup, and per-site retention |
 | `deployment` | Durable deployment-history state |
 | `doctor` | Server inventory types and analysis for the migration doctor |
+| `encryptionformat` | Per-store record of the context-bound secret format migration (`encryption_formats`) |
 | `domainname` | The single host-name validator and IDNA policy |
 | `htaccess` | Translation of the supported Apache `.htaccess` subset into Caddy directives (the migration handler remains in the root `htaccess.go`) |
 | `helper` | Bounded subprocess execution (`RunCapped`), safe paths, atomic writes, process locks |

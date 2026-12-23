@@ -18,10 +18,10 @@ func TestDatabaseResourceDeniesCrossTenantDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{Config: Config{DBEngine: "mysql", DBCtl: helper}, Auth: Auth{Username: "admin"}}
-	app.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	app.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"alice": {Username: "alice", Plan: "starter", Sites: []string{"alice-site"}},
 		"bob":   {Username: "bob", Plan: "starter", Sites: []string{"bob-site"}},
-	}}
+	})
 	req := httptest.NewRequest(http.MethodGet, "/api/databases/bob_db", nil)
 	req = req.WithContext(context.WithValue(req.Context(), apiTokenUsernameKey{}, "alice"))
 	response := httptest.NewRecorder()

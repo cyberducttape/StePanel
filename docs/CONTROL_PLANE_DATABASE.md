@@ -14,7 +14,8 @@ changes transaction behavior and is unsafe without the steps below.
   Across the two processes WAL lets one process read while the other writes,
   but inside a process every query waits for the single connection.
 - Writes that read-then-write take the connection with `BEGIN IMMEDIATE`
-  (`beginImmediate`, `sqlite_immediate.go`, 9 call sites); 28 sites use
+  (`sqliteutil.BeginImmediate` in `internal/sqliteutil/immediate.go`, through
+  the root `beginImmediate` wrapper or directly, 9 call sites); 28 sites use
   ordinary transactions. Code inside a transaction assumes it holds the only
   connection.
 - Per-connection settings are in the DSN, so every connection the pool opens

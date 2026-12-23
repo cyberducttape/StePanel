@@ -13,12 +13,12 @@ import (
 
 func TestQueuedNodeDeploymentStopsWhenQueuingTokenIsRevoked(t *testing.T) {
 	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
-	accounts := &AccountStore{accounts: map[string]HostingAccount{
+	accounts := newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Role: "owner", Sites: []string{"shop"}},
-	}}
+	})
 	app.Accounts = accounts
 	app.Auth.Accounts = accounts
-	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(accounts.accounts["customer"]))
+	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(cachedAccount(t, accounts, "customer")))
 	allowed := map[string]bool{"site:deploy": true}
 	token, _, err := app.APITokens.createScoped("customer", "deployment", nil, []string{"site:deploy"}, allowed)
 	if err != nil {
@@ -47,14 +47,14 @@ func TestQueuedNodeDeploymentStopsWhenQueuingTokenIsRevoked(t *testing.T) {
 
 func TestQueuedNodeDeploymentCannotFollowSiteToAnotherTenant(t *testing.T) {
 	app, _ := newSiteOperationFixture(t, http.StatusOK, `{}`)
-	accounts := &AccountStore{accounts: map[string]HostingAccount{
+	accounts := newMemoryAccountStore(map[string]HostingAccount{
 		"tenant-a": {Username: "tenant-a", Plan: "professional", Sites: []string{"shop"}},
 		"tenant-b": {Username: "tenant-b", Plan: "professional"},
 		"customer": {Username: "customer", TenantID: "tenant-a", Role: "owner", Plan: "professional"},
-	}}
+	})
 	app.Accounts = accounts
 	app.Auth.Accounts = accounts
-	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(accounts.accounts["customer"]))
+	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(cachedAccount(t, accounts, "customer")))
 	allowed := map[string]bool{"site:deploy": true}
 	token, _, err := app.APITokens.createScoped("customer", "deployment", nil, []string{"site:deploy"}, allowed)
 	if err != nil {
@@ -68,9 +68,9 @@ func TestQueuedNodeDeploymentCannotFollowSiteToAnotherTenant(t *testing.T) {
 		t.Fatalf("queue status = %d, body %s", response.Code, response.Body.String())
 	}
 
-	accounts.accounts["tenant-a"] = HostingAccount{Username: "tenant-a", Plan: "professional"}
-	accounts.accounts["tenant-b"] = HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}}
-	accounts.accounts["customer"] = HostingAccount{Username: "customer", TenantID: "tenant-b", Role: "owner", Plan: "professional"}
+	accounts.SetCachedAccount(HostingAccount{Username: "tenant-a", Plan: "professional"})
+	accounts.SetCachedAccount(HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}})
+	accounts.SetCachedAccount(HostingAccount{Username: "customer", TenantID: "tenant-b", Role: "owner", Plan: "professional"})
 	item, claimed, err := app.Jobs.ClaimNext("node-worker", "node.deployment")
 	if err != nil || !claimed {
 		t.Fatalf("claim Node deployment: claimed=%v err=%v", claimed, err)

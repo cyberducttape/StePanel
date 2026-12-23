@@ -30,7 +30,7 @@ func TestSiteUsageReportsAccountQuotaHeadroom(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			a := &App{Config: Config{WebRoot: webRoot, MaxEntries: 1000}, Auth: Auth{Username: "admin"}}
-			a.Accounts = &AccountStore{accounts: map[string]HostingAccount{"solo": {Username: "solo", Sites: []string{"demo"}}}}
+			a.Accounts = newMemoryAccountStore(map[string]HostingAccount{"solo": {Username: "solo", Sites: []string{"demo"}}})
 			a.Resources = &ResourceStore{values: map[string]ResourceProfile{"demo": tc.profile}}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/api/sites/usage/demo", nil)

@@ -56,7 +56,7 @@ func TestResourceProfileApplyRequiresFreshPreview(t *testing.T) {
 func TestCustomerResourceResponseRedactsHostMemoryAndPreservesAdminCache(t *testing.T) {
 	app := &App{
 		Auth:      Auth{Username: "admin"},
-		Accounts:  &AccountStore{accounts: map[string]HostingAccount{"customer": {Username: "customer", Sites: []string{"demo"}}}},
+		Accounts:  newMemoryAccountStore(map[string]HostingAccount{"customer": {Username: "customer", Sites: []string{"demo"}}}),
 		Resources: &ResourceStore{values: map[string]ResourceProfile{}},
 		fpmStatusCache: map[string]fpmStatusCacheEntry{"demo": {
 			status: rootbroker.FPMStatus{

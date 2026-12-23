@@ -71,9 +71,9 @@ func TestDurableSiteOperationScopeRechecksCurrentIdentity(t *testing.T) {
 	if app.durableSiteOperationScopeAllowed(siteOperationPrincipal{Actor: "customer", Token: true, Scopes: []string{"site:read"}}, "site:deploy") {
 		t.Fatal("customer without account state or deploy scope was authorized")
 	}
-	app.Accounts = &AccountStore{accounts: map[string]HostingAccount{
+	app.Accounts = newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Role: "developer", Sites: []string{"shop"}},
-	}}
+	})
 	if !app.durableSiteOperationScopeAllowed(siteOperationPrincipal{Actor: "customer", Token: true, Scopes: []string{"deploy:write"}}, "site:deploy") {
 		t.Fatal("current developer role and deploy:write scope were not accepted")
 	}

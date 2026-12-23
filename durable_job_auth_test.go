@@ -11,14 +11,14 @@ import (
 )
 
 func TestAuthorizeDurableSiteJobRechecksSuspensionAndOwnership(t *testing.T) {
-	app := &App{Auth: Auth{Username: "admin"}, Accounts: &AccountStore{accounts: map[string]HostingAccount{
+	app := &App{Auth: Auth{Username: "admin"}, Accounts: newMemoryAccountStore(map[string]HostingAccount{
 		"customer": {Username: "customer", Plan: "starter", Sites: []string{"owned"}},
-	}}}
+	})}
 	_, err := app.authorizeDurableSiteJob("owned", "customer", false)
 	if err != nil {
 		t.Fatalf("owned customer job rejected: %v", err)
 	}
-	app.Accounts.accounts["customer"] = HostingAccount{Username: "customer", Plan: "starter", Sites: []string{"owned"}, Suspended: true}
+	app.Accounts.SetCachedAccount(HostingAccount{Username: "customer", Plan: "starter", Sites: []string{"owned"}, Suspended: true})
 	_, err = app.authorizeDurableSiteJob("owned", "customer", false)
 	if err == nil {
 		t.Fatal("suspended customer job was accepted")
@@ -34,11 +34,11 @@ func TestAuthorizeDurableSiteJobRechecksSuspensionAndOwnership(t *testing.T) {
 }
 
 func TestAuthorizeDurableSiteJobStaysBoundToQueuedTenant(t *testing.T) {
-	accounts := &AccountStore{accounts: map[string]HostingAccount{
+	accounts := newMemoryAccountStore(map[string]HostingAccount{
 		"tenant-a": {Username: "tenant-a", Plan: "professional", Sites: []string{"shop"}},
 		"member":   {Username: "member", TenantID: "tenant-a", Role: "member", Plan: "professional"},
 		"tenant-b": {Username: "tenant-b", Plan: "professional"},
-	}}
+	})
 	app := &App{Auth: Auth{Username: "admin"}, Accounts: accounts}
 
 	access, err := app.authorizeDurableSiteJobForTenant("shop", "member", "tenant-a", true, false)
@@ -51,9 +51,9 @@ func TestAuthorizeDurableSiteJobStaysBoundToQueuedTenant(t *testing.T) {
 
 	// Transfer both the member and site. A fresh ownership check alone would
 	// authorize the old job under tenant-b; the captured tenant must still match.
-	accounts.accounts["tenant-a"] = HostingAccount{Username: "tenant-a", Plan: "professional"}
-	accounts.accounts["tenant-b"] = HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}}
-	accounts.accounts["member"] = HostingAccount{Username: "member", TenantID: "tenant-b", Role: "member", Plan: "professional"}
+	accounts.SetCachedAccount(HostingAccount{Username: "tenant-a", Plan: "professional"})
+	accounts.SetCachedAccount(HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}})
+	accounts.SetCachedAccount(HostingAccount{Username: "member", TenantID: "tenant-b", Role: "member", Plan: "professional"})
 	if _, err := app.authorizeDurableSiteJobForTenant("shop", "member", "tenant-a", true, false); err == nil {
 		t.Fatal("durable job was re-authorized after its site and actor moved to another tenant")
 	}
@@ -70,10 +70,10 @@ func TestQueuedAdminRestoreAndTerminationStayBoundToTenant(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			accounts := &AccountStore{accounts: map[string]HostingAccount{
+			accounts := newMemoryAccountStore(map[string]HostingAccount{
 				"tenant-a": {Username: "tenant-a", Plan: "professional", Sites: []string{"shop"}},
 				"tenant-b": {Username: "tenant-b", Plan: "professional"},
-			}}
+			})
 			app := &App{Auth: Auth{Username: "admin"}, Accounts: accounts, Jobs: newJobsWithDB(db, 1)}
 			var queued Job
 			switch kind {
@@ -92,8 +92,8 @@ func TestQueuedAdminRestoreAndTerminationStayBoundToTenant(t *testing.T) {
 			if err := json.Unmarshal(queued.Payload, &binding); err != nil || !binding.TenantBound || binding.TenantID != "tenant-a" {
 				t.Fatalf("queued tenant binding = %+v, decode error = %v", binding, err)
 			}
-			accounts.accounts["tenant-a"] = HostingAccount{Username: "tenant-a", Plan: "professional"}
-			accounts.accounts["tenant-b"] = HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}}
+			accounts.SetCachedAccount(HostingAccount{Username: "tenant-a", Plan: "professional"})
+			accounts.SetCachedAccount(HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}})
 			item, ok, err := app.Jobs.ClaimNext("test-worker", kind)
 			if err != nil || !ok {
 				t.Fatalf("claim %s: claimed=%v err=%v", kind, ok, err)
@@ -120,10 +120,10 @@ func TestQueuedCPanelAndWPressRestoresStayBoundToTenant(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			accounts := &AccountStore{accounts: map[string]HostingAccount{
+			accounts := newMemoryAccountStore(map[string]HostingAccount{
 				"tenant-a": {Username: "tenant-a", Plan: "professional", Sites: []string{"shop"}},
 				"tenant-b": {Username: "tenant-b", Plan: "professional"},
-			}}
+			})
 			app := &App{Auth: Auth{Username: "admin"}, Accounts: accounts, Jobs: newJobsWithDB(db, 1), Config: Config{ImportRoot: filepath.Join(root, "imports")}}
 			if err := os.MkdirAll(app.Config.ImportRoot, 0700); err != nil {
 				t.Fatal(err)
@@ -154,8 +154,8 @@ func TestQueuedCPanelAndWPressRestoresStayBoundToTenant(t *testing.T) {
 				}
 				item.Payload = payload
 			}
-			accounts.accounts["tenant-a"] = HostingAccount{Username: "tenant-a", Plan: "professional"}
-			accounts.accounts["tenant-b"] = HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}}
+			accounts.SetCachedAccount(HostingAccount{Username: "tenant-a", Plan: "professional"})
+			accounts.SetCachedAccount(HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}})
 			var executionErr error
 			if kind == "cpmove.restore" {
 				_, executionErr = app.handleCPMoveJob(context.Background(), item)
@@ -170,18 +170,18 @@ func TestQueuedCPanelAndWPressRestoresStayBoundToTenant(t *testing.T) {
 }
 
 func TestQueuedSiteCreationCannotFollowSiteToAnotherTenant(t *testing.T) {
-	accounts := &AccountStore{accounts: map[string]HostingAccount{
+	accounts := newMemoryAccountStore(map[string]HostingAccount{
 		"tenant-a": {Username: "tenant-a", Plan: "professional", Sites: []string{"shop"}},
 		"tenant-b": {Username: "tenant-b", Plan: "professional"},
-	}}
+	})
 	app := &App{Auth: Auth{Username: "admin"}, Accounts: accounts, Config: Config{WebRoot: t.TempDir()}}
 	tenantID, tenantBound, err := app.durableTenantBinding("shop")
 	if err != nil || !tenantBound || tenantID != "tenant-a" {
 		t.Fatalf("site binding = (%q, %t), error = %v", tenantID, tenantBound, err)
 	}
 	request := durableSiteCreationRequest{Site: "shop", Template: "php", Actor: "tenant-a", CustomerProvisioning: true, TenantID: tenantID, TenantBound: tenantBound}
-	accounts.accounts["tenant-a"] = HostingAccount{Username: "tenant-a", Plan: "professional"}
-	accounts.accounts["tenant-b"] = HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}}
+	accounts.SetCachedAccount(HostingAccount{Username: "tenant-a", Plan: "professional"})
+	accounts.SetCachedAccount(HostingAccount{Username: "tenant-b", Plan: "professional", Sites: []string{"shop"}})
 	payload, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)

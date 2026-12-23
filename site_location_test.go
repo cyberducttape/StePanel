@@ -189,7 +189,7 @@ func TestPlacedSitesUseTheAccountQuotaNotAPerSiteOne(t *testing.T) {
 	if err := os.WriteFile(cfg.Sudo, []byte("#!/bin/sh\nwhile [ \"${1#-}\" != \"$1\" ]; do shift; done\nexec \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a := &App{Config: cfg, Accounts: &AccountStore{accounts: map[string]HostingAccount{"alice": {Username: "alice", Plan: "starter"}}}}
+	a := &App{Config: cfg, Accounts: newMemoryAccountStore(map[string]HostingAccount{"alice": {Username: "alice", Plan: "starter"}})}
 	profile := ResourceProfile{Site: "shop", CPUPercent: 100, CPUWeight: 100, MemoryHighMB: 256, MemoryMB: 512, IOWeight: 100, TasksMax: 128, PHPWorkers: 4, DiskMB: 2048, Inodes: 50000}
 	if err := a.applyResourceProfile(context.Background(), profile, true); err != nil {
 		t.Fatal(err)
@@ -214,10 +214,10 @@ func TestPlacedSitesUseTheAccountQuotaNotAPerSiteOne(t *testing.T) {
 // TestDedicatedPHPFollowsTheAccountPlan: sites of a plan that requires hard
 // limits get their own PHP-FPM master; everything else shares the service.
 func TestDedicatedPHPFollowsTheAccountPlan(t *testing.T) {
-	a := &App{Accounts: &AccountStore{accounts: map[string]HostingAccount{
+	a := &App{Accounts: newMemoryAccountStore(map[string]HostingAccount{
 		"big":   {Username: "big", Plan: "agency"},
 		"small": {Username: "small", Plan: "starter"},
-	}}}
+	})}
 	for _, tc := range []struct{ account, want string }{{"big", "dedicated"}, {"small", "shared"}, {"", "shared"}, {"unknown", "shared"}} {
 		if got := a.phpIsolationFor(ResourceProfile{Site: "shop", Account: tc.account}); got != tc.want {
 			t.Errorf("phpIsolationFor(account %q) = %q, want %q", tc.account, got, tc.want)

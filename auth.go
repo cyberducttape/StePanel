@@ -285,11 +285,7 @@ func loginAccountLimiterKey(clientIP, username string) string {
 }
 
 func hashPassword(password string) (string, error) {
-	if err := sharedpassword.Validate(password, 1); err != nil {
-		return "", err
-	}
-	generated, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	return string(generated), err
+	return sharedpassword.Hash(password)
 }
 
 func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
