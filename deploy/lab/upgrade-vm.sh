@@ -46,10 +46,15 @@ if [[ -e /dev/kvm ]]; then
 fi
 echo "guest acceleration: $accel"
 
+# The same pinned Ubuntu release image as quota-install-smoke.yml; update
+# both together (see the comment there).
+image_release=release-20261213
+image_sha256=ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
 image="$vm_root/noble-server-cloudimg-amd64.img"
-curl --fail --silent --show-error --location https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o "$image"
-curl --fail --silent --show-error --location https://cloud-images.ubuntu.com/noble/current/SHA256SUMS -o "$vm_root/SHA256SUMS"
-(cd "$vm_root" && grep 'noble-server-cloudimg-amd64.img$' SHA256SUMS | sha256sum --check --status)
+curl --fail --silent --show-error --location "https://cloud-images.ubuntu.com/releases/noble/$image_release/ubuntu-24.04-server-cloudimg-amd64.img" -o "$image"
+printf '%s  %s\n' "$image_sha256" "$image" | sha256sum --check --status ||
+  { echo "guest image $image_release does not match its pinned SHA-256" >&2; exit 1; }
+echo "guest image: Ubuntu 24.04 $image_release sha256=$image_sha256"
 qemu-img resize "$image" 16G
 
 ssh-keygen -q -t ed25519 -N '' -f "$vm_root/id_ed25519"

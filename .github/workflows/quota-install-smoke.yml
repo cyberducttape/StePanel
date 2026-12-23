@@ -96,11 +96,21 @@ jobs:
           for attempt in 1 2 3 4; do sudo apt-get -o Acquire::Retries=3 update -qq && break; (( attempt < 4 )) || exit 1; sleep $((attempt * 30)); done
           sudo apt-get install -y cloud-image-utils openssh-client qemu-system-x86 qemu-utils
 
-          image_url=https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+          # Pin a dated Ubuntu release image, so a guest change arrives in a
+          # commit instead of with whatever image "current" served that day,
+          # and record which image the run booted. Release builds stay
+          # published far longer than daily serials. To move to a newer one,
+          # take its ubuntu-24.04-server-cloudimg-amd64.img line from
+          # https://cloud-images.ubuntu.com/releases/noble/release-<date>/SHA256SUMS
+          # and update both values below.
+          image_release=release-20261213
+          image_sha256=ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
+          image_url="https://cloud-images.ubuntu.com/releases/noble/$image_release/ubuntu-24.04-server-cloudimg-amd64.img"
           guest_image="$vm_root/noble-server-cloudimg-amd64.img"
           curl --fail --silent --show-error --location "$image_url" -o "$guest_image"
-          curl --fail --silent --show-error --location https://cloud-images.ubuntu.com/noble/current/SHA256SUMS -o "$vm_root/SHA256SUMS"
-          (cd "$vm_root" && grep 'noble-server-cloudimg-amd64.img$' SHA256SUMS | sha256sum --check --status)
+          printf '%s  %s\n' "$image_sha256" "$guest_image" | sha256sum --check --status ||
+            { echo "guest image $image_url does not match its pinned SHA-256" >&2; exit 1; }
+          echo "guest image: Ubuntu 24.04 $image_release sha256=$image_sha256"
           qemu-img resize "$guest_image" 12G
           # Leave room for the 15 GiB aggregate clone quota (3x the 5 GiB
           # final-tree limit) plus the installer's 5 GiB free-space floor. The fixture must
