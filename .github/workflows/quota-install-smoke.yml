@@ -364,7 +364,9 @@ jobs:
           # Recheck effective quota state after the guest restart, not just
           # before installation. The persistent disks survive this simulated
           # loss, so their user/project enforcement must be active again too.
-          timeout --foreground 20s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
+          # The block also creates, limits and deletes a disposable account,
+          # which takes longer than a plain status probe.
+          timeout --foreground 5m ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
             "sudo bash -s -- '$quota_filesystem'" <<'REMOTE'
           set -Eeuo pipefail
           filesystem=$1
