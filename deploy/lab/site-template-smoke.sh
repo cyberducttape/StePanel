@@ -183,7 +183,8 @@ fi
 node_body=$(python3 - "$node_site" "$version" "$port" <<'PY'
 import json, sys
 print(json.dumps({"site": sys.argv[1], "template": "node", "domain": sys.argv[1] + ".example.test",
-                  "node_version": sys.argv[2], "port": int(sys.argv[3])}))
+                  "node_version": sys.argv[2], "port": int(sys.argv[3]),
+                  "backend": "http://127.0.0.1:" + sys.argv[3]}))
 PY
 )
 created_sites+=("$node_site")
