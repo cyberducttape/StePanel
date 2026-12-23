@@ -201,6 +201,49 @@ func TestIdentityRepairReconcileRejectsDivergentSealedAccount(t *testing.T) {
 	}
 }
 
+// The permission seal runs before the helper's seal, whose ACLs must follow
+// the last chmod to keep the panel's write access to the document root.
+func TestIdentityRepairSealsPermissionsBeforeTheHelper(t *testing.T) {
+	root := t.TempDir()
+	public := filepath.Join(root, "sites", "example", "public")
+	if err := os.MkdirAll(public, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host := &identityRepairHost{
+		webRoot: root, siteCtl: "/usr/local/sbin/stepanel-sitectl", appCtl: "/usr/local/sbin/stepanel-appctl",
+		access: map[string]repairSiteAccess{}, profiles: map[string]repairResourceProfile{},
+		ftpUsers: map[string]bool{}, oldHomes: map[string]string{"sp-example-12345678": ""},
+		commandRunner: func(_ context.Context, _ string, _ []byte, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "seal" {
+				info, err := os.Stat(public)
+				if err != nil {
+					return nil, err
+				}
+				if mode := info.Mode().Perm(); mode != 0o750 {
+					t.Errorf("document root mode when the helper ran = %o, want 750: the permission seal must run first", mode)
+				}
+				// Stand in for the helper restoring the panel's access.
+				if err := os.Chmod(public, 0o770); err != nil {
+					return nil, err
+				}
+				return []byte(args[2] + "\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	assignment := siteidentity.RepairAssignment{Site: "example", LegacyUser: "sp-example-12345678", Username: "sp-0123456789abcdef01234567"}
+	if err := host.Reconcile(context.Background(), assignment); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	info, err := os.Stat(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o770 {
+		t.Fatalf("document root mode after repair = %o, want the helper's 0770 left in place", mode)
+	}
+}
+
 func TestIdentityRepairReconcileSkipsQuotaClearWithoutFilesystemLimits(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sites", "example", "public"), 0o750); err != nil {

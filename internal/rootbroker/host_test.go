@@ -31,6 +31,8 @@ type fakeHost struct {
 	helperRelease <-chan struct{}
 	activeHelpers int
 	maxActive     int
+	// onHelper, when set, runs as the helper does, before it returns.
+	onHelper func(args []string)
 }
 
 func (f *fakeHost) RunSiteHelper(_ context.Context, args ...string) (string, error) {
@@ -54,6 +56,9 @@ func (f *fakeHost) RunSiteHelper(_ context.Context, args ...string) (string, err
 	}
 	if release != nil {
 		<-release
+	}
+	if f.onHelper != nil {
+		f.onHelper(args)
 	}
 	f.mu.Lock()
 	f.activeHelpers--
@@ -288,9 +293,75 @@ func TestSiteSealUsesPersistedIdentityHelper(t *testing.T) {
 	}
 }
 
+// The broker's permission seal runs before the site helper, so the helper's
+// ACLs are applied after the last chmod and keep the panel's access. Sealing
+// after the helper reset every directory's ACL mask to r-x, and the next
+// release activation could not move the live document root aside.
+func TestSiteSealRunsThePermissionSealBeforeTheHelper(t *testing.T) {
+	webRoot := t.TempDir()
+	public := filepath.Join(webRoot, "sites", "demo", "public")
+	nested := filepath.Join(public, "assets")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(public, "config.php")
+	if err := os.WriteFile(config, []byte("<?php"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	helperRan := false
+	host := &fakeHost{onHelper: func(args []string) {
+		if args[0] != "seal" {
+			return
+		}
+		helperRan = true
+		info, err := os.Stat(config)
+		if err != nil {
+			t.Errorf("stat config during helper: %v", err)
+			return
+		}
+		if mode := info.Mode().Perm(); mode != 0o640 {
+			t.Errorf("config mode when the helper ran = %o, want 640: the permission seal must run first", mode)
+		}
+		// The real helper restores the panel's access after its chmod
+		// (setfacl recalculates the mask). Stand in for that with a mode
+		// the permission seal would overwrite if it ran afterwards.
+		for _, dir := range []string{public, nested} {
+			if err := os.Chmod(dir, 0o770); err != nil {
+				t.Errorf("helper chmod: %v", err)
+			}
+		}
+	}}
+	broker, err := newBroker(webRoot, t.TempDir(), log.New(io.Discard, "", 0), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := broker.Execute(context.Background(), &Request{RequestType: "site", Site: &SiteRequest{Action: "seal", Site: "demo"}})
+	if err != nil || !resp.OK {
+		t.Fatalf("seal response = %#v, err = %v", resp, err)
+	}
+	if !helperRan {
+		t.Fatal("site helper did not run")
+	}
+	for _, dir := range []string{public, nested} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the permission bits: an unprivileged test cannot always set
+		// setgid, and the seal would have reset these to 0750.
+		if mode := info.Mode().Perm(); mode != 0o770 {
+			t.Fatalf("%s mode after seal = %o, want the helper's 0770 left in place", dir, mode)
+		}
+	}
+}
+
 func TestSiteSealRefusesDivergentHelperIdentity(t *testing.T) {
 	host := &fakeHost{helperUser: "sp-legacy-name"}
-	broker, err := newBroker(t.TempDir(), t.TempDir(), log.New(io.Discard, "", 0), host)
+	webRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(webRoot, "sites", "demo", "public"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	broker, err := newBroker(webRoot, t.TempDir(), log.New(io.Discard, "", 0), host)
 	if err != nil {
 		t.Fatal(err)
 	}

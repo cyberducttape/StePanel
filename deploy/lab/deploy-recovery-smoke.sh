@@ -269,3 +269,31 @@ else
   echo 'Git deployment SELinux label check not applicable: SELinux is not enabled'
 fi
 echo "follow-up Git deployment passed after recovery (job $followup_job_id)"
+
+# Deploy again. The follow-up release was sealed after activation, and the
+# panel must still be able to move a sealed document root aside: sealing used
+# to reset the panel's ACL mask, so every second activation of a site failed
+# with "permission denied". The document root must be a different directory
+# afterwards, proving the new release was swapped in.
+public_inode_before=$(stat -c %i -- "$public")
+second_queued=$(curl --silent --show-error --max-time 120 -H "Cookie: $cookie_header" -H "X-CSRF-Token: $csrf" \
+  -H 'Content-Type: application/json' --data "$(git_deploy_request)" "$PANEL/api/sites/git-deploy" || true)
+second_job_id=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("job_id", ""))' "$second_queued" 2>/dev/null || true)
+[[ -n $second_job_id ]] || { echo "second consecutive Git deployment did not return a durable job: $second_queued" >&2; exit 1; }
+second_state=
+for _ in $(seq 1 300); do
+  second_job=$(curl --silent --max-time 10 -H "Cookie: $cookie_header" "$PANEL/api/jobs/$second_job_id" || true)
+  second_state=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("state", ""))' "$second_job" 2>/dev/null || true)
+  case $second_state in
+    completed) break ;;
+    failed|dead-letter|cancelled)
+      echo "second consecutive Git deployment ended as '$second_state': $second_job" >&2
+      getfacl -cp -- "$public" >&2 || true
+      exit 1
+      ;;
+  esac
+  sleep 1
+done
+[[ $second_state == completed ]] || { echo "second consecutive Git deployment did not complete within 300 seconds: ${second_job:-status unavailable}" >&2; exit 1; }
+[[ $(stat -c %i -- "$public") != "$public_inode_before" ]] || { echo 'second consecutive Git deployment did not activate a new release' >&2; exit 1; }
+echo "second consecutive Git deployment passed (job $second_job_id)"

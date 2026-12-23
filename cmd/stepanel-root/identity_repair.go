@@ -460,6 +460,13 @@ func (h *identityRepairHost) Reconcile(ctx context.Context, assignment siteident
 			}
 		}
 	}
+	// As in the broker's seal, the permission seal runs before the helper:
+	// its chmod would otherwise reset the ACL masks the helper applies and
+	// remove the panel's write access to the document root, so the site's
+	// next release activation would fail.
+	if err := rootbroker.SecureSealSiteTree(ctx, filepath.Join(h.webRoot, "sites", assignment.Site, "public")); err != nil {
+		return fmt.Errorf("secure public document tree: %w", err)
+	}
 	output, err := h.commandRunner(ctx, h.siteCtl, nil, "seal", assignment.Site, assignment.Username)
 	if err != nil {
 		return fmt.Errorf("apply filesystem ownership and PHP-FPM identity: %w", err)
@@ -469,9 +476,6 @@ func (h *identityRepairHost) Reconcile(ctx context.Context, assignment siteident
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
 	if reported := strings.TrimSpace(lines[len(lines)-1]); reported != assignment.Username {
 		return fmt.Errorf("site helper sealed account %q, expected %q", reported, assignment.Username)
-	}
-	if err := rootbroker.SecureSealSiteTree(ctx, filepath.Join(h.webRoot, "sites", assignment.Site, "public")); err != nil {
-		return fmt.Errorf("secure public document tree: %w", err)
 	}
 	access := h.access[assignment.Site]
 	var keyBytes []byte

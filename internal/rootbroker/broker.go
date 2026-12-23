@@ -953,10 +953,30 @@ func (b *Broker) siteSeal(ctx context.Context, req *SiteRequest) (*Response, err
 		return &Response{OK: false, Error: err.Error()}, nil
 	}
 	b.logger.Printf("sealing site: %s user=%s", req.Site, siteUser)
+	// Set restrictive permissions on the document root first: the legacy
+	// public tree, or a placed site's public_html or domain directory
+	// (ADR-0007). The descriptor-relative walk also refuses links and special
+	// files before the helper's recursive chown runs.
+	//
+	// It must run before the helper, never after: chmod on a directory with
+	// an ACL resets the ACL mask to the group bits, so sealing directories to
+	// 0750 afterwards masked the panel's ACL entry to r-x on every directory.
+	// The panel then could not move the live document root aside, and the
+	// next release activation of the site failed with "permission denied".
+	sitePublic, err := b.validator.siteDocRoot(req.Site)
+	if err != nil {
+		return &Response{OK: false, Error: err.Error()}, nil
+	}
+	if err := secureSealTree(ctx, sitePublic); err != nil {
+		b.logger.Printf("failed to seal permissions: %v", err)
+		return &Response{OK: false, Error: fmt.Sprintf("permission seal failed: %v", err)}, nil
+	}
+
 	// The site helper owns the complete filesystem and PHP-FPM sealing
 	// contract. In particular, it applies ownership and ACLs using the
-	// persisted site identity. Keep this in the broker so every production
-	// caller follows the same identity boundary.
+	// persisted site identity, after its own chmod, so the ACL masks it
+	// leaves keep the panel's access. Keep this in the broker so every
+	// production caller follows the same identity boundary.
 	output, err := b.host.RunSiteHelper(ctx, "seal", req.Site, siteUser)
 	if err != nil {
 		return &Response{OK: false, Error: fmt.Sprintf("site sealing failed: %v", err)}, nil
@@ -967,18 +987,6 @@ func (b *Broker) siteSeal(ctx context.Context, req *SiteRequest) (*Response, err
 	}
 	if reported, want := strings.TrimSpace(lines[len(lines)-1]), siteUser; reported != want {
 		return &Response{OK: false, Error: fmt.Sprintf("site helper sealed account %q but the broker derives %q; refusing to continue with divergent site identity", reported, want)}, nil
-	}
-
-	// Set restrictive permissions on config files in the document root: the
-	// legacy public tree, or a placed site's public_html or domain directory
-	// (ADR-0007).
-	sitePublic, err := b.validator.siteDocRoot(req.Site)
-	if err != nil {
-		return &Response{OK: false, Error: err.Error()}, nil
-	}
-	if err := secureSealTree(ctx, sitePublic); err != nil {
-		b.logger.Printf("failed to seal permissions: %v", err)
-		return &Response{OK: false, Error: fmt.Sprintf("permission seal failed: %v", err)}, nil
 	}
 
 	resp := SiteResponse{Sealed: true}
