@@ -21,7 +21,10 @@ orchestration:
   setup command), `api_errors.go` (client-safe error responses),
   `http_middleware.go` (request logging, method and concurrency limits, JSON
   helpers, normalized API errors)
-- **Authentication and accounts**: `auth.go`, `accounts.go`,
+- **Authentication and accounts**: `auth.go`, `accounts.go` (account model
+  aliases and the administrator accounts endpoint), `account_store.go`
+  (the account store and its persistence), `account_self_service.go`
+  (invitation acceptance and customer credential endpoints),
   `account_management.go`, `account_activity.go`, `api_tokens.go`,
   `api_token_limiter.go`, `tenancy.go`
 - **Hosting accounts and the customer panel** ([ADR-0007](adr/0007-home-account-layout.md)):
@@ -79,7 +82,7 @@ orchestration:
 
 | Package | Responsibility |
 |---------|----------------|
-| `accounts` | Hosting account domain model: built-in plans, account records and public summaries, tenant and role rules, validation (the account store remains in the root `accounts.go`) |
+| `accounts` | Hosting account domain model: built-in plans, account records and public summaries, tenant and role rules, validation (the account store remains in the root `account_store.go`) |
 | `archivesafe` | The single policy for reading untrusted archives: format detection, entry-type rules, path normalization, confined extraction |
 | `audit` | HMAC-chained audit logger, audit levels and handlers |
 | `auth` | Authentication policy independent of the HTTP assembly: login rate limiting, legacy token deprecation |
