@@ -94,7 +94,7 @@ Triage of the static analysis:
 - **False positives, verified:** SQL built only from constant predicates,
   placeholder lists, schema migration column names or integers (`jobs.go`,
   `git_deploy.go`, `internal/sqliteutil`, `cmd/stepanel-root`); weak random
-  used only for stream jitter (`main.go`); per-chunk backup nonces under a
+  used only for stream jitter (`jobs_http.go`); per-chunk backup nonces under a
   per-backup derived key (`internal/backup/encryption.go`); a bounded tar
   read during backup verification (`backups.go`); the HTTP server's
   `ReadHeaderTimeout`, set after the struct literal (`main.go`); cookie flags

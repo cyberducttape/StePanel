@@ -15,7 +15,7 @@ on:
       - 'cpmove.go'
       - 'cpmove_uploads.go'
       - 'cpmove_plan.go'
-      - 'site_creation.go'
+      - 'durable_job_handlers.go'
       - 'site_creation_job.go'
       - 'site_creation_wordpress.go'
       - 'site_creation_deployment.go'

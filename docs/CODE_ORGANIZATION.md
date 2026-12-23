@@ -18,7 +18,9 @@ orchestration:
 
 - **Bootstrap and configuration**: `main.go` (startup, subcommands), `routes.go`,
   `config.go`, `assets.go`, `version.go`, `helpers.go`, `setup.go` (guided
-  setup command), `api_errors.go` (client-safe error responses)
+  setup command), `api_errors.go` (client-safe error responses),
+  `http_middleware.go` (request logging, method and concurrency limits, JSON
+  helpers, normalized API errors)
 - **Authentication and accounts**: `auth.go`, `accounts.go`,
   `account_management.go`, `account_activity.go`, `api_tokens.go`,
   `api_token_limiter.go`, `tenancy.go`
@@ -55,7 +57,9 @@ orchestration:
   `redis.go`, `resource.go`, `resources.go`
 - **Jobs and tasks**: `jobs.go` (durable queue, claims, persistence),
   `jobs_worker.go` (worker loop and leases), `jobs_payload_seal.go`
-  (payload encryption and re-sealing), `tasks.go`, `task_webhook.go`,
+  (payload encryption and re-sealing), `durable_job_handlers.go` (worker
+  handlers and dispatch), `jobs_http.go` (job status, list, and event
+  stream endpoints), `tasks.go`, `task_webhook.go`,
   `event_streams.go`
 - **Databases**: `database.go`, `database_operations.go`,
   `database_restore_capacity.go`
