@@ -121,8 +121,10 @@ jobs:
           # exercise activation recovery, not reject Git admission by design.
           qemu-img create -f raw "$vm_root/www.quota" 24G
           qemu-img create -f raw "$vm_root/enospc.ext4" 96M
-          # Hosting-account homes (ADR-0007) need user quotas too.
-          qemu-img create -f raw "$vm_root/home.quota" 4G
+          # Hosting-account homes (ADR-0007) need user quotas too. Git staging
+          # for account sites lives on /home, and its admission requires the
+          # clone quota plus the free-space floor (4 GiB here) to be free.
+          qemu-img create -f raw "$vm_root/home.quota" 16G
 
           ssh-keygen -q -t ed25519 -N '' -f "$vm_root/id_ed25519"
           vm_pubkey=$(<"$vm_root/id_ed25519.pub")
