@@ -1786,8 +1786,11 @@ These items do not silently become release claims. They are tracked separately:
   installation smoke, creates a site from each template and follows the
   creation to its deployment (the Node starter must answer on its port; a
   Git release is activated on the quota-enabled host and refused for missing
-  project quotas elsewhere). Installed-host evidence is open until that
-  check has passed on both hosts.
+  project quotas elsewhere). Installed-host evidence: passed on both hosts
+  on 2026-12-23 at commit d1e27153 (Installation smoke run 51437712700:
+  Node starter answering, Git deployment refused without project quotas;
+  Quota-enabled production install smoke run 51437712665: Node starter
+  answering, Git release activated from the repository).
 - The operator-supplied `STEPANEL_RECOVERY_PROOF_COMMAND` hook remains
   available for non-WordPress applications. It receives `<site> <stage>`,
   and a rehearsal records the `application` level only when the command
