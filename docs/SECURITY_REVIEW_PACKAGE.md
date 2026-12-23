@@ -93,7 +93,7 @@ Triage of the static analysis:
   the allowlist `recordFailure` had (internal callers only; `defd0db2`).
 - **False positives, verified:** SQL built only from constant predicates,
   placeholder lists, schema migration column names or integers (`jobs.go`,
-  `git_deploy.go`, `internal/sqliteutil`, `cmd/stepanel-root`); weak random
+  `git_webhook.go`, `internal/sqliteutil`, `cmd/stepanel-root`); weak random
   used only for stream jitter (`jobs_http.go`); per-chunk backup nonces under a
   per-backup derived key (`internal/backup/encryption.go`); a bounded tar
   read during backup verification (`backups.go`); the HTTP server's

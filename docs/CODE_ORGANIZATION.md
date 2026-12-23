@@ -54,7 +54,9 @@ orchestration:
   `cpmove_domains.go` (addon and subdomain sites), `importer.go`, `wpress.go`,
   `wordpress.go`, `wordpress_maintenance.go`, `wpcli.go`, `migration_scan.go`,
   `doctor.go`, `upload_admission.go`
-- **Deployments and runtimes**: `deployments.go`, `git_deploy.go`,
+- **Deployments and runtimes**: `deployments.go`, `git_deploy.go` (Git
+  deploys, rollback, and release retention), `git_webhook.go` (webhook
+  replay cache, signatures, configuration, and receiver),
   `git_keys.go`, `release_pipeline.go`, `release_activation_journal.go`,
   `app_activation_journal.go`,
   `node_deployment.go`, `node_tooling.go`, `apps.go`, `workers.go`, `runner.go`,
