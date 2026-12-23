@@ -53,7 +53,9 @@ orchestration:
   `node_deployment.go`, `node_tooling.go`, `apps.go`, `workers.go`, `runner.go`,
   `container.go`, `php.go`, `python.go`, `composer.go`, `environment.go`,
   `redis.go`, `resource.go`, `resources.go`
-- **Jobs and tasks**: `jobs.go`, `tasks.go`, `task_webhook.go`,
+- **Jobs and tasks**: `jobs.go` (durable queue, claims, persistence),
+  `jobs_worker.go` (worker loop and leases), `jobs_payload_seal.go`
+  (payload encryption and re-sealing), `tasks.go`, `task_webhook.go`,
   `event_streams.go`
 - **Databases**: `database.go`, `database_operations.go`,
   `database_restore_capacity.go`
