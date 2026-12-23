@@ -48,8 +48,10 @@ orchestration:
   `dr.go`, `retention.go`, `startup_recovery.go`, `startup_barrier.go`
   (cross-process startup recovery barrier), `startup_reconcile.go`,
   `recovery_proof_wordpress.go` (WordPress restore proof)
-- **Migrations and imports**: `cpmove.go`, `cpmove_domains.go` (addon and
-  subdomain sites), `importer.go`, `wpress.go`,
+- **Migrations and imports**: `cpmove.go` (cPanel inspection and restore),
+  `cpmove_report.go` (migration report model and evidence builders),
+  `cpmove_host_steps.go` (mail, SQL, archive, and tree-copy restore steps),
+  `cpmove_domains.go` (addon and subdomain sites), `importer.go`, `wpress.go`,
   `wordpress.go`, `wordpress_maintenance.go`, `wpcli.go`, `migration_scan.go`,
   `doctor.go`, `upload_admission.go`
 - **Deployments and runtimes**: `deployments.go`, `git_deploy.go`,

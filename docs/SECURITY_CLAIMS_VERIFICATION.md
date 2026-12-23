@@ -169,7 +169,8 @@ Last verified: 2026-10-02 against `main`.
 ### Untrusted archives are extracted under one policy (Verified)
 - **Implementation:** `internal/archivesafe` is the single policy for
   archive imports (`internal/importer`), cPanel restores and backup restores
-  (`cpmove.go`: `inspectCPMove()`, `extractArchiveReaderContext()`). The
+  (`cpmove.go`: `inspectCPMove()`; `cpmove_host_steps.go`:
+  `extractArchiveReaderContext()`). The
   format is detected from content (`DetectReader`), never the URL or
   Content-Type, and the import analyzer applies the same entry rules
   (`TarKind`, `ZipKind`) and path claims (`PathSet`) as extraction, so an

@@ -13,6 +13,8 @@ on:
       - 'wordpress.go'
       - 'domain_connection.go'
       - 'cpmove.go'
+      - 'cpmove_host_steps.go'
+      - 'cpmove_report.go'
       - 'cpmove_uploads.go'
       - 'cpmove_plan.go'
       - 'durable_job_handlers.go'

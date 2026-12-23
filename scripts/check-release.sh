@@ -165,7 +165,7 @@ if ! grep -Fq 'Long-lived root daemon over a peer-authorized Unix socket' docs/R
   echo "root broker documentation does not describe the native socket boundary" >&2
   exit 1
 fi
-if grep -En 'helperCommandContext\([^)]*,[[:space:]]*[^)]*,[[:space:]]*[^)]*,[[:space:]]*"restore(-dump|-wordpress)?"' cpmove.go wpress.go importer.go backup_restore.go staging.go >/dev/null; then
+if grep -En 'helperCommandContext\([^)]*,[[:space:]]*[^)]*,[[:space:]]*[^)]*,[[:space:]]*"restore(-dump|-wordpress)?"' cpmove.go cpmove_host_steps.go cpmove_report.go wpress.go importer.go backup_restore.go staging.go >/dev/null; then
   echo "large database restore callsite bypasses the typed root broker" >&2
   exit 1
 fi

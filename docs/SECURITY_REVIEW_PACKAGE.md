@@ -39,7 +39,7 @@ Ordered by the damage a flaw would do.
 | Panel → root broker | 97 typed request kinds over a Unix socket authorized by peer UID/GID | `cmd/stepanel-root/main.go` (`authorizePeerCredential`), `internal/rootbroker/broker.go`, `internal/rootbroker/validator.go` |
 | Root helpers | 21 scripts run as root from the broker or root timers | `deploy/integrations/stepanel-*` (start with `stepanel-filectl`, `stepanel-sitectl`, `stepanel-userctl`, `stepanel-dbctl`, `stepanel-gitctl`) |
 | Browser and API → panel | 138 routes; sessions, CSRF, scoped API tokens, tenant authorization | `http_routes.go`, `auth.go`, `tenancy.go`, `api_tokens.go`, `csrf_protection_test.go` |
-| Untrusted archives and dumps | cPanel, WPress, tar/zip imports; SQL dumps loaded into shadow databases | `internal/archivesafe`, `internal/importer`, `cpmove.go`, `wpress.go`, `stepanel-dbctl restore-dump` |
+| Untrusted archives and dumps | cPanel, WPress, tar/zip imports; SQL dumps loaded into shadow databases | `internal/archivesafe`, `internal/importer`, `cpmove.go`, `cpmove_host_steps.go`, `wpress.go`, `stepanel-dbctl restore-dump` |
 | Tenant filesystem | File manager, restores, rollback copies through descriptor-rooted operations | `site_files.go`, `internal/sitefiles`, `stepanel-filectl` |
 | Outbound requests | Archive URLs, webhooks; public destinations only, checked at connect time | `internal/safehttp` |
 | Tenant code egress | Site PHP-FPM, Node/Python apps and scheduled tasks denied private, shared and link-local networks by systemd IP filtering | `deploy/lib/install-tenant-egress.sh`, `install.sh` (PHP-FPM drop-in), `stepanel-appctl` (`tenant_egress_policy`), `deploy/lab/tenant-egress-smoke.sh` |
