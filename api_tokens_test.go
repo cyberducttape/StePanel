@@ -457,3 +457,49 @@ func TestAPITokenIdempotencyResultsExpire(t *testing.T) {
 		t.Fatalf("an expired record was replayed on use: %s/%v", third.ID, err)
 	}
 }
+
+// TestReadOnlyAdministratorTokenCannotMutateCustomerRoutes covers routes
+// guarded only by Require: they admit the administrator without a customer
+// scope, so before this check an admin:read token could deploy, write files
+// or create backups there.
+func TestReadOnlyAdministratorTokenCannotMutateCustomerRoutes(t *testing.T) {
+	db, err := openControlPlaneDB(filepath.Join(t.TempDir(), "control-plane.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := &apiTokenStore{db: db}
+	_, readSecret, err := store.createScoped("admin", "read-only", nil, []string{"admin:read"}, adminAPIScopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, operateSecret, err := store.createScoped("admin", "operator", nil, []string{"admin:operate"}, adminAPIScopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STEPANEL_ADMIN_USERNAME", "admin")
+	t.Setenv("STEPANEL_ADMIN_PASSWORD", "correct horse battery staple")
+	t.Setenv("STEPANEL_SESSION_SECRET", "12345678901234567890123456789012")
+	auth, err := NewAuth(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.apiTokens = store
+	auth.AuditLog = filepath.Join(t.TempDir(), "audit.jsonl")
+	serve := func(method, secret string) int {
+		request := httptest.NewRequest(method, "/api/sites/git-deploy", nil)
+		request.Header.Set("Authorization", "Bearer "+secret)
+		response := httptest.NewRecorder()
+		auth.Require(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(response, request)
+		return response.Code
+	}
+	if got := serve(http.MethodGet, readSecret); got != http.StatusNoContent {
+		t.Fatalf("read token GET = %d, want 204", got)
+	}
+	if got := serve(http.MethodPost, readSecret); got != http.StatusForbidden {
+		t.Fatalf("read token POST on a customer route = %d, want 403", got)
+	}
+	if got := serve(http.MethodPost, operateSecret); got != http.StatusNoContent {
+		t.Fatalf("operate token POST = %d, want 204", got)
+	}
+}

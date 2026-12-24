@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -519,7 +520,16 @@ func (a Auth) Require(next http.Handler) http.Handler {
 				http.Error(w, customerCredentialSetupRequiredMessage, http.StatusForbidden)
 				return
 			}
-			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			mutating := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+			// Customer-scoped routes let the administrator through without a
+			// customer scope, so a scoped administrator token is bounded
+			// here: only admin:operate may change anything. Unscoped legacy
+			// tokens keep their bounded migration window.
+			if mutating && len(token.Scopes) > 0 && subtle.ConstantTimeCompare([]byte(username), []byte(a.Username)) == 1 && !slices.Contains(token.Scopes, "admin:operate") {
+				http.Error(w, "administrator API token lacks the admin:operate scope", http.StatusForbidden)
+				return
+			}
+			if mutating {
 				if err := SecurityAuditRequired(a.AuditLog, username, "http.request", r.URL.Path, a.ClientIP(r)); err != nil {
 					http.Error(w, "audit persistence is unavailable", 503)
 					return
