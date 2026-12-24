@@ -22,6 +22,17 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 		w.WriteHeader(http.StatusNoContent)
 	})), http.MethodGet, http.MethodHead))
 	mux.Handle("/invite", allowMethods(http.HandlerFunc(a.accountInvitationPage), http.MethodGet, http.MethodHead))
+	// AI agent connections (MCP with OAuth); each handler answers 404
+	// unless the hosting provider enabled them.
+	a.agentRegistrationLimiter, a.agentTokenLimiter = newAgentLimiters()
+	a.agentClientMetadata = newAgentClientMetadataFetcher()
+	mux.Handle("/.well-known/oauth-protected-resource", allowMethods(http.HandlerFunc(a.protectedResourceMetadata), http.MethodGet, http.MethodHead))
+	mux.Handle("/.well-known/oauth-protected-resource/mcp", allowMethods(http.HandlerFunc(a.protectedResourceMetadata), http.MethodGet, http.MethodHead))
+	mux.Handle("/.well-known/oauth-authorization-server", allowMethods(http.HandlerFunc(a.authorizationServerMetadata), http.MethodGet, http.MethodHead))
+	mux.Handle("/oauth/register", allowMethods(http.HandlerFunc(a.oauthRegister), http.MethodPost))
+	mux.Handle("/oauth/authorize", allowMethods(http.HandlerFunc(a.oauthAuthorize), http.MethodGet, http.MethodPost))
+	mux.Handle("/oauth/token", allowMethods(http.HandlerFunc(a.oauthToken), http.MethodPost))
+	mux.Handle("/mcp", allowMethods(http.HandlerFunc(a.mcpEndpoint), http.MethodPost, http.MethodGet, http.MethodDelete))
 	mux.Handle("/logout", allowMethods(http.HandlerFunc(a.Auth.Logout), http.MethodPost))
 	mux.Handle("/", allowMethods(a.Auth.Require(http.HandlerFunc(a.dashboard)), http.MethodGet, http.MethodHead))
 	mux.Handle("/panel", allowMethods(a.Auth.Require(http.HandlerFunc(a.customerPanel)), http.MethodGet, http.MethodHead))
@@ -171,6 +182,8 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/api/account/tokens", allowMethods(a.Auth.Require(http.HandlerFunc(a.apiTokens)), http.MethodGet, http.MethodPost))
 	mux.Handle("/api/account/tokens/", allowMethods(a.Auth.Require(http.HandlerFunc(a.apiTokens)), http.MethodDelete))
 	mux.Handle("/api/account/security", allowMethods(a.Auth.Require(http.HandlerFunc(a.customerSecurityCenter)), http.MethodGet))
+	mux.Handle("/api/account/agents", allowMethods(a.Auth.Require(http.HandlerFunc(a.agentConnections)), http.MethodGet, http.MethodHead))
+	mux.Handle("/api/account/agents/", allowMethods(a.Auth.Require(http.HandlerFunc(a.agentConnections)), http.MethodDelete))
 	mux.Handle("/api/account/me", allowMethods(a.Auth.Require(http.HandlerFunc(a.accountMe)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/account/hosting", allowMethods(a.Auth.Require(http.HandlerFunc(a.accountHosting)), http.MethodGet, http.MethodHead))
 	mux.Handle("/api/account/members", allowMethods(a.Auth.Require(http.HandlerFunc(a.accountMembers)), http.MethodGet, http.MethodHead, http.MethodPost))
@@ -199,5 +212,6 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 		clone.URL = &urlCopy
 		mux.ServeHTTP(w, clone)
 	}))
+	a.apiMux = mux
 	return mux
 }

@@ -21,6 +21,10 @@ var publicMutatingRoutes = map[string]string{
 	"/logout":                           "audits auth.logout",
 	"/api/account-invitations/activate": "only a 256-bit single-use bearer token can mutate an account; valid-token activation is audited fail-closed",
 	"/api/sites/git-webhook/":           "records the site.git-deployed intent (Class A) before deploying",
+	"/oauth/register":                   "stores a public client's name and redirect URIs, which grant nothing; rate limited, capped, and recorded as auth.agent.client_registered",
+	"/oauth/authorize":                  "a signed-in, CSRF-checked approval records the auth.agent.authorized intent (Class A) before a code is issued",
+	"/oauth/token":                      "redeems only codes from an audited approval, or rotates their refresh tokens; recorded as auth.agent.token_issued, and reuse revocation as auth.agent.revoked",
+	"/mcp":                              "every tool call is dispatched through the panel routes, so a mutating call passes Auth.Require and its http.request record",
 }
 
 func TestEveryMutatingRouteIsAudited(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"github.com/cyberducttape/StePanel/internal/deployment"
 	"github.com/cyberducttape/StePanel/internal/diagnostics"
 	"github.com/cyberducttape/StePanel/internal/migration"
+	"github.com/cyberducttape/StePanel/internal/oauth"
 	"github.com/cyberducttape/StePanel/internal/recovery"
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
 	"github.com/cyberducttape/StePanel/internal/sqliteutil"
@@ -778,6 +779,24 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 	migration.NewMigrationWithCheck(52, "share diagnostic invalidations across processes", func(tx *sql.Tx) (bool, error) {
 		return controlPlaneColumnExists(tx, "diagnostic_generation", "generation")
 	}, func(tx *sql.Tx) error { _, err := tx.Exec(diagnostics.GenerationSchema); return err }),
+	// AI agents (Claude through MCP) connect with OAuth. Their access tokens
+	// are API tokens bound to the grant that issued them and to the MCP
+	// endpoint as audience; ordinary API tokens keep both columns empty.
+	migration.NewMigrationWithCheck(53, "authorize AI agents with OAuth", func(tx *sql.Tx) (bool, error) {
+		return controlPlaneColumnExists(tx, "api_tokens", "audience")
+	}, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(oauth.Schema); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`ALTER TABLE api_tokens ADD COLUMN oauth_grant_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`ALTER TABLE api_tokens ADD COLUMN audience TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS api_tokens_oauth_grant_idx ON api_tokens(oauth_grant_id) WHERE oauth_grant_id <> ''`)
+		return err
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

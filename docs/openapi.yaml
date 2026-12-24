@@ -454,6 +454,19 @@ paths:
       summary: Revoke one customer API token
       responses:
         '204': {description: Token revoked}
+  /api/v1/account/agents:
+    get:
+      summary: List the signed-in user's connected AI agents (MCP clients) and how to connect one
+      description: Browser session only; bearer tokens cannot manage agent connections. Reports enabled false when the hosting provider has not enabled agent connections.
+      responses:
+        '200': {description: Whether connections are enabled, the MCP connector URL, the Claude Code command, and the connected agents}
+  /api/v1/account/agents/:
+    delete:
+      summary: Disconnect one AI agent, revoking its access and refresh tokens
+      description: Browser session and CSRF token only.
+      responses:
+        '204': {description: Agent disconnected}
+        '404': {description: No such connection for this user}
   /api/v1/admin/tokens:
     get:
       summary: List administrator API token metadata

@@ -26,6 +26,7 @@ import (
 	"github.com/cyberducttape/StePanel/internal/domainname"
 	httputil "github.com/cyberducttape/StePanel/internal/http"
 	"github.com/cyberducttape/StePanel/internal/metadata"
+	"github.com/cyberducttape/StePanel/internal/oauth"
 	"github.com/cyberducttape/StePanel/internal/operations"
 	passwordvalidation "github.com/cyberducttape/StePanel/internal/password"
 	"github.com/cyberducttape/StePanel/internal/recovery"
@@ -42,28 +43,34 @@ type App struct {
 	Config Config
 	View   *template.Template
 	// PanelView renders the customer panel (web/panel.html).
-	PanelView                  *template.Template
-	AssetVersion               string
-	Auth                       Auth
-	Jobs                       *Jobs
-	Metrics                    *Metrics
-	siteRuntimeMetrics         *siteRuntimeMetricsStore
-	Schedules                  *backupSchedules
-	Accounts                   *AccountStore
-	recovery                   recoveryState
-	visitorPending             visitorWithdrawalLedger // unsaved withdrawals (domain_visitor_reconciler.go)
-	startup                    startupState
-	Environments               *EnvironmentStore
-	Redis                      *RedisAllocationStore
-	DNSDesired                 *DNSDesiredStore
-	Routes                     *RouteStore
-	Domains                    *DomainClaimStore
-	Access                     *SiteAccessStore
-	Workers                    *WorkerStore
-	Composer                   *ComposerStore
-	PHP                        *PHPProfileStore
-	Tasks                      *TaskStore
-	APITokens                  *apiTokenStore
+	PanelView          *template.Template
+	AssetVersion       string
+	Auth               Auth
+	Jobs               *Jobs
+	Metrics            *Metrics
+	siteRuntimeMetrics *siteRuntimeMetricsStore
+	Schedules          *backupSchedules
+	Accounts           *AccountStore
+	recovery           recoveryState
+	visitorPending     visitorWithdrawalLedger // unsaved withdrawals (domain_visitor_reconciler.go)
+	startup            startupState
+	Environments       *EnvironmentStore
+	Redis              *RedisAllocationStore
+	DNSDesired         *DNSDesiredStore
+	Routes             *RouteStore
+	Domains            *DomainClaimStore
+	Access             *SiteAccessStore
+	Workers            *WorkerStore
+	Composer           *ComposerStore
+	PHP                *PHPProfileStore
+	Tasks              *TaskStore
+	APITokens          *apiTokenStore
+	// apiMux is the panel's route table, which the MCP endpoint dispatches
+	// agent tool calls through.
+	apiMux                     http.Handler
+	agentRegistrationLimiter   *authpolicy.Limiter
+	agentTokenLimiter          *authpolicy.Limiter
+	agentClientMetadata        *oauth.MetadataFetcher
 	Deployments                *DeploymentStore
 	Resources                  *ResourceStore
 	Webhooks                   *WebhookConfigStore

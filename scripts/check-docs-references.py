@@ -44,6 +44,7 @@ ALLOWED = {
     ("docs/ENCRYPTION_KEYS.md", "rand()"): "names a weak key-generation method to avoid",
     ("docs/PIP_INSTALL_CONSTRAINTS.md", "internal/helper/pip.go"): "unimplemented proposal, labelled as such",
     ("docs/PIP_INSTALL_CONSTRAINTS.md", "stepanel wheels"): "unimplemented proposal, labelled as such",
+    ("docs/CLAUDE_INTEGRATION.md", "stepanel https"): "the server name in a `claude mcp add` command, not a stepanel subcommand",
 }
 # Shell variables used in documented client examples, not panel settings.
 CLIENT_VARIABLES = {"STEPANEL_TOKEN"}

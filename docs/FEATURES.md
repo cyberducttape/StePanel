@@ -195,6 +195,14 @@ Shipped in v0.7.0 and earlier:
   login-record removal. Suspension immediately revokes panel sessions.
 - Per-site deploy-key generation/retirement where private key material remains
   root-owned and is never returned by the panel API.
+- Connect Claude (opt-in with `STEPANEL_MCP_ENABLED=1`): customers and the
+  administrator add the panel to Claude on the web, desktop, mobile or Claude
+  Code as an MCP connector, sign in, and approve read-only or read-and-manage
+  access. Claude can then check site health, read logs and files, list
+  backups and deployments, deploy from Git, create backups and edit files
+  with the user's own permissions. OAuth 2.1 with PKCE, audience-bound
+  one-hour tokens, rotating refresh tokens, one-click disconnect, and audited
+  approvals. See [CLAUDE_INTEGRATION.md](CLAUDE_INTEGRATION.md).
 - Scheduled site tasks backed by hardened systemd services and timers instead
   of a writable host crontab, with persisted pending state and administrator
   reconciliation after interrupted host mutations.

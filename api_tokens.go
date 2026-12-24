@@ -387,6 +387,12 @@ type apiTokenIdentity struct {
 	ID       string
 	Username string
 	Scopes   []string
+	// GrantID names the OAuth connection that issued an AI agent's access
+	// token; empty for tokens a user created.
+	GrantID string
+	// Audience is the only resource an agent's access token is valid for
+	// (the MCP endpoint); empty for tokens a user created.
+	Audience string
 }
 
 // legacyUnscoped reports a pre-scope-enforcement token with no scopes.
@@ -407,12 +413,15 @@ func (s *apiTokenStore) authenticateToken(secret string) (apiTokenIdentity, bool
 		return apiTokenIdentity{}, false
 	}
 	digest := sha256.Sum256([]byte(secret))
-	token, err := s.activeTokenWhere(`token_hash = ?`, hex.EncodeToString(digest[:]))
+	token, err := s.activeTokenWhere(`token_hash = ?`, hex.EncodeToString(digest[:]), false)
 	return token, err == nil
 }
 
 // activeToken re-reads a token by ID, so work authorized by a token (such as
-// a queued site operation) can be refused after the token is revoked.
+// a queued site operation) can be refused after the token is revoked. An AI
+// agent's access token lives an hour; work it queued stays authorized after
+// that while the agent's connection is still in place, and stops when the
+// connection is revoked.
 func (s *apiTokenStore) activeToken(id string) (apiTokenIdentity, error) {
 	if s == nil || s.db == nil {
 		return apiTokenIdentity{}, errors.New("API token store is unavailable")
@@ -420,21 +429,27 @@ func (s *apiTokenStore) activeToken(id string) (apiTokenIdentity, error) {
 	if strings.TrimSpace(id) == "" {
 		return apiTokenIdentity{}, errAPITokenInactive
 	}
-	return s.activeTokenWhere(`id = ?`, id)
+	return s.activeTokenWhere(`id = ?`, id, true)
 }
 
-func (s *apiTokenStore) activeTokenWhere(condition, value string) (apiTokenIdentity, error) {
+func (s *apiTokenStore) activeTokenWhere(condition, value string, grantExtendsExpiry bool) (apiTokenIdentity, error) {
 	var token apiTokenIdentity
 	var scopeText string
 	var expiresAt, revokedAt sql.NullInt64
-	err := s.db.QueryRow(`SELECT id, username, scopes, expires_at, revoked_at FROM api_tokens WHERE `+condition, value).Scan(&token.ID, &token.Username, &scopeText, &expiresAt, &revokedAt)
+	var grantLive bool
+	err := s.db.QueryRow(`SELECT t.id, t.username, t.scopes, t.expires_at, t.revoked_at, t.oauth_grant_id, t.audience, g.id IS NOT NULL AND g.revoked_at IS NULL
+		FROM api_tokens t LEFT JOIN oauth_grants g ON t.oauth_grant_id <> '' AND g.id = t.oauth_grant_id WHERE t.`+condition, value).
+		Scan(&token.ID, &token.Username, &scopeText, &expiresAt, &revokedAt, &token.GrantID, &token.Audience, &grantLive)
 	if errors.Is(err, sql.ErrNoRows) {
 		return apiTokenIdentity{}, errAPITokenInactive
 	}
 	if err != nil {
 		return apiTokenIdentity{}, fmt.Errorf("read API token: %w", err)
 	}
-	if revokedAt.Valid || expiresAt.Valid && expiresAt.Int64 <= time.Now().Unix() {
+	if revokedAt.Valid || token.GrantID != "" && !grantLive {
+		return apiTokenIdentity{}, errAPITokenInactive
+	}
+	if expiresAt.Valid && expiresAt.Int64 <= time.Now().Unix() && !(grantExtendsExpiry && token.GrantID != "") {
 		return apiTokenIdentity{}, errAPITokenInactive
 	}
 	for _, scope := range strings.Split(scopeText, ",") {
@@ -446,7 +461,9 @@ func (s *apiTokenStore) activeTokenWhere(condition, value string) (apiTokenIdent
 }
 
 func (s *apiTokenStore) list(username string) ([]apiTokenInfo, error) {
-	rows, err := s.db.Query(`SELECT id, name, token_prefix, scopes, created_at, expires_at, revoked_at FROM api_tokens WHERE username = ? ORDER BY created_at DESC`, username)
+	// AI agents' short-lived access tokens are managed as connections
+	// (oauth_grants), not listed one by one.
+	rows, err := s.db.Query(`SELECT id, name, token_prefix, scopes, created_at, expires_at, revoked_at FROM api_tokens WHERE username = ? AND oauth_grant_id = '' ORDER BY created_at DESC`, username)
 	if err != nil {
 		return nil, err
 	}
@@ -665,8 +682,23 @@ func (s *apiTokenStore) revokeAll(username string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	_, err := s.db.Exec(`UPDATE api_tokens SET revoked_at = unixepoch() WHERE username = ? AND revoked_at IS NULL`, username)
-	return err
+	// One transaction: a removed login keeps neither its tokens nor its AI
+	// agent connections (whose refresh tokens could otherwise mint more).
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE api_tokens SET revoked_at = unixepoch() WHERE username = ? AND revoked_at IS NULL`, username); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM oauth_refresh_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE username = ?)`, username); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE oauth_grants SET revoked_at = unixepoch() WHERE username = ? AND revoked_at IS NULL`, username); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // revokeLegacyUnscoped revokes every active token without scopes. It is used

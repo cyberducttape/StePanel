@@ -27,6 +27,10 @@ orchestration:
   (invitation acceptance and customer credential endpoints),
   `account_management.go`, `account_activity.go`, `api_tokens.go`,
   `api_token_limiter.go`, `tenancy.go`
+- **AI agent connections** ([CLAUDE_INTEGRATION.md](CLAUDE_INTEGRATION.md)):
+  `agent_oauth.go` (OAuth endpoints, consent page, connection management) and
+  `agent_mcp.go` (the `/mcp` endpoint and its tools, dispatched in process
+  through the panel's own routes)
 - **Hosting accounts and the customer panel** ([ADR-0007](adr/0007-home-account-layout.md)):
   `hosting_accounts.go` (account users and site placement), `site_location.go`
   (where a site lives), `account_hosting.go` (account summary API),
@@ -101,8 +105,10 @@ orchestration:
 | `http` | Route-class HTTP timeout configuration, including the event-stream class |
 | `importer` | Archive analysis and extraction for generic archive imports |
 | `jobs` | Concurrency primitives for asynchronous work |
+| `mcp` | Stateless Model Context Protocol server over Streamable HTTP (JSON-RPC handling, version negotiation, tool listing and calls) |
 | `metadata` | SQLite indexes for backups (including offsite state) and tasks |
 | `migration` | Versioned control-plane schema migrations |
+| `oauth` | OAuth 2.1 authorization server pieces for AI agents: PKCE, redirect URI rules, scopes, discovery metadata, client ID metadata documents, and the store for clients, codes, grants and refresh tokens |
 | `operations` | Durable distributed locks shared by host operations |
 | `recovery` | Restore rehearsal history and per-site recovery assessment |
 | `rootbroker` | Root broker: typed requests, validation, helper schema, scheduler, journals, and the client |

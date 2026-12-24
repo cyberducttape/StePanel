@@ -1,0 +1,13 @@
+/* AI agent sign-in and approval pages; extends login.css. */
+main.agent{width:min(460px,100%)}
+main.agent p{line-height:1.5}
+main.agent fieldset{margin:0 0 14px;padding:0;border:0}
+main.agent legend{margin:0 0 8px;color:var(--muted);font:650 11px system-ui,sans-serif;letter-spacing:.02em}
+.choice{display:flex;gap:10px;align-items:flex-start;margin:0 0 8px;padding:10px 12px;border:1px solid #3a4b60;border-radius:9px;color:var(--text);font:400 13px/1.45 system-ui,sans-serif;letter-spacing:0;cursor:pointer}
+.choice input{display:inline-block;width:auto;height:auto;margin-top:3px}
+.choice:has(input:checked){border-color:#5ca8df;background:rgba(92,168,223,.08)}
+main.agent .hint{color:var(--muted);font-size:12px}
+.actions{display:flex;gap:10px}
+.actions .submit{margin-top:0}
+.secondary{flex:0 0 auto;height:44px;padding:0 18px;border:1px solid #3a4b60;border-radius:9px;background:transparent;color:var(--text);font:600 13px system-ui,sans-serif;cursor:pointer}
+.link-button{display:grid;place-items:center;text-decoration:none}

@@ -90,6 +90,10 @@ and never affects the operation; failures are logged.
 | Customer and administrator API token creation | A, intent-first | `auth.api_token.created`, `auth.admin_api_token.created` |
 | API token revocation, legacy-token hard cutoff | A, revocation | `auth.api_token.revoked`, `auth.admin_api_token.revoked`, `auth.api_token.legacy_revoked` |
 | Hosting account creation, plan or site assignment | A, intent-first | `hosting.account.created`, `hosting.account.updated` |
+| AI agent connection approved on the consent page | A, intent-first | `auth.agent.authorized` |
+| AI agent disconnected by its user, or revoked automatically on refresh-token reuse | A, revocation | `auth.agent.revoked` |
+| AI agent connection declined, client registered, access token issued or refreshed | B | `auth.agent.denied`, `auth.agent.client_registered`, `auth.agent.token_issued` |
+| AI agent tool call (each mutating call also gets the `http.request` record from `Auth.Require`, and the operation its own Class A events) | B | `mcp.tool.called` |
 | Account suspension (admin, PATCH, automatic) | A, revocation | `account.suspended`, `account.suspension.temporary`, `account.suspended.auto`, `hosting.account.suspended` |
 | Account unsuspension | A, intent-first | `account.unsuspended`, `hosting.account.unsuspended` |
 | Credential recovery, MFA reset, recovery codes, password change, MFA enrollment | A, intent-first | `hosting.account.*` |

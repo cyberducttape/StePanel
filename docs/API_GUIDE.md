@@ -92,6 +92,15 @@ A token creation sent with an `Idempotency-Key` replays the same token and
 secret if retried within 24 hours. After that the record, and its sealed
 copy of the secret, is deleted and the same key creates a new token.
 
+### AI agents (MCP)
+
+When the hosting provider sets `STEPANEL_MCP_ENABLED=1`, Claude and other
+MCP clients connect at `https://<panel host>/mcp` and sign in with OAuth;
+see [CLAUDE_INTEGRATION.md](CLAUDE_INTEGRATION.md). Their access tokens are
+bound to `/mcp` and are refused by every other route. A signed-in user
+lists connected agents with `GET /api/account/agents` and disconnects one
+with `DELETE /api/account/agents/{id}` (browser session and CSRF token only).
+
 ## Response and safety rules
 
 - Every response includes `X-Request-ID`; retain it when opening an incident.

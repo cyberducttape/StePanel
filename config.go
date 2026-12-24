@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/cyberducttape/StePanel/internal/audit"
+	"github.com/cyberducttape/StePanel/internal/domainname"
 )
 
 var dbVersionPattern = regexp.MustCompile(`^(default|[0-9][0-9A-Za-z.+:~-]*)$`)
@@ -91,7 +92,15 @@ type Config struct {
 	// loopback (127.0.0.1/32 and ::1/128) — safe when the reverse proxy
 	// is co-located, and forces explicit configuration when it is not.
 	TrustedProxyCIDRs string
-	Production        bool
+	// PanelHostname is the panel's public hostname (STEPANEL_PANEL_HOSTNAME,
+	// written by the installer). AI agent connections use it as the OAuth
+	// issuer and MCP resource.
+	PanelHostname string
+	// MCPEnabled lets customers connect AI agents such as Claude to the panel
+	// through the Model Context Protocol (STEPANEL_MCP_ENABLED=1). Off by
+	// default: the hosting provider opts in.
+	MCPEnabled bool
+	Production bool
 	// InstallProfile distinguishes a production-ready backup configuration
 	// from a deliberately incomplete staging-only host.
 	InstallProfile                                                          string
@@ -354,6 +363,8 @@ func LoadConfig() Config {
 		c.HSTSPreload = v == "1"
 	}
 	c.TrustedProxyCIDRs = strings.TrimSpace(os.Getenv("STEPANEL_TRUSTED_PROXY_CIDRS"))
+	c.PanelHostname = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(os.Getenv("STEPANEL_PANEL_HOSTNAME"))), ".")
+	c.MCPEnabled = strings.TrimSpace(os.Getenv("STEPANEL_MCP_ENABLED")) == "1"
 	c.Production = os.Getenv("STEPANEL_ENV") == "production"
 	c.InstallProfile = strings.TrimSpace(os.Getenv("STEPANEL_INSTALL_PROFILE"))
 	if c.InstallProfile == "" {
@@ -427,6 +438,14 @@ func ValidateConfig(c Config) error {
 	var problems []error
 	if err := validateOperatorAlertConfig(c); err != nil {
 		problems = append(problems, err)
+	}
+	if c.PanelHostname != "" {
+		if err := domainname.Validate(c.PanelHostname); err != nil {
+			problems = append(problems, fmt.Errorf("STEPANEL_PANEL_HOSTNAME: %w", err))
+		}
+	}
+	if c.MCPEnabled && c.PanelHostname == "" {
+		problems = append(problems, errors.New("STEPANEL_MCP_ENABLED=1 requires STEPANEL_PANEL_HOSTNAME, the hostname AI agents connect to"))
 	}
 	if err := validateCustomerSupportContact(c.SupportURL, c.SupportEmail); err != nil {
 		problems = append(problems, err)

@@ -1020,6 +1020,8 @@ In an interactive terminal, the installer asks for the database engine and versi
 | `STEPANEL_REDIS_STATE` | Filesystem path | Redis/Valkey site allocation state; defaults beside the job state |
 | `STEPANEL_ADMIN_USERNAME` | `[A-Za-z0-9._-]{1,64}` | Administrator account name; defaults to `admin` |
 | `STEPANEL_TLS_CERT_FILE` / `STEPANEL_TLS_KEY_FILE` | Absolute paths | Serve HTTPS directly from StePanel; both are required together. Leave unset when a reverse proxy terminates TLS |
+| `STEPANEL_PANEL_HOSTNAME` | Fully qualified host name | The panel's public host name; written by the installer. Used as the OAuth issuer and MCP endpoint for AI agent connections |
+| `STEPANEL_MCP_ENABLED` | `1` to enable | Lets customers connect Claude and other MCP clients to the panel (see [CLAUDE_INTEGRATION.md](CLAUDE_INTEGRATION.md)); off by default and requires `STEPANEL_PANEL_HOSTNAME` |
 | `STEPANEL_TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs | Proxies whose `X-Forwarded-For` and `X-Real-IP` headers are trusted; with `STEPANEL_TLS_TERMINATED=1` and no value, only loopback is trusted |
 | `STEPANEL_RUNNER_ALLOWED_REGISTRIES` | Comma-separated registries | Registries build-runner images may come from; defaults to `docker.io,ghcr.io,quay.io` |
 | `STEPANEL_RUNNER_ALLOWED_IMAGES` | Comma-separated image patterns | Optional, narrower allowlist of build-runner images within the allowed registries |

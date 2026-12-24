@@ -294,7 +294,14 @@ func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authentication is disabled", http.StatusNotFound)
 		return
 	}
+	next := safeLoginNext(r.URL.Query().Get("next"))
 	if r.Method == http.MethodGet {
+		// Connecting an AI agent sends a signed-in user straight back to the
+		// approval page.
+		if next != "" && a.validSession(r) {
+			http.Redirect(w, r, next, http.StatusSeeOther)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(loginPage("", true)))
 		return
@@ -386,6 +393,10 @@ func (a Auth) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: "stepanel_session", Value: base64.RawURLEncoding.EncodeToString([]byte(token)), Path: "/", Expires: time.Unix(expiry, 0), HttpOnly: true, Secure: a.SecureCookies, SameSite: http.SameSiteStrictMode})
 	a.setCSRFCookie(w, a.csrfTokenFor(sessionID), expiry)
+	if next != "" {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -852,6 +863,15 @@ func (a Auth) validAPIToken(r *http.Request) (apiTokenIdentity, bool) {
 	token, ok := a.apiTokens.authenticateToken(tokenValue)
 	if !ok {
 		return apiTokenIdentity{}, false
+	}
+	// An AI agent's access token is bound to one audience, the MCP endpoint
+	// (RFC 8707). Only the MCP handler's in-process dispatch carries that
+	// audience in its context; the same token presented to the REST API
+	// directly is refused.
+	if token.Audience != "" {
+		if dispatched, _ := r.Context().Value(mcpAudienceKey{}).(string); dispatched == "" || subtle.ConstantTimeCompare([]byte(dispatched), []byte(token.Audience)) != 1 {
+			return apiTokenIdentity{}, false
+		}
 	}
 
 	// Rate-limit the token, its account's aggregate token use, and its source.
