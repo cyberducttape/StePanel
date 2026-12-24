@@ -913,3 +913,61 @@ func TestPersistWritesSeveralChangesInOneTransaction(t *testing.T) {
 		}
 	}
 }
+
+func TestTenantSuspendedReadsOnlyTheSuspensionFields(t *testing.T) {
+	db, store := openPopulatedStore(t)
+	if store.TenantSuspended("customer") || store.TenantSuspended("helper") || store.TenantSuspended("nobody") {
+		t.Fatal("an active tenant, its member and an unknown account must not report suspension")
+	}
+	if _, err := store.SetSuspended("customer", true); err != nil {
+		t.Fatal(err)
+	}
+	if !store.TenantSuspended("customer") || !store.TenantSuspended("helper") {
+		t.Fatal("a suspended tenant must suspend its owner and members")
+	}
+
+	// A row whose sealed secret this store cannot open still reports its
+	// suspension instead of reading as active.
+	broken := storedAccount("broken")
+	broken.TOTPSecret, broken.TOTPEncrypted, broken.Suspended = "not-a-sealed-secret", true, true
+	putRow(t, db, "broken", accountPayload(t, broken))
+	if _, ok := store.Get("broken"); ok {
+		t.Fatal("the fixture's secret must not open")
+	}
+	if !store.TenantSuspended("broken") {
+		t.Fatal("a suspended row with an unreadable secret must report suspension")
+	}
+
+	// A member whose tenant row is gone, and rows that do not decode or name
+	// another account, are not suspended.
+	orphan := storedAccount("orphan")
+	orphan.TenantID, orphan.Role = "vanished", "developer"
+	putRow(t, db, "orphan", accountPayload(t, orphan))
+	putRow(t, db, "garbled", []byte("{"))
+	putRow(t, db, "renamed", accountPayload(t, storedAccount("someone-else")))
+	for _, username := range []string{"orphan", "garbled", "renamed"} {
+		if store.TenantSuspended(username) {
+			t.Fatalf("%s must not report suspension", username)
+		}
+	}
+}
+
+func TestListReadsTheInventoryInOneQueryAndRefusesUnreadableRows(t *testing.T) {
+	db, store := openPopulatedStore(t)
+	accounts, err := store.ListWithError()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 2 || accounts[0].Username != "customer" || accounts[1].Username != "helper" {
+		t.Fatalf("unexpected inventory %+v", accounts)
+	}
+	for _, account := range accounts {
+		if account.PasswordHash != "" || account.TOTPSecret != "" || account.RecoveryCodeHashes != nil || !account.MFAConfigured {
+			t.Fatalf("listed account %s must be redacted and report MFA: %+v", account.Username, account)
+		}
+	}
+	putRow(t, db, "renamed", accountPayload(t, storedAccount("someone-else")))
+	if _, err := store.ListWithError(); err == nil || !strings.Contains(err.Error(), `load account "renamed"`) {
+		t.Fatalf("a row naming another account must fail the inventory, got %v", err)
+	}
+}

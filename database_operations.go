@@ -601,9 +601,14 @@ func (a *App) databaseCollection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if a.Accounts != nil && !a.Auth.IsAdministrator(r) {
+			allowed, err := a.siteAccessFilter(r)
+			if err != nil {
+				http.Error(w, "site assignments are unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			filtered := items[:0]
 			for _, item := range items {
-				if a.canAccessSite(r, item.Site) {
+				if allowed(item.Site) {
 					filtered = append(filtered, item)
 				}
 			}

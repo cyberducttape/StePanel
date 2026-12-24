@@ -89,6 +89,9 @@ func (s *apiTokenStore) resealRotatedIdempotencyResults() (int, error) {
 			stale = append(stale, item)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("read idempotency records: %w", err)
+	}
 	if err := rows.Close(); err != nil {
 		return 0, err
 	}

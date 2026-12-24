@@ -12,7 +12,7 @@ import (
 )
 
 func TestHelperCommandDirect(t *testing.T) {
-	command := helperCommand(Config{}, "/helper", "one", "two")
+	command := helperCommandContext(context.Background(), Config{}, "/helper", "one", "two")
 	if want := []string{"/helper", "one", "two"}; !reflect.DeepEqual(command.Args, want) {
 		t.Fatalf("command args = %q, want %q", command.Args, want)
 	}

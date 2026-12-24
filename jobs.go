@@ -1107,6 +1107,10 @@ func (j *Jobs) failClaimWithOutput(id, leaseToken, message string, retry bool, o
 }
 
 // UpdateClaim persists worker progress without changing ownership.
+// Progress never moves backwards (a retried attempt resumes reporting from
+// the start of its work), and a report that changes nothing writes nothing:
+// the importer reports every hundred files long after its percentage stops
+// moving.
 func (j *Jobs) UpdateClaim(id, leaseToken string, progress int) error {
 	if j.db == nil || id == "" || leaseToken == "" {
 		return errors.New("durable progress requires a job ID and owner")
@@ -1122,6 +1126,9 @@ func (j *Jobs) UpdateClaim(id, leaseToken string, progress int) error {
 	item, ok := j.items[id]
 	if !ok || item == nil || item.State != "running" || item.LeaseToken != leaseToken {
 		return errJobLeaseNotHeld
+	}
+	if progress <= item.Progress {
+		return nil
 	}
 	previous := *item
 	item.Progress = progress

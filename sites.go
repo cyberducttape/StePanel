@@ -3,7 +3,6 @@ package stepanel
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -203,6 +202,31 @@ func (a *App) canAccessSite(r *http.Request, site string) bool {
 	return a.Auth.IsAdministrator(r) || a.Accounts != nil && a.Accounts.OwnsSite(a.Auth.UsernameForRequest(r), site)
 }
 
+// siteAccessFilter answers canAccessSite for many sites at once: it reads
+// the requester's assignments a single time instead of costing an account
+// read and an ownership query per site. An unreadable assignment table is
+// an error, never an empty list.
+func (a *App) siteAccessFilter(r *http.Request) (func(site string) bool, error) {
+	if a.Auth.IsAdministrator(r) {
+		return func(string) bool { return true }, nil
+	}
+	if a.Accounts == nil {
+		return func(string) bool { return false }, nil
+	}
+	assigned, err := a.Accounts.GetSitesWithError(a.Auth.UsernameForRequest(r))
+	if err != nil {
+		return nil, err
+	}
+	owned := make(map[string]struct{}, len(assigned))
+	for _, site := range assigned {
+		owned[site] = struct{}{}
+	}
+	return func(site string) bool {
+		_, ok := owned[site]
+		return ok
+	}, nil
+}
+
 func (a *App) siteOverviewList(w http.ResponseWriter, r *http.Request) {
 	if !a.requireCustomerScope(w, r, "site:read") {
 		return
@@ -223,11 +247,14 @@ func (a *App) siteOverviewList(w http.ResponseWriter, r *http.Request) {
 
 	// The cached snapshot is deliberately unscoped. Apply the current principal's
 	// authorization on every request; never cache tenant access decisions.
-	username := a.Auth.UsernameForRequest(r)
-	isAdministrator := subtle.ConstantTimeCompare([]byte(username), []byte(a.Auth.Username)) == 1
+	allowed, err := a.siteAccessFilter(r)
+	if err != nil {
+		http.Error(w, "unable to read site assignments", http.StatusInternalServerError)
+		return
+	}
 	authorized := make([]siteOverview, 0, len(result))
 	for _, site := range result {
-		if isAdministrator || a.Accounts != nil && a.Accounts.OwnsSite(username, site.Site) {
+		if allowed(site.Site) {
 			authorized = append(authorized, site)
 		}
 	}

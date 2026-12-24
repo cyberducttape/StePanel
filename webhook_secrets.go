@@ -132,6 +132,9 @@ func (wcs *WebhookConfigStore) prepareSecretsReporting(key string, previous []st
 		}
 		stored = append(stored, item)
 	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read webhook secrets: %w", err)
+	}
 	if err := rows.Close(); err != nil {
 		return err
 	}

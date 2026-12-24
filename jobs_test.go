@@ -2191,3 +2191,46 @@ func TestDurableJobRevisionIncreasesAcrossWorkerTransitions(t *testing.T) {
 		t.Fatalf("finished job revision/state = %d/%s, want 4/completed", finished.Revision, finished.State)
 	}
 }
+
+func TestDurableJobProgressNeverRegressesAndSkipsUnchangedReports(t *testing.T) {
+	jobs, err := OpenDurableJobs(filepath.Join(t.TempDir(), "control.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jobs.Close()
+	queued, err := jobs.Enqueue("site.backup", "site-a", "backup-progress-test", []byte(`{"site":"site-a"}`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := jobs.Claim(queued.ID, "worker-a")
+	if err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	if err := jobs.UpdateClaim(queued.ID, claimed.LeaseToken, 60); err != nil {
+		t.Fatal(err)
+	}
+	advanced, _, err := jobs.GetWithError(queued.ID)
+	if err != nil || advanced.Progress != 60 || advanced.Revision != claimed.Revision+1 {
+		t.Fatalf("advanced job = progress %d revision %d, err %v", advanced.Progress, advanced.Revision, err)
+	}
+	// A repeated report and a lower one (a retried attempt starting over)
+	// keep the recorded progress and write nothing.
+	for _, progress := range []int{60, 20, -5} {
+		if err := jobs.UpdateClaim(queued.ID, claimed.LeaseToken, progress); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, _, err := jobs.GetWithError(queued.ID)
+	if err != nil || held.Progress != 60 || held.Revision != advanced.Revision {
+		t.Fatalf("held job = progress %d revision %d, want 60 at revision %d (err %v)", held.Progress, held.Revision, advanced.Revision, err)
+	}
+	if err := jobs.UpdateClaim(queued.ID, claimed.LeaseToken, 250); err != nil {
+		t.Fatal(err)
+	}
+	if capped, _, err := jobs.GetWithError(queued.ID); err != nil || capped.Progress != 100 {
+		t.Fatalf("capped progress = %d, err %v", capped.Progress, err)
+	}
+	if err := jobs.UpdateClaim(queued.ID, "another-worker", 100); !errors.Is(err, errJobLeaseNotHeld) {
+		t.Fatalf("a worker without the lease must be refused even for a no-op report, got %v", err)
+	}
+}

@@ -50,10 +50,6 @@ func runBoundedCommandInput(ctx context.Context, cmd *exec.Cmd, input io.Reader)
 	return h.RunBoundedCommandInput(ctx, cmd, input)
 }
 
-func helperCommand(cfg Config, path string, args ...string) *exec.Cmd {
-	return h.HelperCommand(cfg.Sudo, path, args...)
-}
-
 func helperCommandContext(ctx context.Context, cfg Config, path string, args ...string) *exec.Cmd {
 	return h.HelperCommandContext(ctx, cfg.Sudo, path, args...)
 }

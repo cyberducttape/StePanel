@@ -2,6 +2,7 @@ package stepanel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestManagedAppsRejectsOversizedManifest(t *testing.T) {
@@ -170,5 +172,61 @@ func TestSiteOverviewResourceIncludesHyphenatedSiteResources(t *testing.T) {
 	body := response.Body.String()
 	if response.Code != http.StatusOK || !strings.Contains(body, "www.example.com") || !strings.Contains(body, "api_example_com") || !strings.Contains(body, `"applications":[{`) {
 		t.Fatalf("status = %d, body = %s", response.Code, body)
+	}
+}
+
+func TestSiteAccessFilterMatchesCanAccessSite(t *testing.T) {
+	db := openTestControlPlane(t)
+	store, err := OpenAccountStoreDB(db, "", "account-encryption-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create("alice", "a sufficiently long customer password", testTOTPSecret, "agency", []string{"alice-one", "alice-two"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateMember("alice", "alice-dev", "a sufficiently long customer password", testTOTPSecret, "developer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create("bob", "a sufficiently long customer password", testTOTPSecret, "starter", []string{"bob-one"}); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Accounts: store, Auth: Auth{Username: "admin"}}
+	as := func(username string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/api/sites/overview", nil)
+		return r.WithContext(context.WithValue(r.Context(), apiTokenUsernameKey{}, username))
+	}
+	sites := []string{"alice-one", "alice-two", "bob-one", "unassigned"}
+	for _, username := range []string{"admin", "alice", "alice-dev", "bob", "nobody"} {
+		r := as(username)
+		allowed, err := app.siteAccessFilter(r)
+		if err != nil {
+			t.Fatalf("%s: %v", username, err)
+		}
+		for _, site := range sites {
+			if got, want := allowed(site), app.canAccessSite(r, site); got != want {
+				t.Fatalf("%s on %s: filter = %v, canAccessSite = %v", username, site, got, want)
+			}
+		}
+	}
+
+	withoutAccounts := &App{Auth: Auth{Username: "admin"}}
+	allowed, err := withoutAccounts.siteAccessFilter(as("alice"))
+	if err != nil || allowed("alice-one") {
+		t.Fatalf("without an account store a customer must see nothing (err %v)", err)
+	}
+
+	// An unreadable assignment table is an error, never an empty inventory.
+	if _, err := db.Exec(`ALTER TABLE tenant_sites RENAME TO tenant_sites_unreadable`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.siteAccessFilter(as("alice")); err == nil {
+		t.Fatal("an unreadable assignment table must fail the filter")
+	}
+	recorder := httptest.NewRecorder()
+	app.MetadataCache = NewMetadataCache(time.Minute)
+	app.Config.WebRoot = t.TempDir()
+	app.siteOverviewList(recorder, as("alice"))
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("overview with unreadable assignments = %d, want 500", recorder.Code)
 	}
 }

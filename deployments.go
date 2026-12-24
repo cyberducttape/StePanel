@@ -183,9 +183,14 @@ func (a *App) deployments(w http.ResponseWriter, r *http.Request) {
 	}
 	items := a.Deployments.list(site)
 	if !a.Auth.IsAdministrator(r) && site == "" {
+		allowed, err := a.siteAccessFilter(r)
+		if err != nil {
+			http.Error(w, "site assignments are unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		filtered := items[:0]
 		for _, item := range items {
-			if a.canAccessSite(r, item.Site) {
+			if allowed(item.Site) {
 				filtered = append(filtered, item)
 			}
 		}

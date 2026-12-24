@@ -187,6 +187,9 @@ func loadScheduledTasks(ctx context.Context, db *sql.DB) (map[string]ScheduledTa
 		t.LastRunOutput = append(t.LastRunOutput, line)
 		values[key] = t
 	}
+	if err := output.Err(); err != nil {
+		return nil, nil, err
+	}
 	if err := output.Close(); err != nil {
 		return nil, nil, err
 	}

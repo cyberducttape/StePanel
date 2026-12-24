@@ -402,28 +402,7 @@ func (s *Store) Get(username string) (HostingAccount, bool) {
 		if err := s.db.QueryRow(`SELECT payload FROM accounts WHERE username = ?`, username).Scan(&payload); err != nil {
 			return HostingAccount{}, false
 		}
-		var account HostingAccount
-		if err := json.Unmarshal(payload, &account); err != nil || account.Username != username {
-			return HostingAccount{}, false
-		}
-		if account.TenantID == "" {
-			account.TenantID = account.Username
-		}
-		if account.Role == "" {
-			account.Role = "owner"
-		}
-		if account.TOTPEncrypted {
-			if len(s.key) == 0 {
-				return HostingAccount{}, false
-			}
-			plain, err := s.openTOTP(account.Username, account.TOTPSecret)
-			if err != nil {
-				return HostingAccount{}, false
-			}
-			account.TOTPSecret, account.TOTPEncrypted = plain, false
-		}
-		account.MFAConfigured = account.MFAConfigured || account.TOTPSecret != ""
-		return account, true
+		return s.decodeStoredAccount(username, payload)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -434,13 +413,76 @@ func (s *Store) Get(username string) (HostingAccount, bool) {
 	return account, ok
 }
 
+// decodeStoredAccount decodes one durable account row for username: it fills
+// the tenant and role defaults and opens a sealed TOTP secret. It reports
+// false for a row that does not decode, names another account, or carries a
+// secret this store cannot open.
+func (s *Store) decodeStoredAccount(username string, payload []byte) (HostingAccount, bool) {
+	var account HostingAccount
+	if err := json.Unmarshal(payload, &account); err != nil || account.Username != username {
+		return HostingAccount{}, false
+	}
+	if account.TenantID == "" {
+		account.TenantID = account.Username
+	}
+	if account.Role == "" {
+		account.Role = "owner"
+	}
+	if account.TOTPEncrypted {
+		if len(s.key) == 0 {
+			return HostingAccount{}, false
+		}
+		plain, err := s.openTOTP(account.Username, account.TOTPSecret)
+		if err != nil {
+			return HostingAccount{}, false
+		}
+		account.TOTPSecret, account.TOTPEncrypted = plain, false
+	}
+	account.MFAConfigured = account.MFAConfigured || account.TOTPSecret != ""
+	return account, true
+}
+
+// TenantSuspended reports whether username or its tenant is suspended. It
+// runs on every authenticated request, so with a database it reads only the
+// suspension fields and never opens the TOTP secret; a row whose secret this
+// store cannot open still reports its suspension.
 func (s *Store) TenantSuspended(username string) bool {
+	if s.db != nil {
+		suspended, tenantID, ok := s.suspensionState(username)
+		if !ok || suspended || tenantID == username {
+			return suspended
+		}
+		tenantSuspended, _, ok := s.suspensionState(tenantID)
+		return ok && tenantSuspended
+	}
 	account, ok := s.Get(username)
 	if !ok || account.Suspended {
 		return account.Suspended
 	}
 	tenant, ok := s.Get(TenantID(account))
 	return ok && tenant.Suspended
+}
+
+// suspensionState reads the suspension flag and tenant of one durable
+// account row without decoding the rest of the account.
+func (s *Store) suspensionState(username string) (suspended bool, tenantID string, ok bool) {
+	var payload []byte
+	if err := s.db.QueryRow(`SELECT payload FROM accounts WHERE username = ?`, username).Scan(&payload); err != nil {
+		return false, "", false
+	}
+	var state struct {
+		Username  string `json:"username"`
+		TenantID  string `json:"tenant_id"`
+		Suspended bool   `json:"suspended"`
+	}
+	if err := json.Unmarshal(payload, &state); err != nil || state.Username != username {
+		return false, "", false
+	}
+	tenantID = state.TenantID
+	if strings.TrimSpace(tenantID) == "" {
+		tenantID = username
+	}
+	return state.Suspended, tenantID, true
 }
 
 func (s *Store) OwnsSite(username, site string) bool {
@@ -766,36 +808,31 @@ func (s *Store) List() []HostingAccount {
 // database or decode failure into an empty, apparently healthy list.
 func (s *Store) ListWithError() ([]HostingAccount, error) {
 	if s.db != nil {
-		rows, err := s.db.Query(`SELECT username FROM accounts ORDER BY username`)
+		// One query for the whole inventory: this backs the metrics scrape,
+		// so it must not issue a query per account.
+		rows, err := s.db.Query(`SELECT username, payload FROM accounts ORDER BY username`)
 		if err != nil {
 			return nil, fmt.Errorf("query accounts: %w", err)
 		}
-		usernames := make([]string, 0)
+		defer rows.Close()
+		accounts := make([]HostingAccount, 0)
 		for rows.Next() {
 			var username string
-			if err := rows.Scan(&username); err != nil {
-				_ = rows.Close()
-				return nil, fmt.Errorf("scan account username: %w", err)
+			var payload []byte
+			if err := rows.Scan(&username, &payload); err != nil {
+				return nil, fmt.Errorf("scan account row: %w", err)
 			}
-			usernames = append(usernames, username)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("iterate accounts: %w", err)
-		}
-		if err := rows.Close(); err != nil {
-			return nil, fmt.Errorf("close account inventory: %w", err)
-		}
-		accounts := make([]HostingAccount, 0, len(usernames))
-		for _, username := range usernames {
-			if account, ok := s.Get(username); ok {
-				account.PasswordHash = ""
-				account.TOTPSecret = ""
-				account.RecoveryCodeHashes = nil
-				accounts = append(accounts, account)
-			} else {
+			account, ok := s.decodeStoredAccount(username, payload)
+			if !ok {
 				return nil, fmt.Errorf("load account %q", username)
 			}
+			account.PasswordHash = ""
+			account.TOTPSecret = ""
+			account.RecoveryCodeHashes = nil
+			accounts = append(accounts, account)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("iterate accounts: %w", err)
 		}
 		return accounts, nil
 	}

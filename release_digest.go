@@ -147,6 +147,9 @@ func (s *releaseDigestStore) forgetMissing(site, home string) error {
 			missing = append(missing, release)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
