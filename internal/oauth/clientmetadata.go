@@ -75,6 +75,7 @@ func ValidateClientMetadata(metadata *ClientMetadata) error {
 // outbound policy (public destinations only, every redirect revalidated) and
 // caches them briefly.
 type MetadataFetcher struct {
+	policy safehttp.Policy
 	client *http.Client
 	ttl    time.Duration
 	now    func() time.Time
@@ -94,6 +95,7 @@ const maxCachedClients = 256
 // NewMetadataFetcher returns a fetcher bound to policy.
 func NewMetadataFetcher(policy safehttp.Policy) *MetadataFetcher {
 	return &MetadataFetcher{
+		policy: policy,
 		client: policy.Client(10*time.Second, 0, safehttp.TransportOptions{DialTimeout: 5 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second}),
 		ttl:    10 * time.Minute,
 		now:    time.Now,
@@ -106,10 +108,16 @@ func (f *MetadataFetcher) Fetch(ctx context.Context, clientID string) (ClientMet
 	if !IsMetadataDocumentClientID(clientID) {
 		return ClientMetadata{}, errors.New("client_id is not a metadata document URL")
 	}
-	if err := (safehttp.Policy{}).ValidateURL(clientID); err != nil {
+	if err := f.policy.ValidateURL(clientID); err != nil {
 		return ClientMetadata{}, fmt.Errorf("client metadata URL is not allowed: %w", err)
 	}
 	return f.fetchURL(ctx, clientID)
+}
+
+// allowedURL reports whether a metadata document URL passes the outbound
+// policy. The client's dialer re-checks every resolved address.
+func (f *MetadataFetcher) allowedURL(raw string) bool {
+	return IsMetadataDocumentClientID(raw) && f.policy.ValidateURL(raw) == nil
 }
 
 // fetchURL fetches, validates and caches a document whose URL has already
@@ -122,6 +130,9 @@ func (f *MetadataFetcher) fetchURL(ctx context.Context, clientID string) (Client
 	}
 	f.mu.Unlock()
 
+	if !f.allowedURL(clientID) {
+		return ClientMetadata{}, errors.New("client metadata URL is not allowed")
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
 	if err != nil {
 		return ClientMetadata{}, err

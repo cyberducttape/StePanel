@@ -537,7 +537,9 @@ func safeLoginNext(raw string) string {
 	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.Path != "/oauth/authorize" {
 		return ""
 	}
-	return parsed.RequestURI()
+	// Rebuild from the fixed path so the result can only point at this
+	// server's authorization endpoint.
+	return "/oauth/authorize?" + parsed.Query().Encode()
 }
 
 // agentConnections lists the requester's connected agents (GET) or

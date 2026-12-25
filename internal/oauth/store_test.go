@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -205,9 +206,9 @@ func TestMetadataFetcherFetchesAndCaches(t *testing.T) {
 	}))
 	defer server.Close()
 	clientID = server.URL + "/client.json"
-	fetcher := NewMetadataFetcher(safehttp.Policy{})
-	// The policy refuses the loopback test server; use its trusted client
-	// to exercise parsing and caching.
+	// Approve loopback for the test server and use its trusted client to
+	// exercise parsing and caching.
+	fetcher := NewMetadataFetcher(safehttp.Policy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}})
 	fetcher.client = server.Client()
 	fetch := func(id string) (ClientMetadata, error) {
 		return fetcher.fetchURL(context.Background(), id)
