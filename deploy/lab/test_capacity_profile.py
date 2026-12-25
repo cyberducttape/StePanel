@@ -579,6 +579,17 @@ class CapacityProbeTest(unittest.TestCase):
         self.assertIsNone(capacity_profile.site_runtime_evidence(
             200, 0.1, "cap-001.localhost", body, 1000, now=1010))
 
+        # Alias domains report the pool of the site that serves them.
+        alias = capacity_profile.site_runtime_evidence(
+            200, 13.2, "alias3-cap-001.localhost", body, 1000, now=1010)
+        self.assertEqual(alias, slow)
+
+    def test_site_for_domain_maps_aliases_to_their_site(self):
+        for site, domain in capacity_profile.alias_domains(["cap-001", "cap-002"], 6):
+            self.assertEqual(capacity_profile.site_for_domain(domain), site)
+        self.assertEqual(capacity_profile.site_for_domain("cap-001.localhost"), "cap-001")
+        self.assertEqual(capacity_profile.site_for_domain("cap-heavy-0.localhost"), "cap-heavy-0")
+
 
 class RequestTimelineTest(unittest.TestCase):
     def test_buckets_by_request_start_time(self):

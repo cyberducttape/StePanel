@@ -544,6 +544,16 @@ def parse_site_runtime_diagnostic(body, site_name, now=None):
     }
 
 
+def site_for_domain(domain):
+    """The site that serves a capacity domain: alias domains are named
+    aliasN-<site>.localhost (see alias_domains)."""
+    label = domain.split(".", 1)[0]
+    prefix, separator, rest = label.partition("-")
+    if separator and prefix.startswith("alias") and prefix[5:].isdigit() and rest:
+        return rest
+    return label
+
+
 def site_runtime_evidence(status, seconds, domain, metrics_body, metrics_sampled_at, now=None):
     """Attach the nearest FPM snapshot to failed and slow successful requests."""
     if 200 <= status < 400 and seconds < 1:
@@ -552,7 +562,7 @@ def site_runtime_evidence(status, seconds, domain, metrics_body, metrics_sampled
         return None
     now = time.time() if now is None else now
     evidence = parse_site_runtime_diagnostic(
-        metrics_body, domain.split(".", 1)[0], now=now)
+        metrics_body, site_for_domain(domain), now=now)
     evidence["scrape_age_s"] = (
         round(max(0, now - metrics_sampled_at), 1)
         if metrics_sampled_at is not None else None)
