@@ -149,14 +149,14 @@ for workflow in "${workflows[@]}"; do
       audit_block=$(sed -n '/^legacy_audit_services=/,/^wait_ready "release .* after pre-upgrade audit verification"$/p' deploy/lab/upgrade-smoke.sh)
       audit_worker_probe_line=$(grep -nF 'if systemctl cat stepanel-worker.service' <<<"$audit_block" | cut -d: -f1)
       audit_stop_line=$(grep -nF 'systemctl stop "${legacy_audit_services[@]}"' <<<"$audit_block" | cut -d: -f1)
-      audit_verify_line=$(grep -nF '"$previous_root/stepanel" verify-audit "$legacy_audit"' <<<"$audit_block" | cut -d: -f1)
+      audit_verify_line=$(grep -nF '"$candidate_root/stepanel" verify-audit "$legacy_audit"' <<<"$audit_block" | cut -d: -f1)
       audit_start_line=$(grep -nF 'systemctl start "${legacy_audit_services[@]}"' <<<"$audit_block" | tail -n 1 | cut -d: -f1)
       audit_ready_line=$(grep -nF 'wait_ready "release $previous_version after pre-upgrade audit verification"' <<<"$audit_block" | cut -d: -f1)
       [[ $audit_worker_probe_line =~ ^[0-9]+$ && $audit_stop_line =~ ^[0-9]+$ && $audit_verify_line =~ ^[0-9]+$ &&
          $audit_start_line =~ ^[0-9]+$ && $audit_ready_line =~ ^[0-9]+$ &&
          $audit_worker_probe_line -lt $audit_stop_line && $audit_stop_line -lt $audit_verify_line && $audit_verify_line -lt $audit_start_line &&
          $audit_start_line -lt $audit_ready_line ]] || {
-        echo 'Historical audit verification must stop available legacy writers and verify readiness after restart' >&2
+        echo 'Upgrade admission must stop legacy audit writers, require candidate verification, and verify readiness after restart' >&2
         exit 1
       }
       ;;

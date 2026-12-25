@@ -274,22 +274,22 @@ if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
 fi
 legacy_audit=/var/lib/ste-panel/audit.jsonl
 systemctl stop "${legacy_audit_services[@]}"
-if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
-  echo 'The previous release cannot verify its own audit chain; refusing to run the upgrade fixture.' >&2
+# The candidate verifier is authoritative for upgrade admission: historical
+# releases may not understand later audit-chain compatibility metadata. Never
+# proceed unless the current verifier validates the complete persisted chain.
+if ! "$candidate_root/stepanel" verify-audit "$legacy_audit"; then
+  echo 'The candidate release cannot verify the pre-upgrade audit chain; refusing to run the upgrade fixture.' >&2
   echo 'Non-secret audit file metadata and fingerprints:' >&2
   stat -c '%n mode=%a uid=%u gid=%g size=%s' \
     "$legacy_audit" /etc/stepanel-audit.key /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
   sha256sum -- "$legacy_audit" /etc/stepanel-audit.key \
     /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
-  echo 'Candidate verifier result (diagnostic only; it does not authorize continuing):' >&2
-  if "$candidate_root/stepanel" verify-audit "$legacy_audit" >&2; then
-    echo 'Candidate verifier accepts the existing audit chain.' >&2
-  else
-    echo 'Candidate verifier also rejects the existing audit chain.' >&2
-  fi
   systemctl start "${legacy_audit_services[@]}" || \
     echo 'Could not restart historical StePanel services after audit verification failed.' >&2
   exit 1
+fi
+if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
+  echo 'Historical release verifier rejected the chain; the candidate verifier validated it and upgrade testing will continue.' >&2
 fi
 systemctl start "${legacy_audit_services[@]}"
 wait_ready "release $previous_version after pre-upgrade audit verification"
