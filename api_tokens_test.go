@@ -46,7 +46,7 @@ func TestCustomerAPITokenCreationRequiresCSRF(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	app := &App{Auth: auth, APITokens: &apiTokenStore{db: db}}
+	app := &App{Auth: auth, APITokens: &apiTokenStore{DB: db}}
 
 	request := httptest.NewRequest(http.MethodPost, "/api/account/tokens", strings.NewReader(`{"name":"automation"}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -65,7 +65,7 @@ func TestCustomerAPITokenCreationRequiresCSRF(t *testing.T) {
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("customer token creation without CSRF = %d, want %d", response.Code, http.StatusForbidden)
 	}
-	items, err := app.APITokens.list("customer")
+	items, err := app.APITokens.List("customer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +97,9 @@ func TestAPITokenLifecycleStoresOnlyHashAndRevokes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
+	store := &apiTokenStore{DB: db}
 	expires := time.Now().Add(time.Hour).Unix()
-	item, secret, err := store.create("customer", "automation", &expires)
+	item, secret, err := store.Create("customer", "automation", &expires)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,13 +113,13 @@ func TestAPITokenLifecycleStoresOnlyHashAndRevokes(t *testing.T) {
 	if stored == secret {
 		t.Fatal("plaintext token was persisted")
 	}
-	if username, ok := store.authenticate(secret); !ok || username != "customer" {
+	if username, ok := store.Authenticate(secret); !ok || username != "customer" {
 		t.Fatalf("authenticate = %q, %v", username, ok)
 	}
-	if err := store.revoke("customer", item.ID); err != nil {
+	if err := store.Revoke("customer", item.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := store.authenticate(secret); ok {
+	if _, ok := store.Authenticate(secret); ok {
 		t.Fatal("revoked token remained valid")
 	}
 }
@@ -130,16 +130,16 @@ func TestAPITokenIdempotencyReplaysSecretAndRejectsKeyReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
-	if err := store.configureIdempotencyKey("12345678901234567890123456789012"); err != nil {
+	store := &apiTokenStore{DB: db}
+	if err := store.ConfigureIdempotencyKey("12345678901234567890123456789012"); err != nil {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(time.Hour).Unix()
-	first, secret, err := store.createScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1")
+	first, secret, err := store.CreateScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, replayedSecret, err := store.createScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1")
+	second, replayedSecret, err := store.CreateScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,13 +153,13 @@ func TestAPITokenIdempotencyReplaysSecretAndRejectsKeyReuse(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("token count = %d, want 1", count)
 	}
-	if _, _, err := store.createScopedIdempotent("customer", "different", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1"); !errors.Is(err, errIdempotencyConflict) {
+	if _, _, err := store.CreateScopedIdempotent("customer", "different", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1"); !errors.Is(err, errIdempotencyConflict) {
 		t.Fatalf("reused key error = %v, want conflict", err)
 	}
-	if err := store.revokeIdempotent("customer", first.ID, "auth.api_token.revoke", "retry-revoke-1"); err != nil {
+	if err := store.RevokeIdempotent("customer", first.ID, "auth.api_token.revoke", "retry-revoke-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.revokeIdempotent("customer", first.ID, "auth.api_token.revoke", "retry-revoke-1"); err != nil {
+	if err := store.RevokeIdempotent("customer", first.ID, "auth.api_token.revoke", "retry-revoke-1"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -170,15 +170,15 @@ func TestAdministratorAPITokenScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
-	readItem, readSecret, err := store.createScoped("admin", "read-only", nil, []string{"admin:read"}, adminAPIScopes)
+	store := &apiTokenStore{DB: db}
+	readItem, readSecret, err := store.CreateScoped("admin", "read-only", nil, []string{"admin:read"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(readItem.Scopes) != 1 || readItem.Scopes[0] != "admin:read" {
 		t.Fatalf("read token scopes = %#v", readItem.Scopes)
 	}
-	username, scopes, ok := store.authenticateWithScopes(readSecret)
+	username, scopes, ok := store.AuthenticateWithScopes(readSecret)
 	if !ok || username != "admin" || len(scopes) != 1 || scopes[0] != "admin:read" {
 		t.Fatalf("authenticated scopes = %q %#v %v", username, scopes, ok)
 	}
@@ -206,7 +206,7 @@ func TestAdministratorAPITokenScopes(t *testing.T) {
 		t.Fatalf("read token POST status = %d", mutateResponse.Code)
 	}
 
-	_, operateSecret, err := store.createScoped("admin", "operator", nil, []string{"admin:operate"}, adminAPIScopes)
+	_, operateSecret, err := store.CreateScoped("admin", "operator", nil, []string{"admin:operate"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestCustomerAPITokenCreationRequiresExplicitScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	app := &App{Auth: auth, APITokens: &apiTokenStore{db: db}}
+	app := &App{Auth: auth, APITokens: &apiTokenStore{DB: db}}
 
 	authenticatedPost := func(body string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPost, "/api/account/tokens", strings.NewReader(body))
@@ -358,13 +358,13 @@ func TestExpiredAPITokenIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
+	store := &apiTokenStore{DB: db}
 	expires := time.Now().Add(time.Hour).Unix()
-	item, secret, err := store.createScoped("admin", "deploy", &expires, []string{"admin:read"}, adminAPIScopes)
+	item, secret, err := store.CreateScoped("admin", "deploy", &expires, []string{"admin:read"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := store.authenticate(secret); !ok {
+	if _, ok := store.Authenticate(secret); !ok {
 		t.Fatal("unexpired token rejected")
 	}
 
@@ -398,7 +398,7 @@ func TestExpiredAPITokenIsRejected(t *testing.T) {
 		if _, err := db.Exec(`UPDATE api_tokens SET expires_at = ? WHERE id = ?`, at, item.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := store.authenticate(secret); ok {
+		if _, ok := store.Authenticate(secret); ok {
 			t.Errorf("token %s still authenticates", name)
 		}
 		if code := call(); code != http.StatusUnauthorized {
@@ -415,13 +415,13 @@ func TestAPITokenIdempotencyResultsExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
-	if err := store.configureIdempotencyKey("12345678901234567890123456789012"); err != nil {
+	store := &apiTokenStore{DB: db}
+	if err := store.ConfigureIdempotencyKey("12345678901234567890123456789012"); err != nil {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(48 * time.Hour).Unix()
 	create := func() (apiTokenInfo, string, error) {
-		return store.createScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-expiry")
+		return store.CreateScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-expiry")
 	}
 	first, secret, err := create()
 	if err != nil {
@@ -468,12 +468,12 @@ func TestReadOnlyAdministratorTokenCannotMutateCustomerRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
-	_, readSecret, err := store.createScoped("admin", "read-only", nil, []string{"admin:read"}, adminAPIScopes)
+	store := &apiTokenStore{DB: db}
+	_, readSecret, err := store.CreateScoped("admin", "read-only", nil, []string{"admin:read"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, operateSecret, err := store.createScoped("admin", "operator", nil, []string{"admin:operate"}, adminAPIScopes)
+	_, operateSecret, err := store.CreateScoped("admin", "operator", nil, []string{"admin:operate"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}

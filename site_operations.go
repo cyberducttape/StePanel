@@ -422,7 +422,7 @@ func (a *App) revalidateQueuedToken(payload siteOperationPayload) (apiTokenIdent
 	if payload.TokenID == "" {
 		return apiTokenIdentity{}, errors.New("operation was queued by an API token without a recorded token identity; submit it again")
 	}
-	token, err := a.APITokens.activeToken(payload.TokenID)
+	token, err := a.APITokens.ActiveToken(payload.TokenID)
 	if errors.Is(err, errAPITokenInactive) {
 		return apiTokenIdentity{}, errors.New("the API token that queued this operation was revoked or expired before it ran")
 	}

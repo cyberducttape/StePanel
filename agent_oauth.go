@@ -62,7 +62,7 @@ var (
 )
 
 func (a *App) agentConnectionsEnabled() bool {
-	return a != nil && a.Config.MCPEnabled && a.Config.PanelHostname != "" && a.APITokens != nil && a.APITokens.db != nil
+	return a != nil && a.Config.MCPEnabled && a.Config.PanelHostname != "" && a.APITokens != nil && a.APITokens.DB != nil
 }
 
 // agentIssuer is the OAuth issuer: the panel's public origin.
@@ -75,7 +75,7 @@ func (a *App) oauthStore() *oauth.Store {
 	if a.APITokens == nil {
 		return nil
 	}
-	return &oauth.Store{DB: a.APITokens.db}
+	return &oauth.Store{DB: a.APITokens.DB}
 }
 
 // agentAPIScopes resolves what an agent's next access token may carry for

@@ -86,9 +86,9 @@ func TestCSRFProtectionUsesRealBearerAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	store := &apiTokenStore{db: db}
+	store := &apiTokenStore{DB: db}
 	// A mutating administrator token request needs admin:operate.
-	_, secret, err := store.createScoped("admin", "test", nil, []string{"admin:operate"}, adminAPIScopes)
+	_, secret, err := store.CreateScoped("admin", "test", nil, []string{"admin:operate"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}

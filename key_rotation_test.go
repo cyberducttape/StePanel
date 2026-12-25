@@ -224,27 +224,27 @@ func TestPreviousKeyConfigurationIsValidated(t *testing.T) {
 // rotation must replay its stored token after the previous key is retired.
 func TestAPITokenIdempotencyKeyRotationReSealsResults(t *testing.T) {
 	db := openTestControlPlane(t)
-	before := &apiTokenStore{db: db}
-	if err := before.configureIdempotencyKey(rotationOldKey); err != nil {
+	before := &apiTokenStore{DB: db}
+	if err := before.ConfigureIdempotencyKey(rotationOldKey); err != nil {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(time.Hour).Unix()
 	create := func(store *apiTokenStore) (apiTokenInfo, string, error) {
-		return store.createScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1")
+		return store.CreateScopedIdempotent("customer", "automation", &expires, []string{"site:read"}, customerAPIScopes, "auth.api_token.create", "retry-token-1")
 	}
 	first, secret, err := create(before)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated := &apiTokenStore{db: db}
-	if err := rotated.configureIdempotencyKey(rotationNewKey, rotationOldKey); err != nil {
+	rotated := &apiTokenStore{DB: db}
+	if err := rotated.ConfigureIdempotencyKey(rotationNewKey, rotationOldKey); err != nil {
 		t.Fatal(err)
 	}
-	if resealed, err := rotated.resealRotatedIdempotencyResults(); err != nil || resealed != 1 {
+	if resealed, err := rotated.ResealRotatedIdempotencyResults(); err != nil || resealed != 1 {
 		t.Fatalf("resealRotatedIdempotencyResults = %d, %v; want 1", resealed, err)
 	}
-	retired := &apiTokenStore{db: db}
-	if err := retired.configureIdempotencyKey(rotationNewKey); err != nil {
+	retired := &apiTokenStore{DB: db}
+	if err := retired.ConfigureIdempotencyKey(rotationNewKey); err != nil {
 		t.Fatal(err)
 	}
 	replayed, replayedSecret, err := create(retired)
@@ -254,7 +254,7 @@ func TestAPITokenIdempotencyKeyRotationReSealsResults(t *testing.T) {
 	if replayed.ID != first.ID || replayedSecret != secret {
 		t.Fatalf("replay = %s/%q, want the original %s token", replayed.ID, replayedSecret, first.ID)
 	}
-	if resealed, err := retired.resealRotatedIdempotencyResults(); err != nil || resealed != 0 {
+	if resealed, err := retired.ResealRotatedIdempotencyResults(); err != nil || resealed != 0 {
 		t.Fatalf("a store without previous keys re-sealed %d results: %v", resealed, err)
 	}
 }

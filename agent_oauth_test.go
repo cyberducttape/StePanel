@@ -32,7 +32,7 @@ func newAgentTestEnv(t *testing.T) *agentTestEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	auth.apiTokens = &apiTokenStore{db: db}
+	auth.apiTokens = &apiTokenStore{DB: db}
 	auth.AuditLog = filepath.Join(t.TempDir(), "audit.jsonl")
 	app := &App{Config: Config{MCPEnabled: true, PanelHostname: agentTestHost, AuditLog: auth.AuditLog}, Auth: auth, APITokens: auth.apiTokens, Metrics: NewMetrics()}
 	mux := app.registerRoutes(fstest.MapFS{})
@@ -218,7 +218,7 @@ func TestAgentOAuthAndMCPFlow(t *testing.T) {
 		t.Fatal("an agent access token was refused on in-process MCP dispatch")
 	}
 	// Tokens a user created are not accepted by the MCP endpoint.
-	_, plain, err := env.app.APITokens.createScoped("admin", "automation", nil, []string{"admin:read"}, adminAPIScopes)
+	_, plain, err := env.app.APITokens.CreateScoped("admin", "automation", nil, []string{"admin:read"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,11 +431,11 @@ func TestRevokingAllTokensDisconnectsAgents(t *testing.T) {
 		t.Fatalf("Claude Code client exchange = %d %v", status, tokens)
 	}
 	access, _ := tokens["access_token"].(string)
-	listed, err := env.app.APITokens.list("admin")
+	listed, err := env.app.APITokens.List("admin")
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("agent access tokens appear in the token list: %v %v", listed, err)
 	}
-	if err := env.app.APITokens.revokeAll("admin"); err != nil {
+	if err := env.app.APITokens.RevokeAll("admin"); err != nil {
 		t.Fatal(err)
 	}
 	if response := env.mcp(access, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, nil); response.Code != http.StatusUnauthorized {

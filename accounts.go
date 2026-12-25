@@ -266,7 +266,7 @@ func (a *App) accounts(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if a.APITokens != nil {
-				if err := a.APITokens.revokeAll(username); err != nil {
+				if err := a.APITokens.RevokeAll(username); err != nil {
 					intent.Failed("API token revocation: " + err.Error())
 					http.Error(w, "customer API token revocation could not be persisted", http.StatusServiceUnavailable)
 					return

@@ -309,7 +309,7 @@ func TestCustomerTokenCreationIsRefusedWithoutAuditLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	tokens := &apiTokenStore{db: db}
+	tokens := &apiTokenStore{DB: db}
 	t.Setenv("STEPANEL_AUDIT_KEY", strings.Repeat("k", 32))
 	app := &App{Auth: auth, APITokens: tokens, Config: Config{AuditLog: unavailableAuditLog(t)}}
 
@@ -324,7 +324,7 @@ func TestCustomerTokenCreationIsRefusedWithoutAuditLedger(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("token creation without audit ledger = %d %s, want 503", response.Code, response.Body.String())
 	}
-	if items, err := tokens.list("customer"); err != nil || len(items) != 0 {
+	if items, err := tokens.List("customer"); err != nil || len(items) != 0 {
 		t.Fatalf("a token was created without a recorded intent: %v %v", items, err)
 	}
 }

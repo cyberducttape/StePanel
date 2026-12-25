@@ -20,7 +20,7 @@ func TestQueuedNodeDeploymentStopsWhenQueuingTokenIsRevoked(t *testing.T) {
 	app.Auth.Accounts = accounts
 	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(cachedAccount(t, accounts, "customer")))
 	allowed := map[string]bool{"site:deploy": true}
-	token, _, err := app.APITokens.createScoped("customer", "deployment", nil, []string{"site:deploy"}, allowed)
+	token, _, err := app.APITokens.CreateScoped("customer", "deployment", nil, []string{"site:deploy"}, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestQueuedNodeDeploymentStopsWhenQueuingTokenIsRevoked(t *testing.T) {
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("queue status = %d, body %s", response.Code, response.Body.String())
 	}
-	if err := app.APITokens.revoke("customer", token.ID); err != nil {
+	if err := app.APITokens.Revoke("customer", token.ID); err != nil {
 		t.Fatal(err)
 	}
 	item, claimed, err := app.Jobs.ClaimNext("node-worker", "node.deployment")
@@ -56,7 +56,7 @@ func TestQueuedNodeDeploymentCannotFollowSiteToAnotherTenant(t *testing.T) {
 	app.Auth.Accounts = accounts
 	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(cachedAccount(t, accounts, "customer")))
 	allowed := map[string]bool{"site:deploy": true}
-	token, _, err := app.APITokens.createScoped("customer", "deployment", nil, []string{"site:deploy"}, allowed)
+	token, _, err := app.APITokens.CreateScoped("customer", "deployment", nil, []string{"site:deploy"}, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}

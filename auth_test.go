@@ -81,8 +81,8 @@ func TestRecoveredCustomerMustCompleteSecuritySetupBeforeMutations(t *testing.T)
 			t.Fatal(err)
 		}
 		defer tokenDB.Close()
-		tokens := &apiTokenStore{db: tokenDB}
-		_, token, err := tokens.createScoped("alice", "old automation", nil, []string{"site:read"}, customerAPIScopes)
+		tokens := &apiTokenStore{DB: tokenDB}
+		_, token, err := tokens.CreateScoped("alice", "old automation", nil, []string{"site:read"}, customerAPIScopes)
 		if err != nil {
 			t.Fatal(err)
 		}

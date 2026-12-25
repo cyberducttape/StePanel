@@ -26,6 +26,7 @@ declare -A COVERAGE_TARGETS=(
   ["github.com/cyberducttape/StePanel/internal/evidence"]="85"
   ["github.com/cyberducttape/StePanel/internal/mcp"]="90"
   ["github.com/cyberducttape/StePanel/internal/oauth"]="80"
+  ["github.com/cyberducttape/StePanel/internal/apitokens"]="80"
 )
 
 profile=${1:-coverage.out}

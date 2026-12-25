@@ -578,15 +578,15 @@ func Main() {
 	if err != nil {
 		log.Fatalf("initialize recovery rehearsal store: %v", err)
 	}
-	auth.apiTokens = &apiTokenStore{db: controlPlaneDB}
+	auth.apiTokens = &apiTokenStore{DB: controlPlaneDB}
 	if strings.TrimSpace(cfg.AccountKey) != "" {
-		if err := auth.apiTokens.configureIdempotencyKey(cfg.AccountKey, cfg.AccountPreviousKeys...); err != nil {
+		if err := auth.apiTokens.ConfigureIdempotencyKey(cfg.AccountKey, cfg.AccountPreviousKeys...); err != nil {
 			log.Fatalf("configure API token idempotency: %v", err)
 		}
 		if _, err := pruneExpiredIdempotency(controlPlaneDB, time.Now()); err != nil {
 			log.Fatalf("%v", err)
 		}
-		if resealed, err := auth.apiTokens.resealRotatedIdempotencyResults(); err != nil {
+		if resealed, err := auth.apiTokens.ResealRotatedIdempotencyResults(); err != nil {
 			log.Fatalf("re-seal API token idempotency results under the current STEPANEL_ACCOUNT_KEY: %v", err)
 		} else if resealed > 0 {
 			log.Printf("key rotation: re-sealed %d API token idempotency result(s) sealed under a previous STEPANEL_ACCOUNT_KEY", resealed)

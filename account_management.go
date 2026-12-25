@@ -399,7 +399,7 @@ func (a *App) accountMembers(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if a.APITokens != nil {
-				if err := a.APITokens.revokeAll(memberName); err != nil {
+				if err := a.APITokens.RevokeAll(memberName); err != nil {
 					intent.Failed("API token revocation: " + err.Error())
 					http.Error(w, "member API token revocation could not be persisted", http.StatusServiceUnavailable)
 					return

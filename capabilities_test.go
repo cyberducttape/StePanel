@@ -112,12 +112,12 @@ func TestCapabilitiesEndpointRequiresAdministrator(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := &apiTokenStore{db: db}
-	_, adminToken, err := store.createScoped("admin", "capability-reader", nil, []string{"admin:read"}, adminAPIScopes)
+	store := &apiTokenStore{DB: db}
+	_, adminToken, err := store.CreateScoped("admin", "capability-reader", nil, []string{"admin:read"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, customerToken, err := store.createScoped("customer", "capability-reader", nil, []string{"site:read"}, customerAPIScopes)
+	_, customerToken, err := store.CreateScoped("customer", "capability-reader", nil, []string{"site:read"}, customerAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}

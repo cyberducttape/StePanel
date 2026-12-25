@@ -72,7 +72,7 @@ func newSiteOperationFixture(t *testing.T, status int, response string) (*App, *
 		Config:    Config{AuditLog: filepath.Join(t.TempDir(), "audit.jsonl")},
 		Auth:      Auth{Enabled: true, Username: "admin"},
 		Jobs:      newJobsWithDB(db, 1),
-		APITokens: &apiTokenStore{db: db},
+		APITokens: &apiTokenStore{DB: db},
 	}
 	return app, seen
 }
@@ -85,7 +85,7 @@ func issuedTokenRequest(t *testing.T, app *App, method, target, body, user strin
 	for _, scope := range scopes {
 		allowed[scope] = true
 	}
-	item, _, err := app.APITokens.createScoped(user, "queued work", nil, scopes, allowed)
+	item, _, err := app.APITokens.CreateScoped(user, "queued work", nil, scopes, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,17 +589,17 @@ func TestQueuedSiteOperationRefusesRevokedToken(t *testing.T) {
 		revoke func(t *testing.T, app *App, id string)
 	}{
 		{name: "revoked", revoke: func(t *testing.T, app *App, id string) {
-			if _, err := app.APITokens.db.Exec(`UPDATE api_tokens SET revoked_at = unixepoch() WHERE id = ?`, id); err != nil {
+			if _, err := app.APITokens.DB.Exec(`UPDATE api_tokens SET revoked_at = unixepoch() WHERE id = ?`, id); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "expired", revoke: func(t *testing.T, app *App, id string) {
-			if _, err := app.APITokens.db.Exec(`UPDATE api_tokens SET expires_at = unixepoch() - 1 WHERE id = ?`, id); err != nil {
+			if _, err := app.APITokens.DB.Exec(`UPDATE api_tokens SET expires_at = unixepoch() - 1 WHERE id = ?`, id); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "deleted", revoke: func(t *testing.T, app *App, id string) {
-			if _, err := app.APITokens.db.Exec(`DELETE FROM api_tokens WHERE id = ?`, id); err != nil {
+			if _, err := app.APITokens.DB.Exec(`DELETE FROM api_tokens WHERE id = ?`, id); err != nil {
 				t.Fatal(err)
 			}
 		}},

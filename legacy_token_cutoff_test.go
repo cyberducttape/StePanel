@@ -31,7 +31,7 @@ func newLegacyCutoffFixture(t *testing.T, withPolicy bool) *legacyCutoffFixture 
 	t.Cleanup(func() { db.Close() })
 	now := authpolicy.LegacyTokenHardCutoff.AddDate(0, 0, -60)
 	f := &legacyCutoffFixture{db: db, now: &now}
-	f.auth = Auth{Enabled: true, Username: "admin", AuditLog: filepath.Join(t.TempDir(), "audit.log"), apiTokens: &apiTokenStore{db: db}}
+	f.auth = Auth{Enabled: true, Username: "admin", AuditLog: filepath.Join(t.TempDir(), "audit.log"), apiTokens: &apiTokenStore{DB: db}}
 	if withPolicy {
 		ltd := authpolicy.NewLegacyTokenDeprecationWithClock(db, func() time.Time { return *f.now })
 		if err := ltd.InitializeSchema(); err != nil {
@@ -41,7 +41,7 @@ func newLegacyCutoffFixture(t *testing.T, withPolicy bool) *legacyCutoffFixture 
 	}
 	f.legacy = "stp_legacy-unscoped-token-value-for-cutoff-tests"
 	f.insertToken(t, "legacy", f.legacy, "")
-	_, f.scoped, err = f.auth.apiTokens.createScoped("admin", "scoped", nil, []string{"admin:read"}, adminAPIScopes)
+	_, f.scoped, err = f.auth.apiTokens.CreateScoped("admin", "scoped", nil, []string{"admin:read"}, adminAPIScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestLegacyCustomerTokenRemainsBoundByCurrentRoleAndSuspension(t *testing.T)
 	if err := deprecation.InitializeSchema(); err != nil {
 		t.Fatal(err)
 	}
-	auth := Auth{Enabled: true, Username: "admin", Accounts: accounts, apiTokens: &apiTokenStore{db: db}, legacyTokenDeprecation: deprecation}
+	auth := Auth{Enabled: true, Username: "admin", Accounts: accounts, apiTokens: &apiTokenStore{DB: db}, legacyTokenDeprecation: deprecation}
 	request := httptest.NewRequest(http.MethodGet, "/api/sites", nil)
 	request.Header.Set("Authorization", "Bearer "+secret)
 	identity, scopes, ok := auth.validAPITokenWithScopes(request)
@@ -186,7 +186,7 @@ func TestLegacyCustomerTokenRemainsBoundByCurrentRoleAndSuspension(t *testing.T)
 	if _, _, ok := auth.validAPITokenWithScopes(request); ok {
 		t.Fatal("legacy token remained valid after tenant member suspension")
 	}
-	if err := auth.apiTokens.revoke("developer", "member-token"); err != nil {
+	if err := auth.apiTokens.Revoke("developer", "member-token"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := auth.validAPITokenWithScopes(request); ok {

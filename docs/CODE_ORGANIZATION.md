@@ -25,7 +25,8 @@ orchestration:
   aliases and the administrator accounts endpoint), `account_store.go`
   (aliases for the store in `internal/accounts`), `account_self_service.go`
   (invitation acceptance and customer credential endpoints),
-  `account_management.go`, `account_activity.go`, `api_tokens.go`,
+  `account_management.go`, `account_activity.go`, `api_tokens.go` (token
+  endpoints and aliases for the store in `internal/apitokens`),
   `api_token_limiter.go`, `tenancy.go`
 - **AI agent connections** ([CLAUDE_INTEGRATION.md](CLAUDE_INTEGRATION.md)):
   `agent_oauth.go` (OAuth endpoints, consent page, connection management) and
@@ -92,6 +93,7 @@ orchestration:
 | Package | Responsibility |
 |---------|----------------|
 | `accounts` | Hosting accounts: built-in plans, account records and public summaries, tenant and role rules, validation, and the account store (site assignments, invitations, sealed TOTP seeds, recovery codes, relational persistence with cross-process conflict detection) |
+| `apitokens` | API token store: hashed bearer secrets, scopes, expiry and revocation, AI agent access tokens tied to their connection, and sealed idempotent create/revoke results |
 | `archivesafe` | The single policy for reading untrusted archives: format detection, entry-type rules, path normalization, confined extraction |
 | `audit` | HMAC-chained audit logger, audit levels and handlers |
 | `auth` | Authentication policy independent of the HTTP assembly: login rate limiting, legacy token deprecation |

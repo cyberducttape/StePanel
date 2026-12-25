@@ -697,7 +697,7 @@ func (a Auth) StillAuthenticated(r *http.Request) bool {
 		return false
 	}
 	tokenValue := strings.TrimSpace(value[7:])
-	tokenUser, _, isLegacyUnscoped, ok := a.apiTokens.authenticateWithScopesAndLegacy(tokenValue)
+	tokenUser, _, isLegacyUnscoped, ok := a.apiTokens.AuthenticateWithScopesAndLegacy(tokenValue)
 	if !ok || subtle.ConstantTimeCompare([]byte(tokenUser), []byte(username)) != 1 {
 		return false
 	}
@@ -860,7 +860,7 @@ func (a Auth) validAPIToken(r *http.Request) (apiTokenIdentity, bool) {
 		return apiTokenIdentity{}, false
 	}
 	tokenValue := strings.TrimSpace(value[7:])
-	token, ok := a.apiTokens.authenticateToken(tokenValue)
+	token, ok := a.apiTokens.AuthenticateToken(tokenValue)
 	if !ok {
 		return apiTokenIdentity{}, false
 	}
@@ -882,7 +882,7 @@ func (a Auth) validAPIToken(r *http.Request) (apiTokenIdentity, bool) {
 
 	// Unscoped legacy tokens are accepted only until the host-wide hard
 	// cutoff (see legacyTokenAllowed).
-	if token.legacyUnscoped() && !a.legacyTokenAllowed(tokenValue, true) {
+	if token.LegacyUnscoped() && !a.legacyTokenAllowed(tokenValue, true) {
 		return apiTokenIdentity{}, false
 	}
 
@@ -946,7 +946,7 @@ func (a Auth) enforceLegacyTokenCutoff() error {
 	if a.legacyTokenDeprecation == nil || a.apiTokens == nil || !a.legacyTokenDeprecation.CutoffPassed() {
 		return nil
 	}
-	revoked, err := a.apiTokens.revokeLegacyUnscoped()
+	revoked, err := a.apiTokens.RevokeLegacyUnscoped()
 	if err != nil {
 		return err
 	}

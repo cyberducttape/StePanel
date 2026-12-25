@@ -221,7 +221,7 @@ func TestCustomerNodeDeploymentRequiresAVerifiedDomain(t *testing.T) {
 	// the worker before it changes anything.
 	app.Domains = nil
 	verifyTestDomain(t, app, "shop", "shop.example.com", accountTenantID(account))
-	token, _, err := app.APITokens.createScoped("customer", "deployment", nil, []string{"site:deploy"}, map[string]bool{"site:deploy": true})
+	token, _, err := app.APITokens.CreateScoped("customer", "deployment", nil, []string{"site:deploy"}, map[string]bool{"site:deploy": true})
 	if err != nil {
 		t.Fatal(err)
 	}

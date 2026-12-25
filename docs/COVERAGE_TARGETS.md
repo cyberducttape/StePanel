@@ -18,6 +18,7 @@ The next staged targets are deliberately tied to failure-prone state machines:
 | Durable job transitions | jobs 85% | 90% |
 | Resource locks/fencing | operations 80% | 90% |
 | AI agent authorization (OAuth, MCP transport) | oauth 80%, mcp 90% | 90% |
+| API token store | apitokens 80% | 90% |
 
 Targets are raised only when the corresponding failure-path tests land. The
 real-host recovery matrix is independently repeatable with
