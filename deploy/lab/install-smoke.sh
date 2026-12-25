@@ -737,6 +737,18 @@ account_site_slice="stepanel-account-smoke\x2dacct-site-$escaped_site.slice"
 [[ ! -e /etc/systemd/system/$account_site_slice ]] || { echo 'the account slice the site left is still installed' >&2; exit 1; }
 socket_root=$(sed -n 's/^STEPANEL_PHP_SOCKET_ROOT="\([^"]*\)"$/\1/p' /etc/ste-panel.env)
 [[ $socket_root == /run/php || $socket_root == /run/php-fpm ]] || { echo "unexpected PHP socket root: $socket_root" >&2; exit 1; }
+pool_seen=0
+for pool in /etc/php/*/fpm/pool.d/stepanel-"$site".conf /etc/php-fpm.d/stepanel-"$site".conf; do
+  [[ -e $pool || -L $pool ]] || continue
+  (( pool_seen += 1 ))
+  [[ -f $pool && ! -L $pool ]] || { echo "managed PHP-FPM pool is missing or unsafe: $pool" >&2; exit 1; }
+  grep -Fxq 'pm.process_idle_timeout = 60s' "$pool" || {
+    echo "managed PHP-FPM pool does not use the validated 60-second idle timeout: $pool" >&2
+    exit 1
+  }
+done
+(( pool_seen > 0 )) || { echo "no managed PHP-FPM pool found for $site" >&2; exit 1; }
+echo "managed PHP-FPM pool idle timeout verified: $pool_seen pool(s), 60s"
 for fpm_unit in $(systemctl list-unit-files --type=service --no-legend 'php*-fpm.service' 'php-fpm.service' | awk '{print $1}'); do
   systemctl cat "$fpm_unit" | grep -Fq "/usr/local/sbin/stepanel-ensure-php-socket-root $socket_root" || {
     echo "PHP-FPM unit $fpm_unit has no socket-root startup guard" >&2

@@ -131,20 +131,23 @@ none failing ([report](./lab-results/2026-11-21-capacity-large-06f6e94-fpm-descr
 
 ### PHP-FPM idle workers (known limitation)
 
-Each site's pool uses `pm = ondemand` with `pm.process_idle_timeout = 10s`:
-a site with no traffic keeps no PHP process. php-fpm has a race in this
-mode. When it stops an idle worker, it still counts that worker as available
-until the worker has exited, and spawns no replacement. A request that
-arrives in that window can wait until the client times out. In an off-host
-reproduction with 500 sites at about 16 requests per second, this happened
-to about 0.02% of requests (1 in 5,186). It happens in php-fpm itself (PHP
-8.3 and current master have the same logic), not in StePanel.
+Each site's pool uses `pm = ondemand` with
+`pm.process_idle_timeout = 60s`: an idle site still releases its PHP process,
+while bursty traffic is less likely to arrive during php-fpm's worker-exit
+race. When php-fpm stops an idle worker, it counts that worker as available
+until the worker exits and may not spawn a replacement. A request arriving in
+that window can wait until the client times out. An off-host reproduction with
+500 sites at about 16 requests per second observed this in about 0.02% of
+requests with a 10-second idle timeout (1 in 5,186). This behavior is in
+php-fpm itself (PHP 8.3 and current master have the same logic), not in
+StePanel.
 
-StePanel keeps the `ondemand` default because it keeps idle sites free of
-resident memory. The panel's own telemetry no longer wakes idle pools
-(`stepanel_site_fpm_idle`), which was what made this frequent. The idle
-timeout is set by `stepanel-sitectl` and is not configurable per site; manual
-edits to managed pool files are overwritten.
+StePanel uses a 60-second timeout to reduce worker teardown frequency without
+keeping one process permanently resident for every site. This trades more
+resident workers for fewer idle exits; the 500-site capacity profile must
+verify the resulting memory use and zero-timeout target. The timeout is set by
+`stepanel-sitectl` and is not configurable per site; manual edits to managed
+pool files are overwritten.
 
 ## Disk Optimization
 

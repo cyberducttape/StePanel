@@ -869,7 +869,7 @@ pm.status_path = /stepanel-fpm-status
 ; Count requests taking at least five seconds, but never persist tenant stack traces.
 request_slowlog_timeout = 5s
 slowlog = /dev/null
-pm.process_idle_timeout = 10s
+pm.process_idle_timeout = 60s
 pm.max_requests = 500
 chdir = /
 catch_workers_output = yes
