@@ -12,6 +12,7 @@ command -v python3 >/dev/null || { echo 'agent MCP smoke requires python3' >&2; 
 
 : "${PANEL:=http://127.0.0.1:8090}"
 : "${STEPANEL_ADMIN_USERNAME:=admin}"
+export STEPANEL_ADMIN_USERNAME
 lab_dir=$(dirname -- "${BASH_SOURCE[0]}")
 . "$lab_dir/test-credentials.sh"
 lab_ensure_admin_test_credentials
