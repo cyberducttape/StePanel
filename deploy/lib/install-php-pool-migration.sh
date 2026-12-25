@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# install_php_pool_normalize_legacy_flags FILE converts the numeric booleans
-# emitted by historical StePanel releases to PHP-FPM's textual boolean syntax.
-# It preserves the file metadata and replaces the file atomically. The caller
-# validates ownership and the StePanel marker before invoking this function.
+# install_php_pool_migrate_managed_settings FILE upgrades generated settings
+# in a trusted, StePanel-managed PHP-FPM pool. It preserves file metadata and
+# replaces the file atomically. The caller validates ownership and the
+# StePanel marker before invoking this function.
 install_php_pool_validate_config() {
   local validator=$1 validation_log=$2 phase=${3:-}
   if ! "$validator" -tt >/dev/null 2>"$validation_log"; then
@@ -80,9 +80,11 @@ restore_early_php_pool_snapshots() {
   done
 }
 
-install_php_pool_normalize_legacy_flags() {
+install_php_pool_migrate_managed_settings() {
   local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context source_context_record staged_context staged_context_record
-  INSTALL_PHP_POOL_FLAGS_CHANGED=0
+  local idle_timeout_count idle_timeout_status pm_mode_count pm_mode_status needs_migration=0
+  local -a sed_args=()
+  INSTALL_PHP_POOL_SETTINGS_CHANGED=0
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Unsafe PHP-FPM pool path: $pool_path" >&2; return 1; }
   if grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path"; then
     :
@@ -93,13 +95,68 @@ install_php_pool_normalize_legacy_flags() {
     return 1
   fi
   if grep -Eq '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path"; then
-    :
+    needs_migration=1
   else
     grep_status=$?
-    (( grep_status == 1 )) && return 0
-    echo "Could not inspect PHP-FPM boolean settings: $pool_path" >&2
-    return 1
+    (( grep_status == 1 )) || {
+      echo "Could not inspect PHP-FPM boolean settings: $pool_path" >&2
+      return 1
+    }
   fi
+
+  if pm_mode_count=$(grep -Ec '^[[:space:]]*pm[[:space:]]*=[[:space:]]*ondemand[[:space:]]*$' "$pool_path"); then
+    :
+  else
+    pm_mode_status=$?
+    if (( pm_mode_status == 1 )); then
+      pm_mode_count=0
+    else
+      echo "Could not inspect PHP-FPM process manager mode: $pool_path" >&2
+      return 1
+    fi
+  fi
+  (( pm_mode_count == 1 )) || {
+    echo "Refusing to migrate an unexpected PHP-FPM process manager configuration: $pool_path" >&2
+    return 1
+  }
+
+  if idle_timeout_count=$(grep -Ec '^[[:space:]]*pm\.process_idle_timeout[[:space:]]*=' "$pool_path"); then
+    :
+  else
+    idle_timeout_status=$?
+    if (( idle_timeout_status == 1 )); then
+      idle_timeout_count=0
+    else
+      echo "Could not inspect PHP-FPM idle timeout: $pool_path" >&2
+      return 1
+    fi
+  fi
+  if (( idle_timeout_count > 1 )); then
+    echo "Refusing to migrate duplicate PHP-FPM idle timeout directives: $pool_path" >&2
+    return 1
+  elif (( idle_timeout_count == 1 )); then
+    if grep -Fxq 'pm.process_idle_timeout = 60s' "$pool_path"; then
+      :
+    else
+      grep_status=$?
+      (( grep_status == 1 )) || {
+        echo "Could not inspect PHP-FPM idle timeout value: $pool_path" >&2
+        return 1
+      }
+      needs_migration=1
+      sed_args+=( -e 's/^[[:space:]]*pm\.process_idle_timeout[[:space:]]*=.*$/pm.process_idle_timeout = 60s/' )
+    fi
+  else
+    needs_migration=1
+    sed_args+=( -e '/^[[:space:]]*pm[[:space:]]*=[[:space:]]*ondemand[[:space:]]*$/a pm.process_idle_timeout = 60s' )
+  fi
+  (( needs_migration )) || return 0
+  sed_args+=(
+    -e 's/^([[:space:]]*php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*)0([[:space:]]*)$/\1off\2/'
+    -e 's/^([[:space:]]*php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*)1([[:space:]]*)$/\1on\2/'
+    -e 's/^([[:space:]]*php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*)0([[:space:]]*)$/\1off\2/'
+    -e 's/^([[:space:]]*php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*)1([[:space:]]*)$/\1on\2/'
+  )
 
   source_metadata=$(stat -c '%u:%g:%a' -- "$pool_path") || {
     echo "Could not inspect PHP-FPM pool ownership and permissions: $pool_path" >&2
@@ -140,13 +197,8 @@ install_php_pool_normalize_legacy_flags() {
     rm -f -- "$temp" || true
     return 1
   fi
-  if ! sed -E -i \
-    -e 's/^([[:space:]]*php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*)0([[:space:]]*)$/\1off\2/' \
-    -e 's/^([[:space:]]*php_admin_flag\[display_errors\][[:space:]]*=[[:space:]]*)1([[:space:]]*)$/\1on\2/' \
-    -e 's/^([[:space:]]*php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*)0([[:space:]]*)$/\1off\2/' \
-    -e 's/^([[:space:]]*php_admin_flag\[opcache\.enable\][[:space:]]*=[[:space:]]*)1([[:space:]]*)$/\1on\2/' \
-    -- "$temp"; then
-    echo "Could not normalize legacy booleans in staged pool $pool_path" >&2
+  if ! sed -E -i "${sed_args[@]}" -- "$temp"; then
+    echo "Could not migrate generated PHP-FPM settings in staged pool $pool_path" >&2
     rm -f -- "$temp" || true
     return 1
   fi
@@ -197,19 +249,19 @@ install_php_pool_normalize_legacy_flags() {
   # Consumed by install.sh and the migration contract test, including when
   # directory sync reports uncertain durability after the atomic replacement.
   # shellcheck disable=SC2034
-  INSTALL_PHP_POOL_FLAGS_CHANGED=1
+  INSTALL_PHP_POOL_SETTINGS_CHANGED=1
   if ! sync -- "$parent"; then
     echo "PHP-FPM pool $pool_path was replaced, but directory durability is unconfirmed" >&2
     return 1
   fi
 }
 
-# normalize_legacy_php_pool_file converts one StePanel PHP-FPM pool before
+# migrate_managed_php_pool_file converts one StePanel PHP-FPM pool before
 # package scripts can restart an upgraded PHP-FPM service; install.sh calls it
 # for each pool early in the installation. The counters and the associative
 # EARLY_PHP_POOL_VALIDATORS array are install.sh globals.
 # shellcheck disable=SC2034,SC2154
-normalize_legacy_php_pool_file() {
+migrate_managed_php_pool_file() {
   local pool_path=$1 mode version validator
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Refusing an unsafe StePanel PHP-FPM pool path: $pool_path" >&2; return 1; }
   grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path" || return 0
@@ -219,8 +271,8 @@ normalize_legacy_php_pool_file() {
     return 1
   }
   snapshot_early_php_pool "$pool_path" || return 1
-  install_php_pool_normalize_legacy_flags "$pool_path" || return 1
-  (( INSTALL_PHP_POOL_FLAGS_CHANGED )) || return 0
+  install_php_pool_migrate_managed_settings "$pool_path" || return 1
+  (( INSTALL_PHP_POOL_SETTINGS_CHANGED )) || return 0
   case "$pool_path" in
     /etc/php/*/fpm/pool.d/stepanel-*.conf)
       version=${pool_path#/etc/php/}
@@ -244,23 +296,25 @@ normalize_legacy_php_pool_file() {
       ;;
   esac
   PHP_POOL_MIGRATION_CHANGED=1
-  LEGACY_PHP_POOL_CHANGED_COUNT=$((LEGACY_PHP_POOL_CHANGED_COUNT + 1))
+  PHP_POOL_MIGRATION_CHANGED_COUNT=$((PHP_POOL_MIGRATION_CHANGED_COUNT + 1))
 }
 
-# Historical v0.7 PHP-FPM pools wrote 0/1 to php_admin_flag. PHP-FPM 8.3
-# rejects those spellings, so normalize only root-owned, StePanel-marked pool
-# files. install.sh snapshots these targets first and restores them on rollback.
-# legacy_php_pool_targets and PHP_POOL_MIGRATION_CHANGED are install.sh globals.
+# Revalidate historical numeric boolean conversions after package installation.
+# install.sh snapshots changed targets and restores them on rollback.
+# legacy_php_pool_boolean_targets and PHP_POOL_MIGRATION_CHANGED are globals.
 # shellcheck disable=SC2034,SC2154
-migrate_legacy_php_pool_flags() {
+migrate_legacy_php_pool_settings() {
   local pool_path validator version
   local -A validators_by_version=()
-  ((${#legacy_php_pool_targets[@]})) || return 0
+  ((${#legacy_php_pool_boolean_targets[@]} || ${#EARLY_PHP_POOL_VALIDATORS[@]})) || return 0
+  for version in "${!EARLY_PHP_POOL_VALIDATORS[@]}"; do
+    validators_by_version[$version]=${EARLY_PHP_POOL_VALIDATORS[$version]}
+  done
   install_journal_record configuration php_pool_migration_started reversible \
-    "normalizing legacy StePanel PHP-FPM boolean flags in ${#legacy_php_pool_targets[@]} pool(s)"
-  for pool_path in "${legacy_php_pool_targets[@]}"; do
-    install_php_pool_normalize_legacy_flags "$pool_path" || return 1
-    (( INSTALL_PHP_POOL_FLAGS_CHANGED )) || continue
+    "validating managed StePanel PHP-FPM setting migrations in ${#legacy_php_pool_boolean_targets[@]} legacy boolean pool(s) and ${#EARLY_PHP_POOL_VALIDATORS[@]} PHP version(s)"
+  for pool_path in "${legacy_php_pool_boolean_targets[@]}"; do
+    install_php_pool_migrate_managed_settings "$pool_path" || return 1
+    (( INSTALL_PHP_POOL_SETTINGS_CHANGED )) || continue
     case "$pool_path" in
       /etc/php/*/fpm/pool.d/stepanel-*.conf)
         version=${pool_path#/etc/php/}
@@ -284,5 +338,5 @@ migrate_legacy_php_pool_flags() {
     done
   fi
   install_journal_record configuration php_pool_migration_complete reversible \
-    'legacy StePanel PHP-FPM boolean settings were normalized and validated'
+    'legacy StePanel PHP-FPM boolean settings were validated after package installation'
 }

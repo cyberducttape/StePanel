@@ -147,7 +147,10 @@ keeping one process permanently resident for every site. This trades more
 resident workers for fewer idle exits; the 500-site capacity profile must
 verify the resulting memory use and zero-timeout target. The timeout is set by
 `stepanel-sitectl` and is not configurable per site; manual edits to managed
-pool files are overwritten.
+pool files are overwritten. During an upgrade, the installer atomically
+migrates trusted StePanel pool files with the old timeout before PHP-FPM
+package scripts can restart the service. It validates the full generated
+configuration and keeps rollback snapshots for those pool changes.
 
 ## Disk Optimization
 

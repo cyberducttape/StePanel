@@ -12,36 +12,78 @@ pool="$work/stepanel-shop.conf"
 cat > "$pool" <<'EOF'
 ; Managed by StePanel. Manual changes will be replaced.
 [stepanel-shop]
+pm = ondemand
+pm.process_idle_timeout = 10s
 php_admin_flag[display_errors] = 0
 php_admin_flag[opcache.enable] = 1
 php_admin_value[memory_limit] = 128M
 EOF
 chmod 0640 "$pool"
-install_php_pool_normalize_legacy_flags "$pool"
-[[ $INSTALL_PHP_POOL_FLAGS_CHANGED == 1 ]] || { echo 'legacy PHP-FPM flags were not migrated' >&2; exit 1; }
+install_php_pool_migrate_managed_settings "$pool"
+[[ $INSTALL_PHP_POOL_SETTINGS_CHANGED == 1 ]] || { echo 'legacy PHP-FPM settings were not migrated' >&2; exit 1; }
+grep -Fxq 'pm.process_idle_timeout = 60s' "$pool"
 grep -Fxq 'php_admin_flag[display_errors] = off' "$pool"
 grep -Fxq 'php_admin_flag[opcache.enable] = on' "$pool"
 grep -Fxq 'php_admin_value[memory_limit] = 128M' "$pool"
 [[ $(stat -c '%a' -- "$pool") == 640 ]] || { echo 'pool mode changed during migration' >&2; exit 1; }
 
 first_hash=$(sha256sum -- "$pool")
-install_php_pool_normalize_legacy_flags "$pool"
-[[ $INSTALL_PHP_POOL_FLAGS_CHANGED == 0 && $(sha256sum -- "$pool") == "$first_hash" ]] || {
-  echo 'PHP-FPM flag migration is not idempotent' >&2
+install_php_pool_migrate_managed_settings "$pool"
+[[ $INSTALL_PHP_POOL_SETTINGS_CHANGED == 0 && $(sha256sum -- "$pool") == "$first_hash" ]] || {
+  echo 'PHP-FPM settings migration is not idempotent' >&2
   exit 1
 }
+
+# Existing managed pools with valid boolean syntax still need the timeout
+# update. Historical managed pools without an explicit timeout receive it too.
+idle_only="$work/stepanel-idle-only.conf"
+cat > "$idle_only" <<'EOF'
+; Managed by StePanel. Manual changes will be replaced.
+[stepanel-idle-only]
+pm = ondemand
+pm.process_idle_timeout = 10s
+php_admin_flag[display_errors] = off
+EOF
+install_php_pool_migrate_managed_settings "$idle_only"
+[[ $INSTALL_PHP_POOL_SETTINGS_CHANGED == 1 ]] || fail 'idle-only migration was skipped'
+grep -Fxq 'pm.process_idle_timeout = 60s' "$idle_only" || fail 'idle-only migration retained the 10-second timeout'
+
+missing_timeout="$work/stepanel-missing-timeout.conf"
+cat > "$missing_timeout" <<'EOF'
+; Managed by StePanel. Manual changes will be replaced.
+[stepanel-missing-timeout]
+pm = ondemand
+php_admin_flag[display_errors] = off
+EOF
+install_php_pool_migrate_managed_settings "$missing_timeout"
+[[ $INSTALL_PHP_POOL_SETTINGS_CHANGED == 1 ]] || fail 'managed pool without an idle timeout was not updated'
+grep -Fxq 'pm.process_idle_timeout = 60s' "$missing_timeout" || fail 'missing idle timeout was not inserted'
+
+duplicate="$work/stepanel-duplicate.conf"
+printf '%s\n' '; Managed by StePanel. Manual changes will be replaced.' '[stepanel-duplicate]' 'pm = ondemand' 'pm.process_idle_timeout = 10s' 'pm.process_idle_timeout = 60s' > "$duplicate"
+before=$(sha256sum -- "$duplicate")
+if install_php_pool_migrate_managed_settings "$duplicate" 2>/dev/null; then
+  fail 'duplicate idle-timeout configuration was accepted'
+fi
+[[ $(sha256sum -- "$duplicate") == "$before" ]] || fail 'duplicate migration modified its original pool'
+
+nondefault_timeout="$work/stepanel-nondefault-timeout.conf"
+printf '%s\n' '; Managed by StePanel. Manual changes will be replaced.' '[stepanel-nondefault-timeout]' 'pm = ondemand' 'pm.process_idle_timeout = 30s' > "$nondefault_timeout"
+install_php_pool_migrate_managed_settings "$nondefault_timeout"
+[[ $INSTALL_PHP_POOL_SETTINGS_CHANGED == 1 ]] || fail 'managed nondefault timeout was not normalized'
+grep -Fxq 'pm.process_idle_timeout = 60s' "$nondefault_timeout" || fail 'managed nondefault timeout was not replaced'
 
 foreign="$work/foreign.conf"
 printf '%s\n' '[foreign]' 'php_admin_flag[display_errors] = 0' > "$foreign"
 before=$(sha256sum -- "$foreign")
-install_php_pool_normalize_legacy_flags "$foreign"
-[[ $INSTALL_PHP_POOL_FLAGS_CHANGED == 0 && $(sha256sum -- "$foreign") == "$before" ]] || {
+install_php_pool_migrate_managed_settings "$foreign"
+[[ $INSTALL_PHP_POOL_SETTINGS_CHANGED == 0 && $(sha256sum -- "$foreign") == "$before" ]] || {
   echo 'unmanaged PHP-FPM configuration was modified' >&2
   exit 1
 }
 
 ln -s -- "$pool" "$work/linked.conf"
-if install_php_pool_normalize_legacy_flags "$work/linked.conf" 2>/dev/null; then
+if install_php_pool_migrate_managed_settings "$work/linked.conf" 2>/dev/null; then
   echo 'symlinked PHP-FPM pool was accepted' >&2
   exit 1
 fi
@@ -70,13 +112,15 @@ for command in grep mktemp cp sed sync mv; do
   cat > "$candidate" <<'EOF'
 ; Managed by StePanel. Manual changes will be replaced.
 [stepanel-failure]
+pm = ondemand
+pm.process_idle_timeout = 10s
 php_admin_flag[display_errors] = 0
 php_admin_flag[opcache.enable] = 1
 EOF
   original=$(sha256sum -- "$candidate")
   status=0
   if PATH="$failbin:$PATH" FAIL_COMMAND="$command" \
-      bash -c '. "$1"; install_php_pool_normalize_legacy_flags "$2"' _ \
+      bash -c '. "$1"; install_php_pool_migrate_managed_settings "$2"' _ \
       "$root/deploy/lib/install-php-pool-migration.sh" "$candidate"; then
     fail "injected $command failure was ignored"
   else
@@ -99,11 +143,13 @@ candidate="$work/failure-parent-sync.conf"
 cat > "$candidate" <<'EOF'
 ; Managed by StePanel. Manual changes will be replaced.
 [stepanel-failure]
+pm = ondemand
+pm.process_idle_timeout = 10s
 php_admin_flag[display_errors] = 0
 EOF
 status=0
 if PATH="$failbin:$PATH" FAIL_SYNC_PARENT="$work" \
-    bash -c '. "$1"; install_php_pool_normalize_legacy_flags "$2"' _ \
+    bash -c '. "$1"; install_php_pool_migrate_managed_settings "$2"' _ \
     "$root/deploy/lib/install-php-pool-migration.sh" "$candidate" 2>"$work/parent-sync.err"; then
   fail 'parent-directory sync failure was ignored'
 else
@@ -129,9 +175,11 @@ candidate="$work/no-selinux-label.conf"
 cat > "$candidate" <<'EOF'
 ; Managed by StePanel. Manual changes will be replaced.
 [stepanel-no-label]
+pm = ondemand
+pm.process_idle_timeout = 10s
 php_admin_flag[display_errors] = 0
 EOF
-PATH="$no_label_bin:$PATH" bash -c '. "$1"; install_php_pool_normalize_legacy_flags "$2"' _ \
+PATH="$no_label_bin:$PATH" bash -c '. "$1"; install_php_pool_migrate_managed_settings "$2"' _ \
   "$root/deploy/lib/install-php-pool-migration.sh" "$candidate"
 grep -Fxq 'php_admin_flag[display_errors] = off' "$candidate" || fail 'an unavailable SELinux label prevented migration'
 

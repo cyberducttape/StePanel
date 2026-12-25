@@ -871,27 +871,27 @@ install_journal_on_exit() {
 }
 trap install_journal_on_exit EXIT
 
-# Convert the historical PHP-FPM boolean spelling before package scripts can
-# restart an upgraded PHP-FPM service. This conversion is semantic-preserving
-# and remains in place if a later installer phase fails.
+# Migrate generated PHP-FPM settings before package scripts can restart an
+# upgraded service: numeric booleans and the old idle timeout. Changes are
+# snapshotted and remain recoverable if a later installer phase fails.
 PHP_POOL_MIGRATION_CHANGED=0
-LEGACY_PHP_POOL_CHANGED_COUNT=0
+PHP_POOL_MIGRATION_CHANGED_COUNT=0
 declare -A EARLY_PHP_POOL_VALIDATORS=()
 EARLY_PHP_POOL_BACKUP_ROOT=/var/lib/stepanel/install-rollback
 EARLY_PHP_POOL_BACKUP_DIR=
 for pool_path in /etc/php/*/fpm/pool.d/stepanel-*.conf /etc/php-fpm.d/stepanel-*.conf; do
   [[ -e $pool_path || -L $pool_path ]] || continue
-  normalize_legacy_php_pool_file "$pool_path" || exit 1
+  migrate_managed_php_pool_file "$pool_path" || exit 1
 done
-if (( LEGACY_PHP_POOL_CHANGED_COUNT )); then
+if (( PHP_POOL_MIGRATION_CHANGED_COUNT )); then
   for php_pool_version in "${!EARLY_PHP_POOL_VALIDATORS[@]}"; do
     php_pool_validator=${EARLY_PHP_POOL_VALIDATORS[$php_pool_version]}
     php_pool_validation_log="$INSTALL_JOURNAL_DIR/php-fpm-pre-package-$php_pool_version.log"
     install_php_pool_validate_config "$php_pool_validator" "$php_pool_validation_log" \
       'before package scripts can restart the service' || exit 1
   done
-  install_journal_record configuration legacy_php_pool_flags_migrated retained \
-    "normalized and validated historical PHP-FPM booleans in $LEGACY_PHP_POOL_CHANGED_COUNT pool(s) before package scripts can restart the service; boolean values are unchanged"
+  install_journal_record configuration managed_php_pool_settings_migrated reversible \
+    "migrated and validated generated PHP-FPM settings in $PHP_POOL_MIGRATION_CHANGED_COUNT pool(s) before package scripts can restart the service"
 fi
 
 install_phase "installing base PHP and host utility packages"
@@ -1248,7 +1248,7 @@ managed_targets=(
 for pool_path in "${!EARLY_PHP_POOL_BACKUPS[@]}"; do
   managed_targets+=("$pool_path")
 done
-declare -a legacy_php_pool_targets=()
+declare -a legacy_php_pool_boolean_targets=()
 for pool_path in /etc/php/*/fpm/pool.d/stepanel-*.conf /etc/php-fpm.d/stepanel-*.conf; do
   [[ -e $pool_path || -L $pool_path ]] || continue
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Refusing an unsafe StePanel PHP-FPM pool path: $pool_path" >&2; exit 1; }
@@ -1259,7 +1259,7 @@ for pool_path in /etc/php/*/fpm/pool.d/stepanel-*.conf /etc/php-fpm.d/stepanel-*
     exit 1
   }
   if grep -Eq '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path"; then
-    legacy_php_pool_targets+=("$pool_path")
+    legacy_php_pool_boolean_targets+=("$pool_path")
     managed_targets+=("$pool_path")
   fi
 done
@@ -1358,7 +1358,7 @@ if [[ -f $ENV_FILE ]]; then
     'candidate runtime keys are durable in the snapshotted environment file'
 fi
 
-migrate_legacy_php_pool_flags
+migrate_legacy_php_pool_settings
 
 # Historical v0.7 releases made the managed AuthorizedKeysFile directory
 # root-only (0700), which prevents sshd from reading customer keys after

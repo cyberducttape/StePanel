@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# upgrade_assert_legacy_php_pool_migrated SITE VERSION POOL...
+# upgrade_assert_legacy_php_pool_settings_migrated SITE VERSION POOL...
 # Validate the actual PHP-FPM pool(s) expected for one historical site.
-upgrade_assert_legacy_php_pool_migrated() {
-  local site=$1 version=$2 pool inspected=0 display_count opcache_count grep_status
+upgrade_assert_legacy_php_pool_settings_migrated() {
+  local site=$1 version=$2 pool inspected=0 display_count opcache_count idle_timeout_count grep_status
   shift 2
   for pool in "$@"; do
     [[ -e $pool || -L $pool ]] || continue
@@ -12,6 +12,21 @@ upgrade_assert_legacy_php_pool_migrated() {
       return 1
     }
     inspected=$((inspected + 1))
+    idle_timeout_count=$(grep -Ec '^[[:space:]]*pm\.process_idle_timeout[[:space:]]*=' "$pool") || {
+      grep_status=$?
+      (( grep_status == 1 )) && idle_timeout_count=0 || {
+        echo "could not inspect PHP-FPM idle timeout in $pool" >&2
+        return 1
+      }
+    }
+    [[ $idle_timeout_count == 1 ]] || {
+      echo "candidate upgrade left a missing or duplicate PHP-FPM idle timeout in $pool" >&2
+      return 1
+    }
+    grep -Fxq 'pm.process_idle_timeout = 60s' "$pool" || {
+      echo "candidate upgrade did not migrate the PHP-FPM idle timeout to 60s in $pool" >&2
+      return 1
+    }
     if grep -Eq '^php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool"; then
       grep_status=0
     else

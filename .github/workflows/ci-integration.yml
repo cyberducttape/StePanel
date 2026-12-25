@@ -248,7 +248,7 @@ jobs:
           bash scripts/test-userctl-interrupted-creation.sh
           bash scripts/test-caddy-legacy-permissions.sh
       - run: bash scripts/test-env-exec.sh
-      - name: Test historical PHP-FPM pool boolean migration
+      - name: Test managed PHP-FPM settings migration
         run: |
           bash scripts/test-php-pool-boolean-migration.sh
           bash scripts/test-php-pool-idle-timeout.sh

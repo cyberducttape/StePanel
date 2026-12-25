@@ -214,6 +214,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   scripts can restart PHP-FPM, and retains rollback snapshots. Regression
   tests inject failures into each filesystem command and reject empty,
   unsafe, duplicate or partially migrated pool fixtures.
+- Managed PHP-FPM pools now use a 60-second `ondemand` idle timeout. Upgrades
+  atomically migrate existing trusted pools from the previous timeout before
+  package scripts can restart PHP-FPM, validate the full configuration, and
+  retain the original pool snapshots for rollback. The installed-host and
+  N-1 smokes verify the generated and migrated values.
 - The installer's trusted-HTTPS check now follows only same-host HTTPS
   redirects and verifies that the final page is StePanel's sign-in form.
   Unrelated 2xx pages served by a CDN or reverse proxy remain pending instead
