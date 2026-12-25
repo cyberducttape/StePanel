@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cyberducttape/StePanel/internal/domainname"
 	"github.com/cyberducttape/StePanel/internal/mcp"
 	"github.com/cyberducttape/StePanel/internal/oauth"
 )
@@ -238,6 +239,10 @@ func (a *App) agentTools(outer *http.Request, username string) []agentTool {
 	diagnostics.Title, diagnostics.Description, diagnostics.Annotations = "Diagnose site", "Run the panel's health checks for a site (DNS, TLS, web server, PHP, disk) and explain any problems found.", readOnly("Diagnose site")
 	usage := siteOnly("site_usage", "/api/sites/usage/")
 	usage.Title, usage.Description, usage.Annotations = "Site resource usage", "Show a site's disk, CPU, memory and bandwidth usage against its plan limits.", readOnly("Site resource usage")
+	phpSettings := siteOnly("get_php_settings", "/api/sites/php/")
+	phpSettings.Title, phpSettings.Description, phpSettings.Annotations = "Get PHP settings", "Show a site's PHP version and limits (memory, upload size, execution time, error reporting) and the PHP versions installed on the server.", readOnly("Get PHP settings")
+	scheduledTasks := siteOnly("list_scheduled_tasks", "/api/tasks/")
+	scheduledTasks.Title, scheduledTasks.Description, scheduledTasks.Annotations = "List scheduled tasks", "List a site's scheduled (cron) tasks with their schedules, commands and recent run results.", readOnly("List scheduled tasks")
 
 	return []agentTool{
 		{customerScope: "site:read", Tool: mcp.Tool{
@@ -255,6 +260,34 @@ func (a *App) agentTools(outer *http.Request, username string) []agentTool {
 		{customerScope: "site:read", Tool: getSite},
 		{customerScope: "site:read", Tool: diagnostics},
 		{customerScope: "site:read", Tool: usage},
+		{customerScope: "site:read", Tool: phpSettings},
+		{customerScope: "site:read", Tool: scheduledTasks},
+		{customerScope: "site:read", Tool: mcp.Tool{
+			Name: "check_domain", Title: "Check domain", Annotations: readOnly("Check domain"),
+			Description: "Check whether a domain connected to a site is ready: ownership, DNS records pointing at this server, and HTTPS. Explains what to change at the DNS provider when something is not ready.",
+			InputSchema: objectSchema(map[string]any{
+				"site":   siteArgument(),
+				"domain": map[string]any{"type": "string", "description": "A domain connected to the site, as get_site lists it."},
+			}, "site", "domain"),
+			Call: func(ctx context.Context, raw json.RawMessage) mcp.Result {
+				var input struct {
+					Site   string `json:"site"`
+					Domain string `json:"domain"`
+				}
+				if err := mcp.DecodeArguments(raw, &input); err != nil {
+					return invalid(err)
+				}
+				escaped, err := site(input.Site)
+				if err != nil {
+					return invalid(err)
+				}
+				domain := strings.ToLower(strings.TrimSpace(input.Domain))
+				if !domainname.Valid(domain) {
+					return invalid(fmt.Errorf("invalid domain %q", input.Domain))
+				}
+				return call("check_domain", http.MethodGet, "/api/sites/domain-connection/"+escaped, url.Values{"domain": {domain}}, nil, nil)(ctx)
+			},
+		}},
 		{customerScope: "logs:read", Tool: mcp.Tool{
 			Name: "read_logs", Title: "Read site logs", Annotations: readOnly("Read site logs"),
 			Description: "Read the most recent lines of one of a site's logs, optionally only lines containing a filter string.",

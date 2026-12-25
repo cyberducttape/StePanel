@@ -198,8 +198,9 @@ Shipped in v0.7.0 and earlier:
 - Connect Claude (opt-in with `STEPANEL_MCP_ENABLED=1`): customers and the
   administrator add the panel to Claude on the web, desktop, mobile or Claude
   Code as an MCP connector, sign in, and approve read-only or read-and-manage
-  access. Claude can then check site health, read logs and files, list
-  backups and deployments, deploy from Git, create backups and edit files
+  access. Claude can then check site health, domains and PHP settings, read
+  logs, files and scheduled tasks, list backups and deployments, deploy from
+  Git, create backups and edit files
   with the user's own permissions. OAuth 2.1 with PKCE, audience-bound
   one-hour tokens, rotating refresh tokens, one-click disconnect, and audited
   approvals. See [CLAUDE_INTEGRATION.md](CLAUDE_INTEGRATION.md).

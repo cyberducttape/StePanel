@@ -55,6 +55,9 @@ Claude Code, the page says so.
 | Tool | Access level | Panel route it uses |
 |---|---|---|
 | `list_sites`, `get_site`, `site_diagnostics`, `site_usage` | Read | `/api/sites/overview`, `/api/sites/diagnostics/{site}`, `/api/sites/usage/{site}` |
+| `get_php_settings` | Read | `/api/sites/php/{site}` |
+| `list_scheduled_tasks` | Read | `/api/tasks/{site}` |
+| `check_domain` | Read | `/api/sites/domain-connection/{site}?domain=` |
 | `read_logs` | Read | `/api/sites/logs/{site}` |
 | `list_files`, `read_file` | Read | `/api/sites/files/{site}` |
 | `list_backups`, `list_deployments`, `list_databases`, `job_status` | Read | `/api/backups`, `/api/deployments`, `/api/databases`, `/api/jobs/{id}` |

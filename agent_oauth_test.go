@@ -473,3 +473,49 @@ func TestAgentRegistrationRefusesInvalidClients(t *testing.T) {
 		t.Fatalf("token without client = %d %v", status, body)
 	}
 }
+
+func TestAgentReadToolsReachTheirRoutes(t *testing.T) {
+	env := newAgentTestEnv(t)
+	api := env.app.apiMux.(*http.ServeMux)
+	echo := env.app.Auth.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"user": env.app.Auth.UsernameForRequest(r), "path": r.URL.RequestURI()})
+	}))
+	for _, prefix := range []string{"/api/sites/php/", "/api/tasks/", "/api/sites/domain-connection/"} {
+		api.Handle(prefix, echo)
+	}
+	const redirect = "http://localhost:7778/callback"
+	verifier, challenge := pkcePair("tools-")
+	code := env.approve(authorizeValues(claudeCodeClientID, redirect, challenge, "stepanel:read"), "read")
+	status, tokens := env.token(url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {claudeCodeClientID}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if status != http.StatusOK {
+		t.Fatalf("exchange = %d %v", status, tokens)
+	}
+	access, _ := tokens["access_token"].(string)
+
+	list := env.mcp(access, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, nil)
+	for _, name := range []string{"get_php_settings", "list_scheduled_tasks", "check_domain"} {
+		if !strings.Contains(list.Body.String(), `"name":"`+name+`"`) {
+			t.Fatalf("tools/list lacks %s: %s", name, list.Body)
+		}
+	}
+	for tool, want := range map[string]string{
+		`"get_php_settings","arguments":{"site":"site-one"}`:                       `/api/sites/php/site-one`,
+		`"list_scheduled_tasks","arguments":{"site":"site-one"}`:                   `/api/tasks/site-one`,
+		`"check_domain","arguments":{"site":"site-one","domain":"WWW.Shop.Test "}`: `/api/sites/domain-connection/site-one?domain=www.shop.test`,
+	} {
+		call := env.mcp(access, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":`+tool+`}}`, nil)
+		if !strings.Contains(call.Body.String(), `"isError":false`) || !strings.Contains(call.Body.String(), `\"path\":\"`+want+`\"`) || !strings.Contains(call.Body.String(), `\"user\":\"admin\"`) {
+			t.Errorf("%s = %s", tool, call.Body)
+		}
+	}
+	for _, arguments := range []string{
+		`{"site":"site-one","domain":"not a domain"}`,
+		`{"site":"../etc","domain":"shop.test"}`,
+		`{"site":"site-one"}`,
+	} {
+		call := env.mcp(access, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_domain","arguments":`+arguments+`}}`, nil)
+		if !strings.Contains(call.Body.String(), `"isError":true`) || strings.Contains(call.Body.String(), "domain-connection") {
+			t.Errorf("check_domain %s = %s", arguments, call.Body)
+		}
+	}
+}
