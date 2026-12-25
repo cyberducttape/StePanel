@@ -166,6 +166,7 @@ func TestInstallerPreservesOperatorRuntimeSettingsAcrossUpgrade(t *testing.T) {
 		{"STEPANEL_CLOUD_PROVIDER", "linode"},
 		{"STEPANEL_DB_DATA_DIR", "/srv/mysql/data"},
 		{"STEPANEL_GIT_WEBHOOK_SECRET", `legacy "hook" secret with \\slashes`},
+		{"STEPANEL_MCP_ENABLED", "1"},
 		{"STEPANEL_OFFSITE_TRANSFER_TIMEOUT", "72h"},
 		{"STEPANEL_RECOVERY_PROOF_COMMAND", `/usr/local/bin/prove --mode "strict"`},
 		{"STEPANEL_SSH_SERVERS", "prod-a,prod-b"},

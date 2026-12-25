@@ -47,6 +47,14 @@ installed panel, uploads a synthetic cpmove archive, waits for the durable
 restore job, and verifies the imported file under `/var/www/sites/ci-import`.
 Set `CPMOVE_SMOKE_SITE` to use a different disposable site name.
 
+It installs with `STEPANEL_MCP_ENABLED=1` and runs `agent-mcp-smoke.sh`,
+which connects an agent the way Claude does: OAuth discovery, sign-in and
+approval of the built-in Claude Code client with PKCE, token exchange, MCP
+`initialize`, `tools/list` and `list_sites`, and refresh-token rotation. It
+then replays the spent refresh token and checks that the connection is
+revoked. It also checks that the installer wrote the setting to
+`/etc/ste-panel.env`.
+
 The hosted install workflow downloads the digest-pinned WordPress and WP-CLI
 fixtures on the runner before creating or mutating its disposable systemd
 host, then mounts them read-only into the recovery drill. This keeps external

@@ -14,8 +14,9 @@ server.
 
 ## Enabling it (hosting provider)
 
-The feature is off by default. To turn it on, set the following in the
-panel environment file and restart the panel:
+The feature is off by default. To turn it on, pass `STEPANEL_MCP_ENABLED=1`
+to `install.sh`, or set the following in the panel environment file
+(`/etc/ste-panel.env`) and restart the panel. Upgrades keep the setting.
 
 ```sh
 STEPANEL_MCP_ENABLED=1
@@ -122,3 +123,11 @@ maps to `admin:read` and Read and manage maps to `admin:operate`.
 | `POST /oauth/token` | `authorization_code` and `refresh_token` grants |
 | `POST /mcp` | MCP Streamable HTTP endpoint (protocol versions 2025-11-25, 2025-06-18, 2025-03-26) |
 | `GET /api/account/agents`, `DELETE /api/account/agents/{id}` | List and disconnect agents (browser session only) |
+
+## Verification
+
+Every installation smoke runs `deploy/lab/agent-mcp-smoke.sh` against the
+installed panel. It covers discovery, sign-in and approval with PKCE, token
+exchange, MCP tool calls, refresh rotation, and revocation when a spent
+refresh token is replayed. A connection from a real Claude client over the
+public internet still needs a host with a trusted HTTPS certificate.

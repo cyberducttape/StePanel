@@ -47,6 +47,9 @@ export STEPANEL_DB_ENGINE=${STEPANEL_DB_ENGINE:-mariadb}
 export STEPANEL_WEBSERVER=${STEPANEL_WEBSERVER:-caddy}
 export STEPANEL_DB_VERSION=default
 export STEPANEL_PANEL_HOSTNAME=panel.example.test
+# Exercise Claude/MCP agent access; agent-mcp-smoke.sh also checks that the
+# installer kept this setting in the panel environment file.
+export STEPANEL_MCP_ENABLED=1
 export STEPANEL_INSTALL_DB_ADMIN=0
 export STEPANEL_INSTALL_MAIL=0
 export STEPANEL_INSTALL_FTP=1
@@ -1049,6 +1052,8 @@ fi
 # Create sites from the node and git templates and follow each creation to
 # the deployment it queues.
 bash /work/deploy/lab/site-template-smoke.sh
+# Connect an AI agent over OAuth and MCP as Claude does.
+bash /work/deploy/lab/agent-mcp-smoke.sh
 # A customer's site lives in the customer's hosting account under the plan's
 # account quota, which needs user quotas on /home (only the quota smoke VM
 # has them; elsewhere plan enforcement suspends the account, by design).
