@@ -64,6 +64,7 @@ PASSWORD = os.environ.get("STEPANEL_ADMIN_PASSWORD", "")
 TOTP_SECRET = os.environ.get("STEPANEL_ADMIN_TOTP_SECRET", "")
 PROFILES = {"small": 25, "node": 150, "large": 500}
 PROFILE = os.environ.get("CAPACITY_PROFILE", "small")
+WEB_SERVER = os.environ.get("CAPACITY_WEBSERVER", "caddy")
 SITES = int(os.environ.get("CAPACITY_SITES", PROFILES.get(PROFILE, 25)))
 DURATION = int(os.environ.get("CAPACITY_DURATION", "600"))
 CLIENTS = int(os.environ.get("CAPACITY_SITE_CLIENTS", "8"))
@@ -1058,6 +1059,8 @@ class Sampler(threading.Thread):
 
 
 def main():
+    if WEB_SERVER not in ("apache", "caddy"):
+        raise SystemExit("CAPACITY_WEBSERVER must be apache or caddy")
     if not PASSWORD or not TOTP_SECRET:
         raise SystemExit("STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET must come from the disposable install run")
     if DATABASE_CLIENTS < 1 or DATABASE_INTERVAL <= 0:
@@ -1099,10 +1102,9 @@ def main():
         raise SystemExit(f"provision capacity database: HTTP {database_status} {database_result!r}")
     database_probe_path = os.path.join(static_docroot, "stepanel-capacity-db.php")
     database_owner = os.stat(static_docroot)
-    # Caddy must be able to stat this file through its isolated site view so
-    # php_fastcgi can route it to PHP-FPM. The site group is caddy; keep the
-    # database credentials unreadable by other users while allowing that
-    # routing check.
+    # Keep database credentials unreadable by other users while allowing the
+    # configured web server and PHP-FPM pool to route the probe through the
+    # site's isolated view.
     create_capacity_database_probe(
         database_probe_path,
         capacity_database_probe_source(database_engine, database_name,
@@ -1628,7 +1630,8 @@ def main():
                              if record["kind"] == "warm_burst"]
 
     report = {
-        "profile": PROFILE, "sites": SITES, "domains": len(domains), "accounts": len(account_plan),
+        "profile": PROFILE, "web_server": WEB_SERVER, "sites": SITES,
+        "domains": len(domains), "accounts": len(account_plan),
         "customer_probes": len(customer_sessions), "duration_s": DURATION, "site_clients": CLIENTS,
         "heavy_mib": HEAVY_MIB, "started_utc": started_at, "setup_s": setup_seconds,
         "host": {"kernel": platform.release(), "machine": platform.machine(),
@@ -1748,7 +1751,7 @@ def main():
     with open(REPORT, "w") as handle:
         json.dump(report, handle, indent=2)
 
-    print(f"# Capacity profile `{PROFILE}`: {SITES} sites, {len(domains)} domains, {len(account_plan)} customer accounts\n")
+    print(f"# Capacity profile `{PROFILE}` on `{WEB_SERVER}`: {SITES} sites, {len(domains)} domains, {len(account_plan)} customer accounts\n")
     print(f"Started {started_at} UTC; setup {setup_seconds}s; {DURATION}s measured with {CLIENTS} site clients; two {HEAVY_MIB} MiB backups started at {DURATION // 4}s.\n")
     print("| Traffic | Window | Requests | p50 ms | p95 ms | p99 ms | max ms | Errors |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
