@@ -490,6 +490,15 @@ PY
   concurrent_ready_a="$concurrent_stage/ready-a"
   concurrent_ready_b="$concurrent_stage/ready-b"
   concurrent_gate="$concurrent_stage/start"
+  concurrent_global_free_before=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]')
+  [[ $concurrent_global_free_before =~ ^[0-9]+$ ]] || {
+    echo "could not verify global free space before concurrent quota writes: ${concurrent_global_free_before:-unknown}" >&2
+    exit 1
+  }
+  if (( concurrent_global_free_before < 2 * 700 * 1024 )); then
+    echo "filesystem has only $concurrent_global_free_before bytes free before two 716800-byte quota writes" >&2
+    exit 1
+  fi
   run_concurrent_quota_write() {
     local path=$1 ready=$2
     runuser -u "$site_user" -- python3 - "$path" "$ready" "$concurrent_gate" "$quota_fstype" <<'PY'
@@ -580,7 +589,7 @@ PY
   )
   if ! printf '%s\n' "$concurrent_quota_report" | \
       python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_concurrent_quota_rejection; verify_concurrent_quota_rejection(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), 700 * 1024, int(sys.argv[3]))' \
-        "$concurrent_project_id" "$concurrent_global_free" "$concurrent_allocated_bytes"
+        "$concurrent_project_id" "$concurrent_global_free_before" "$concurrent_allocated_bytes"
   then
     echo "concurrent rejection was not proven to come from project quota $concurrent_project_id" >&2
     exit 1

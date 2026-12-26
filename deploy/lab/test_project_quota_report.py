@@ -72,6 +72,15 @@ class ProjectQuotaReportTests(unittest.TestCase):
             ),
         )
 
+    def test_concurrent_rejection_requires_space_for_both_writes(self):
+        report = HEADER + f"{PROJECT},ok,ok,900,0,1024,,2,0,0,\n"
+        with self.assertRaisesRegex(
+            ValueError, "physical space exhaustion could have rejected a writer"
+        ):
+            verify_concurrent_quota_rejection(
+                report, "1000000000", 1024, 1200 * 1024, 700 * 1024, 900 * 1024
+            )
+
     def test_concurrent_rejection_rejects_both_writers_below_limit(self):
         report = HEADER + f"{PROJECT},ok,ok,100,0,1024,,2,0,0,\n"
         with self.assertRaisesRegex(ValueError, "quota exhaustion is not proven"):
