@@ -98,7 +98,6 @@ chmod 0700 "$validator"
 export VALIDATOR_LOG="$validator_log"
 declare -A EARLY_PHP_POOL_VALIDATORS=([8.3]="$validator")
 legacy_php_pool_boolean_targets=()
-INSTALL_JOURNAL_DIR=$work
 INSTALL_TXN=$work
 migrate_legacy_php_pool_settings || fail 'post-package validation rejected an early managed-pool migration'
 [[ -f $validator_log ]] || fail 'post-package validation skipped pools migrated before package installation'

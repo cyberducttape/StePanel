@@ -55,6 +55,17 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_idle_boundary_schedule_repeats_after_timeout_with_margin(self):
+        self.assertEqual(
+            capacity_profile.idle_boundary_schedule(600, 60, 2),
+            [62, 124, 186, 248, 310, 372, 434, 496, 558],
+        )
+        self.assertEqual(capacity_profile.idle_boundary_schedule(61, 60, 2), [])
+        with self.assertRaisesRegex(ValueError, "duration must be non-negative"):
+            capacity_profile.idle_boundary_schedule(-1, 60, 2)
+        with self.assertRaisesRegex(ValueError, "idle timeout positive"):
+            capacity_profile.idle_boundary_schedule(600, 0, 2)
+
     def test_selinux_mount_check_requires_selinuxfs_at_runtime_path(self):
         with tempfile.TemporaryDirectory() as temporary:
             mount = Path(temporary, "selinux mount")
