@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 20:05 UTC):** `main` is at
+**Latest hosted evidence snapshot (2026-12-26 20:12 UTC):** `main` is at
 `c4b0bbda` after PR #162 documented the conditional-write API contract.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
@@ -34,7 +34,14 @@ with zero open code-scanning alerts, and documentation passed in
 [52000317810](https://github.com/cyberducttape/StePanel/actions/runs/52000317810).
 CI integration
 [52000317840](https://github.com/cyberducttape/StePanel/actions/runs/52000317840)
-was still running. The Ubuntu 24.04/Caddy installed-host smoke
+failed one race-suite assertion in
+`TestOperatorNotificationChannelsUseIndependentRetryDeadlines`. This was a
+wall-clock boundary in the test and exposed second-precision retry-deadline
+truncation; the run had no data-race report. PR #163 rounds retry deadlines up
+and removes the wall-clock-sensitive channel assertion. Its targeted tests
+passed 100 consecutive runs locally, and all operator-notification tests
+passed locally; hosted required checks are pending. The Ubuntu 24.04/Caddy
+installed-host smoke
 [51997104167](https://github.com/cyberducttape/StePanel/actions/runs/51997104167)
 completed successfully on product source `10d62e63`: 22 SIGKILL interruptions
 and two completed account operations recovered, simultaneous account ensures
@@ -66,9 +73,9 @@ at `9a15576f`; its test and UI checks passed, CodeQL passed, and race tests
 were still running.
 
 PR #162 merged as `c4b0bbda`. The effective main ruleset requires `test`,
-`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`; exact-main race and UI
-checks were still running. The XFS quota and Caddy capacity jobs remain active,
-so neither is counted as a pass here.
+`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`. PR #163 has those checks
+pending. The XFS quota and Caddy capacity jobs remain active, so neither is
+counted as a pass here.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free

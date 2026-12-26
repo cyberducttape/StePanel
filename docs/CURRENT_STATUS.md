@@ -12,7 +12,10 @@ The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
 The current `main` commit is `c4b0bbda`; its CodeQL and documentation checks
-passed, while CI integration is still running. The Ubuntu 24.04/Caddy
+passed. CI integration failed on a wall-clock-sensitive notification retry
+assertion; PR #163 rounds retry deadlines up and removes the test's live-clock
+race. Its targeted tests passed 100 consecutive local runs, and the complete
+operator-notification test group passed locally. The Ubuntu 24.04/Caddy
 installed-host smoke on product source `10d62e63` passed one recovery
 iteration, including 22 SIGKILL account interruptions, concurrent account
 operations, and a WordPress HTTPS/database recovery proof (6,107 ms RTO).
