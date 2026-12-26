@@ -14,8 +14,9 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 21:12 UTC):** `main` is at
-`9646fe5b` after PR #160 merged the current hosted-gate evidence update.
+**Latest hosted evidence snapshot (2026-12-26 21:50 UTC):** `main` is at
+`de5f7015` after PR #164 merged the capacity profile overrides and the
+concurrent quota free-space check.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -74,6 +75,20 @@ The report's summed per-process RSS is not unique memory use because shared
 mappings are counted in multiple processes. Runtime sampling found all 504
 expected pools with no saturated pool or listen queue. This is one Caddy run
 on an older product source, not a repeat or exact-current-head certification.
+The 100-site Apache KVM run
+[52006258895](https://github.com/cyberducttape/StePanel/actions/runs/52006258895)
+also passed on product-code-equivalent source `d1c99d92`. Across its ten-minute
+HTTP profile, 100 sites and 400 domains served 2,885,776 requests with zero
+site failures; p95 was 3.5 ms at baseline and 3.9 ms during two concurrent
+512 MiB backups. It recorded 4,457 confirmed MariaDB writes with zero errors,
+and the 60-second PHP-FPM idle-boundary probe passed 9/9 cycles and 54
+responses. No FPM pool was sampled saturated; the PHP-FPM service cgroup
+peaked at about 589 MiB with 335 children. Available memory stayed at or above
+3,522 MiB. The profiler recorded up to 664 ms disk write await and queue depth
+72.06 during the backup workload, with no site request failures. Restart
+readiness returned in 5.6 seconds; 12 admin and 11 customer probes failed
+inside that deliberate restart window. This HTTP Apache profile is not HTTPS
+certification.
 The first Apache
 500-site harness run
 [51990306029](https://github.com/cyberducttape/StePanel/actions/runs/51990306029)
@@ -101,17 +116,21 @@ PR #163 merged as `d44e8706` after all required checks passed. The XFS quota
 gate passed. Caddy 500-site capacity has since passed one profile as described
 above; repeat runs and Apache scale validation remain open.
 
-PR #164 adds optional capacity site-count overrides for the 100- and 250-site
-runs while preserving the existing 25/150/500 defaults. It also strengthens
-the concurrent quota test to require enough initial filesystem free space for
-both writers and reports failed free-space inspection explicitly. The focused
-quota-report suite passes 12/12, shell syntax and whitespace checks pass, and
-the hosted required checks are running again on current head `13fac8c6` after
-the branch was updated with `main`. The 100-site Apache KVM run
-[52006258895](https://github.com/cyberducttape/StePanel/actions/runs/52006258895)
-is active on earlier PR head `d1c99d92`; the 250-site Apache run
+PR #164 merged as `de5f7015` after test, UI, docs, CodeQL, Go analysis, and
+race checks passed. It adds optional 100- and 250-site profile overrides while
+preserving the existing 25/150/500 defaults. It also strengthens the
+concurrent quota test to require enough initial filesystem free space for both
+writers and reports failed free-space inspection explicitly. The focused
+quota-report suite passes 12/12, and shell syntax, ShellCheck, and whitespace
+checks pass. The 100-site Apache KVM run `52006258895` passed. The 250-site
+Apache run
 [52009590239](https://github.com/cyberducttape/StePanel/actions/runs/52009590239)
-is queued on `13fac8c6`. Neither is completed capacity evidence.
+is active on `13fac8c6`; the repeat 500-site Caddy run
+[52009968394](https://github.com/cyberducttape/StePanel/actions/runs/52009968394)
+is active on `6076deb0`; and the 500-site Apache run
+[52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
+is active on documentation branch `docs/dec26-capacity-runs` at `1484a5ff`.
+The 250- and 500-site Apache and repeat Caddy profiles have not completed.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free
@@ -139,10 +158,11 @@ open.
   pools. Available memory stayed at or above 6,252 MiB; the PHP-FPM service
   cgroup peaked at about 1.7 GiB with 617 children. The summed per-process RSS
   metric overcounts shared mappings and is not unique memory use. This is one
-  run on source `4079019e`, not repeated evidence or a current-head run. The 100-site
-  Apache run `52006258895` is active and the 250-site Apache run `52009590239`
-  is queued. Repeat 500-site runs and the full Apache scale profile are still
-  required before closing this gate.
+  run on source `4079019e`, not repeated evidence or a current-head run. The
+  100-site Apache profile `52006258895` passed with zero site errors; 250-site
+  Apache `52009590239` and repeat 500-site Caddy `52009968394` are active.
+  500-site Apache `52013737607` is active. Repeat evidence and the full Apache
+  scale profile are still required before closing this gate.
 - **SP-004, conditional file replacement — mitigated and bounded.** PR #149
   added a final inode/metadata recheck; PR #154 injects an external write at
   that boundary and proves it is rejected. The API documentation explicitly
