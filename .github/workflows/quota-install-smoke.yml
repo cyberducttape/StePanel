@@ -59,7 +59,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: stepanel-quota-smoke-${{ github.ref }}
+  group: stepanel-quota-smoke-${{ github.ref }}-${{ inputs.filesystem || 'ext4' }}
   # This guest can spend nearly two hours in recovery drills. Keep active
   # certification evidence alive rather than canceling it for another run.
   cancel-in-progress: false

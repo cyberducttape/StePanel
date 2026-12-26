@@ -18,6 +18,7 @@ const (
 	timeoutListing   = 10 * time.Second
 	timeoutConfig    = stepanelhelper.ConfigMutationTimeout    // 30s: config writes and reads
 	timeoutLifecycle = stepanelhelper.ServiceLifecycleTimeout  // 60s: service start/stop/restart
+	timeoutAccount   = 2 * time.Minute                         // up to three 30s account-lock waits plus provisioning
 	timeoutBuild     = stepanelhelper.PackageBuildTimeout      // 15m: dependency installs
 	timeoutDatabase  = stepanelhelper.DatabaseOperationTimeout // 60m: database mutations
 	timeoutContainer = stepanelhelper.ContainerOperationTimeout
@@ -70,7 +71,7 @@ var typedTimeouts = map[string]map[string]time.Duration{
 		"suspend-logins": timeoutDatabase, "resume-logins": timeoutDatabase,
 	},
 	"account": {
-		"ensure": timeoutLifecycle, "delete": timeoutLifecycle, "quota": timeoutConfig,
+		"ensure": timeoutAccount, "delete": timeoutAccount, "quota": timeoutConfig,
 		"quota-clear": timeoutConfig, "place": timeoutConfig, "unplace": timeoutLifecycle,
 	},
 	"files": {

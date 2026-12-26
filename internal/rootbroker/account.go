@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	stepanelhelper "github.com/cyberducttape/StePanel/internal/helper"
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
@@ -156,8 +158,21 @@ func (b *Broker) handleAccountRequest(ctx context.Context, req *AccountRequest) 
 		}
 		args = []string{"unplace", req.Site, req.Account}
 	}
-	cmd := stepanelhelper.NewCommand(ctx, b.userctlPath(), args...)
-	output, err := stepanelhelper.RunCapped(ctx, cmd, maxBrokerCommandOutput)
+	var output []byte
+	for attempt := 0; ; attempt++ {
+		cmd := stepanelhelper.NewCommand(ctx, b.userctlPath(), args...)
+		output, err = stepanelhelper.RunCapped(ctx, cmd, maxBrokerCommandOutput)
+		if !retryAccountLockContention(req.Action, err) || attempt == 2 {
+			break
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return &Response{OK: false, Error: fmt.Sprintf("account %s canceled while waiting to retry lock contention: %v", req.Action, ctx.Err())}, nil
+		case <-timer.C:
+		}
+	}
 	if err != nil {
 		return &Response{OK: false, Error: fmt.Sprintf("account %s failed: %v: %s", req.Action, err, strings.TrimSpace(string(output)))}, nil
 	}
@@ -187,6 +202,14 @@ func (b *Broker) handleAccountRequest(ctx context.Context, req *AccountRequest) 
 		return nil, err
 	}
 	return &Response{OK: true, Details: encoded}, nil
+}
+
+func retryAccountLockContention(action string, err error) bool {
+	if action != "ensure" && action != "delete" {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 75
 }
 
 func (b *Broker) userctlPath() string {

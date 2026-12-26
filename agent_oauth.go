@@ -271,22 +271,9 @@ type agentAuthorizationRequest struct {
 // redirected); later failures are returned to the client as redirectCode and redirectDescription.
 func (a *App) parseAgentAuthorization(r *http.Request, values url.Values) (request agentAuthorizationRequest, redirectCode, redirectDescription string, userErr error) {
 	clientID := values.Get("client_id")
-	if clientID == "" || len(clientID) > 2048 {
-		return request, "", "", errors.New("the request does not name an application (client_id)")
-	}
-	// Reject malformed protocol requests before resolving a remote metadata URL.
-	if values.Get("response_type") != "code" {
-		return request, "", "", errors.New("only the authorization code flow is supported")
-	}
-	if values.Get("code_challenge_method") != "S256" || !oauth.ValidChallenge(values.Get("code_challenge")) {
-		return request, "", "", errors.New("PKCE with code_challenge_method S256 is required")
-	}
-	if len(values.Get("state")) > 1024 {
-		return request, "", "", errors.New("state is too long")
-	}
 	resource := a.agentResource()
-	if requested := values.Get("resource"); requested != "" && !oauth.CanonicalResource(requested, resource) {
-		return request, "", "", errors.New("this server issues tokens only for " + resource)
+	if err := validateAgentAuthorizationParameters(values, resource); err != nil {
+		return request, "", "", err
 	}
 	client, err := a.resolveAgentClient(r.Context(), clientID)
 	if err != nil {
@@ -304,6 +291,26 @@ func (a *App) parseAgentAuthorization(r *http.Request, values url.Values) (reque
 	request.resource = resource
 	request.scopes = oauth.ParseScopes(values.Get("scope"))
 	return request, "", "", nil
+}
+
+func validateAgentAuthorizationParameters(values url.Values, resource string) error {
+	clientID := values.Get("client_id")
+	if clientID == "" || len(clientID) > 2048 {
+		return errors.New("the request does not name an application (client_id)")
+	}
+	if values.Get("response_type") != "code" {
+		return errors.New("only the authorization code flow is supported")
+	}
+	if values.Get("code_challenge_method") != "S256" || !oauth.ValidChallenge(values.Get("code_challenge")) {
+		return errors.New("PKCE with code_challenge_method S256 is required")
+	}
+	if len(values.Get("state")) > 1024 {
+		return errors.New("state is too long")
+	}
+	if requested := values.Get("resource"); requested != "" && !oauth.CanonicalResource(requested, resource) {
+		return errors.New("this server issues tokens only for " + resource)
+	}
+	return nil
 }
 
 func agentRedirect(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values) {
@@ -344,12 +351,24 @@ func (a *App) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 		values = r.PostForm
 	}
 	clientID := values.Get("client_id")
-	if a.agentAuthorizeGlobalLimiter != nil && !a.agentAuthorizeGlobalLimiter.Allow("authorize:global") {
-		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts; try again later")
+	if err := validateAgentAuthorizationParameters(values, a.agentResource()); err != nil {
+		writeAgentPage(w, http.StatusBadRequest, "", "Cannot connect", `<div class="error" role="alert">`+html.EscapeString(err.Error())+`</div><p class="lede">Return to the application and try connecting again. If this keeps happening, contact your hosting provider.</p>`)
+		return
+	}
+	clientIP := a.Auth.ClientIP(r)
+	if a.agentAuthorizeSourceLimiter != nil && !a.agentAuthorizeSourceLimiter.Allow(clientIP) {
+		w.Header().Set("Retry-After", "60")
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts from this network; try again in a minute")
 		return
 	}
 	if a.agentAuthorizeClientLimiter != nil && clientID != "" && !a.agentAuthorizeClientLimiter.Allow(clientID) {
+		w.Header().Set("Retry-After", "60")
 		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts for this application; try again later")
+		return
+	}
+	if a.agentAuthorizeGlobalLimiter != nil && !a.agentAuthorizeGlobalLimiter.Allow("authorize:global") {
+		w.Header().Set("Retry-After", "60")
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "the connection service is busy; try again in a minute")
 		return
 	}
 	request, redirectCode, redirectDescription, userErr := a.parseAgentAuthorization(r, values)
@@ -644,9 +663,14 @@ func (a *App) agentConnections(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// newAgentLimiters bounds unauthenticated OAuth requests globally and per client.
-func newAgentLimiters() (registration, token, authorizeClient, authorizeGlobal *authpolicy.Limiter) {
-	return authpolicy.NewLimiterWithPolicy(20, time.Hour), authpolicy.NewLimiterWithPolicy(120, time.Minute), authpolicy.NewLimiterWithPolicy(20, time.Minute), authpolicy.NewLimiterWithPolicy(120, time.Minute)
+// newAgentLimiters bounds registration, token, and authorization requests by
+// client and source while retaining a higher global ceiling for resource use.
+func newAgentLimiters() (registration, token, authorizeClient, authorizeSource, authorizeGlobal *authpolicy.Limiter) {
+	return authpolicy.NewLimiterWithPolicy(20, time.Hour),
+		authpolicy.NewLimiterWithPolicy(120, time.Minute),
+		authpolicy.NewLimiterWithPolicy(20, time.Minute),
+		authpolicy.NewLimiterWithPolicy(60, time.Minute),
+		authpolicy.NewLimiterWithPolicy(600, time.Minute)
 }
 
 func newAgentClientMetadataFetcher() *oauth.MetadataFetcher {

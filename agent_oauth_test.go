@@ -91,6 +91,57 @@ func authorizeValues(clientID, redirect, challenge, scope string) url.Values {
 	}
 }
 
+func TestAgentAuthorizationCheapValidation(t *testing.T) {
+	valid := authorizeValues(claudeCodeClientID, "http://localhost:7778/callback", "challenge", "stepanel:read")
+	_, challenge := pkcePair("valid-")
+	valid.Set("code_challenge", challenge)
+	if err := validateAgentAuthorizationParameters(valid, "https://panel.stepanel.test/mcp"); err != nil {
+		t.Fatalf("valid authorization parameters rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(url.Values){
+		"missing client":      func(values url.Values) { values.Del("client_id") },
+		"wrong response type": func(values url.Values) { values.Set("response_type", "token") },
+		"wrong resource":      func(values url.Values) { values.Set("resource", "https://other.example/mcp") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			values := make(url.Values, len(valid))
+			for key, entries := range valid {
+				values[key] = append([]string(nil), entries...)
+			}
+			mutate(values)
+			if err := validateAgentAuthorizationParameters(values, "https://panel.stepanel.test/mcp"); err == nil {
+				t.Fatal("invalid parameters were accepted")
+			}
+		})
+	}
+}
+
+func TestAgentAuthorizationRateLimitsIsolateSources(t *testing.T) {
+	_, _, clientLimiter, sourceLimiter, globalLimiter := newAgentLimiters()
+	for i := 0; i < 60; i++ {
+		if !sourceLimiter.Allow("198.51.100.10") {
+			t.Fatalf("source was limited after %d requests", i)
+		}
+		if !globalLimiter.Allow("authorize:global") {
+			t.Fatalf("global ceiling was reached after %d requests", i)
+		}
+	}
+	if sourceLimiter.Allow("198.51.100.10") {
+		t.Fatal("source exceeded its authorization budget")
+	}
+	if !sourceLimiter.Allow("198.51.100.11") {
+		t.Fatal("one source exhausted another source's budget")
+	}
+	for i := 0; i < 20; i++ {
+		if !clientLimiter.Allow("dynamic-client") {
+			t.Fatalf("client was limited after %d requests", i)
+		}
+	}
+	if clientLimiter.Allow("dynamic-client") {
+		t.Fatal("client exceeded its authorization budget")
+	}
+}
+
 // approve walks the consent page and returns the authorization code.
 func (e *agentTestEnv) approve(values url.Values, access string) string {
 	e.t.Helper()
