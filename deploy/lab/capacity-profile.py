@@ -497,12 +497,46 @@ def restore_selinux_context(path, selinux_mount="/sys/fs/selinux",
         )
 
 
+def decode_chunked_body(body):
+    """Decode the HTTP/1.1 chunked transfer coding in a captured response."""
+    decoded = bytearray()
+    position = 0
+    while True:
+        line_end = body.find(b"\r\n", position)
+        if line_end < 0:
+            return None
+        size_text = body[position:line_end].split(b";", 1)[0].strip()
+        try:
+            size = int(size_text, 16)
+        except ValueError:
+            return None
+        position = line_end + 2
+        if size == 0:
+            return decoded.decode("utf-8")
+        chunk_end = position + size
+        if chunk_end + 2 > len(body) or body[chunk_end:chunk_end + 2] != b"\r\n":
+            return None
+        decoded.extend(body[position:chunk_end])
+        position = chunk_end + 2
+
+
 def parse_capacity_database_response(status, detail, expected_site=None):
     """Parse a successful DB-backed PHP response, rejecting false observations."""
     if not 200 <= status < 300:
         return None
     try:
-        _headers, body = detail.split("\r\n\r\n", 1)
+        header_block, body = detail.split("\r\n\r\n", 1)
+        headers = [line.partition(":") for line in header_block.split("\r\n")[1:]]
+        transfer_encoding = next(
+            (value.strip().lower() for name, separator, value in headers
+             if separator and name.strip().lower() == "transfer-encoding"),
+            "",
+        )
+        if "chunked" in [item.strip() for item in transfer_encoding.split(",")]:
+            decoded = decode_chunked_body(body.encode("utf-8", errors="replace"))
+            if decoded is None:
+                return None
+            body = decoded
         response = json.loads(body)
     except (ValueError, json.JSONDecodeError):
         return None

@@ -371,6 +371,18 @@ class CapacityProbeTest(unittest.TestCase):
             self.assertNotIn("Secret-Pass_123", source)
             self.assertIn("json_encode(['ok' => true, 'site' => \"cap-site\", 'writes' => $writes])", source)
 
+    def test_capacity_database_response_decodes_chunked_transfer_encoding(self):
+        body = '{"ok":true,"site":"cap-000","writes":1}'
+        chunked = (f"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                   f"Content-Type: application/json\r\n\r\n"
+                   f"{len(body):x}\r\n{body}\r\n0\r\n\r\n")
+        self.assertEqual(
+            capacity_profile.parse_capacity_database_response(200, chunked, "cap-000"),
+            {"ok": True, "site": "cap-000", "writes": 1},
+        )
+        self.assertIsNone(capacity_profile.parse_capacity_database_response(
+            200, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"))
+
     def test_capacity_database_response_requires_success_json_and_write_counter(self):
         good = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"writes\":2}"
         self.assertEqual(capacity_profile.parse_capacity_database_response(200, good),
