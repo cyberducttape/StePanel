@@ -1621,6 +1621,7 @@ def main():
 
     boundary_errors = [record for record in idle_boundary_results if record["error"]]
     boundary_completed_cycles = len({record["cycle"] for record in idle_boundary_results})
+    boundary_expected_requests = len(boundary_schedule) * (FPM_IDLE_BURST_REQUESTS + 1)
     cold_boundary_results = [record for record in idle_boundary_results
                              if record["kind"] == "idle_boundary"]
     warm_boundary_results = [record for record in idle_boundary_results
@@ -1682,6 +1683,8 @@ def main():
             "burst_requests_after_cold_start": FPM_IDLE_BURST_REQUESTS,
             "planned_cycles": len(boundary_schedule),
             "completed_cycles": boundary_completed_cycles,
+            "expected_requests": boundary_expected_requests,
+            "completed_requests": len(idle_boundary_results),
             "errors": len(boundary_errors),
             "idle_duration_s": summarize_seconds([record["idle_s"] for record in cold_boundary_results]),
             "cold_start_latency_ms": summarize([record["latency_ms"] / 1000 for record in cold_boundary_results]),
@@ -1882,6 +1885,7 @@ def main():
               or database_report["errors_outside_restart_window"]
               or database_report["confirmed_committed_writes"] < 1
               or boundary_errors or boundary_completed_cycles != len(boundary_schedule)
+              or len(idle_boundary_results) != boundary_expected_requests
               or any(j["state"] != "completed" for j in report["heavy_operations"])
               or restart_report["error"] or scheduled_problems)
     sys.exit(1 if failed else 0)
