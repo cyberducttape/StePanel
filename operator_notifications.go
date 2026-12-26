@@ -322,11 +322,24 @@ func (s *operatorNotificationStore) recordFailure(ctx context.Context, id, chann
 	}
 	seconds := 1 << min(attempts, 15)
 	delay := min(time.Duration(seconds)*time.Second, operatorNotificationRetryMax)
-	_, err := s.db.ExecContext(ctx, `UPDATE operator_notification_events SET `+channel+`_attempts=`+channel+`_attempts+1, `+channel+`_next_attempt_at=?, last_`+channel+`_error=?, last_`+channel+`_failed_at=? WHERE id=?`, time.Now().UTC().Add(delay).Unix(), safeNotificationError(cause), time.Now().UTC().Unix(), id)
+	failedAt := time.Now().UTC()
+	nextAttemptAt := ceilUnixSeconds(failedAt.Add(delay))
+	_, err := s.db.ExecContext(ctx, `UPDATE operator_notification_events SET `+channel+`_attempts=`+channel+`_attempts+1, `+channel+`_next_attempt_at=?, last_`+channel+`_error=?, last_`+channel+`_failed_at=? WHERE id=?`, nextAttemptAt, safeNotificationError(cause), failedAt.Unix(), id)
 	if err != nil {
 		return fmt.Errorf("record operator alert delivery failure: %w", err)
 	}
 	return nil
+}
+
+// Unix timestamps stored in SQLite have one-second precision. Round a retry
+// deadline up so truncation cannot make a requested delay shorter, or let a
+// retry become due in the same second as the failure that scheduled it.
+func ceilUnixSeconds(t time.Time) int64 {
+	seconds := t.Unix()
+	if t.Nanosecond() != 0 {
+		seconds++
+	}
+	return seconds
 }
 
 func safeNotificationError(err error) string {
