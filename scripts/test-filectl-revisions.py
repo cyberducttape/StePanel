@@ -23,9 +23,14 @@ def revision(data: bytes) -> str:
     return '"sha256-' + hashlib.sha256(data).hexdigest() + '"'
 
 
-def write(root: pathlib.Path, expected: str, body: bytes) -> subprocess.CompletedProcess:
+def write(
+    root: pathlib.Path,
+    expected: str,
+    body: bytes,
+    helper: str = HELPER,
+) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-c", HELPER, "write", str(root), "page.php", ".", str(MAX_READ), str(MAX_WRITE), "5000", str(MAX_DOWNLOAD), expected],
+        [sys.executable, "-c", helper, "write", str(root), "page.php", ".", str(MAX_READ), str(MAX_WRITE), "5000", str(MAX_DOWNLOAD), expected],
         input=body,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -55,5 +60,33 @@ with tempfile.TemporaryDirectory(prefix="stepanel-file-revision-") as directory:
         raise SystemExit("conditional revision check did not reject an oversized current file")
     if target.stat().st_size != len(oversized):
         raise SystemExit("oversized current file was replaced")
+
+    # Interpose an uncooperative SFTP/SSH/application-style writer exactly
+    # after the helper hashes the opened revision and before its final
+    # metadata revalidation. This proves the final check rejects the update.
+    revalidation = "                latest_info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)"
+    if HELPER.count(revalidation) != 1:
+        raise SystemExit("could not find the final file identity revalidation")
+    external_write = (
+        "                external_fd = os.open(leaf, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, dir_fd=parent)\n"
+        "                try:\n"
+        "                    os.write(external_fd, b'external writer won')\n"
+        "                    os.fsync(external_fd)\n"
+        "                finally:\n"
+        "                    os.close(external_fd)\n"
+        + revalidation
+    )
+    raced_helper = HELPER.replace(revalidation, external_write)
+    target.write_bytes(b"revision before external write")
+    raced = write(
+        root,
+        revision(b"revision before external write"),
+        b"conditional helper replacement",
+        helper=raced_helper,
+    )
+    if raced.returncode == 0 or b"file changed since it was opened" not in raced.stderr:
+        raise SystemExit(f"external-writer race was not rejected: {raced.returncode} {raced.stderr!r}")
+    if target.read_bytes() != b"external writer won":
+        raise SystemExit("conditional replacement overwrote the external writer")
 
 print("file helper conditional revision contract passed")
