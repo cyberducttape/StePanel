@@ -11,13 +11,15 @@ repeat details kept elsewhere.
 The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `10d62e63`; CodeQL passed with zero open alerts,
-while exact-main CI integration and installation smoke are still running. The
-XFS quota and Caddy 500-site capacity jobs are also still running on
-code-equivalent source `4079019e`. The first Apache 500-site attempt stopped
-before scale-out because its profiler used HTTPS against the lab's HTTP-only
-Apache setup; PR #159 changes the probe scheme, and its small Apache validation
-is still running. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
+The current `main` commit is `c4b0bbda`; exact-main CI, CodeQL, and
+documentation checks are queued. The exact-main installation smoke on
+`10d62e63` is still running. The XFS quota and Caddy 500-site capacity jobs
+are also running on code-equivalent source `4079019e`. The first Apache
+500-site attempts stopped before scale-out: the first used HTTPS against the
+lab's HTTP-only Apache setup, and the next exposed a profiler bug decoding
+Apache's chunked JSON response. PR #159 fixes the parser and has a replacement
+small Apache validation running; that precheck is not 500-site capacity
+certification. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
 for run IDs, scope, and limits. Production remains **NO-GO**.
 
 The repository production gate passed locally on source `7f8ea47f` on
