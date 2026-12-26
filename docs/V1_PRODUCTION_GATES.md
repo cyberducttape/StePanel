@@ -14,45 +14,53 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 19:07 UTC):** `main` is at
-`344f7767` after merging PR #158, a capacity-harness-only change. The most
-recent six-host installation matrix, run
-[51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201)
-on its parent `4079019e`, passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9
-Apache/Caddy jobs. Its uploaded logs show account interruption and concurrent
-account-operation checks passing on all six hosts. Since #158 did not change
-product code, this is relevant product evidence, but it is not exact-head
-evidence for `344f7767`. The exact-main installation run
-[51993858530](https://github.com/cyberducttape/StePanel/actions/runs/51993858530)
-is queued. Current-main CI integration
-[51993858606](https://github.com/cyberducttape/StePanel/actions/runs/51993858606)
-and CodeQL
-[51993858503](https://github.com/cyberducttape/StePanel/actions/runs/51993858503)
-are also queued.
+**Latest hosted evidence snapshot (2026-12-26 19:38 UTC):** `main` is at
+`10d62e63` after PR #161 removed two unused capacity diagnostic assignments.
+The six-host installation matrix on product source `4079019e`, run
+[51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
+passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
+account interruption and concurrent account-operation checks passed on all
+six hosts. The exact-source ext4 quota run
+[51980140516](https://github.com/cyberducttape/StePanel/actions/runs/51980140516)
+and N-1 upgrade run
+[51986012913](https://github.com/cyberducttape/StePanel/actions/runs/51986012913)
+passed on `4079019e`; these are product-code-equivalent to `10d62e63` but not
+exact-head runs. The ext4 artifact shows five simultaneous account ensures
+succeeded, with lock waits up to 26.9 seconds.
 
-The exact-product-source N-1 matrix
-[51986012913](https://github.com/cyberducttape/StePanel/actions/runs/51986012913),
-ext4 quota run
-[51980140516](https://github.com/cyberducttape/StePanel/actions/runs/51980140516),
-XFS quota run
-[51987730378](https://github.com/cyberducttape/StePanel/actions/runs/51987730378),
+On `10d62e63`, CodeQL passed in
+[51997104205](https://github.com/cyberducttape/StePanel/actions/runs/51997104205)
+with zero open code-scanning alerts. CI integration
+[51997104268](https://github.com/cyberducttape/StePanel/actions/runs/51997104268)
+and installation smoke
+[51997104167](https://github.com/cyberducttape/StePanel/actions/runs/51997104167)
+were still in progress at this snapshot; UI E2E had passed. PR #161's shell
+contract and ShellCheck test passed, while its race and UI jobs had not yet
+finished. A fresh exact-source release evidence run
+[51997139324](https://github.com/cyberducttape/StePanel/actions/runs/51997139324)
+was pending.
+
+The XFS quota run
+[51987730378](https://github.com/cyberducttape/StePanel/actions/runs/51987730378)
 and Caddy 500-site KVM capacity run
 [51986255349](https://github.com/cyberducttape/StePanel/actions/runs/51986255349)
-were still running at this snapshot; none counts as a pass. The first Apache
+were still running on `4079019e`; neither counts as a pass. The first Apache
 500-site harness run
 [51990306029](https://github.com/cyberducttape/StePanel/actions/runs/51990306029)
-completed install checks but failed its representative-site precheck because
-the profiler attempted HTTPS on port 443 while the lab Apache configuration
-had only HTTP on port 80. It stopped before provisioning the 500-site workload
-and provides no PHP capacity result. PR #159 changes the profiler to measure
-Apache over HTTP and Caddy over HTTPS; its small Apache KVM validation
+failed its representative-site precheck because it used HTTPS on port 443
+while the lab Apache configuration served HTTP on port 80. It stopped before
+scale-out and provides no PHP capacity result. PR #159 corrects the probe
+scheme; its small Apache KVM validation
 [51994220532](https://github.com/cyberducttape/StePanel/actions/runs/51994220532)
-was queued at this snapshot. Neither Apache run is capacity certification.
+was in progress. That small profile is not 500-site capacity certification.
 
-The install matrix and local profiler tests are useful progress, but repeated
-recovery, N-1 upgrade/rollback, current-source quota enforcement, 500-site
-capacity, external DNS/trusted HTTPS/login, and physical power-loss evidence
-remain open. Production remains **NO-GO**.
+The merged quota/account hardening in PR #152 distinguishes XFS quota
+`ENOSPC` from unrelated write errors and verifies the project limit, free
+filesystem space, and allocated blocks before accepting the concurrent quota
+result. Its focused quota report tests pass. Production remains **NO-GO**:
+repeated recovery, XFS certification, 500-site capacity, external DNS/trusted
+HTTPS/login, rollback qualification, and physical power-loss evidence remain
+open.
 
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
