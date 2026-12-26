@@ -14,8 +14,8 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 20:29 UTC):** `main` is at
-`3a5e4cb1` after PR #159 merged the Apache probe correction.
+**Latest hosted evidence snapshot (2026-12-26 20:42 UTC):** `main` is at
+`d44e8706` after PR #163 merged the notification retry-deadline correction.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -41,7 +41,8 @@ wall-clock boundary in the test and exposed second-precision retry-deadline
 truncation; the run had no data-race report. PR #163 rounds retry deadlines up
 and removes the wall-clock-sensitive channel assertion. Its targeted tests
 passed 100 consecutive runs locally, and all operator-notification tests
-passed locally; hosted required checks are pending. The Ubuntu 24.04/Caddy
+passed locally. It merged as `d44e8706` after test, CodeQL, race, and UI checks
+passed. The Ubuntu 24.04/Caddy
 installed-host smoke
 [51997104167](https://github.com/cyberducttape/StePanel/actions/runs/51997104167)
 completed successfully on product source `10d62e63`: 22 SIGKILL interruptions
@@ -83,8 +84,15 @@ the test compared a one-second retry to the live clock, and the persisted
 second-precision deadline could become due between assertions. PR #163 rounds
 retry deadlines up and checks webhook state before/after email delivery; its
 targeted tests passed 100 local repetitions and 20 race-enabled repetitions.
-PR #163 is updated with main `3a5e4cb1`; hosted checks are running. The XFS
-quota gate passed; Caddy 500-site capacity remains active and unverified.
+PR #163 merged as `d44e8706` after all required checks passed. The XFS quota
+gate passed; Caddy 500-site capacity remains active and unverified.
+
+PR #164 (`61829e02`) adds an optional capacity site-count override for the
+100- and 250-site runs while preserving the existing 25/150/500 defaults.
+Local shell syntax and all 44 capacity-profile tests passed; the hosted
+test, UI, docs, and CodeQL checks passed, with the race check still running.
+The new intermediate profiles have not yet been run on KVM and are not
+capacity evidence.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free
