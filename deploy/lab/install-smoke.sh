@@ -490,7 +490,10 @@ PY
   concurrent_ready_a="$concurrent_stage/ready-a"
   concurrent_ready_b="$concurrent_stage/ready-b"
   concurrent_gate="$concurrent_stage/start"
-  concurrent_global_free_before=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]')
+  if ! concurrent_global_free_before=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]'); then
+    echo 'could not query global free space before concurrent quota writes' >&2
+    exit 1
+  fi
   [[ $concurrent_global_free_before =~ ^[0-9]+$ ]] || {
     echo "could not verify global free space before concurrent quota writes: ${concurrent_global_free_before:-unknown}" >&2
     exit 1
@@ -575,7 +578,10 @@ PY
     echo "could not inspect Git stage project quota $concurrent_project_id after concurrent writes" >&2
     exit 1
   }
-  concurrent_global_free=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]')
+  if ! concurrent_global_free=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]'); then
+    echo 'could not query global free space after concurrent quota writes' >&2
+    exit 1
+  fi
   [[ $concurrent_global_free =~ ^[0-9]+$ ]] || {
     echo "could not verify global free space after concurrent quota writes: ${concurrent_global_free:-unknown}" >&2
     exit 1
