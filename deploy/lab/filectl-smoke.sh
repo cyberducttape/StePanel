@@ -156,7 +156,7 @@ assert_swap_refused() {
 
 assert_swap_refused read "$site" "$account" race/secret
 [[ $(cat "$outside/secret") == outside-sentinel ]] || fail 'raced read changed outside fixture'
-assert_swap_refused write "$site" "$account" race/new-file
+assert_swap_refused write "$site" "$account" race/new-file '*'
 [[ ! -e $outside/new-file ]] || fail 'raced upload escaped document root'
 assert_swap_refused mkdir "$site" "$account" race/new-directory
 [[ ! -e $outside/new-directory ]] || fail 'raced mkdir escaped document root'
