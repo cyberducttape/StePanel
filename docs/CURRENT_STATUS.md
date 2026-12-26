@@ -11,7 +11,7 @@ repeat details kept elsewhere.
 The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `9646fe5b`. PR #159's code tree passed required
+The current `main` commit is `de5f7015`. PR #159's code tree passed required
 test, CodeQL, race, and UI checks before merge. CI integration on parent
 `c4b0bbda` failed on a wall-clock-sensitive notification retry assertion.
 PR #163 rounds retry deadlines up and removes the test's live-clock race; its
@@ -37,10 +37,11 @@ HTTPS against the lab's HTTP-only Apache setup. The next exposed a profiler
 bug decoding Apache's chunked JSON response. PR #159 fixed the parser and
 merged after all required checks passed. Its replacement small Apache
 validation passed; that precheck is not 500-site capacity certification.
-PR #164 adds optional 100- and 250-site capacity runs and strengthens
-concurrent quota free-space validation. Its current head is running required
-checks. A 100-site Apache KVM run is active and a 250-site Apache run is
-queued. See the
+PR #164 merged as `de5f7015` after its test, UI, docs, CodeQL, Go analysis, and
+race checks passed. It adds optional 100- and 250-site capacity runs and
+strengthens concurrent quota free-space validation. The 100-site Apache KVM
+run is active, 250-site Apache is queued, and a repeat 500-site Caddy run is
+active on product-code-equivalent commits. See the
 [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
 and limits. Production remains **NO-GO**.
 

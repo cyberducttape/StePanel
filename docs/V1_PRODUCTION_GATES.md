@@ -14,8 +14,9 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 21:12 UTC):** `main` is at
-`9646fe5b` after PR #160 merged the current hosted-gate evidence update.
+**Latest hosted evidence snapshot (2026-12-26 21:45 UTC):** `main` is at
+`de5f7015` after PR #164 merged the capacity profile overrides and the
+concurrent quota free-space check.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -101,17 +102,21 @@ PR #163 merged as `d44e8706` after all required checks passed. The XFS quota
 gate passed. Caddy 500-site capacity has since passed one profile as described
 above; repeat runs and Apache scale validation remain open.
 
-PR #164 adds optional capacity site-count overrides for the 100- and 250-site
-runs while preserving the existing 25/150/500 defaults. It also strengthens
-the concurrent quota test to require enough initial filesystem free space for
-both writers and reports failed free-space inspection explicitly. The focused
-quota-report suite passes 12/12, shell syntax and whitespace checks pass, and
-the hosted required checks are running again on current head `13fac8c6` after
-the branch was updated with `main`. The 100-site Apache KVM run
+PR #164 merged as `de5f7015` after test, UI, docs, CodeQL, Go analysis, and
+race checks passed. It adds optional 100- and 250-site profile overrides while
+preserving the existing 25/150/500 defaults. It also strengthens the
+concurrent quota test to require enough initial filesystem free space for both
+writers and reports failed free-space inspection explicitly. The focused
+quota-report suite passes 12/12, and shell syntax, ShellCheck, and whitespace
+checks pass. Three installed-host profiles are running or queued: the
+100-site Apache KVM run
 [52006258895](https://github.com/cyberducttape/StePanel/actions/runs/52006258895)
 is active on earlier PR head `d1c99d92`; the 250-site Apache run
 [52009590239](https://github.com/cyberducttape/StePanel/actions/runs/52009590239)
-is queued on `13fac8c6`. Neither is completed capacity evidence.
+is queued on `13fac8c6`; and the repeat 500-site Caddy run
+[52009968394](https://github.com/cyberducttape/StePanel/actions/runs/52009968394)
+is active on `6076deb0`. Their product trees are equivalent to the merged
+capacity code, but only completed artifacts count as evidence.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free
@@ -140,9 +145,10 @@ open.
   cgroup peaked at about 1.7 GiB with 617 children. The summed per-process RSS
   metric overcounts shared mappings and is not unique memory use. This is one
   run on source `4079019e`, not repeated evidence or a current-head run. The 100-site
-  Apache run `52006258895` is active and the 250-site Apache run `52009590239`
-  is queued. Repeat 500-site runs and the full Apache scale profile are still
-  required before closing this gate.
+  Apache run `52006258895` is active, the 250-site Apache run `52009590239` is
+  queued, and repeat 500-site Caddy run `52009968394` is active on product-code
+  equivalent to merged main. Repeat evidence and the full Apache scale profile
+  are still required before closing this gate.
 - **SP-004, conditional file replacement — mitigated and bounded.** PR #149
   added a final inode/metadata recheck; PR #154 injects an external write at
   that boundary and proves it is rejected. The API documentation explicitly
