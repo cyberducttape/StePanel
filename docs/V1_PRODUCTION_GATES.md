@@ -14,8 +14,8 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 20:12 UTC):** `main` is at
-`c4b0bbda` after PR #162 documented the conditional-write API contract.
+**Latest hosted evidence snapshot (2026-12-26 20:21 UTC):** `main` is at
+`3a5e4cb1` after PR #159 merged the Apache probe correction.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -28,7 +28,8 @@ passed on `4079019e`; these are product-code-equivalent to `10d62e63` but not
 exact-head runs. The ext4 artifact shows five simultaneous account ensures
 succeeded, with lock waits up to 26.9 seconds.
 
-On `c4b0bbda`, CodeQL passed in
+PR #159's code tree passed required test, CodeQL, race, and UI checks before
+merge. On the prior commit `c4b0bbda`, CodeQL passed in
 [52000317885](https://github.com/cyberducttape/StePanel/actions/runs/52000317885)
 with zero open code-scanning alerts, and documentation passed in
 [52000317810](https://github.com/cyberducttape/StePanel/actions/runs/52000317810).
@@ -68,14 +69,19 @@ chunked-transfer decoding and a regression test; local capacity-profile tests
 passed 44/44. Its replacement small Apache run
 [51999734115](https://github.com/cyberducttape/StePanel/actions/runs/51999734115)
 is still running on `e9c90d7e`. That small profile is a protocol precheck, not
-500-site capacity certification. PR #159 was updated to include current main
-at `9a15576f`; its test and UI checks passed, CodeQL passed, and race tests
-were still running.
+500-site capacity certification. PR #159 merged as `3a5e4cb1` after its test,
+UI, CodeQL, and race checks passed. The replacement Apache run is still
+running; it is a protocol precheck, not 500-site capacity certification.
 
 PR #162 merged as `c4b0bbda`. The effective main ruleset requires `test`,
-`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`. PR #163 has those checks
-pending. The XFS quota and Caddy capacity jobs remain active, so neither is
-counted as a pass here.
+`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`. Main CI on `c4b0bbda`
+failed only `TestOperatorNotificationChannelsUseIndependentRetryDeadlines`:
+the test compared a one-second retry to the live clock, and the persisted
+second-precision deadline could become due between assertions. PR #163 rounds
+retry deadlines up and checks webhook state before/after email delivery; its
+targeted tests passed 100 local repetitions and 20 race-enabled repetitions.
+PR #163 is updated with main `3a5e4cb1`; hosted checks are running. The XFS
+quota and Caddy capacity jobs remain active, so neither is counted as a pass.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free

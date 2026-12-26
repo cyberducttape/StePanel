@@ -11,8 +11,9 @@ repeat details kept elsewhere.
 The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `c4b0bbda`; its CodeQL and documentation checks
-passed. CI integration failed on a wall-clock-sensitive notification retry
+The current `main` commit is `3a5e4cb1`; PR #159's code tree passed required
+test, CodeQL, race, and UI checks before merge. CI integration on parent
+`c4b0bbda` failed on a wall-clock-sensitive notification retry
 assertion; PR #163 rounds retry deadlines up and removes the test's live-clock
 race. Its targeted tests passed 100 consecutive local runs, and the complete
 operator-notification test group passed locally. The Ubuntu 24.04/Caddy
@@ -24,9 +25,12 @@ That disposable container did not provide project-quota, nftables, or
 still running on code-equivalent source `4079019e`. The first Apache
 500-site attempts stopped before scale-out: the first used HTTPS against the
 lab's HTTP-only Apache setup, and the next exposed a profiler bug decoding
-Apache's chunked JSON response. PR #159 fixes the parser and has a replacement
-small Apache validation running; that precheck is not 500-site capacity
-certification. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
+Apache's chunked JSON response. PR #159 fixed the parser and merged after all
+required checks passed. Its replacement small Apache validation is still
+running; that precheck is not 500-site capacity certification. The exact-main
+race suite also exposed a wall-clock-sensitive notification retry assertion;
+PR #163 fixes the deadline precision and has updated to current main, with
+hosted checks running. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
 for run IDs, scope, and limits. Production remains **NO-GO**.
 
 The repository production gate passed locally on source `7f8ea47f` on
