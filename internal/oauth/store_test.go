@@ -319,6 +319,7 @@ func TestMetadataFetcherFetchesAndCaches(t *testing.T) {
 }
 
 func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
+	store, _ := openTestStore(t)
 	var requests atomic.Int32
 	entered := make(chan struct{}, 16)
 	release := make(chan struct{})
@@ -376,6 +377,18 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 	}
 	if distinctRequests.Load() != 8 {
 		t.Fatalf("active metadata requests = %d, want 8", distinctRequests.Load())
+	}
+	// An unavailable metadata service must not hold or exhaust the separate
+	// single-connection control-plane pool while authorization handlers wait.
+	databaseRead := make(chan error, 1)
+	go func() { databaseRead <- store.DB.PingContext(context.Background()) }()
+	select {
+	case err := <-databaseRead:
+		if err != nil {
+			t.Fatalf("control-plane database access during metadata outage: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked metadata fetches prevented control-plane database access")
 	}
 	if _, err := bounded.fetchURL(context.Background(), distinctServer.URL+"/overflow.json"); err == nil {
 		t.Fatal("metadata fetch beyond concurrency bound was accepted")
