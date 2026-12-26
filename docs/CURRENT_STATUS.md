@@ -3,10 +3,20 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-12-21
+**Last reviewed:** 2026-12-26
 
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere.
+
+The latest six-host installation matrix passed on product source `4079019e`
+(all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). PR #158 has since
+merged a capacity-harness change only, so that matrix is relevant product
+evidence but is not an exact-head run for current `main` `344f7767`. The
+current-main install, CI, and CodeQL runs are queued. Exact-main ext4/XFS quota,
+N-1 upgrade, and Caddy capacity runs remain in progress. An Apache capacity
+attempt stopped before scale-out on an HTTP/HTTPS harness mismatch; its
+follow-up is pending. The [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
+has run IDs, scope, and limits. Production remains **NO-GO**.
 
 The repository production gate passed locally on source `7f8ea47f` on
 2026-12-21. Exact-source hosted CI and quota runs are still queued or pending,
