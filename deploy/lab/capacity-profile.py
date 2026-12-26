@@ -80,9 +80,38 @@ SCHEDULED_SITES = int(os.environ.get("CAPACITY_SCHEDULED_SITES", "5"))
 SCHEDULE_MINUTES = int(os.environ.get("CAPACITY_SCHEDULE_MINUTES", "5"))
 RESTART = os.environ.get("CAPACITY_RESTART", "1") == "1"
 RESTART_AT = float(os.environ.get("CAPACITY_RESTART_AT", "0.75"))
+# Keep one PHP pool out of ordinary traffic and probe it just after FPM's
+# configured worker idle timeout. Each cold request is followed by a short
+# burst so the same site also exercises the warm-worker path.
+FPM_IDLE_TIMEOUT_S = int(os.environ.get("CAPACITY_FPM_IDLE_TIMEOUT_S", "60"))
+FPM_IDLE_MARGIN_S = int(os.environ.get("CAPACITY_FPM_IDLE_MARGIN_S", "2"))
+FPM_IDLE_BURST_REQUESTS = int(os.environ.get("CAPACITY_FPM_IDLE_BURST_REQUESTS", "5"))
 # Probes are retried while the panel restarts; failures within this many
 # seconds after readiness returns are part of the restart window.
 RESTART_SETTLE_S = 5
+
+
+def idle_boundary_schedule(duration_s, idle_timeout_s=FPM_IDLE_TIMEOUT_S,
+                           margin_s=FPM_IDLE_MARGIN_S):
+    """Return offsets for probes held idle just past the configured timeout."""
+    if duration_s < 0 or idle_timeout_s <= 0 or margin_s < 1:
+        raise ValueError("duration must be non-negative, idle timeout positive, and margin at least one second")
+    interval = idle_timeout_s + margin_s
+    offsets = []
+    due = interval
+    while due <= duration_s:
+        offsets.append(due)
+        due += interval
+    return offsets
+
+
+def summarize_seconds(values):
+    return {
+        "count": len(values),
+        "p50_s": round(percentile(values, 50), 3) if values else None,
+        "p95_s": round(percentile(values, 95), 3) if values else None,
+        "max_s": round(max(values), 3) if values else None,
+    }
 
 
 def parse_job_time(value):
@@ -1033,6 +1062,8 @@ def main():
         raise SystemExit("STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET must come from the disposable install run")
     if DATABASE_CLIENTS < 1 or DATABASE_INTERVAL <= 0:
         raise SystemExit("CAPACITY_DATABASE_CLIENTS must be positive and CAPACITY_DATABASE_INTERVAL must be greater than zero")
+    if FPM_IDLE_TIMEOUT_S <= 0 or FPM_IDLE_MARGIN_S < 1 or FPM_IDLE_BURST_REQUESTS < 1:
+        raise SystemExit("PHP-FPM idle timeout must be positive, margin at least one second, and burst requests positive")
     started_at = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     panel = Panel()
@@ -1091,10 +1122,14 @@ def main():
         raise SystemExit(f"representative database-backed PHP check failed before scale-out: root={static_docroot!r}, probe={database_probe_path!r}, HTTP {database_status} {database_detail[:500]}")
     log(f"representative PHP/database write-read passed ({database_engine}) before scale-out")
 
+    boundary_site = f"cap-{SITES - 1:03d}"
+    boundary_docroot = static_docroot if boundary_site == "cap-000" else None
     for index in range(1, SITES):
         name = f"cap-{index:03d}"
         domain = f"{name}.localhost"
-        create_site(panel, name, domain)
+        document_root = create_site(panel, name, domain)
+        if name == boundary_site:
+            boundary_docroot = document_root
         domains.append(domain)
         if (index + 1) % 25 == 0:
             log(f"created {index + 1}/{SITES} sites")
@@ -1126,6 +1161,45 @@ def main():
     if unserved:
         raise SystemExit(f"{len(unserved)} of {len(domains)} domains are not served: {unserved[:5]}")
     log(f"all {len(domains)} domains answered")
+    if not boundary_docroot:
+        raise SystemExit(f"the dedicated idle-boundary site {boundary_site} has no document root")
+    boundary_domain = f"{boundary_site}.localhost"
+    boundary_domains = {boundary_domain}
+    boundary_domains.update(domain for name, domain in aliases if name == boundary_site)
+    traffic_domains = [domain for domain in domains if domain not in boundary_domains]
+    if not traffic_domains:
+        raise SystemExit("no domains remain for ordinary site traffic after reserving the idle-boundary site")
+    boundary_database_name = "cap_idle_probe"
+    boundary_database_user = "cap_idle_probe"
+    boundary_database_password = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
+    boundary_status, boundary_result = panel.call("POST", "/api/databases", {
+        "name": boundary_database_name, "user": boundary_database_user,
+        "site": boundary_site, "password": boundary_database_password,
+    })
+    if boundary_status != 201:
+        raise SystemExit(f"provision idle-boundary database: HTTP {boundary_status} {boundary_result!r}")
+    boundary_probe_path = os.path.join(boundary_docroot, "stepanel-idle-boundary-db.php")
+    boundary_owner = os.stat(boundary_docroot)
+    create_capacity_database_probe(
+        boundary_probe_path,
+        capacity_database_probe_source(
+            database_engine, boundary_database_name, boundary_database_user,
+            boundary_database_password, site=boundary_site),
+        boundary_owner.st_uid, boundary_owner.st_gid,
+    )
+    restore_selinux_context(boundary_probe_path)
+    if not os.path.isfile(boundary_probe_path) or os.path.islink(boundary_probe_path):
+        raise SystemExit(f"idle-boundary database PHP probe was not created safely: {boundary_probe_path}")
+    boundary_status, _, boundary_detail, _ = site_get(
+        boundary_domain, "/stepanel-idle-boundary-db.php?initialize=1")
+    boundary_initial = parse_capacity_database_response(
+        boundary_status, boundary_detail, boundary_site)
+    if not boundary_initial or boundary_initial["writes"] != 1:
+        raise SystemExit(
+            f"idle-boundary database-backed PHP fixture failed before measurement: "
+            f"HTTP {boundary_status} {boundary_detail[:300]}"
+        )
+    log(f"reserved {boundary_site} and validated its database-backed PHP response for idle-boundary probes")
     database_status, _, database_detail, _ = site_get(
         database_domain, "/stepanel-capacity-db.php?initialize=1")
     initial_database_response = parse_capacity_database_response(
@@ -1192,7 +1266,7 @@ def main():
 
     def site_client():
         while not stop.is_set():
-            domain = random.choice(domains)
+            domain = random.choice(traffic_domains)
             status, seconds, detail, timings = site_get(domain)
             if not 200 <= status < 400 or seconds >= 1:
                 with lock:
@@ -1306,6 +1380,23 @@ def main():
         session.login(username, password, secret, fresh_window=False)
         customer_sessions.append((username, session))
 
+    boundary_status, _, boundary_detail, _ = site_get(
+        boundary_domain, "/stepanel-idle-boundary-db.php")
+    boundary_pre_measure = parse_capacity_database_response(
+        boundary_status, boundary_detail, boundary_site)
+    if not boundary_pre_measure or boundary_pre_measure["writes"] != boundary_initial["writes"] + 1:
+        raise SystemExit(
+            f"idle-boundary PHP/database warm-up failed before measurement: "
+            f"HTTP {boundary_status} {boundary_detail[:300]}"
+        )
+    boundary_warm_at = time.monotonic()
+    boundary_schedule = idle_boundary_schedule(DURATION)
+    if not boundary_schedule:
+        raise SystemExit(
+            f"capacity duration {DURATION}s is too short for an idle-boundary probe "
+            f"after the {FPM_IDLE_TIMEOUT_S}s PHP-FPM idle timeout"
+        )
+
     def customer_probe(username, session):
         owned = account_plan[username]
         while not stop.is_set():
@@ -1329,12 +1420,55 @@ def main():
                                                    "path": path, "difference": violation})
             stop.wait(1)
 
+    idle_boundary_results = []
+
+    def idle_boundary_probe():
+        last_completion = boundary_warm_at
+        expected_writes = boundary_pre_measure["writes"] + 1
+        interval = FPM_IDLE_TIMEOUT_S + FPM_IDLE_MARGIN_S
+        for cycle in range(1, len(boundary_schedule) + 1):
+            if stop.wait(interval):
+                return
+            for request_index in range(FPM_IDLE_BURST_REQUESTS + 1):
+                request_started = time.monotonic()
+                status, seconds, detail, _timings = site_get(
+                    boundary_domain, "/stepanel-idle-boundary-db.php")
+                response = parse_capacity_database_response(
+                    status, detail, boundary_site)
+                expected = expected_writes
+                error = None
+                if not 200 <= status < 300:
+                    error = f"HTTP {status}: {detail[:300]}"
+                elif response is None:
+                    error = f"invalid database-backed response: {detail[:300]}"
+                elif response["writes"] != expected:
+                    error = (f"expected committed write counter {expected}, "
+                             f"got {response['writes']}")
+                if response is not None and response["writes"] == expected:
+                    expected_writes += 1
+                completed = time.monotonic()
+                record = {
+                    "cycle": cycle,
+                    "kind": "idle_boundary" if request_index == 0 else "warm_burst",
+                    "burst_index": request_index,
+                    "idle_s": round(request_started - last_completion, 3) if request_index == 0 else 0,
+                    "status": status,
+                    "latency_ms": round(seconds * 1000, 1),
+                    "expected_writes": expected,
+                    "observed_writes": response.get("writes") if response else None,
+                    "error": error,
+                }
+                with lock:
+                    idle_boundary_results.append(record)
+                last_completion = completed
+
     threads = [threading.Thread(target=site_client, daemon=True) for _ in range(CLIENTS)]
     threads.extend(threading.Thread(target=database_client, daemon=True)
                    for _ in range(DATABASE_CLIENTS))
     threads.extend(threading.Thread(target=customer_probe, args=probe, daemon=True) for probe in customer_sessions)
     threads.append(threading.Thread(target=admin_probe, daemon=True))
     threads.append(threading.Thread(target=static_probe, daemon=True))
+    threads.append(threading.Thread(target=idle_boundary_probe, daemon=True))
     restart = {"started": None, "ready": None, "error": None}
 
     def restart_under_load():
@@ -1485,6 +1619,13 @@ def main():
             phases[key.removesuffix("_s")] = summarize(measured)
         return phases
 
+    boundary_errors = [record for record in idle_boundary_results if record["error"]]
+    boundary_completed_cycles = len({record["cycle"] for record in idle_boundary_results})
+    cold_boundary_results = [record for record in idle_boundary_results
+                             if record["kind"] == "idle_boundary"]
+    warm_boundary_results = [record for record in idle_boundary_results
+                             if record["kind"] == "warm_burst"]
+
     report = {
         "profile": PROFILE, "sites": SITES, "domains": len(domains), "accounts": len(account_plan),
         "customer_probes": len(customer_sessions), "duration_s": DURATION, "site_clients": CLIENTS,
@@ -1531,6 +1672,22 @@ def main():
             "status_counts": dict(sorted(Counter(status for (_, status, _)
                                                   in database_results).items())),
             "error_samples": database_failures,
+        },
+        "php_fpm_idle_boundary": {
+            "site": boundary_site,
+            "domain": boundary_domain,
+            "database": boundary_database_name,
+            "idle_timeout_s": FPM_IDLE_TIMEOUT_S,
+            "margin_s": FPM_IDLE_MARGIN_S,
+            "burst_requests_after_cold_start": FPM_IDLE_BURST_REQUESTS,
+            "planned_cycles": len(boundary_schedule),
+            "completed_cycles": boundary_completed_cycles,
+            "errors": len(boundary_errors),
+            "idle_duration_s": summarize_seconds([record["idle_s"] for record in cold_boundary_results]),
+            "cold_start_latency_ms": summarize([record["latency_ms"] / 1000 for record in cold_boundary_results]),
+            "warm_burst_latency_ms": summarize([record["latency_ms"] / 1000 for record in warm_boundary_results]),
+            "error_samples": boundary_errors[:25],
+            "requests": idle_boundary_results,
         },
         "admin": {path: {
             "errors": sum(1 for (_, status, _) in results if not 200 <= status < 400),
@@ -1693,6 +1850,16 @@ def main():
         print(f"- t={failure['t']}s HTTP {failure['status']}: {failure['detail'][:200]}")
     for failure in isolation_failures[:20]:
         print(f"- t={failure['t']}s {failure['account']} {failure['path']}: {failure['difference']}")
+    boundary_report = report["php_fpm_idle_boundary"]
+    print(f"\nPHP-FPM idle-boundary database probe: {boundary_report['site']} at "
+          f"{boundary_report['idle_timeout_s']}s + {boundary_report['margin_s']}s; "
+          f"{boundary_report['completed_cycles']}/{boundary_report['planned_cycles']} cold-start cycles, "
+          f"{boundary_report['errors']} failed or misidentified responses.")
+    print(f"Cold-start latency ms: {boundary_report['cold_start_latency_ms']}; "
+          f"warm burst latency ms: {boundary_report['warm_burst_latency_ms']}; "
+          f"observed idle s: {boundary_report['idle_duration_s']}.")
+    for failure in boundary_errors[:20]:
+        print(f"- cycle {failure['cycle']} {failure['kind']} HTTP {failure['status']}: {failure['error']}")
     if customer_failures:
         print("\n| Customer failure at s | Account | Path | Status | Detail |")
         print("| ---: | --- | --- | ---: | --- |")
@@ -1714,6 +1881,7 @@ def main():
     failed = (report["site_requests"]["errors"] or admin_errors or customer_errors or isolation_failures
               or database_report["errors_outside_restart_window"]
               or database_report["confirmed_committed_writes"] < 1
+              or boundary_errors or boundary_completed_cycles != len(boundary_schedule)
               or any(j["state"] != "completed" for j in report["heavy_operations"])
               or restart_report["error"] or scheduled_problems)
     sys.exit(1 if failed else 0)
