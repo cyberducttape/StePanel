@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 19:57 UTC):** `main` is at
+**Latest hosted evidence snapshot (2026-12-26 20:05 UTC):** `main` is at
 `c4b0bbda` after PR #162 documented the conditional-write API contract.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
@@ -28,16 +28,21 @@ passed on `4079019e`; these are product-code-equivalent to `10d62e63` but not
 exact-head runs. The ext4 artifact shows five simultaneous account ensures
 succeeded, with lock waits up to 26.9 seconds.
 
-On `10d62e63`, CodeQL passed in
-[51997104205](https://github.com/cyberducttape/StePanel/actions/runs/51997104205)
-with zero open code-scanning alerts. CI integration
-[51997104268](https://github.com/cyberducttape/StePanel/actions/runs/51997104268)
-and installation smoke
+On `c4b0bbda`, CodeQL passed in
+[52000317885](https://github.com/cyberducttape/StePanel/actions/runs/52000317885)
+with zero open code-scanning alerts, and documentation passed in
+[52000317810](https://github.com/cyberducttape/StePanel/actions/runs/52000317810).
+CI integration
+[52000317840](https://github.com/cyberducttape/StePanel/actions/runs/52000317840)
+was still running. The Ubuntu 24.04/Caddy installed-host smoke
 [51997104167](https://github.com/cyberducttape/StePanel/actions/runs/51997104167)
-were still in progress at this snapshot; UI E2E had passed. PR #161's full CI
-and CodeQL checks subsequently passed. A fresh exact-source release evidence run
-[51997139324](https://github.com/cyberducttape/StePanel/actions/runs/51997139324)
-was pending.
+completed successfully on product source `10d62e63`: 22 SIGKILL interruptions
+and two completed account operations recovered, simultaneous account ensures
+passed, and the installed WordPress HTTPS/database recovery proof reported
+6,107 ms RTO. This was one recovery iteration in a disposable container; it
+does not provide project-quota, nftables, or `+BPF_FRAMEWORK` evidence. Exact
+source release evidence [52000847022](https://github.com/cyberducttape/StePanel/actions/runs/52000847022)
+still recorded NO-GO, with 18 of 22 P0 gates incomplete.
 
 The XFS quota run
 [51987730378](https://github.com/cyberducttape/StePanel/actions/runs/51987730378)
@@ -55,14 +60,15 @@ failed before scale-out because Apache's valid chunked JSON response was not dec
 chunked-transfer decoding and a regression test; local capacity-profile tests
 passed 44/44. Its replacement small Apache run
 [51999734115](https://github.com/cyberducttape/StePanel/actions/runs/51999734115)
-is running on `e9c90d7e`. That small profile is a protocol precheck, not
+is still running on `e9c90d7e`. That small profile is a protocol precheck, not
 500-site capacity certification. PR #159 was updated to include current main
-at `9a15576f`; its CI and CodeQL checks are running.
+at `9a15576f`; its test and UI checks passed, CodeQL passed, and race tests
+were still running.
 
 PR #162 merged as `c4b0bbda`. The effective main ruleset requires `test`,
-`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`; exact-main checks for
-`c4b0bbda` are queued. The XFS quota, Caddy capacity, and exact-main
-installation jobs remain active, so none is counted as a pass here.
+`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`; exact-main race and UI
+checks were still running. The XFS quota and Caddy capacity jobs remain active,
+so neither is counted as a pass here.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free

@@ -11,10 +11,14 @@ repeat details kept elsewhere.
 The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `c4b0bbda`; exact-main CI, CodeQL, and
-documentation checks are queued. The exact-main installation smoke on
-`10d62e63` is still running. The XFS quota and Caddy 500-site capacity jobs
-are also running on code-equivalent source `4079019e`. The first Apache
+The current `main` commit is `c4b0bbda`; its CodeQL and documentation checks
+passed, while CI integration is still running. The Ubuntu 24.04/Caddy
+installed-host smoke on product source `10d62e63` passed one recovery
+iteration, including 22 SIGKILL account interruptions, concurrent account
+operations, and a WordPress HTTPS/database recovery proof (6,107 ms RTO).
+That disposable container did not provide project-quota, nftables, or
+`+BPF_FRAMEWORK` evidence. The XFS quota and Caddy 500-site capacity jobs are
+still running on code-equivalent source `4079019e`. The first Apache
 500-site attempts stopped before scale-out: the first used HTTPS against the
 lab's HTTP-only Apache setup, and the next exposed a profiler bug decoding
 Apache's chunked JSON response. PR #159 fixes the parser and has a replacement
