@@ -68,10 +68,13 @@ backups. The 60-second PHP-FPM idle-boundary probe passed 9/9 cycles and all
 54 database-backed responses. 3,697 database-backed writes were confirmed,
 with no errors outside the panel restart window. Under the deliberate restart,
 readiness returned in 3.3 seconds; 16 admin and 12 customer probes failed
-inside that restart window. Minimum reported available memory was 6,252 MiB,
-and runtime sampling found all 504 expected pools with no saturated pool or
-listen queue. This is one Caddy run on an older product source, not a repeat
-or exact-current-head certification. The first Apache
+inside that restart window. Minimum reported available memory was 6,252 MiB;
+`systemd-cgtop` sampled the PHP-FPM service at about 1.7 GiB with 617 children.
+The report's summed per-process RSS is not unique memory use because shared
+mappings are counted in multiple processes. Runtime sampling found all 504
+expected pools with no saturated pool or listen queue. This is one Caddy run
+on an older product source, not a repeat or exact-current-head certification.
+The first Apache
 500-site harness run
 [51990306029](https://github.com/cyberducttape/StePanel/actions/runs/51990306029)
 failed its representative-site precheck because it used HTTPS on port 443
@@ -133,8 +136,10 @@ open.
 - **SP-003, PHP-FPM scalability — partially validated, still open.** The
   500-site Caddy KVM run `51986255349` passed one ten-minute profile: 68,491
   site requests, zero failures, 9/9 idle-boundary cycles, and no saturated
-  pools. Available memory stayed at or above 6,252 MiB. This is one run on
-  source `4079019e`, not repeated evidence or a current-head run. The 100-site
+  pools. Available memory stayed at or above 6,252 MiB; the PHP-FPM service
+  cgroup peaked at about 1.7 GiB with 617 children. The summed per-process RSS
+  metric overcounts shared mappings and is not unique memory use. This is one
+  run on source `4079019e`, not repeated evidence or a current-head run. The 100-site
   Apache run `52006258895` is active and the 250-site Apache run `52009590239`
   is queued. Repeat 500-site runs and the full Apache scale profile are still
   required before closing this gate.

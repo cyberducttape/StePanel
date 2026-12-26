@@ -27,9 +27,11 @@ That disposable container did not provide project-quota, nftables, or
 checks. The Caddy 500-site capacity run on `4079019e` has now passed one
 ten-minute measured interval: 68,491 site requests with no failures, 9/9
 PHP-FPM idle-boundary cycles, and no saturated pools. Minimum reported
-available memory was 6,252 MiB. Panel restart recovered readiness in 3.3
-seconds; admin and customer probes failed only inside that deliberate restart
-window. Repeated/current-head validation remains open.
+available memory was 6,252 MiB; `systemd-cgtop` sampled the PHP-FPM cgroup at
+about 1.7 GiB with 617 children. Summed per-process RSS counts shared pages
+multiple times and is not unique memory use. Panel restart recovered
+readiness in 3.3 seconds; admin and customer probes failed only inside that
+deliberate restart window. Repeated/current-head validation remains open.
 The first Apache 500-site attempts stopped before scale-out: the first used
 HTTPS against the lab's HTTP-only Apache setup. The next exposed a profiler
 bug decoding Apache's chunked JSON response. PR #159 fixed the parser and
