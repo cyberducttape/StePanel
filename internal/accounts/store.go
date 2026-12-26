@@ -492,17 +492,6 @@ func (s *Store) TenantSuspensionCheck(ctx context.Context, queryer sqliteutil.Qu
 	return tenantSuspended, err
 }
 
-// suspensionState reads the suspension flag and tenant of one durable
-// account row without decoding the rest of the account.
-func (s *Store) suspensionState(username string) (suspended bool, tenantID string, ok bool) {
-	return s.suspensionStateWithQuery(context.Background(), s.db, username)
-}
-
-func (s *Store) suspensionStateWithQuery(ctx context.Context, queryer sqliteutil.QueryRower, username string) (suspended bool, tenantID string, ok bool) {
-	suspended, tenantID, err := s.readSuspensionState(ctx, queryer, username)
-	return suspended, tenantID, err == nil
-}
-
 func (s *Store) readSuspensionState(ctx context.Context, queryer sqliteutil.QueryRower, username string) (suspended bool, tenantID string, err error) {
 	if queryer == nil {
 		return false, "", errors.New("account suspension query is unavailable")
