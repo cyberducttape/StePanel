@@ -24,23 +24,24 @@ import (
 // StePanel. Keeping the counters in-process makes the control plane observable
 // even in minimal installations without a metrics SDK or sidecar.
 type Metrics struct {
-	restoresStarted     atomic.Uint64
-	restoresCompleted   atomic.Uint64
-	restoresFailed      atomic.Uint64
-	activeRestores      atomic.Int64
-	httpRequests        atomic.Uint64
-	httpErrors          atomic.Uint64
-	httpDurationNanos   atomic.Uint64
-	httpStatus          [6]atomic.Uint64
-	httpDurationBuckets [12]atomic.Uint64
-	stateErrors         [5]atomic.Uint64
-	sqliteBusyErrors    atomic.Uint64
-	uploadsStaged       atomic.Uint64
-	uploadBytes         atomic.Uint64
-	uploadRejections    [len(uploadRejectReasons)]atomic.Uint64
-	streamsOpened       atomic.Uint64
-	streamsRejected     atomic.Uint64
-	activeStreams       atomic.Int64
+	restoresStarted      atomic.Uint64
+	restoresCompleted    atomic.Uint64
+	restoresFailed       atomic.Uint64
+	activeRestores       atomic.Int64
+	httpRequests         atomic.Uint64
+	httpErrors           atomic.Uint64
+	httpDurationNanos    atomic.Uint64
+	httpStatus           [6]atomic.Uint64
+	httpDurationBuckets  [12]atomic.Uint64
+	stateErrors          [5]atomic.Uint64
+	sqliteBusyErrors     atomic.Uint64
+	uploadsStaged        atomic.Uint64
+	uploadBytes          atomic.Uint64
+	uploadRejections     [len(uploadRejectReasons)]atomic.Uint64
+	oauthLimitRejections [len(oauthLimitReasons)]atomic.Uint64
+	streamsOpened        atomic.Uint64
+	streamsRejected      atomic.Uint64
+	activeStreams        atomic.Int64
 	// Visitor-confirmation reconciliation (domain_visitor_reconciler.go).
 	visitorSweepRoutes        atomic.Int64
 	visitorSweepDurationNanos atomic.Int64
@@ -118,6 +119,21 @@ const (
 )
 
 var uploadRejectReasons = [...]string{"capacity", "too_large", "stalled", "length_required", "invalid", "internal"}
+var oauthLimitReasons = [...]string{"source", "client_source", "inflight"}
+
+// ObserveOAuthLimitRejection records a bounded-label OAuth authorization
+// admission rejection.
+func (m *Metrics) ObserveOAuthLimitRejection(reason string) {
+	if m == nil {
+		return
+	}
+	for i, candidate := range oauthLimitReasons {
+		if reason == candidate {
+			m.oauthLimitRejections[i].Add(1)
+			return
+		}
+	}
+}
 
 var httpDurationBounds = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 var stateMetricCategories = [...]string{"temporary", "persistence", "corruption", "cleanup", "unsupported"}
@@ -274,6 +290,11 @@ func (m *Metrics) Write(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "# TYPE stepanel_upload_rejections_total counter")
 	for i, reason := range uploadRejectReasons {
 		_, _ = fmt.Fprintf(w, "stepanel_upload_rejections_total{reason=\"%s\"} %d\n", reason, m.uploadRejections[i].Load())
+	}
+	_, _ = fmt.Fprintln(w, "# HELP stepanel_oauth_authorization_rejections_total OAuth authorization requests refused by admission controls, by bounded reason")
+	_, _ = fmt.Fprintln(w, "# TYPE stepanel_oauth_authorization_rejections_total counter")
+	for i, reason := range oauthLimitReasons {
+		_, _ = fmt.Fprintf(w, "stepanel_oauth_authorization_rejections_total{reason=\"%s\"} %d\n", reason, m.oauthLimitRejections[i].Load())
 	}
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_event_streams_opened_total Server-sent event streams accepted\n# TYPE stepanel_event_streams_opened_total counter\nstepanel_event_streams_opened_total %d\n", m.streamsOpened.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_event_streams_rejected_total Server-sent event streams refused by concurrency limits\n# TYPE stepanel_event_streams_rejected_total counter\nstepanel_event_streams_rejected_total %d\n", m.streamsRejected.Load())

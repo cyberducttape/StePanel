@@ -28,6 +28,36 @@ type Limiter struct {
 	window  time.Duration
 }
 
+// ConcurrencyGate bounds simultaneous work without assigning one caller's
+// successful requests a share of a host-wide time-window budget.
+type ConcurrencyGate struct {
+	active chan struct{}
+}
+
+// NewConcurrencyGate creates a non-queueing gate with the given capacity.
+func NewConcurrencyGate(capacity int) *ConcurrencyGate {
+	if capacity <= 0 {
+		capacity = 1
+	}
+	return &ConcurrencyGate{active: make(chan struct{}, capacity)}
+}
+
+// TryAcquire admits work while capacity remains. Call Release exactly once
+// after every successful acquisition.
+func (g *ConcurrencyGate) TryAcquire() bool {
+	select {
+	case g.active <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// Release returns one acquired slot to the gate.
+func (g *ConcurrencyGate) Release() {
+	<-g.active
+}
+
 const maxKeys = 10_000
 
 const (
