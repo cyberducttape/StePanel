@@ -40,8 +40,10 @@ validation passed; that precheck is not 500-site capacity certification.
 PR #164 merged as `de5f7015` after its test, UI, docs, CodeQL, Go analysis, and
 race checks passed. It adds optional 100- and 250-site capacity runs and
 strengthens concurrent quota free-space validation. The 100-site Apache KVM
-run is active, 250-site Apache is queued, and a repeat 500-site Caddy run is
-active on product-code-equivalent commits. See the
+profile passed with 2.89 million site requests and zero failures, 4,457
+confirmed database writes with no errors, and 9/9 idle-boundary cycles. Its
+500-site Caddy repeat is active; 250-site Apache is active and 500-site Apache
+is queued. See the
 [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
 and limits. Production remains **NO-GO**.
 
