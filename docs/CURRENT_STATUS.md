@@ -11,7 +11,7 @@ repeat details kept elsewhere.
 The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `d44e8706`. PR #159's code tree passed required
+The current `main` commit is `9646fe5b`. PR #159's code tree passed required
 test, CodeQL, race, and UI checks before merge. CI integration on parent
 `c4b0bbda` failed on a wall-clock-sensitive notification retry assertion.
 PR #163 rounds retry deadlines up and removes the test's live-clock race; its
@@ -24,15 +24,21 @@ operations, and a WordPress HTTPS/database recovery proof (6,107 ms RTO).
 That disposable container did not provide project-quota, nftables, or
 `+BPF_FRAMEWORK` evidence. The XFS quota job passed on code-equivalent source
 `4079019e`, including concurrent ENOSPC attribution and account lifecycle
-checks. The Caddy 500-site capacity job is still running on that source.
+checks. The Caddy 500-site capacity run on `4079019e` has now passed one
+ten-minute measured interval: 68,491 site requests with no failures, 9/9
+PHP-FPM idle-boundary cycles, and no saturated pools. Minimum reported
+available memory was 6,252 MiB. Panel restart recovered readiness in 3.3
+seconds; admin and customer probes failed only inside that deliberate restart
+window. Repeated/current-head validation remains open.
 The first Apache 500-site attempts stopped before scale-out: the first used
 HTTPS against the lab's HTTP-only Apache setup. The next exposed a profiler
 bug decoding Apache's chunked JSON response. PR #159 fixed the parser and
 merged after all required checks passed. Its replacement small Apache
 validation passed; that precheck is not 500-site capacity certification.
-PR #164 adds optional 100- and 250-site capacity runs. Its test, UI, docs, and
-CodeQL checks passed; its race check is running. The KVM runs at those
-intermediate sizes have not run yet. See the
+PR #164 adds optional 100- and 250-site capacity runs and strengthens
+concurrent quota free-space validation. Its current head is running required
+checks. A 100-site Apache KVM run is active and a 250-site Apache run is
+queued. See the
 [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
 and limits. Production remains **NO-GO**.
 
