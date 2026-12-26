@@ -155,11 +155,10 @@ certified.
 **Current-main hosted runs (2026-12-26 23:10 UTC):** `main` is at `953d8a45`.
 The exact-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
-passed all six hosts. The exact-
-source N-1 matrix
+passed all six hosts. The exact-source N-1 matrix
 [52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
-has seven of eight cases passed; its final v0.7.0 Apache QEMU guest case is
-active. The recovery cohort
+passed all eight v0.6.0/v0.7.0 container and QEMU cases, including interrupted
+filesystem migration and guest-loss recovery. The recovery cohort
 [52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
 has all six host jobs active in its first repetition. Fresh quota runs on
 product-code-equivalent source
@@ -171,8 +170,8 @@ The default Ubuntu 24.04/Caddy installed-host smoke
 [52013244524](https://github.com/cyberducttape/StePanel/actions/runs/52013244524)
 passed account interruption and concurrency, application lifecycle, and one
 recovery iteration. Its container did not provide project-quota, nftables, or
-`+BPF_FRAMEWORK` evidence. The N-1, quota, and repeated recovery runs remain
-in progress and do not yet close their corresponding gates.
+`+BPF_FRAMEWORK` evidence. The quota and repeated recovery runs remain in
+progress and do not yet close their corresponding gates.
 
 **SP-001–SP-007 audit update (2026-12-26):** The concurrent quota test now
 passes the filesystem type to each writer, distinguishes `EDQUOT` from XFS

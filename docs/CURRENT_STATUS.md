@@ -55,9 +55,10 @@ passed its account interruption/concurrency checks, application lifecycle,
 and one recovery-matrix iteration. Its disposable container did not provide
 project-quota, nftables, or `+BPF_FRAMEWORK` evidence. The exact-current-main
 six-host install matrix [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
-passed all six hosts. The N-1 matrix
+passed all six hosts. The exact-source N-1 matrix
 [52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
-has seven of eight cases passed, with the final v0.7.0 QEMU case still active.
+passed all eight v0.6.0/v0.7.0 container and QEMU cases, including guest-loss
+filesystem migration.
 The 20-repeat recovery cohort
 [52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
 has all six host jobs active in its first repetition. Fresh ext4 and XFS quota runs
