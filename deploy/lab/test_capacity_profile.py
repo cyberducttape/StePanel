@@ -27,6 +27,9 @@ class FakeTLS:
     def __exit__(self, *_args):
         return None
 
+    def close(self):
+        pass
+
     def sendall(self, _data):
         pass
 
@@ -47,11 +50,21 @@ class FakeContext:
 
 
 class FakeRaw:
+    def __init__(self, response=b""):
+        self.response = response
+
     def __enter__(self):
         return self
 
     def __exit__(self, *_args):
         return None
+
+    def sendall(self, _data):
+        pass
+
+    def recv(self, size):
+        chunk, self.response = self.response[:size], self.response[size:]
+        return chunk
 
 
 class CapacityProbeTest(unittest.TestCase):
@@ -422,6 +435,18 @@ class CapacityProbeTest(unittest.TestCase):
         self.assertGreaterEqual(timings["time_to_first_byte_s"], 0)
         self.assertGreaterEqual(timings["response_transfer_s"], 0)
         self.assertEqual(timings["failed_phase"], "")
+
+    def test_http_capacity_probe_skips_tls_and_uses_port_80(self):
+        response = FakeRaw(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        with patch.object(capacity_profile.socket, "create_connection", return_value=response) as connect:
+            status, _elapsed, _detail, timings = capacity_profile.site_get(
+                "example.localhost", scheme="http")
+        self.assertEqual(status, 200)
+        connect.assert_called_once_with(("127.0.0.1", 80), timeout=15)
+        self.assertEqual(timings["client_setup_s"], 0)
+        self.assertIsNone(timings["tls_handshake_s"])
+        self.assertGreaterEqual(timings["tcp_connect_s"], 0)
+        self.assertGreaterEqual(timings["time_to_first_byte_s"], 0)
 
     def test_slowest_site_samples_are_bounded_and_ranked(self):
         samples = []
