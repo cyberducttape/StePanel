@@ -232,8 +232,11 @@ func TestLimiterReleaseRefundsOneAttemptWithoutForgivingFailures(t *testing.T) {
 
 func TestConcurrencyGateBoundsAndReusesCapacity(t *testing.T) {
 	gate := NewConcurrencyGate(2)
-	if !gate.TryAcquire() || !gate.TryAcquire() {
-		t.Fatal("gate rejected work while capacity remained")
+	if !gate.TryAcquire() {
+		t.Fatal("gate rejected first request while capacity remained")
+	}
+	if !gate.TryAcquire() {
+		t.Fatal("gate rejected second request while capacity remained")
 	}
 	if gate.TryAcquire() {
 		t.Fatal("gate admitted work over its configured capacity")
