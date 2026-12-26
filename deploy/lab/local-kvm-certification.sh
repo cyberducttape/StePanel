@@ -365,8 +365,6 @@ if has_phase capacity; then
     # broker journals. Also record how large systemd has grown and what one
     # daemon-reload costs at this size.
     guest 'sudo journalctl -u stepanel.service -u stepanel-worker.service -u stepanel-root-broker.service --since "-30 min" --no-pager' > "$run_dir/capacity-journal.log" 2>&1 || true
-    web_unit=caddy
-    [[ $capacity_webserver != apache ]] || web_unit=httpd
     if [[ $capacity_webserver == caddy ]]; then
       guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl show caddy --property=ActiveState,SubState,MainPID,Result,NRestarts,MemoryCurrent,MemoryPeak,TasksCurrent,LimitNOFILE --no-pager || true; sudo journalctl -u caddy -b --since "-30 min" --no-pager -n 300 || true; sudo ss -lntp | grep -E ":(80|443|2019)( |$)" || true; curl --fail --silent --show-error --max-time 10 http://127.0.0.1:2019/config/apps/http/servers | python3 -c "import json,sys; data=json.load(sys.stdin); print({name:len(server.get(\"routes\", [])) for name,server in data.items()})" || true; sudo journalctl -k -b --since "-30 min" --no-pager | grep -Ei "oom|killed process|out of memory" || true' > "$run_dir/capacity-caddy-diagnostics.log" 2>&1 || true
     else
