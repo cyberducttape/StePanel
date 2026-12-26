@@ -229,3 +229,30 @@ func TestLimiterReleaseRefundsOneAttemptWithoutForgivingFailures(t *testing.T) {
 	}
 	limiter.Release("missing")
 }
+
+func TestConcurrencyGateBoundsAndReusesCapacity(t *testing.T) {
+	gate := NewConcurrencyGate(2)
+	if !gate.TryAcquire() || !gate.TryAcquire() {
+		t.Fatal("gate rejected work while capacity remained")
+	}
+	if gate.TryAcquire() {
+		t.Fatal("gate admitted work over its configured capacity")
+	}
+	gate.Release()
+	if !gate.TryAcquire() {
+		t.Fatal("released capacity was not reusable")
+	}
+	gate.Release()
+	gate.Release()
+}
+
+func TestConcurrencyGateUsesSafeCapacityForNonpositiveInput(t *testing.T) {
+	gate := NewConcurrencyGate(0)
+	if !gate.TryAcquire() {
+		t.Fatal("fallback gate rejected its first request")
+	}
+	if gate.TryAcquire() {
+		t.Fatal("fallback gate did not use a single-slot capacity")
+	}
+	gate.Release()
+}
