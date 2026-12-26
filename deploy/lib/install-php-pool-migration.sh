@@ -80,28 +80,58 @@ restore_early_php_pool_snapshots() {
   done
 }
 
+# Return 0 when a pool contains the StePanel ownership marker, 1 when it does
+# not, and 2 when the file could not be inspected. Callers must distinguish an
+# unreadable pool from an ordinary unmanaged pool before permitting package
+# scripts to restart PHP-FPM.
+install_php_pool_managed_marker() {
+  local pool_path=$1 grep_status
+  if grep -Fx '; Managed by StePanel. Manual changes will be replaced.' "$pool_path" >/dev/null; then
+    return 0
+  else
+    grep_status=$?
+  fi
+  if (( grep_status == 1 )); then
+    return 1
+  fi
+  echo "Could not inspect PHP-FPM pool ownership marker: $pool_path" >&2
+  return 2
+}
+
+# Return 0 when a pool contains a historical numeric boolean, 1 when it does
+# not, and 2 when the complete file could not be inspected.
+install_php_pool_has_legacy_boolean_flags() {
+  local pool_path=$1 grep_status
+  if grep -E '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path" >/dev/null; then
+    return 0
+  else
+    grep_status=$?
+  fi
+  if (( grep_status == 1 )); then
+    return 1
+  fi
+  echo "Could not inspect PHP-FPM boolean settings: $pool_path" >&2
+  return 2
+}
+
 install_php_pool_migrate_managed_settings() {
-  local pool_path=$1 parent temp cmp_status grep_status source_metadata staged_metadata source_context source_context_record staged_context staged_context_record
+  local pool_path=$1 parent temp cmp_status grep_status boolean_status source_metadata staged_metadata source_context source_context_record staged_context staged_context_record
   local idle_timeout_count idle_timeout_status pm_mode_count pm_mode_status needs_migration=0
   local -a sed_args=()
   INSTALL_PHP_POOL_SETTINGS_CHANGED=0
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Unsafe PHP-FPM pool path: $pool_path" >&2; return 1; }
-  if grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path"; then
+  if install_php_pool_managed_marker "$pool_path"; then
     :
   else
     grep_status=$?
     (( grep_status == 1 )) && return 0
-    echo "Could not inspect PHP-FPM pool ownership marker: $pool_path" >&2
     return 1
   fi
-  if grep -Eq '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path"; then
+  if install_php_pool_has_legacy_boolean_flags "$pool_path"; then
     needs_migration=1
   else
-    grep_status=$?
-    (( grep_status == 1 )) || {
-      echo "Could not inspect PHP-FPM boolean settings: $pool_path" >&2
-      return 1
-    }
+    boolean_status=$?
+    (( boolean_status == 1 )) || return 1
   fi
 
   if pm_mode_count=$(grep -Ec '^[[:space:]]*pm[[:space:]]*=[[:space:]]*ondemand[[:space:]]*$' "$pool_path"); then
@@ -262,9 +292,15 @@ install_php_pool_migrate_managed_settings() {
 # EARLY_PHP_POOL_VALIDATORS array are install.sh globals.
 # shellcheck disable=SC2034,SC2154
 migrate_managed_php_pool_file() {
-  local pool_path=$1 mode version validator
+  local pool_path=$1 mode version validator marker_status
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Refusing an unsafe StePanel PHP-FPM pool path: $pool_path" >&2; return 1; }
-  grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path" || return 0
+  if install_php_pool_managed_marker "$pool_path"; then
+    :
+  else
+    marker_status=$?
+    (( marker_status == 1 )) && return 0
+    return 1
+  fi
   mode=$(stat -c '%a' -- "$pool_path") || return 1
   [[ $(stat -c '%u' -- "$pool_path") == 0 && $(( 8#$mode & 022 )) == 0 ]] || {
     echo "Refusing to migrate an unsafe StePanel PHP-FPM pool: $pool_path" >&2

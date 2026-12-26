@@ -1252,15 +1252,24 @@ declare -a legacy_php_pool_boolean_targets=()
 for pool_path in /etc/php/*/fpm/pool.d/stepanel-*.conf /etc/php-fpm.d/stepanel-*.conf; do
   [[ -e $pool_path || -L $pool_path ]] || continue
   [[ -f $pool_path && ! -L $pool_path ]] || { echo "Refusing an unsafe StePanel PHP-FPM pool path: $pool_path" >&2; exit 1; }
-  grep -Fxq '; Managed by StePanel. Manual changes will be replaced.' "$pool_path" || continue
+  if install_php_pool_managed_marker "$pool_path"; then
+    :
+  else
+    pool_marker_status=$?
+    (( pool_marker_status == 1 )) && continue
+    exit 1
+  fi
   pool_mode=$(stat -c '%a' -- "$pool_path") || exit 1
   [[ $(stat -c '%u' -- "$pool_path") == 0 && $(( 8#$pool_mode & 022 )) == 0 ]] || {
     echo "Refusing to migrate an unsafe StePanel PHP-FPM pool: $pool_path" >&2
     exit 1
   }
-  if grep -Eq '^([[:space:]]*)php_admin_flag\[(display_errors|opcache\.enable)\][[:space:]]*=[[:space:]]*[01][[:space:]]*$' "$pool_path"; then
+  if install_php_pool_has_legacy_boolean_flags "$pool_path"; then
     legacy_php_pool_boolean_targets+=("$pool_path")
     managed_targets+=("$pool_path")
+  else
+    pool_boolean_status=$?
+    (( pool_boolean_status == 1 )) || exit 1
   fi
 done
 for fpm_unit in "${FPM_UNITS[@]}"; do

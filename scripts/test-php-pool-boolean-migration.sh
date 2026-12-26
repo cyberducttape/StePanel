@@ -137,6 +137,39 @@ EOF
   fi
 done
 
+# Marker inspection has a three-state contract: an ordinary absent marker is
+# unmanaged, while an I/O/command error is unknown and must fail closed.
+candidate="$work/marker-inspection-error.conf"
+printf '%s\n' '[stepanel-marker-error]' 'pm = ondemand' > "$candidate"
+status=0
+if PATH="$failbin:$PATH" FAIL_COMMAND=grep \
+    bash -c '. "$1"; install_php_pool_managed_marker "$2"' _ \
+    "$root/deploy/lib/install-php-pool-migration.sh" "$candidate" \
+    2>"$work/marker-inspection-error.log"; then
+  fail 'PHP-FPM marker inspection error was treated as an unmanaged pool'
+else
+  status=$?
+fi
+[[ $status == 2 ]] || fail "marker inspection error returned $status instead of the unknown state"
+grep -Fq 'Could not inspect PHP-FPM pool ownership marker' "$work/marker-inspection-error.log" ||
+  fail 'marker inspection error omitted actionable diagnostics'
+status=0
+if PATH="$failbin:$PATH" FAIL_COMMAND=grep \
+    bash -c '. "$1"; install_php_pool_has_legacy_boolean_flags "$2"' _ \
+    "$root/deploy/lib/install-php-pool-migration.sh" "$candidate" \
+    2>"$work/boolean-inspection-error.log"; then
+  fail 'PHP-FPM boolean inspection error was treated as no legacy setting'
+else
+  status=$?
+fi
+[[ $status == 2 ]] || fail "boolean inspection error returned $status instead of the unknown state"
+grep -Fq 'Could not inspect PHP-FPM boolean settings' "$work/boolean-inspection-error.log" ||
+  fail 'boolean inspection error omitted actionable diagnostics'
+grep -Fq 'install_php_pool_managed_marker "$pool_path"' "$root/install.sh" ||
+  fail 'installer bypasses fail-closed PHP-FPM marker inspection'
+grep -Fq 'install_php_pool_has_legacy_boolean_flags "$pool_path"' "$root/install.sh" ||
+  fail 'installer bypasses fail-closed PHP-FPM setting inspection'
+
 # A failed directory sync happens after rename: report the uncertain durability
 # and expose that the semantic-preserving replacement has already occurred.
 candidate="$work/failure-parent-sync.conf"
