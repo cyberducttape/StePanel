@@ -65,6 +65,7 @@ TOTP_SECRET = os.environ.get("STEPANEL_ADMIN_TOTP_SECRET", "")
 PROFILES = {"small": 25, "node": 150, "large": 500}
 PROFILE = os.environ.get("CAPACITY_PROFILE", "small")
 WEB_SERVER = os.environ.get("CAPACITY_WEBSERVER", "caddy")
+SITE_SCHEME = "http" if WEB_SERVER == "apache" else "https"
 SITES = int(os.environ.get("CAPACITY_SITES", PROFILES.get(PROFILE, 25)))
 DURATION = int(os.environ.get("CAPACITY_DURATION", "600"))
 CLIENTS = int(os.environ.get("CAPACITY_SITE_CLIENTS", "8"))
@@ -282,35 +283,47 @@ def failure_detail(body):
     return str(body)[:300]
 
 
-def site_get(domain, path="/"):
-    """GET a path and separate connection, TLS, first-byte, and body timings."""
+def site_get(domain, path="/", scheme=SITE_SCHEME):
+    """GET a path and separate connection, optional TLS, and response timings."""
+    if scheme not in ("http", "https"):
+        raise ValueError(f"unsupported capacity site scheme: {scheme}")
+    port = 80 if scheme == "http" else 443
     started = time.perf_counter()
     phase_started = started
-    phase = "client_setup"
+    phase = "tcp_connect"
     timings = {"tcp_connect_s": None, "tls_handshake_s": None,
                "time_to_first_byte_s": None, "response_transfer_s": None,
                "client_setup_s": None}
     captured = bytearray()
     try:
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        phase_started = time.perf_counter()
-        timings["client_setup_s"] = phase_started - started
+        context = None
+        if scheme == "https":
+            phase = "client_setup"
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            timings["client_setup_s"] = time.perf_counter() - started
+        else:
+            timings["client_setup_s"] = 0
         phase = "tcp_connect"
-        with socket.create_connection(("127.0.0.1", 443), timeout=15) as raw:
+        phase_started = time.perf_counter()
+        with socket.create_connection(("127.0.0.1", port), timeout=15) as raw:
             connected = time.perf_counter()
             timings["tcp_connect_s"] = connected - phase_started
-            phase = "tls_handshake"
-            phase_started = time.perf_counter()
-            with context.wrap_socket(raw, server_hostname=domain) as tls:
+            connection = raw
+            request_started = connected
+            if scheme == "https":
+                phase = "tls_handshake"
+                phase_started = connected
+                connection = context.wrap_socket(raw, server_hostname=domain)
                 request_started = time.perf_counter()
                 timings["tls_handshake_s"] = request_started - phase_started
-                phase = "server_response"
-                phase_started = request_started
-                tls.sendall(f"GET {path} HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n".encode())
+            phase = "server_response"
+            phase_started = request_started
+            try:
+                connection.sendall(f"GET {path} HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n".encode())
                 while len(captured) < 4096 and b"\r\n" not in captured:
-                    chunk = tls.recv(4096 - len(captured))
+                    chunk = connection.recv(4096 - len(captured))
                     if not chunk:
                         break
                     if timings["time_to_first_byte_s"] is None:
@@ -320,7 +333,7 @@ def site_get(domain, path="/"):
                         phase_started = first_byte
                     captured.extend(chunk)
                 while len(captured) < 1024:
-                    chunk = tls.recv(min(65536, 1024 - len(captured)))
+                    chunk = connection.recv(min(65536, 1024 - len(captured)))
                     if not chunk:
                         break
                     if timings["time_to_first_byte_s"] is None:
@@ -329,11 +342,14 @@ def site_get(domain, path="/"):
                         phase = "response_transfer"
                         phase_started = first_byte
                     captured.extend(chunk)
-                for _ in iter(lambda: tls.recv(65536), b""):
+                for _ in iter(lambda: connection.recv(65536), b""):
                     pass
                 if timings["time_to_first_byte_s"] is None:
                     timings["time_to_first_byte_s"] = time.perf_counter() - request_started
                 timings["response_transfer_s"] = time.perf_counter() - phase_started
+            finally:
+                if connection is not raw:
+                    connection.close()
         first_line = bytes(captured).split(b"\r\n", 1)[0]
         status = int(first_line.split(b" ", 2)[1])
         detail = bytes(captured).decode(errors="replace")[:512]
@@ -481,12 +497,46 @@ def restore_selinux_context(path, selinux_mount="/sys/fs/selinux",
         )
 
 
+def decode_chunked_body(body):
+    """Decode the HTTP/1.1 chunked transfer coding in a captured response."""
+    decoded = bytearray()
+    position = 0
+    while True:
+        line_end = body.find(b"\r\n", position)
+        if line_end < 0:
+            return None
+        size_text = body[position:line_end].split(b";", 1)[0].strip()
+        try:
+            size = int(size_text, 16)
+        except ValueError:
+            return None
+        position = line_end + 2
+        if size == 0:
+            return decoded.decode("utf-8")
+        chunk_end = position + size
+        if chunk_end + 2 > len(body) or body[chunk_end:chunk_end + 2] != b"\r\n":
+            return None
+        decoded.extend(body[position:chunk_end])
+        position = chunk_end + 2
+
+
 def parse_capacity_database_response(status, detail, expected_site=None):
     """Parse a successful DB-backed PHP response, rejecting false observations."""
     if not 200 <= status < 300:
         return None
     try:
-        _headers, body = detail.split("\r\n\r\n", 1)
+        header_block, body = detail.split("\r\n\r\n", 1)
+        headers = [line.partition(":") for line in header_block.split("\r\n")[1:]]
+        transfer_encoding = next(
+            (value.strip().lower() for name, separator, value in headers
+             if separator and name.strip().lower() == "transfer-encoding"),
+            "",
+        )
+        if "chunked" in [item.strip() for item in transfer_encoding.split(",")]:
+            decoded = decode_chunked_body(body.encode("utf-8", errors="replace"))
+            if decoded is None:
+                return None
+            body = decoded
         response = json.loads(body)
     except (ValueError, json.JSONDecodeError):
         return None
@@ -1630,7 +1680,8 @@ def main():
                              if record["kind"] == "warm_burst"]
 
     report = {
-        "profile": PROFILE, "web_server": WEB_SERVER, "sites": SITES,
+        "profile": PROFILE, "web_server": WEB_SERVER, "site_scheme": SITE_SCHEME,
+        "sites": SITES,
         "domains": len(domains), "accounts": len(account_plan),
         "customer_probes": len(customer_sessions), "duration_s": DURATION, "site_clients": CLIENTS,
         "heavy_mib": HEAVY_MIB, "started_utc": started_at, "setup_s": setup_seconds,
@@ -1751,7 +1802,7 @@ def main():
     with open(REPORT, "w") as handle:
         json.dump(report, handle, indent=2)
 
-    print(f"# Capacity profile `{PROFILE}` on `{WEB_SERVER}`: {SITES} sites, {len(domains)} domains, {len(account_plan)} customer accounts\n")
+    print(f"# Capacity profile `{PROFILE}` on `{WEB_SERVER}` over `{SITE_SCHEME.upper()}`: {SITES} sites, {len(domains)} domains, {len(account_plan)} customer accounts\n")
     print(f"Started {started_at} UTC; setup {setup_seconds}s; {DURATION}s measured with {CLIENTS} site clients; two {HEAVY_MIB} MiB backups started at {DURATION // 4}s.\n")
     print("| Traffic | Window | Requests | p50 ms | p95 ms | p99 ms | max ms | Errors |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
