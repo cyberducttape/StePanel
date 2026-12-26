@@ -87,6 +87,13 @@ def verify_concurrent_quota_rejection(
     allocated_bytes,
 ):
     """Prove concurrent write rejection came from the project hard limit."""
+    concurrent_requested_bytes = 2 * requested_bytes
+    if global_free_bytes < concurrent_requested_bytes:
+        raise ValueError(
+            f"filesystem had only {global_free_bytes} bytes free for two "
+            f"{requested_bytes}-byte writes ({concurrent_requested_bytes} bytes total); "
+            "physical space exhaustion could have rejected a writer"
+        )
     remaining = verify_xfs_enospc_is_project_quota_exhaustion(
         report,
         project_id,
