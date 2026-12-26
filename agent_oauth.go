@@ -357,19 +357,25 @@ func (a *App) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	clientIP := a.Auth.ClientIP(r)
 	if a.agentAuthorizeSourceLimiter != nil && !a.agentAuthorizeSourceLimiter.Allow(clientIP) {
+		a.Metrics.ObserveOAuthLimitRejection("source")
 		w.Header().Set("Retry-After", "60")
 		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts from this network; try again in a minute")
 		return
 	}
-	if a.agentAuthorizeClientLimiter != nil && clientID != "" && !a.agentAuthorizeClientLimiter.Allow(clientID) {
+	if a.agentAuthorizeClientLimiter != nil && clientID != "" && !a.agentAuthorizeClientLimiter.Allow(agentAuthorizationClientKey(clientID, clientIP)) {
+		a.Metrics.ObserveOAuthLimitRejection("client_source")
 		w.Header().Set("Retry-After", "60")
 		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts for this application; try again later")
 		return
 	}
-	if a.agentAuthorizeGlobalLimiter != nil && !a.agentAuthorizeGlobalLimiter.Allow("authorize:global") {
-		w.Header().Set("Retry-After", "60")
-		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "the connection service is busy; try again in a minute")
-		return
+	if a.agentAuthorizeGlobalGate != nil {
+		if !a.agentAuthorizeGlobalGate.TryAcquire() {
+			a.Metrics.ObserveOAuthLimitRejection("inflight")
+			w.Header().Set("Retry-After", "1")
+			writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the connection service is busy; retry in a moment")
+			return
+		}
+		defer a.agentAuthorizeGlobalGate.Release()
 	}
 	request, redirectCode, redirectDescription, userErr := a.parseAgentAuthorization(r, values)
 	if userErr != nil {
@@ -663,14 +669,20 @@ func (a *App) agentConnections(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// newAgentLimiters bounds registration, token, and authorization requests by
-// client and source while retaining a higher global ceiling for resource use.
-func newAgentLimiters() (registration, token, authorizeClient, authorizeSource, authorizeGlobal *authpolicy.Limiter) {
+func agentAuthorizationClientKey(clientID, sourceIP string) string {
+	return clientID + "\x00" + sourceIP
+}
+
+// newAgentLimiters bounds registration and token requests by source. OAuth
+// authorization applies generous per-source and per-client/source budgets and
+// a global in-flight gate so one burst cannot consume every customer's request
+// budget for the rest of the minute.
+func newAgentLimiters() (registration, token, authorizeClient, authorizeSource *authpolicy.Limiter, authorizeGate *authpolicy.ConcurrencyGate) {
 	return authpolicy.NewLimiterWithPolicy(20, time.Hour),
 		authpolicy.NewLimiterWithPolicy(120, time.Minute),
-		authpolicy.NewLimiterWithPolicy(20, time.Minute),
-		authpolicy.NewLimiterWithPolicy(60, time.Minute),
-		authpolicy.NewLimiterWithPolicy(600, time.Minute)
+		authpolicy.NewLimiterWithPolicy(120, time.Minute),
+		authpolicy.NewLimiterWithPolicy(600, time.Minute),
+		authpolicy.NewConcurrencyGate(32)
 }
 
 func newAgentClientMetadataFetcher() *oauth.MetadataFetcher {

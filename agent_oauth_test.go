@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	authpolicy "github.com/cyberducttape/StePanel/internal/auth"
 	"github.com/cyberducttape/StePanel/internal/oauth"
 	"github.com/cyberducttape/StePanel/internal/sqliteutil"
 )
@@ -117,13 +118,10 @@ func TestAgentAuthorizationCheapValidation(t *testing.T) {
 }
 
 func TestAgentAuthorizationRateLimitsIsolateSources(t *testing.T) {
-	_, _, clientLimiter, sourceLimiter, globalLimiter := newAgentLimiters()
-	for i := 0; i < 60; i++ {
+	_, _, clientLimiter, sourceLimiter, _ := newAgentLimiters()
+	for i := 0; i < 600; i++ {
 		if !sourceLimiter.Allow("198.51.100.10") {
 			t.Fatalf("source was limited after %d requests", i)
-		}
-		if !globalLimiter.Allow("authorize:global") {
-			t.Fatalf("global ceiling was reached after %d requests", i)
 		}
 	}
 	if sourceLimiter.Allow("198.51.100.10") {
@@ -132,13 +130,78 @@ func TestAgentAuthorizationRateLimitsIsolateSources(t *testing.T) {
 	if !sourceLimiter.Allow("198.51.100.11") {
 		t.Fatal("one source exhausted another source's budget")
 	}
-	for i := 0; i < 20; i++ {
-		if !clientLimiter.Allow("dynamic-client") {
+	for i := 0; i < 120; i++ {
+		if !clientLimiter.Allow(agentAuthorizationClientKey("dynamic-client", "198.51.100.10")) {
 			t.Fatalf("client was limited after %d requests", i)
 		}
 	}
-	if clientLimiter.Allow("dynamic-client") {
+	if clientLimiter.Allow(agentAuthorizationClientKey("dynamic-client", "198.51.100.10")) {
 		t.Fatal("client exceeded its authorization budget")
+	}
+}
+
+func TestAgentAuthorizationBudgetsKeepClientSourcesIndependent(t *testing.T) {
+	_, _, clientLimiter, sourceLimiter, _ := newAgentLimiters()
+	const source = "198.51.100.10"
+	firstClient := agentAuthorizationClientKey("shared-public-client", source)
+	secondClient := agentAuthorizationClientKey("shared-public-client", "198.51.100.11")
+
+	for i := 0; i < 120; i++ {
+		if !clientLimiter.Allow(firstClient) {
+			t.Fatalf("first source/client bucket was limited after %d requests", i)
+		}
+		if !sourceLimiter.Allow(source) {
+			t.Fatalf("source was limited after %d requests", i)
+		}
+	}
+	if clientLimiter.Allow(firstClient) {
+		t.Fatal("first source/client bucket exceeded its budget")
+	}
+	if !clientLimiter.Allow(secondClient) {
+		t.Fatal("one source/client bucket exhausted another source's budget")
+	}
+}
+
+func TestAgentAuthorizationGlobalGateReleasesCapacity(t *testing.T) {
+	gate := authpolicy.NewConcurrencyGate(2)
+	if !gate.TryAcquire() || !gate.TryAcquire() {
+		t.Fatal("gate rejected work while capacity remained")
+	}
+	if gate.TryAcquire() {
+		t.Fatal("gate exceeded its global in-flight capacity")
+	}
+	gate.Release()
+	if !gate.TryAcquire() {
+		t.Fatal("released gate capacity was not reusable")
+	}
+	gate.Release()
+	gate.Release()
+}
+
+func TestAgentAuthorizationReturnsRetryableOverloadWhenGlobalGateIsFull(t *testing.T) {
+	env := newAgentTestEnv(t)
+	gate := authpolicy.NewConcurrencyGate(1)
+	if !gate.TryAcquire() {
+		t.Fatal("could not occupy authorization gate")
+	}
+	env.app.agentAuthorizeGlobalGate = gate
+	_, challenge := pkcePair("gate-")
+	values := authorizeValues(claudeCodeClientID, "http://localhost:7778/callback", challenge, "stepanel:read")
+	request := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil)
+	response := env.do(request, false)
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "1" {
+		t.Fatalf("full gate response = %d, Retry-After %q: %s", response.Code, response.Header().Get("Retry-After"), response.Body)
+	}
+
+	gate.Release()
+	response = env.do(httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil), false)
+	if response.Code != http.StatusOK {
+		t.Fatalf("released gate response = %d: %s", response.Code, response.Body)
+	}
+	var metrics strings.Builder
+	env.app.Metrics.Write(&metrics)
+	if !strings.Contains(metrics.String(), `stepanel_oauth_authorization_rejections_total{reason="inflight"} 1`) {
+		t.Fatalf("in-flight rejection metric missing: %s", metrics.String())
 	}
 }
 

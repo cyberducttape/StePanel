@@ -18,6 +18,10 @@ func TestMetricsWrite(t *testing.T) {
 	m.RestoreFinished(nil)
 	m.RestoreStarted()
 	m.RestoreFinished(assertionError{})
+	m.ObserveOAuthLimitRejection("source")
+	m.ObserveOAuthLimitRejection("client_source")
+	m.ObserveOAuthLimitRejection("inflight")
+	m.ObserveOAuthLimitRejection("unbounded-attacker-label")
 
 	var output strings.Builder
 	m.Write(&output)
@@ -29,6 +33,9 @@ func TestMetricsWrite(t *testing.T) {
 		"stepanel_restore_jobs_active 0",
 		"stepanel_http_request_duration_seconds_bucket{le=\"+Inf\"}",
 		"stepanel_http_request_duration_seconds_count 0",
+		`stepanel_oauth_authorization_rejections_total{reason="source"} 1`,
+		`stepanel_oauth_authorization_rejections_total{reason="client_source"} 1`,
+		`stepanel_oauth_authorization_rejections_total{reason="inflight"} 1`,
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("metrics output missing %q:\n%s", want, output.String())

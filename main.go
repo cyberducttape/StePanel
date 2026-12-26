@@ -72,7 +72,7 @@ type App struct {
 	agentTokenLimiter           *authpolicy.Limiter
 	agentAuthorizeClientLimiter *authpolicy.Limiter
 	agentAuthorizeSourceLimiter *authpolicy.Limiter
-	agentAuthorizeGlobalLimiter *authpolicy.Limiter
+	agentAuthorizeGlobalGate    *authpolicy.ConcurrencyGate
 	agentClientMetadata         *oauth.MetadataFetcher
 	Deployments                 *DeploymentStore
 	Resources                   *ResourceStore
