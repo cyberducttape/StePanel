@@ -16,6 +16,11 @@ on:
         default: small
         type: choice
         options: [small, node, large]
+      site_count:
+        description: Optional site-count override (for example 100 or 250)
+        required: false
+        default: 0
+        type: number
       duration:
         description: Measured seconds of traffic (the heavy backups start at a quarter)
         required: true
@@ -82,6 +87,7 @@ jobs:
           PHASES: boot install capacity
           CERT_INSTALL_RECOVERY_MATRIX: '0'
           CAPACITY_PROFILE: ${{ inputs.profile }}
+          CAPACITY_SITES: ${{ inputs.site_count }}
           CAPACITY_DURATION: ${{ inputs.duration }}
           CAPACITY_WEBSERVER: ${{ inputs.webserver }}
           VM_MEMORY_MB: ${{ inputs.profile == 'large' && '10240' || inputs.profile == 'node' && '7168' || '4096' }}

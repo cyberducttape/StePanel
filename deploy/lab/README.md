@@ -116,6 +116,15 @@ checks credential revocation. This exercises the actual site Unix account and
 the same helper-managed policy files without requiring public listeners or
 operator certificates.
 
+### Capacity profiles
+
+The `capacity-profile.yml` workflow offers 25-site (`small`), 150-site
+(`node`), and 500-site (`large`) defaults. Its optional **site-count override**
+can run intermediate sizes such as 100 or 250 sites. Choose the profile for
+the guest memory allocation (`large` allocates 10 GiB) and use the override
+for the measured site count. A successful individual run is evidence for that
+guest and workload only; it does not certify a production capacity limit.
+
 ## Lab and test settings
 
 These variables exist for disposable labs and recovery tests. Never set them

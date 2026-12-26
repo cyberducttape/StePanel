@@ -350,11 +350,13 @@ if has_phase capacity; then
   capacity_profile=${CAPACITY_PROFILE:-small}
   capacity_duration=${CAPACITY_DURATION:-600}
   capacity_webserver=${CAPACITY_WEBSERVER:-caddy}
+  capacity_sites=${CAPACITY_SITES:-}
+  [[ $capacity_sites != 0 ]] || capacity_sites=''
   [[ $capacity_profile =~ ^(small|node|large)$ ]] || { echo 'CAPACITY_PROFILE must be small, node, or large' >&2; exit 64; }
   [[ $capacity_webserver == caddy || $capacity_webserver == apache ]] || { echo 'CAPACITY_WEBSERVER must be caddy or apache' >&2; exit 64; }
   [[ $capacity_duration =~ ^[0-9]{2,5}$ ]] || { echo 'CAPACITY_DURATION must be seconds' >&2; exit 64; }
-  [[ -z ${CAPACITY_SITES:-} || $CAPACITY_SITES =~ ^[0-9]{1,4}$ ]] || { echo 'CAPACITY_SITES must be a number' >&2; exit 64; }
-  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_WEBSERVER=$capacity_webserver CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${CAPACITY_SITES:+ CAPACITY_SITES=$CAPACITY_SITES}"
+  [[ -z $capacity_sites || $capacity_sites =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'CAPACITY_SITES must be a positive site count up to 9999' >&2; exit 64; }
+  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_WEBSERVER=$capacity_webserver CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${capacity_sites:+ CAPACITY_SITES=$capacity_sites}"
   if guest_job capacity 300 "bash /work/deploy/lab/capacity-observe.sh -- env $capacity_env python3 -I /work/deploy/lab/capacity-profile.py"; then
     record capacity PASS $((SECONDS - start)) "profile $capacity_profile on $capacity_webserver; see capacity-report.md"
   else
