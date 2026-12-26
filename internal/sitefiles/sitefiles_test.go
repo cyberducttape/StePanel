@@ -96,17 +96,20 @@ func TestLocalStoreLifecycle(t *testing.T) {
 	if err := store.Mkdir(ctx, alice, "assets"); err == nil {
 		t.Fatal("an existing directory was created again")
 	}
-	if err := store.Write(ctx, alice, "assets/site.css", bytes.NewReader([]byte("body{}")), ""); err != nil {
+	if err := store.Write(ctx, alice, "assets/site.css", bytes.NewReader([]byte("body{}")), CreateOnlyPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(filepath.Join(dir, "assets", "site.css")); err != nil || info.Mode().Perm() != 0o640 {
 		t.Fatalf("new file = %v, %v", info, err)
 	}
+	if err := store.Write(ctx, alice, "assets/site.css", bytes.NewReader([]byte("blind replacement")), CreateOnlyPrecondition); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("create-only write over an existing file = %v", err)
+	}
 	// An existing file keeps its permissions when replaced.
 	if err := os.Chmod(filepath.Join(dir, "assets", "site.css"), 0o604); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Write(ctx, alice, "assets/site.css", bytes.NewReader([]byte("main{}")), ""); err != nil {
+	if err := store.Write(ctx, alice, "assets/site.css", bytes.NewReader([]byte("main{}")), Revision([]byte("body{}"))); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(filepath.Join(dir, "assets", "site.css")); err != nil || info.Mode().Perm() != 0o604 {
@@ -126,7 +129,7 @@ func TestLocalStoreLifecycle(t *testing.T) {
 	if err := store.Rename(ctx, alice, "assets/site.css", "style.css"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Write(ctx, alice, "assets/other.css", bytes.NewReader(nil), ""); err != nil {
+	if err := store.Write(ctx, alice, "assets/other.css", bytes.NewReader(nil), CreateOnlyPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Rename(ctx, alice, "style.css", "assets/other.css"); err == nil {
@@ -177,6 +180,9 @@ func TestLocalStoreConditionalWriteRejectsStaleRevision(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "page.php"), current, 0o640); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Write(ctx, alice, "page.php", bytes.NewReader([]byte("blind overwrite")), ""); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("write without a precondition = %v", err)
+	}
 	staleRevision := Revision([]byte("version from when editor opened"))
 	err := store.Write(ctx, alice, "page.php", bytes.NewReader([]byte("stale overwrite")), staleRevision)
 	if !errors.Is(err, ErrRevisionConflict) {
@@ -205,7 +211,7 @@ func TestLocalStoreRefusesLinksAndLimits(t *testing.T) {
 	if _, err := store.Read(ctx, alice, "escape/secret"); err == nil {
 		t.Fatal("a read followed a link out of the document root")
 	}
-	if err := store.Write(ctx, alice, "escape/new", bytes.NewReader([]byte("x")), ""); err == nil {
+	if err := store.Write(ctx, alice, "escape/new", bytes.NewReader([]byte("x")), CreateOnlyPrecondition); err == nil {
 		t.Fatal("a write followed a link out of the document root")
 	}
 	if _, err := store.List(ctx, alice, "escape"); err == nil {
@@ -218,10 +224,10 @@ func TestLocalStoreRefusesLinksAndLimits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "secret")); err != nil {
 		t.Fatalf("deleting a link removed its target: %v", err)
 	}
-	if err := store.Write(ctx, alice, "big", bytes.NewReader(make([]byte, MaxWriteBytes+1)), ""); !errors.Is(err, ErrTooLarge) {
+	if err := store.Write(ctx, alice, "big", bytes.NewReader(make([]byte, MaxWriteBytes+1)), CreateOnlyPrecondition); !errors.Is(err, ErrTooLarge) {
 		t.Fatal("an oversized write was accepted")
 	}
-	if err := store.Write(ctx, alice, "missing/file", bytes.NewReader([]byte("x")), ""); err == nil {
+	if err := store.Write(ctx, alice, "missing/file", bytes.NewReader([]byte("x")), CreateOnlyPrecondition); err == nil {
 		t.Fatal("a write into a missing directory was accepted")
 	}
 	if _, err := store.List(ctx, testSiteAccess("bob"), ""); err == nil {
@@ -239,13 +245,13 @@ func TestLocalStoreWriteLargeUsesAtomicPathAndKeepsSiteRootConfinement(t *testin
 	ctx := context.Background()
 	store, dir := newLocal(t)
 	content := bytes.Repeat([]byte("large"), (MaxWriteBytes+4)/5)
-	if err := store.WriteLarge(ctx, testSiteAccess("alice"), "uploads/artifact.bin", bytes.NewReader(content), ""); err == nil {
+	if err := store.WriteLarge(ctx, testSiteAccess("alice"), "uploads/artifact.bin", bytes.NewReader(content), CreateOnlyPrecondition); err == nil {
 		t.Fatal("write into a missing parent directory succeeded")
 	}
 	if err := os.Mkdir(filepath.Join(dir, "uploads"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WriteLarge(ctx, testSiteAccess("alice"), "uploads/artifact.bin", bytes.NewReader(content), ""); err != nil {
+	if err := store.WriteLarge(ctx, testSiteAccess("alice"), "uploads/artifact.bin", bytes.NewReader(content), CreateOnlyPrecondition); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, "uploads/artifact.bin"))
@@ -256,7 +262,7 @@ func TestLocalStoreWriteLargeUsesAtomicPathAndKeepsSiteRootConfinement(t *testin
 	if err := os.Symlink(outside, filepath.Join(dir, "escape")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WriteLarge(ctx, testSiteAccess("alice"), "escape/artifact.bin", bytes.NewReader(content), ""); err == nil {
+	if err := store.WriteLarge(ctx, testSiteAccess("alice"), "escape/artifact.bin", bytes.NewReader(content), CreateOnlyPrecondition); err == nil {
 		t.Fatal("large write followed a symlink outside the site root")
 	}
 }

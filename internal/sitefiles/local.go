@@ -236,6 +236,12 @@ func (l Local) write(site SiteAccess, rel string, content io.Reader, expectedRev
 	if content == nil {
 		return errors.New("file content is required")
 	}
+	if expectedRevision == "" {
+		return ErrPreconditionRequired
+	}
+	if !ValidWritePrecondition(expectedRevision) {
+		return errors.New("file write precondition is invalid")
+	}
 	root, err := l.open(site)
 	if err != nil {
 		return err
@@ -248,6 +254,9 @@ func (l Local) write(site SiteAccess, rel string, content io.Reader, expectedRev
 	if info, err := root.Lstat(rel); err == nil {
 		if !info.Mode().IsRegular() {
 			return Refused("not a regular file")
+		}
+		if expectedRevision == CreateOnlyPrecondition {
+			return ErrRevisionConflict
 		}
 		mode = info.Mode().Perm()
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -296,14 +305,26 @@ func (l Local) write(site SiteAccess, rel string, content io.Reader, expectedRev
 	if err := root.Chmod(temp, mode); err != nil {
 		return fmt.Errorf("set file permissions: %w", err)
 	}
-	if expectedRevision != "" {
+	if expectedRevision != CreateOnlyPrecondition {
 		current, readErr := readRevision(root, rel)
 		if readErr != nil || Revision(current) != expectedRevision {
 			return ErrRevisionConflict
 		}
 	}
 	parent := path.Dir(rel)
-	if err := root.Rename(temp, rel); err != nil {
+	if expectedRevision == CreateOnlyPrecondition {
+		// A hard-link publication is an atomic no-replace operation: it fails
+		// with EEXIST if a file appeared after the initial lstat.
+		if err := root.Link(temp, rel); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return ErrRevisionConflict
+			}
+			return fmt.Errorf("publish new file without replacement: %w", err)
+		}
+		if err := root.Remove(temp); err != nil {
+			return fmt.Errorf("%w: new file is visible but temporary link cleanup failed: %v", ErrDurabilityUncertain, err)
+		}
+	} else if err := root.Rename(temp, rel); err != nil {
 		return fmt.Errorf("replace file: %w", err)
 	}
 	committed = true

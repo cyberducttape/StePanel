@@ -26,7 +26,7 @@ func TestResumableUploadSurvivesManagerRestartAndPublishesVerifiedBytes(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := m.Begin("shop", "tenant-a", "wp-content/archive.bin", MaxResumableUploadBytes, expectedDigest, "")
+	session, err := m.Begin("shop", "tenant-a", "wp-content/archive.bin", MaxResumableUploadBytes, expectedDigest, CreateOnlyPrecondition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestResumableUploadEnforcesTenantOffsetAndChecksum(t *testing.T) {
 	}
 	data := []byte("verified content")
 	digest := sha256.Sum256(data)
-	s, err := m.Begin("shop", "tenant-a", "file.bin", int64(len(data)), hex.EncodeToString(digest[:]), "")
+	s, err := m.Begin("shop", "tenant-a", "file.bin", int64(len(data)), hex.EncodeToString(digest[:]), CreateOnlyPrecondition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestResumableUploadPrunesExpiredSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte("x"))
-	s, err := m.Begin("shop", "tenant-a", "file.bin", 1, hex.EncodeToString(sum[:]), "")
+	s, err := m.Begin("shop", "tenant-a", "file.bin", 1, hex.EncodeToString(sum[:]), CreateOnlyPrecondition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,14 +146,14 @@ func TestResumableUploadBoundsActiveSessionsPerTenant(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte("x"))
 	for i := 0; i < MaxUploadSessionsPerTenant; i++ {
-		if _, err := m.Begin("shop", "tenant-a", "file-"+string(rune('a'+i)), 1, hex.EncodeToString(sum[:]), ""); err != nil {
+		if _, err := m.Begin("shop", "tenant-a", "file-"+string(rune('a'+i)), 1, hex.EncodeToString(sum[:]), CreateOnlyPrecondition); err != nil {
 			t.Fatalf("begin %d: %v", i, err)
 		}
 	}
-	if _, err := m.Begin("shop", "tenant-a", "file-over", 1, hex.EncodeToString(sum[:]), ""); !errors.Is(err, ErrUploadSessionLimit) {
+	if _, err := m.Begin("shop", "tenant-a", "file-over", 1, hex.EncodeToString(sum[:]), CreateOnlyPrecondition); !errors.Is(err, ErrUploadSessionLimit) {
 		t.Fatalf("fifth session error = %v", err)
 	}
-	if _, err := m.Begin("shop", "tenant-b", "file-b", 1, hex.EncodeToString(sum[:]), ""); err != nil {
+	if _, err := m.Begin("shop", "tenant-b", "file-b", 1, hex.EncodeToString(sum[:]), CreateOnlyPrecondition); err != nil {
 		t.Fatalf("other tenant was blocked: %v", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestResumableUploadDoesNotRetainLocksForProbedIDs(t *testing.T) {
 		}
 	}
 	sum := sha256.Sum256([]byte("x"))
-	s, err := m.Begin("shop", "tenant-a", "file.bin", 1, hex.EncodeToString(sum[:]), "")
+	s, err := m.Begin("shop", "tenant-a", "file.bin", 1, hex.EncodeToString(sum[:]), CreateOnlyPrecondition)
 	if err != nil {
 		t.Fatal(err)
 	}

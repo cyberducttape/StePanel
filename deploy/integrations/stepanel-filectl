@@ -66,7 +66,7 @@ valid_relative() {
 
 relative=$4
 expected_revision=${5:-}
-if [[ ( $action == write || $action == write-large ) && -n $expected_revision ]] && ! [[ $expected_revision =~ ^\"sha256-[0-9a-f]{64}\"$ ]]; then
+if [[ ( $action == write || $action == write-large ) && $expected_revision != '*' ]] && ! [[ $expected_revision =~ ^\"sha256-[0-9a-f]{64}\"$ ]]; then
   echo 'invalid file revision' >&2
   exit 1
 fi
@@ -268,6 +268,8 @@ def download_file(rootfd, parts, max_bytes):
         os.close(parent)
 
 def write_file(rootfd, parts, max_bytes, max_read, expected_revision):
+    if not expected_revision:
+        raise Refused("a file revision or create-only precondition is required")
     parent, leaf = parent_and_leaf(rootfd, parts)
     temp = ".stepanel-upload-" + secrets.token_hex(12)
     created = False
@@ -298,7 +300,7 @@ def write_file(rootfd, parts, max_bytes, max_read, expected_revision):
             os.fsync(fd)
         finally:
             os.close(fd)
-        if expected_revision:
+        if expected_revision != "*":
             current_fd = None
             try:
                 current_fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
@@ -322,7 +324,10 @@ def write_file(rootfd, parts, max_bytes, max_read, expected_revision):
             finally:
                 if current_fd is not None:
                     os.close(current_fd)
-        os.replace(temp, leaf, src_dir_fd=parent, dst_dir_fd=parent)
+        if expected_revision == "*":
+            rename_noreplace(parent, temp, parent, leaf)
+        else:
+            os.replace(temp, leaf, src_dir_fd=parent, dst_dir_fd=parent)
         published = True
         try:
             os.fsync(parent)

@@ -608,6 +608,20 @@
       return `"sha256-${hex}"`;
     };
 
+    const fileWritePrecondition = async (siteName, target) => {
+      try {
+        const current = await api.get(`${base(siteName)}/content?path=${encodeURIComponent(target)}`);
+        if (!current.revision) throw new Error('The current file revision could not be verified. Reload the file list and try again.');
+        return { expectedRevision: current.revision };
+      } catch (error) {
+        if (error.status === 404) return { createOnly: true };
+        if (error.status === 413 || error.status === 422) {
+          throw new Error('The current file is too large for the browser to verify safely. Use SFTP to replace it.');
+        }
+        throw error;
+      }
+    };
+
     const resumableFileUpload = async (file, context) => {
       if (file.size > MAX_RESUMABLE_UPLOAD) throw new Error('Files larger than 100 MiB are not supported by the browser file manager.');
       if (!crypto?.subtle) throw new Error('This browser cannot verify file checksums. Use a current browser over HTTPS.');
@@ -648,8 +662,12 @@
         }
       }
       if (!session) {
+        const precondition = await fileWritePrecondition(context.site, target);
         session = await api.request(`${base(context.site)}/uploads`, {
-          method: 'POST', json: { path: target, size: file.size, sha256: digest },
+          method: 'POST', json: {
+            path: target, size: file.size, sha256: digest,
+            ...(precondition.createOnly ? { create_only: true } : { expected_revision: precondition.expectedRevision }),
+          },
           errorMessage: `Could not start upload of ${file.name}`,
         });
         sessionStorage.setItem(resumeKey, session.id);
@@ -900,7 +918,7 @@
       ui.setStatus(editorStatus, 'Saving…', 'pending');
       try {
         await api.request(`${base(session.site)}/content?path=${encodeURIComponent(session.path)}`, {
-          method: 'PUT', body, headers: session.revision ? { 'If-Match': session.revision } : {},
+          method: 'PUT', body, headers: { 'If-Match': session.revision },
           errorMessage: 'Could not save the file',
         });
         session.revision = nextRevision;
@@ -959,7 +977,7 @@
           await api.post(`${base(context.site)}/mkdir`, { path: join(context.path, name) }, { errorMessage: 'Could not create the folder' });
           done = `Created ${name}.`;
         } else if (mode === 'file') {
-          await api.request(`${base(context.site)}/content?path=${encodeURIComponent(join(context.path, name))}`, { method: 'PUT', body: new Blob([]), errorMessage: 'Could not create the file' });
+          await api.request(`${base(context.site)}/content?path=${encodeURIComponent(join(context.path, name))}`, { method: 'PUT', body: new Blob([]), headers: { 'If-None-Match': '*' }, errorMessage: 'Could not create the file' });
           done = `Created ${name}.`;
         } else {
           await api.post(`${base(context.site)}/rename`, { path: join(context.path, entry.name), destination: join(context.path, name) }, { errorMessage: 'Could not rename' });
@@ -1063,7 +1081,10 @@
         setStatus(`Uploading ${file.name} (${index + 1} of ${files.length})…`, 'pending');
         try {
           if (file.size <= MAX_WRITE) {
-            await api.request(`${base(uploadContext.site)}/content?path=${encodeURIComponent(join(uploadContext.path, file.name))}`, { method: 'PUT', body: file, errorMessage: `Could not upload ${file.name}` });
+            const target = join(uploadContext.path, file.name);
+            const precondition = await fileWritePrecondition(uploadContext.site, target);
+            const headers = precondition.createOnly ? { 'If-None-Match': '*' } : { 'If-Match': precondition.expectedRevision };
+            await api.request(`${base(uploadContext.site)}/content?path=${encodeURIComponent(target)}`, { method: 'PUT', body: file, headers, errorMessage: `Could not upload ${file.name}` });
           } else {
             await resumableFileUpload(file, uploadContext);
           }

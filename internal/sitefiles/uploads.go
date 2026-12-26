@@ -129,7 +129,7 @@ func (m *UploadManager) Begin(site, tenant, target string, size int64, digest, e
 	if _, err := hex.DecodeString(digest); err != nil {
 		return UploadSession{}, errors.New("upload SHA-256 must be 64 hexadecimal characters")
 	}
-	if expectedRevision != "" && !ValidRevision(expectedRevision) {
+	if !ValidWritePrecondition(expectedRevision) {
 		return UploadSession{}, errors.New("expected revision is invalid")
 	}
 	m.beginMu.Lock()
@@ -446,7 +446,7 @@ func (m *UploadManager) load(id string) (UploadSession, error) {
 	if _, err := hex.DecodeString(session.SHA256); err != nil {
 		return session, errors.New("upload session checksum is invalid")
 	}
-	if session.ExpectedRevision != "" && !ValidRevision(session.ExpectedRevision) {
+	if !ValidWritePrecondition(session.ExpectedRevision) {
 		return session, errors.New("upload session revision is invalid")
 	}
 	return session, nil

@@ -44,7 +44,14 @@ func newSiteFilesApp(t *testing.T) (*App, string) {
 }
 
 func siteFilesRequest(a *App, user, method, target string, body []byte, scopes ...string) *httptest.ResponseRecorder {
+	return siteFilesRequestWithHeaders(a, user, method, target, body, nil, scopes...)
+}
+
+func siteFilesRequestWithHeaders(a *App, user, method, target string, body []byte, headers map[string]string, scopes ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, target, bytes.NewReader(body))
+	for key, value := range headers {
+		r.Header.Set(key, value)
+	}
 	ctx := context.WithValue(r.Context(), apiTokenUsernameKey{}, user)
 	if len(scopes) > 0 {
 		ctx = context.WithValue(ctx, apiTokenScopesKey{}, scopes)
@@ -80,7 +87,7 @@ func TestSiteFilesLifecycleInAPlacedSite(t *testing.T) {
 	if w := do(http.MethodPost, "/api/sites/files/alice/mkdir", []byte(`{"path":"assets"}`)); w.Code != http.StatusOK {
 		t.Fatalf("mkdir = %d %s", w.Code, w.Body)
 	}
-	if w := do(http.MethodPut, "/api/sites/files/alice/content?path=assets/site.css", []byte("body{}")); w.Code != http.StatusOK {
+	if w := siteFilesRequestWithHeaders(a, "alice", http.MethodPut, "/api/sites/files/alice/content?path=assets/site.css", []byte("body{}"), map[string]string{"If-None-Match": "*"}); w.Code != http.StatusOK {
 		t.Fatalf("write = %d %s", w.Code, w.Body)
 	}
 	if data, err := os.ReadFile(filepath.Join(docRoot, "assets", "site.css")); err != nil || string(data) != "body{}" {
@@ -180,11 +187,29 @@ func TestSiteFilesRejectsStaleEditorRevision(t *testing.T) {
 	ctx := context.WithValue(request.Context(), apiTokenUsernameKey{}, "alice")
 	writer := httptest.NewRecorder()
 	a.siteFiles(writer, request.WithContext(ctx))
-	if writer.Code != http.StatusConflict {
-		t.Fatalf("stale edit status = %d %s, want 409", writer.Code, writer.Body)
+	if writer.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale edit status = %d %s, want 412", writer.Code, writer.Body)
 	}
 	if contents, err := os.ReadFile(file); err != nil || string(contents) != "version two from another editor" {
 		t.Fatalf("stale edit changed current contents to %q: %v", contents, err)
+	}
+}
+
+func TestSiteFilesRequireRevisionOrAtomicCreatePrecondition(t *testing.T) {
+	a, docRoot := newSiteFilesApp(t)
+	path := "/api/sites/files/alice/content?path=index.php"
+	if response := siteFilesRequest(a, "alice", http.MethodPut, path, []byte("created without a condition")); response.Code != http.StatusPreconditionRequired {
+		t.Fatalf("write without precondition = %d %s, want 428", response.Code, response.Body)
+	}
+	create := siteFilesRequestWithHeaders(a, "alice", http.MethodPut, path, []byte("version one"), map[string]string{"If-None-Match": "*"})
+	if create.Code != http.StatusOK {
+		t.Fatalf("create-only write = %d %s", create.Code, create.Body)
+	}
+	if response := siteFilesRequestWithHeaders(a, "alice", http.MethodPut, path, []byte("blind replacement"), map[string]string{"If-None-Match": "*"}); response.Code != http.StatusPreconditionFailed {
+		t.Fatalf("create-only replacement = %d %s, want 412", response.Code, response.Body)
+	}
+	if got, err := os.ReadFile(filepath.Join(docRoot, "index.php")); err != nil || string(got) != "version one" {
+		t.Fatalf("create-only conflict changed file to %q: %v", got, err)
 	}
 }
 
@@ -197,7 +222,7 @@ func TestSiteFilesResumableUploadPublishesVerifiedLargeFile(t *testing.T) {
 		_, _ = digest.Write(chunk)
 	}
 	expectedDigest := hex.EncodeToString(digest.Sum(nil))
-	beginBody, _ := json.Marshal(map[string]any{"path": "large.bin", "size": sitefiles.MaxResumableUploadBytes, "sha256": expectedDigest})
+	beginBody, _ := json.Marshal(map[string]any{"path": "large.bin", "size": sitefiles.MaxResumableUploadBytes, "sha256": expectedDigest, "create_only": true})
 	begin := siteFilesRequest(a, "alice", http.MethodPost, "/api/sites/files/alice/uploads", beginBody)
 	if begin.Code != http.StatusCreated {
 		t.Fatalf("begin = %d %s", begin.Code, begin.Body)
@@ -273,7 +298,7 @@ func TestSiteFilesResumableUploadRejectsInsufficientCapacity(t *testing.T) {
 	a.Metrics = NewMetrics()
 	a.Config.ImportRoot = filepath.Join(t.TempDir(), "imports")
 	a.Config.MinFreeBytes = ^uint64(0) / 2
-	payload, _ := json.Marshal(map[string]any{"path": "large.bin", "size": int64(1024), "sha256": strings.Repeat("a", 64)})
+	payload, _ := json.Marshal(map[string]any{"path": "large.bin", "size": int64(1024), "sha256": strings.Repeat("a", 64), "create_only": true})
 	w := siteFilesRequest(a, "alice", http.MethodPost, "/api/sites/files/alice/uploads", payload)
 	if w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "insufficient free space") {
 		t.Fatalf("capacity rejection = %d %s", w.Code, w.Body)
@@ -455,7 +480,7 @@ func TestSiteFilesRefusesUnsafeRequests(t *testing.T) {
 		}
 		writeReleases = append(writeReleases, release)
 	}
-	w := siteFilesRequest(a, "alice", http.MethodPut, "/api/sites/files/alice/content?path=x", []byte("x"))
+	w := siteFilesRequestWithHeaders(a, "alice", http.MethodPut, "/api/sites/files/alice/content?path=x", []byte("x"), map[string]string{"If-None-Match": "*"})
 	for _, release := range writeReleases {
 		release()
 	}
@@ -463,7 +488,7 @@ func TestSiteFilesRefusesUnsafeRequests(t *testing.T) {
 		t.Fatalf("write with every upload slot busy = %d", w.Code)
 	}
 	big := bytes.Repeat([]byte("x"), 4<<20+1)
-	if w := siteFilesRequest(a, "alice", http.MethodPut, "/api/sites/files/alice/content?path=big", big); w.Code != http.StatusRequestEntityTooLarge {
+	if w := siteFilesRequestWithHeaders(a, "alice", http.MethodPut, "/api/sites/files/alice/content?path=big", big, map[string]string{"If-None-Match": "*"}); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized write = %d", w.Code)
 	}
 }

@@ -24,7 +24,7 @@ func (a *App) registerRoutes(staticAssets fs.FS) *http.ServeMux {
 	mux.Handle("/invite", allowMethods(http.HandlerFunc(a.accountInvitationPage), http.MethodGet, http.MethodHead))
 	// AI agent connections (MCP with OAuth); each handler answers 404
 	// unless the hosting provider enabled them.
-	a.agentRegistrationLimiter, a.agentTokenLimiter = newAgentLimiters()
+	a.agentRegistrationLimiter, a.agentTokenLimiter, a.agentAuthorizeClientLimiter, a.agentAuthorizeGlobalLimiter = newAgentLimiters()
 	a.agentClientMetadata = newAgentClientMetadataFetcher()
 	mux.Handle("/.well-known/oauth-protected-resource", allowMethods(http.HandlerFunc(a.protectedResourceMetadata), http.MethodGet, http.MethodHead))
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", allowMethods(http.HandlerFunc(a.protectedResourceMetadata), http.MethodGet, http.MethodHead))
