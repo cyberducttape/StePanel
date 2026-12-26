@@ -28,6 +28,8 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Release tree contract
         run: make release-check
+      - name: Installer and shell contracts
+        run: make shell-contract-check
       - name: Go vet
         run: go vet ./...
       - name: Go unit and package security tests
@@ -40,3 +42,60 @@ jobs:
         run: bash -n install.sh deploy/lib/*.sh deploy/integrations/*
       - name: ShellCheck changed privileged and lab helpers
         run: shellcheck -S warning -x -P SCRIPTDIR deploy/integrations/stepanel-filectl deploy/integrations/stepanel-userctl deploy/lab/install-smoke.sh deploy/lab/userctl-interruption-smoke.sh
+
+  race:
+    name: Race tests (sharded)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOMAXPROCS: 1
+      GOFLAGS: -p=1
+      STEPANEL_RACE_SHARDS: 4
+      GO_RACE_PACKAGE_TIMEOUT: 10m
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+      - name: Sharded race tests
+        run: bash scripts/run-race-tests.sh
+
+  ui-e2e:
+    name: ui-e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+      - run: go build -o stepanel ./cmd/stepanel
+      - run: npm ci --no-audit --no-fund
+      - name: Install Playwright and Chromium dependencies
+        run: |
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then exit 0; fi
+            (( attempt < 3 )) || exit 1
+            sleep $(( attempt * 15 ))
+          done
+      - name: Browser end-to-end and accessibility tests
+        env:
+          CI: 'true'
+          STEPANEL_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/stepanel-live-screenshots
+        run: ./scripts/e2e-ui-test.sh ./stepanel
+      - name: Upload live seeded UI screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stepanel-live-ui-screenshots
+          path: ${{ runner.temp }}/stepanel-live-screenshots
+          if-no-files-found: ignore
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7
