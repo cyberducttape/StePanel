@@ -651,22 +651,48 @@ func TestOperatorNotificationChannelsUseIndependentRetryDeadlines(t *testing.T) 
 	if err := store.recordFailure(t.Context(), "event-1", "webhook", 0, errors.New("timeout")); err != nil {
 		t.Fatal(err)
 	}
+	var webhookNextBefore, webhookFailedBefore int64
+	var webhookErrorBefore string
+	var webhookAttemptsBefore int
+	if err := db.QueryRow(`SELECT webhook_next_attempt_at, last_webhook_failed_at, last_webhook_error, webhook_attempts FROM operator_notification_events WHERE id='event-1'`).Scan(&webhookNextBefore, &webhookFailedBefore, &webhookErrorBefore, &webhookAttemptsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if webhookNextBefore <= webhookFailedBefore {
+		t.Fatalf("webhook retry deadline %d is not after its failure time %d", webhookNextBefore, webhookFailedBefore)
+	}
 	if err := store.markDelivered(t.Context(), "event-1", "email"); err != nil {
 		t.Fatal(err)
 	}
-	items, err := store.pending(t.Context(), cfg, operatorNotificationBatch)
-	if err != nil {
+	var webhookNext, webhookFailed int64
+	var webhookError string
+	var webhookAttempts int
+	var emailDelivered sql.NullInt64
+	if err := db.QueryRow(`SELECT webhook_next_attempt_at, last_webhook_failed_at, last_webhook_error, webhook_attempts, email_delivered_at FROM operator_notification_events WHERE id='event-1'`).Scan(&webhookNext, &webhookFailed, &webhookError, &webhookAttempts, &emailDelivered); err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 0 {
-		t.Fatalf("webhook retry became due immediately after email delivery: %+v", items)
+	if !emailDelivered.Valid || webhookNext != webhookNextBefore || webhookFailed != webhookFailedBefore || webhookError != webhookErrorBefore || webhookAttempts != webhookAttemptsBefore {
+		t.Fatalf("email delivery changed webhook retry state: webhook next=%d failed=%d error=%q attempts=%d; before next=%d failed=%d error=%q attempts=%d; email delivered=%+v", webhookNext, webhookFailed, webhookError, webhookAttempts, webhookNextBefore, webhookFailedBefore, webhookErrorBefore, webhookAttemptsBefore, emailDelivered)
 	}
-	var webhookNext, emailDelivered sql.NullInt64
-	if err := db.QueryRow(`SELECT webhook_next_attempt_at, email_delivered_at FROM operator_notification_events WHERE id='event-1'`).Scan(&webhookNext, &emailDelivered); err != nil {
-		t.Fatal(err)
+}
+
+func TestCeilUnixSeconds(t *testing.T) {
+	base := time.Unix(100, 0)
+	tests := []struct {
+		name string
+		at   time.Time
+		want int64
+	}{
+		{name: "whole second", at: base, want: 100},
+		{name: "fraction rounds up", at: base.Add(time.Nanosecond), want: 101},
+		{name: "last nanosecond rounds up", at: base.Add(time.Second - time.Nanosecond), want: 101},
+		{name: "negative fractional second", at: time.Unix(-1, 500_000_000), want: 0},
 	}
-	if !webhookNext.Valid || !emailDelivered.Valid || webhookNext.Int64 <= time.Now().UTC().Unix() {
-		t.Fatalf("independent retry state incorrect: webhook next=%+v email delivered=%+v", webhookNext, emailDelivered)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ceilUnixSeconds(test.at); got != test.want {
+				t.Fatalf("ceilUnixSeconds(%s) = %d, want %d", test.at, got, test.want)
+			}
+		})
 	}
 }
 
