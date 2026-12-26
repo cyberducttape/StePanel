@@ -82,23 +82,34 @@ def verify_concurrent_quota_rejection(
     report,
     project_id,
     expected_hard_kib,
-    global_free_bytes,
+    global_free_bytes_before,
+    global_free_bytes_after,
     requested_bytes,
     allocated_bytes,
 ):
     """Prove concurrent write rejection came from the project hard limit."""
     concurrent_requested_bytes = 2 * requested_bytes
-    if global_free_bytes < concurrent_requested_bytes:
+    # Keep enough headroom before the writers start for both attempts plus
+    # another full pair. This avoids treating a nearly full filesystem as a
+    # quota test even if repquota reports a configured project limit.
+    minimum_free_before = 2 * concurrent_requested_bytes
+    if global_free_bytes_before < minimum_free_before:
         raise ValueError(
-            f"filesystem had only {global_free_bytes} bytes free for two "
-            f"{requested_bytes}-byte writes ({concurrent_requested_bytes} bytes total); "
-            "physical space exhaustion could have rejected a writer"
+            f"filesystem had only {global_free_bytes_before} bytes free before "
+            f"two {requested_bytes}-byte writes; at least {minimum_free_before} "
+            "bytes are required to rule out physical space exhaustion"
+        )
+    if global_free_bytes_after < concurrent_requested_bytes:
+        raise ValueError(
+            f"filesystem had only {global_free_bytes_after} bytes free after "
+            f"two {requested_bytes}-byte writes; at least {concurrent_requested_bytes} "
+            "bytes must remain to rule out concurrent physical space exhaustion"
         )
     remaining = verify_xfs_enospc_is_project_quota_exhaustion(
         report,
         project_id,
         expected_hard_kib,
-        global_free_bytes,
+        global_free_bytes_after,
         requested_bytes,
     )
     if allocated_bytes < requested_bytes - remaining:
