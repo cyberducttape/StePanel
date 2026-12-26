@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 20:21 UTC):** `main` is at
+**Latest hosted evidence snapshot (2026-12-26 20:29 UTC):** `main` is at
 `3a5e4cb1` after PR #159 merged the Apache probe correction.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
@@ -54,9 +54,13 @@ still recorded NO-GO, with 18 of 22 P0 gates incomplete.
 
 The XFS quota run
 [51987730378](https://github.com/cyberducttape/StePanel/actions/runs/51987730378)
-and Caddy 500-site KVM capacity run
-[51986255349](https://github.com/cyberducttape/StePanel/actions/runs/51986255349)
-were still running on `4079019e`; neither counts as a pass. The first Apache
+passed on `4079019e`. Its concurrent test observed XFS `ENOSPC` for one
+writer and a completed write for the other, then verified the configured
+project limit, host free space, and allocated blocks. The same run passed
+randomized account interruption and concurrent account-operation checks; its
+longest account-lock wait was 24.5 seconds. The Caddy 500-site KVM capacity
+run [51986255349](https://github.com/cyberducttape/StePanel/actions/runs/51986255349)
+is still running and does not count as a pass. The first Apache
 500-site harness run
 [51990306029](https://github.com/cyberducttape/StePanel/actions/runs/51990306029)
 failed its representative-site precheck because it used HTTPS on port 443
@@ -68,10 +72,9 @@ failed before scale-out because Apache's valid chunked JSON response was not dec
 chunked-transfer decoding and a regression test; local capacity-profile tests
 passed 44/44. Its replacement small Apache run
 [51999734115](https://github.com/cyberducttape/StePanel/actions/runs/51999734115)
-is still running on `e9c90d7e`. That small profile is a protocol precheck, not
-500-site capacity certification. PR #159 merged as `3a5e4cb1` after its test,
-UI, CodeQL, and race checks passed. The replacement Apache run is still
-running; it is a protocol precheck, not 500-site capacity certification.
+passed on `e9c90d7e`. That small profile is a protocol precheck, not 500-site
+capacity certification. PR #159 merged as `3a5e4cb1` after its test, UI,
+CodeQL, and race checks passed.
 
 PR #162 merged as `c4b0bbda`. The effective main ruleset requires `test`,
 `Analyze Go`, `Race tests (sharded)`, and `ui-e2e`. Main CI on `c4b0bbda`
@@ -81,15 +84,48 @@ second-precision deadline could become due between assertions. PR #163 rounds
 retry deadlines up and checks webhook state before/after email delivery; its
 targeted tests passed 100 local repetitions and 20 race-enabled repetitions.
 PR #163 is updated with main `3a5e4cb1`; hosted checks are running. The XFS
-quota and Caddy capacity jobs remain active, so neither is counted as a pass.
+quota gate passed; Caddy 500-site capacity remains active and unverified.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free
 filesystem space, and allocated blocks before accepting the concurrent quota
 result. Its focused quota report tests pass. Production remains **NO-GO**:
-repeated recovery, XFS certification, 500-site capacity, external DNS/trusted
+repeated recovery, 500-site capacity, external DNS/trusted
 HTTPS/login, rollback qualification, and physical power-loss evidence remain
 open.
+
+**SP-001–SP-007 audit reconciliation (2026-12-26):**
+- **SP-001, concurrent quota classification — resolved in PR #152.** XFS run
+  `51987730378` passed. Its artifact records the expected XFS `ENOSPC` path,
+  a successful competing write, and a passing project-quota/free-space/
+  allocation verification. Ext4 run `51980140516` also passed.
+- **SP-002, concurrent account provisioning — instrumentation and bounded
+  contention retry are present.** Ext4 and XFS artifacts preserve per-call
+  status, elapsed time, and lock wait. Both runs passed concurrent account
+  operations; observed maximum lock waits were 26.9 seconds (ext4) and 24.5
+  seconds (XFS) against the 30-second helper window. This is passing evidence,
+  but the margin is narrow under heavier host load and should remain visible
+  in future capacity runs.
+- **SP-003, PHP-FPM scalability — open.** The 500-site Caddy KVM run
+  `51986255349` is still running. The 60-second `ondemand` idle timeout and
+  boundary probes are mitigations and regression coverage, not proof that
+  the workload is free of timeouts or inside the memory envelope.
+- **SP-004, conditional file replacement — mitigated and bounded.** PR #149
+  added a final inode/metadata recheck; PR #154 injects an external write at
+  that boundary and proves it is rejected. The API documentation explicitly
+  records that an uncooperative writer can still race after the final check;
+  this implementation does not claim filesystem compare-and-swap semantics.
+- **SP-005, OAuth admission fairness — implemented in PR #155.** Authorization
+  validates inexpensive parameters first, uses per-source and per-client/source
+  budgets, and caps concurrent work at 32 with retryable responses and
+  rejection metrics.
+- **SP-006, quota workflow interference — resolved.** The workflow concurrency
+  group includes the filesystem input, so ext4 and XFS runs do not replace
+  one another while pending.
+- **SP-007, required main CI — resolved in repository configuration.** The
+  active main ruleset strictly requires `test`, `Analyze Go`,
+  `Race tests (sharded)`, and `ui-e2e`; branch deletion and non-fast-forward
+  updates are blocked.
 
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21

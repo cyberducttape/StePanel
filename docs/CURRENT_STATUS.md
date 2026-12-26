@@ -21,13 +21,14 @@ installed-host smoke on product source `10d62e63` passed one recovery
 iteration, including 22 SIGKILL account interruptions, concurrent account
 operations, and a WordPress HTTPS/database recovery proof (6,107 ms RTO).
 That disposable container did not provide project-quota, nftables, or
-`+BPF_FRAMEWORK` evidence. The XFS quota and Caddy 500-site capacity jobs are
-still running on code-equivalent source `4079019e`. The first Apache
-500-site attempts stopped before scale-out: the first used HTTPS against the
-lab's HTTP-only Apache setup, and the next exposed a profiler bug decoding
-Apache's chunked JSON response. PR #159 fixed the parser and merged after all
-required checks passed. Its replacement small Apache validation is still
-running; that precheck is not 500-site capacity certification. The exact-main
+`+BPF_FRAMEWORK` evidence. The XFS quota job passed on code-equivalent source
+`4079019e`, including concurrent ENOSPC attribution and account lifecycle
+checks. The Caddy 500-site capacity job is still running on that source.
+The first Apache 500-site attempts stopped before scale-out: the first used
+HTTPS against the lab's HTTP-only Apache setup. The next exposed a profiler
+bug decoding Apache's chunked JSON response. PR #159 fixed the parser and
+merged after all required checks passed. Its replacement small Apache
+validation passed; that precheck is not 500-site capacity certification. The exact-main
 race suite also exposed a wall-clock-sensitive notification retry assertion;
 PR #163 fixes the deadline precision and has updated to current main, with
 hosted checks running. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
