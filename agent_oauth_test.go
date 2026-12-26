@@ -12,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
+
+	"github.com/cyberducttape/StePanel/internal/oauth"
+	"github.com/cyberducttape/StePanel/internal/sqliteutil"
 )
 
 const agentTestHost = "panel.stepanel.test"
@@ -328,17 +332,18 @@ func TestAgentAuthorizeRefusesUnregisteredRedirect(t *testing.T) {
 	if response.Code != http.StatusBadRequest || response.Header().Get("Location") != "" {
 		t.Fatalf("unregistered redirect = %d %q", response.Code, response.Header().Get("Location"))
 	}
-	// Once the redirect is trusted, protocol errors go back to the client.
+	// Invalid inexpensive protocol fields are rejected before metadata
+	// resolution, so malformed requests never trigger external fetches.
 	values = authorizeValues(clientID, "https://agent.stepanel.test/callback", "", "")
 	response = env.do(httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil), true)
-	if response.Code != http.StatusSeeOther || !strings.Contains(response.Header().Get("Location"), "error=invalid_request") {
+	if response.Code != http.StatusBadRequest || response.Header().Get("Location") != "" {
 		t.Fatalf("missing PKCE = %d %q", response.Code, response.Header().Get("Location"))
 	}
 	values = authorizeValues(clientID, "https://agent.stepanel.test/callback", challenge, "")
 	values.Set("resource", "https://other.stepanel.test/mcp")
 	response = env.do(httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil), true)
-	if !strings.Contains(response.Header().Get("Location"), "error=invalid_target") {
-		t.Fatalf("foreign resource = %q", response.Header().Get("Location"))
+	if response.Code != http.StatusBadRequest || response.Header().Get("Location") != "" {
+		t.Fatalf("foreign resource = %d %q", response.Code, response.Header().Get("Location"))
 	}
 	// Declining returns access_denied; a consent POST needs the CSRF token.
 	form := authorizeValues(clientID, "https://agent.stepanel.test/callback", challenge, "")
@@ -402,6 +407,172 @@ func TestAgentAccessLevelsForCustomers(t *testing.T) {
 	}
 	if _, err := app.agentAPIScopes("customer", []string{"stepanel:read"}); err == nil {
 		t.Fatal("a suspended account was given agent scopes")
+	}
+}
+
+func TestAgentConsentDefaultsToReadOnlyWhenManageWasRequested(t *testing.T) {
+	env := newAgentTestEnv(t)
+	const redirect = "http://127.0.0.1:7777/callback"
+	clientID := env.register(redirect)
+	_, challenge := pkcePair("consent")
+	values := authorizeValues(clientID, redirect, challenge, "stepanel:read stepanel:manage")
+	page := env.do(httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil), true)
+	if page.Code != http.StatusOK {
+		t.Fatalf("manage consent page = %d: %s", page.Code, page.Body)
+	}
+	if !strings.Contains(page.Body.String(), `value="read" checked`) {
+		t.Fatal("read-only permission is not the selected consent default")
+	}
+	if strings.Contains(page.Body.String(), `value="manage" checked`) {
+		t.Fatal("manage permission was selected by default")
+	}
+}
+
+func TestCustomerOAuthExchangeAndRefreshUseControlPlaneTransaction(t *testing.T) {
+	env := newAgentTestEnv(t)
+	accounts, err := OpenAccountStoreDB(env.app.APITokens.DB, "", "test-account-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Create("tenant-owner", "a sufficiently long owner password", testTOTPSecret, "starter", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.CreateMember("tenant-owner", "tenant-member", "a sufficiently long member password", testTOTPSecret, "developer"); err != nil {
+		t.Fatal(err)
+	}
+	env.app.Accounts = accounts
+
+	const redirect = "http://127.0.0.1:7777/callback"
+	clientID := env.register(redirect)
+	verifier, challenge := pkcePair("customer")
+	issueCode := func(username string) string {
+		t.Helper()
+		code, err := env.app.oauthStore().IssueCode(oauth.AuthorizationRequest{
+			ClientID: clientID, ClientName: "Test Agent", Username: username,
+			RedirectURI: redirect, CodeChallenge: challenge,
+			Resource: env.app.agentResource(), Scopes: []string{oauth.ScopeRead},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	issue := func(username string) map[string]any {
+		t.Helper()
+		status, body := env.token(url.Values{
+			"grant_type": {"authorization_code"}, "client_id": {clientID},
+			"code": {issueCode(username)}, "redirect_uri": {redirect},
+			"code_verifier": {verifier}, "resource": {env.app.agentResource()},
+		})
+		if status != http.StatusOK {
+			t.Fatalf("customer token exchange for %s = %d: %#v", username, status, body)
+		}
+		return body
+	}
+	ownerTokens := issue("tenant-owner")
+	memberTokens := issue("tenant-member")
+	ownerRefresh := ownerTokens["refresh_token"].(string)
+	memberRefresh := memberTokens["refresh_token"].(string)
+
+	// Suspending the tenant must block both the owner and member on refresh.
+	if _, err := accounts.SetSuspended("tenant-owner", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, refresh := range []struct {
+		username string
+		token    string
+	}{{"tenant-owner", ownerRefresh}, {"tenant-member", memberRefresh}} {
+		status, body := env.token(url.Values{
+			"grant_type": {"refresh_token"}, "client_id": {clientID},
+			"refresh_token": {refresh.token}, "resource": {env.app.agentResource()},
+		})
+		if status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+			t.Fatalf("suspended %s refresh = %d: %#v", refresh.username, status, body)
+		}
+	}
+	for _, username := range []string{"tenant-owner", "tenant-member"} {
+		status, body := env.token(url.Values{
+			"grant_type": {"authorization_code"}, "client_id": {clientID},
+			"code": {issueCode(username)}, "redirect_uri": {redirect},
+			"code_verifier": {verifier}, "resource": {env.app.agentResource()},
+		})
+		if status != http.StatusBadRequest || body["error"] != "invalid_grant" {
+			t.Fatalf("suspended %s authorization = %d: %#v", username, status, body)
+		}
+	}
+}
+
+func TestCustomerOAuthExchangeDoesNotDeadlockConcurrentPanelDatabaseRead(t *testing.T) {
+	env := newAgentTestEnv(t)
+	accounts, err := OpenAccountStoreDB(env.app.APITokens.DB, "", "test-account-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Create("tenant-owner", "a sufficiently long owner password", testTOTPSecret, "starter", nil); err != nil {
+		t.Fatal(err)
+	}
+	env.app.Accounts = accounts
+	const redirect = "http://127.0.0.1:7777/callback"
+	clientID := env.register(redirect)
+	verifier, challenge := pkcePair("parallel")
+	code, err := env.app.oauthStore().IssueCode(oauth.AuthorizationRequest{
+		ClientID: clientID, ClientName: "Test Agent", Username: "tenant-owner",
+		RedirectURI: redirect, CodeChallenge: challenge,
+		Resource: env.app.agentResource(), Scopes: []string{oauth.ScopeRead},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mapperEntered := make(chan struct{})
+	releaseMapper := make(chan struct{})
+	exchangeDone := make(chan error, 1)
+	store := env.app.oauthStore()
+	go func() {
+		_, _, err := store.ExchangeCode(context.Background(), code, clientID, redirect, verifier, env.app.agentResource(), func(ctx context.Context, queryer sqliteutil.QueryRower, username string, scopes []string) ([]string, error) {
+			apiScopes, err := env.app.agentAPIScopesWith(ctx, queryer, username, scopes)
+			close(mapperEntered)
+			<-releaseMapper
+			return apiScopes, err
+		})
+		exchangeDone <- err
+	}()
+	select {
+	case <-mapperEntered:
+	case <-time.After(time.Second):
+		t.Fatal("OAuth scope mapping did not start")
+	}
+
+	panelReadDone := make(chan error, 1)
+	initialWaitCount := env.app.APITokens.DB.Stats().WaitCount
+	go func() {
+		var value int
+		panelReadDone <- env.app.APITokens.DB.QueryRowContext(context.Background(), "SELECT 1").Scan(&value)
+	}()
+	waitDeadline := time.Now().Add(time.Second)
+	for env.app.APITokens.DB.Stats().WaitCount == initialWaitCount && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if env.app.APITokens.DB.Stats().WaitCount == initialWaitCount {
+		close(releaseMapper)
+		t.Fatal("concurrent panel read did not wait for the OAuth transaction's single connection")
+	}
+	close(releaseMapper)
+	select {
+	case err := <-exchangeDone:
+		if err != nil {
+			t.Fatalf("customer OAuth exchange: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("customer OAuth exchange remained blocked")
+	}
+	select {
+	case err := <-panelReadDone:
+		if err != nil {
+			t.Fatalf("concurrent panel database read: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("concurrent panel database read remained blocked after OAuth commit")
 	}
 }
 

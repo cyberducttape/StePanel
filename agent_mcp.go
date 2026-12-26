@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -484,12 +485,13 @@ func (a *App) agentTools(outer *http.Request, username string) []agentTool {
 		{customerScope: "files:write", manage: true, Tool: mcp.Tool{
 			Name: "write_file", Title: "Write site file",
 			Annotations: mcp.Annotations{Title: "Write site file", DestructiveHint: true, IdempotentHint: true},
-			Description: "Create or replace a text file in a site's document root. Pass the revision read_file returned as expected_revision so a file changed since you read it is not overwritten.",
+			Description: "Write a text file in a site's document root with a mandatory precondition. To create a new file, set create_if_absent=true. To replace an existing file, pass the current revision returned by read_file as expected_revision. Exactly one precondition is required; a missing precondition or changed revision is rejected.",
 			InputSchema: objectSchema(map[string]any{
 				"site":              siteArgument(),
 				"path":              map[string]any{"type": "string", "description": "File path relative to the document root."},
 				"content":           map[string]any{"type": "string", "description": "The complete new file content."},
-				"expected_revision": map[string]any{"type": "string", "description": "The revision from read_file; omit only for a new file."},
+				"expected_revision": map[string]any{"type": "string", "description": "The current revision from read_file, required when replacing an existing file."},
+				"create_if_absent":  map[string]any{"type": "boolean", "description": "Set true only when creating a new file; the write atomically fails if the path already exists."},
 			}, "site", "path", "content"),
 			Call: func(ctx context.Context, raw json.RawMessage) mcp.Result {
 				var input struct {
@@ -497,6 +499,7 @@ func (a *App) agentTools(outer *http.Request, username string) []agentTool {
 					Path             string `json:"path"`
 					Content          string `json:"content"`
 					ExpectedRevision string `json:"expected_revision"`
+					CreateIfAbsent   bool   `json:"create_if_absent"`
 				}
 				if err := mcp.DecodeArguments(raw, &input); err != nil {
 					return invalid(err)
@@ -505,8 +508,13 @@ func (a *App) agentTools(outer *http.Request, username string) []agentTool {
 				if err != nil {
 					return invalid(err)
 				}
+				if input.CreateIfAbsent == (input.ExpectedRevision != "") {
+					return invalid(errors.New("set create_if_absent for a new file or provide expected_revision for an existing file, but not both"))
+				}
 				header := http.Header{"Content-Type": {"application/octet-stream"}}
-				if input.ExpectedRevision != "" {
+				if input.CreateIfAbsent {
+					header.Set("If-None-Match", "*")
+				} else {
 					header.Set("If-Match", input.ExpectedRevision)
 				}
 				return call("write_file", http.MethodPut, "/api/sites/files/"+escaped+"/content", url.Values{"path": {input.Path}}, []byte(input.Content), header)(ctx)

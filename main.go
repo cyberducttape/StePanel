@@ -67,19 +67,21 @@ type App struct {
 	APITokens          *apiTokenStore
 	// apiMux is the panel's route table, which the MCP endpoint dispatches
 	// agent tool calls through.
-	apiMux                     http.Handler
-	agentRegistrationLimiter   *authpolicy.Limiter
-	agentTokenLimiter          *authpolicy.Limiter
-	agentClientMetadata        *oauth.MetadataFetcher
-	Deployments                *DeploymentStore
-	Resources                  *ResourceStore
-	Webhooks                   *WebhookConfigStore
-	Notifications              *operatorNotificationStore
-	operatorNotificationTestMu sync.Mutex
-	operatorNotificationTestAt time.Time
-	Suspensions                *siteSuspensionStore
-	AuditOutbox                *auditOutboxStore
-	BackupIndex                *metadata.BackupIndex
+	apiMux                      http.Handler
+	agentRegistrationLimiter    *authpolicy.Limiter
+	agentTokenLimiter           *authpolicy.Limiter
+	agentAuthorizeClientLimiter *authpolicy.Limiter
+	agentAuthorizeGlobalLimiter *authpolicy.Limiter
+	agentClientMetadata         *oauth.MetadataFetcher
+	Deployments                 *DeploymentStore
+	Resources                   *ResourceStore
+	Webhooks                    *WebhookConfigStore
+	Notifications               *operatorNotificationStore
+	operatorNotificationTestMu  sync.Mutex
+	operatorNotificationTestAt  time.Time
+	Suspensions                 *siteSuspensionStore
+	AuditOutbox                 *auditOutboxStore
+	BackupIndex                 *metadata.BackupIndex
 	// releaseDigests records retired releases' content digests.
 	releaseDigests               *releaseDigestStore
 	Recovery                     *recovery.Store

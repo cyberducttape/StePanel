@@ -181,7 +181,7 @@ else
 fi
 
 status=$(curl --silent --show-error --max-time 30 -o "$work/response" -w '%{http_code}' -X PUT \
-  -H "Cookie: $cookie" -H "X-CSRF-Token: $csrf" --data-binary 'customer smoke' \
+  -H "Cookie: $cookie" -H "X-CSRF-Token: $csrf" -H 'If-None-Match: *' --data-binary 'customer smoke' \
   "$PANEL/api/sites/files/$site/content?path=smoke.txt")
 if [[ $status != 200 ]]; then
   echo 'customer file-manager broker diagnostics:' >&2

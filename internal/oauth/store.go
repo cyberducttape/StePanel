@@ -33,6 +33,9 @@ const (
 	// maxDynamicClients bounds dynamically registered clients, so the open
 	// registration endpoint cannot grow the table without limit.
 	maxDynamicClients = 1000
+	// Dynamic clients without a live grant are retained for 30 days after
+	// their last authorization attempt, then reclaimed on the next register.
+	dynamicClientRetention = 30 * 24 * time.Hour
 	// usedCodeRetention keeps redeemed codes long enough to detect replay.
 	usedCodeRetention = time.Hour
 	// expiredAccessTokenRetention keeps expired access tokens so work queued
@@ -75,7 +78,7 @@ type TokenSet struct {
 // ScopeMapper turns the OAuth scopes of a grant into the API token scopes the
 // user may hold now. It runs on every issue, so a role downgrade narrows the
 // next token; an error (the account was removed or suspended) refuses it.
-type ScopeMapper func(username string, scopes []string) ([]string, error)
+type ScopeMapper func(context.Context, sqliteutil.QueryRower, string, []string) ([]string, error)
 
 // AuthorizationRequest is an approved authorization request, recorded with
 // its authorization code.
@@ -103,11 +106,11 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-func (s *Store) begin() (*sqliteutil.ImmediateTx, error) {
+func (s *Store) begin(ctx context.Context) (*sqliteutil.ImmediateTx, error) {
 	if s == nil || s.DB == nil {
 		return nil, errors.New("authorization store is unavailable")
 	}
-	return sqliteutil.BeginImmediate(context.Background(), s.DB)
+	return sqliteutil.BeginImmediate(ctx, s.DB)
 }
 
 // RegisterClient records a dynamically registered public client.
@@ -124,15 +127,26 @@ func (s *Store) RegisterClient(metadata ClientMetadata) (ClientMetadata, error) 
 		return ClientMetadata{}, err
 	}
 	metadata.ClientID = "dyn_" + id
-	tx, err := s.begin()
+	tx, err := s.begin(context.Background())
 	if err != nil {
 		return ClientMetadata{}, err
 	}
 	defer tx.Rollback()
 	now := s.now().Unix()
-	// Registrations that never led to a connection are dropped after a day.
-	if _, err := tx.Exec(`DELETE FROM oauth_clients WHERE last_used_at IS NULL AND created_at < ? AND client_id NOT IN (SELECT client_id FROM oauth_grants WHERE revoked_at IS NULL)`, now-int64((24*time.Hour).Seconds())); err != nil {
-		return ClientMetadata{}, fmt.Errorf("prune unused clients: %w", err)
+	// Reclaim inactive registrations after the documented retention period.
+	// A grant keeps its client only while a usable access or refresh token
+	// remains. Revoked and token-expired grants cannot pin registrations.
+	if _, err := tx.Exec(`DELETE FROM oauth_clients AS c
+		WHERE COALESCE(c.last_used_at, c.created_at) < ?
+		AND NOT EXISTS (
+			SELECT 1 FROM oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL
+			AND (
+				EXISTS (SELECT 1 FROM oauth_refresh_tokens rt WHERE rt.grant_id = g.id AND rt.used_at IS NULL AND rt.expires_at >= ?)
+				OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.oauth_grant_id = g.id AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at >= ?))
+			)
+		)
+		AND NOT EXISTS (SELECT 1 FROM oauth_authorization_codes ac WHERE ac.client_id = c.client_id AND ac.expires_at >= ?)`, now-int64(dynamicClientRetention.Seconds()), now, now, now); err != nil {
+		return ClientMetadata{}, fmt.Errorf("prune inactive clients: %w", err)
 	}
 	var count int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM oauth_clients`).Scan(&count); err != nil {
@@ -148,6 +162,18 @@ func (s *Store) RegisterClient(metadata ClientMetadata) (ClientMetadata, error) 
 		return ClientMetadata{}, err
 	}
 	return metadata, nil
+}
+
+// RegistrationCapacity reports dynamic registration usage and whether the
+// configured warning threshold has been reached.
+func (s *Store) RegistrationCapacity() (used, limit int, warning bool, err error) {
+	if s == nil || s.DB == nil {
+		return 0, maxDynamicClients, false, errors.New("authorization store is unavailable")
+	}
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM oauth_clients`).Scan(&used); err != nil {
+		return 0, maxDynamicClients, false, fmt.Errorf("count registered clients: %w", err)
+	}
+	return used, maxDynamicClients, used >= maxDynamicClients*80/100, nil
 }
 
 // RegisteredClient returns a dynamically registered client.
@@ -176,7 +202,7 @@ func (s *Store) IssueCode(request AuthorizationRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tx, err := s.begin()
+	tx, err := s.begin(context.Background())
 	if err != nil {
 		return "", err
 	}
@@ -202,8 +228,8 @@ func (s *Store) IssueCode(request AuthorizationRequest) (string, error) {
 // redirect URI, PKCE verifier and resource, then creates the grant and its
 // first tokens. A second redemption of the same code revokes the grant the
 // first one created (OAuth 2.1 section 4.1.3).
-func (s *Store) ExchangeCode(code, clientID, redirectURI, verifier, resource string, mapScopes ScopeMapper) (Grant, TokenSet, error) {
-	tx, err := s.begin()
+func (s *Store) ExchangeCode(ctx context.Context, code, clientID, redirectURI, verifier, resource string, mapScopes ScopeMapper) (Grant, TokenSet, error) {
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return Grant{}, TokenSet{}, err
 	}
@@ -251,7 +277,7 @@ func (s *Store) ExchangeCode(code, clientID, redirectURI, verifier, resource str
 		return Grant{}, TokenSet{}, err
 	}
 	grant := Grant{ID: grantID, Username: stored.Username, ClientID: stored.ClientID, ClientName: stored.ClientName, Scopes: strings.Fields(scopes), Resource: stored.Resource, CreatedAt: now.Unix()}
-	apiScopes, err := mapScopes(grant.Username, grant.Scopes)
+	apiScopes, err := mapScopes(ctx, tx, grant.Username, grant.Scopes)
 	if err != nil {
 		if commitErr := tx.Commit(); commitErr != nil {
 			return Grant{}, TokenSet{}, commitErr
@@ -280,11 +306,11 @@ func (s *Store) ExchangeCode(code, clientID, redirectURI, verifier, resource str
 // Refresh rotates a refresh token: the presented token is spent and a new
 // access and refresh token are issued. Presenting a spent refresh token
 // again revokes the whole grant and returns ErrRefreshTokenReused with it.
-func (s *Store) Refresh(refreshToken, clientID, resource string, mapScopes ScopeMapper) (Grant, TokenSet, error) {
+func (s *Store) Refresh(ctx context.Context, refreshToken, clientID, resource string, mapScopes ScopeMapper) (Grant, TokenSet, error) {
 	if !strings.HasPrefix(refreshToken, RefreshTokenPrefix) || len(refreshToken) > 100 {
 		return Grant{}, TokenSet{}, ErrInvalidGrant
 	}
-	tx, err := s.begin()
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return Grant{}, TokenSet{}, err
 	}
@@ -322,7 +348,7 @@ func (s *Store) Refresh(refreshToken, clientID, resource string, mapScopes Scope
 	if _, err := tx.Exec(`UPDATE oauth_refresh_tokens SET used_at = ? WHERE token_hash = ?`, now.Unix(), HashSecret(refreshToken)); err != nil {
 		return Grant{}, TokenSet{}, fmt.Errorf("spend refresh token: %w", err)
 	}
-	apiScopes, err := mapScopes(grant.Username, grant.Scopes)
+	apiScopes, err := mapScopes(ctx, tx, grant.Username, grant.Scopes)
 	if err != nil {
 		return Grant{}, TokenSet{}, fmt.Errorf("%w: %v", ErrInvalidGrant, err)
 	}
@@ -446,7 +472,7 @@ func (s *Store) Grants(username string) ([]Grant, error) {
 // RevokeGrant disconnects one of username's agents: the grant, its access
 // tokens and its refresh tokens stop working at once.
 func (s *Store) RevokeGrant(username, id string) (Grant, error) {
-	tx, err := s.begin()
+	tx, err := s.begin(context.Background())
 	if err != nil {
 		return Grant{}, err
 	}
@@ -469,7 +495,7 @@ func (s *Store) RevokeGrant(username, id string) (Grant, error) {
 
 // RevokeUser disconnects every agent of username, returning how many.
 func (s *Store) RevokeUser(username string) (int, error) {
-	tx, err := s.begin()
+	tx, err := s.begin(context.Background())
 	if err != nil {
 		return 0, err
 	}

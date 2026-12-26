@@ -35,7 +35,7 @@ if (( selinux_enforcing )); then
 fi
 
 "$filectl" mkdir "$site" "$account" assets
-printf 'body{}' | "$filectl" write "$site" "$account" assets/site.css
+printf 'body{}' | "$filectl" write "$site" "$account" assets/site.css '*'
 [[ $(stat -c %U "$docroot/assets/site.css") == "$account" ]] || fail 'written file is not owned by the account user'
 [[ $(stat -c %G "$docroot/assets/site.css") == "$web_group" ]] || fail 'written file did not inherit the web group'
 [[ $("$filectl" read "$site" "$account" assets/site.css) == 'body{}' ]] || fail 'read returned different bytes'
@@ -82,8 +82,11 @@ large_listing_lines=$(printf '%s\n' "$large_listing" | wc -l)
 
 # A replaced file keeps its permissions.
 chmod 0604 "$docroot/assets/site.css"
-printf 'main{}' | "$filectl" write "$site" "$account" assets/site.css
+opened_revision="\"sha256-$(printf 'body{}' | sha256sum | cut -d' ' -f1)\""
+printf 'main{}' | "$filectl" write "$site" "$account" assets/site.css "$opened_revision"
 [[ $(stat -c %a "$docroot/assets/site.css") == 604 ]] || fail 'replacing a file reset its permissions'
+refused write "$site" "$account" assets/site.css
+[[ $(cat "$docroot/assets/site.css") == 'main{}' ]] || fail 'a write without a revision replaced the current file'
 opened_revision="\"sha256-$(printf 'main{}' | sha256sum | cut -d' ' -f1)\""
 printf 'newer from SFTP{}' >"$docroot/assets/site.css"
 printf 'stale editor{}' | refused write "$site" "$account" assets/site.css "$opened_revision"
@@ -153,7 +156,7 @@ assert_swap_refused() {
 
 assert_swap_refused read "$site" "$account" race/secret
 [[ $(cat "$outside/secret") == outside-sentinel ]] || fail 'raced read changed outside fixture'
-assert_swap_refused write "$site" "$account" race/new-file
+assert_swap_refused write "$site" "$account" race/new-file '*'
 [[ ! -e $outside/new-file ]] || fail 'raced upload escaped document root'
 assert_swap_refused mkdir "$site" "$account" race/new-directory
 [[ ! -e $outside/new-directory ]] || fail 'raced mkdir escaped document root'

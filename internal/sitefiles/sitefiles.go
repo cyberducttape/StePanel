@@ -69,6 +69,11 @@ var ErrNotFound = errors.New("path does not exist")
 var ErrTooLarge = errors.New("file exceeds the configured size limit")
 var ErrDurabilityUncertain = errors.New("file replacement durability is uncertain")
 var ErrRevisionConflict = errors.New("file changed since it was opened")
+var ErrPreconditionRequired = errors.New("a file revision or create-only precondition is required")
+
+// CreateOnlyPrecondition requests atomic creation and refuses to replace an
+// existing file. It is the file-write equivalent of If-None-Match: *.
+const CreateOnlyPrecondition = "*"
 
 // Revision returns a stable strong validator for file bytes.
 func Revision(data []byte) string {
@@ -83,6 +88,12 @@ func ValidRevision(value string) bool {
 	}
 	_, err := hex.DecodeString(strings.TrimSuffix(strings.TrimPrefix(value, `"sha256-`), `"`))
 	return err == nil
+}
+
+// ValidWritePrecondition reports whether value is either a strong file
+// revision for replacement or CreateOnlyPrecondition for atomic creation.
+func ValidWritePrecondition(value string) bool {
+	return value == CreateOnlyPrecondition || ValidRevision(value)
 }
 
 // RefusedError is an operation refused because of the customer's own files

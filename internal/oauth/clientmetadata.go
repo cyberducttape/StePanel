@@ -80,8 +80,16 @@ type MetadataFetcher struct {
 	ttl    time.Duration
 	now    func() time.Time
 
-	mu    sync.Mutex
-	cache map[string]cachedMetadata
+	mu      sync.Mutex
+	cache   map[string]cachedMetadata
+	flights map[string]*metadataFlight
+	active  chan struct{}
+}
+
+type metadataFlight struct {
+	done     chan struct{}
+	metadata ClientMetadata
+	err      error
 }
 
 type cachedMetadata struct {
@@ -95,11 +103,13 @@ const maxCachedClients = 256
 // NewMetadataFetcher returns a fetcher bound to policy.
 func NewMetadataFetcher(policy safehttp.Policy) *MetadataFetcher {
 	return &MetadataFetcher{
-		policy: policy,
-		client: policy.Client(10*time.Second, 0, safehttp.TransportOptions{DialTimeout: 5 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second}),
-		ttl:    10 * time.Minute,
-		now:    time.Now,
-		cache:  map[string]cachedMetadata{},
+		policy:  policy,
+		client:  policy.Client(10*time.Second, 0, safehttp.TransportOptions{DialTimeout: 5 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second}),
+		ttl:     10 * time.Minute,
+		now:     time.Now,
+		cache:   map[string]cachedMetadata{},
+		flights: map[string]*metadataFlight{},
+		active:  make(chan struct{}, 8),
 	}
 }
 
@@ -128,36 +138,68 @@ func (f *MetadataFetcher) fetchURL(ctx context.Context, clientID string) (Client
 		f.mu.Unlock()
 		return cached.metadata, nil
 	}
+	if flight, ok := f.flights[clientID]; ok {
+		f.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ClientMetadata{}, ctx.Err()
+		case <-flight.done:
+			return flight.metadata, flight.err
+		}
+	}
+	flight := &metadataFlight{done: make(chan struct{})}
+	f.flights[clientID] = flight
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		delete(f.flights, clientID)
+		close(flight.done)
+		f.mu.Unlock()
+	}()
+	select {
+	case f.active <- struct{}{}:
+		defer func() { <-f.active }()
+	default:
+		flight.err = errors.New("client metadata service is busy; try again shortly")
+		return ClientMetadata{}, flight.err
+	}
 
 	if !f.allowedURL(clientID) {
-		return ClientMetadata{}, errors.New("client metadata URL is not allowed")
+		flight.err = errors.New("client metadata URL is not allowed")
+		return ClientMetadata{}, flight.err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
 	if err != nil {
+		flight.err = err
 		return ClientMetadata{}, err
 	}
 	request.Header.Set("Accept", "application/json")
 	response, err := f.client.Do(request)
 	if err != nil {
-		return ClientMetadata{}, fmt.Errorf("fetch client metadata: %w", err)
+		flight.err = fmt.Errorf("fetch client metadata: %w", err)
+		return ClientMetadata{}, flight.err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return ClientMetadata{}, fmt.Errorf("client metadata document returned HTTP %d", response.StatusCode)
+		flight.err = fmt.Errorf("client metadata document returned HTTP %d", response.StatusCode)
+		return ClientMetadata{}, flight.err
 	}
 	if mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type")); err != nil || (mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json")) {
-		return ClientMetadata{}, errors.New("client metadata document is not JSON")
+		flight.err = errors.New("client metadata document is not JSON")
+		return ClientMetadata{}, flight.err
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxClientMetadataBytes+1))
 	if err != nil {
-		return ClientMetadata{}, fmt.Errorf("read client metadata: %w", err)
+		flight.err = fmt.Errorf("read client metadata: %w", err)
+		return ClientMetadata{}, flight.err
 	}
 	if len(data) > maxClientMetadataBytes {
-		return ClientMetadata{}, errors.New("client metadata document is too large")
+		flight.err = errors.New("client metadata document is too large")
+		return ClientMetadata{}, flight.err
 	}
 	metadata, err := ParseClientMetadataDocument(clientID, data)
 	if err != nil {
+		flight.err = err
 		return ClientMetadata{}, err
 	}
 	f.mu.Lock()
@@ -165,6 +207,7 @@ func (f *MetadataFetcher) fetchURL(ctx context.Context, clientID string) (Client
 		f.cache = map[string]cachedMetadata{}
 	}
 	f.cache[clientID] = cachedMetadata{metadata: metadata, expires: f.now().Add(f.ttl)}
+	flight.metadata = metadata
 	f.mu.Unlock()
 	return metadata, nil
 }

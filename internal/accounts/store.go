@@ -398,11 +398,7 @@ func (s *Store) refreshFromDBLocked() error {
 
 func (s *Store) Get(username string) (HostingAccount, bool) {
 	if s.db != nil {
-		var payload []byte
-		if err := s.db.QueryRow(`SELECT payload FROM accounts WHERE username = ?`, username).Scan(&payload); err != nil {
-			return HostingAccount{}, false
-		}
-		return s.decodeStoredAccount(username, payload)
+		return s.GetWithQuery(context.Background(), s.db, username)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -411,6 +407,21 @@ func (s *Store) Get(username string) (HostingAccount, bool) {
 		account.MFAConfigured = account.MFAConfigured || account.TOTPSecret != ""
 	}
 	return account, ok
+}
+
+// GetWithQuery reads and decodes an account using the caller's query surface.
+// Callers already inside a control-plane transaction must pass that
+// transaction here; using this store's ordinary pool can deadlock when its
+// single connection is held by the transaction.
+func (s *Store) GetWithQuery(ctx context.Context, queryer sqliteutil.QueryRower, username string) (HostingAccount, bool) {
+	if s == nil || queryer == nil {
+		return HostingAccount{}, false
+	}
+	var payload []byte
+	if err := queryer.QueryRowContext(ctx, `SELECT payload FROM accounts WHERE username = ?`, username).Scan(&payload); err != nil {
+		return HostingAccount{}, false
+	}
+	return s.decodeStoredAccount(username, payload)
 }
 
 // decodeStoredAccount decodes one durable account row for username: it fills
@@ -448,12 +459,7 @@ func (s *Store) decodeStoredAccount(username string, payload []byte) (HostingAcc
 // store cannot open still reports its suspension.
 func (s *Store) TenantSuspended(username string) bool {
 	if s.db != nil {
-		suspended, tenantID, ok := s.suspensionState(username)
-		if !ok || suspended || tenantID == username {
-			return suspended
-		}
-		tenantSuspended, _, ok := s.suspensionState(tenantID)
-		return ok && tenantSuspended
+		return s.TenantSuspendedWithQuery(context.Background(), s.db, username)
 	}
 	account, ok := s.Get(username)
 	if !ok || account.Suspended {
@@ -463,26 +469,64 @@ func (s *Store) TenantSuspended(username string) bool {
 	return ok && tenant.Suspended
 }
 
+// TenantSuspendedWithQuery checks both the member and tenant through the
+// caller's query surface, allowing transaction-owned scope mapping to remain
+// on one SQLite connection.
+func (s *Store) TenantSuspendedWithQuery(ctx context.Context, queryer sqliteutil.QueryRower, username string) bool {
+	suspended, err := s.TenantSuspensionCheck(ctx, queryer, username)
+	return err == nil && suspended
+}
+
+// TenantSuspensionCheck returns suspension state and reports inspection
+// failures separately. Authorization callers must fail closed when tenant
+// state cannot be read.
+func (s *Store) TenantSuspensionCheck(ctx context.Context, queryer sqliteutil.QueryRower, username string) (bool, error) {
+	if s == nil || queryer == nil {
+		return false, errors.New("account suspension state is unavailable")
+	}
+	suspended, tenantID, err := s.readSuspensionState(ctx, queryer, username)
+	if err != nil || suspended || tenantID == username {
+		return suspended, err
+	}
+	tenantSuspended, _, err := s.readSuspensionState(ctx, queryer, tenantID)
+	return tenantSuspended, err
+}
+
 // suspensionState reads the suspension flag and tenant of one durable
 // account row without decoding the rest of the account.
 func (s *Store) suspensionState(username string) (suspended bool, tenantID string, ok bool) {
+	return s.suspensionStateWithQuery(context.Background(), s.db, username)
+}
+
+func (s *Store) suspensionStateWithQuery(ctx context.Context, queryer sqliteutil.QueryRower, username string) (suspended bool, tenantID string, ok bool) {
+	suspended, tenantID, err := s.readSuspensionState(ctx, queryer, username)
+	return suspended, tenantID, err == nil
+}
+
+func (s *Store) readSuspensionState(ctx context.Context, queryer sqliteutil.QueryRower, username string) (suspended bool, tenantID string, err error) {
+	if queryer == nil {
+		return false, "", errors.New("account suspension query is unavailable")
+	}
 	var payload []byte
-	if err := s.db.QueryRow(`SELECT payload FROM accounts WHERE username = ?`, username).Scan(&payload); err != nil {
-		return false, "", false
+	if err := queryer.QueryRowContext(ctx, `SELECT payload FROM accounts WHERE username = ?`, username).Scan(&payload); err != nil {
+		return false, "", err
 	}
 	var state struct {
 		Username  string `json:"username"`
 		TenantID  string `json:"tenant_id"`
 		Suspended bool   `json:"suspended"`
 	}
-	if err := json.Unmarshal(payload, &state); err != nil || state.Username != username {
-		return false, "", false
+	if err := json.Unmarshal(payload, &state); err != nil {
+		return false, "", err
+	}
+	if state.Username != username {
+		return false, "", errors.New("account identity does not match suspension record")
 	}
 	tenantID = state.TenantID
 	if strings.TrimSpace(tenantID) == "" {
 		tenantID = username
 	}
-	return state.Suspended, tenantID, true
+	return state.Suspended, tenantID, nil
 }
 
 func (s *Store) OwnsSite(username, site string) bool {
