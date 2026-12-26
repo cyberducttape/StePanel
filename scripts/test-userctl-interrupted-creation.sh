@@ -588,7 +588,8 @@ for action in ensure delete; do
   repair_line=$(grep -n -m1 'repair_interrupted_creation' <<<"$body" | cut -d: -f1)
   [[ -n $lock_line ]] && (( lock_line < repair_line )) || fail "account-$action repairs before taking the account lock"
 done
-grep -q 'flock -w "${1:-$account_lock_wait}" 9' "$helper" || fail 'the account lock does not use flock'
+grep -q 'flock -E 75 -w "$wait_seconds" 9' "$helper" || fail 'the account lock does not reserve a retryable contention status'
+grep -q 'ACCOUNT_LOCK_CONTENTION action=%s wait_ms=%s' "$helper" || fail 'the account lock does not report contention timing'
 # place and unplace hold the same lock before they touch the site registry,
 # so a placement can never land between account-delete's site check and its
 # removal of the account (STP-1211-006).
