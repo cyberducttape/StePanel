@@ -134,11 +134,18 @@ func (s *Store) RegisterClient(metadata ClientMetadata) (ClientMetadata, error) 
 	defer tx.Rollback()
 	now := s.now().Unix()
 	// Reclaim inactive registrations after the documented retention period.
-	// A live grant or unexpired authorization code keeps its client record.
+	// A grant keeps its client only while a usable access or refresh token
+	// remains. Revoked and token-expired grants cannot pin registrations.
 	if _, err := tx.Exec(`DELETE FROM oauth_clients AS c
 		WHERE COALESCE(c.last_used_at, c.created_at) < ?
-		AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL)
-		AND NOT EXISTS (SELECT 1 FROM oauth_authorization_codes ac WHERE ac.client_id = c.client_id AND ac.expires_at >= ?)`, now-int64(dynamicClientRetention.Seconds()), now); err != nil {
+		AND NOT EXISTS (
+			SELECT 1 FROM oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL
+			AND (
+				EXISTS (SELECT 1 FROM oauth_refresh_tokens rt WHERE rt.grant_id = g.id AND rt.used_at IS NULL AND rt.expires_at >= ?)
+				OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.oauth_grant_id = g.id AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at >= ?))
+			)
+		)
+		AND NOT EXISTS (SELECT 1 FROM oauth_authorization_codes ac WHERE ac.client_id = c.client_id AND ac.expires_at >= ?)`, now-int64(dynamicClientRetention.Seconds()), now, now, now); err != nil {
 		return ClientMetadata{}, fmt.Errorf("prune inactive clients: %w", err)
 	}
 	var count int

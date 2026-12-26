@@ -240,26 +240,36 @@ func TestRegisterClientPrunesStaleRegistrationsButKeepsLiveGrants(t *testing.T) 
 	if _, err := store.DB.Exec(`INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at, last_used_at) VALUES
 		('stale', 'Old app', '["https://agent.test/cb"]', ?, ?),
 		('active', 'Active app', '["https://agent.test/cb"]', ?, ?),
+		('expired', 'Expired app', '["https://agent.test/cb"]', ?, ?),
 		('recent', 'Recent app', '["https://agent.test/cb"]', ?, ?)`, stale, stale, stale, stale,
-		now.Unix(), now.Unix()); err != nil {
+		stale, stale, now.Unix(), now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.Exec(`INSERT INTO oauth_grants (id, username, client_id, client_name, scopes, resource, created_at, last_used_at) VALUES ('g-live', 'alice', 'active', 'Active app', 'stepanel:read', ?, ?, ?)`, testResource, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(`INSERT INTO oauth_refresh_tokens (token_hash, grant_id, expires_at) VALUES ('r-live', 'g-live', ?)`, now.Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(`INSERT INTO oauth_grants (id, username, client_id, client_name, scopes, resource, created_at, last_used_at) VALUES ('g-expired', 'alice', 'expired', 'Expired app', 'stepanel:read', ?, ?, ?)`, testResource, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(`INSERT INTO oauth_refresh_tokens (token_hash, grant_id, expires_at) VALUES ('r-expired', 'g-expired', ?)`, now.Add(-time.Second).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.Exec(`INSERT INTO oauth_authorization_codes (code_hash, client_id, client_name, username, redirect_uri, code_challenge, scopes, resource, expires_at) VALUES ('pending', 'recent', 'Recent app', 'alice', 'https://agent.test/cb', 'challenge', 'stepanel:read', ?, ?)`, testResource, now.Add(time.Minute).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	used, limit, warning, err := store.RegistrationCapacity()
-	if err != nil || used != 3 || limit != maxDynamicClients || warning {
+	if err != nil || used != 4 || limit != maxDynamicClients || warning {
 		t.Fatalf("capacity = %d/%d warning=%t err=%v", used, limit, warning, err)
 	}
 	if _, err := store.RegisterClient(ClientMetadata{ClientName: "New app", RedirectURIs: []string{"https://agent.test/cb"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"stale", "active", "recent"} {
+	for _, id := range []string{"stale", "active", "expired", "recent"} {
 		_, ok, err := store.RegisteredClient(id)
-		want := id != "stale"
+		want := id == "active" || id == "recent"
 		if err != nil || ok != want {
 			t.Errorf("client %s present=%t, want %t (err %v)", id, ok, want, err)
 		}
