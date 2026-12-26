@@ -477,7 +477,8 @@ PY
 
   # Two individually sub-limit writes must not both bypass the same project
   # limit when they allocate blocks concurrently. A gate file releases both
-  # writers together; only an exact EDQUOT result counts as quota enforcement.
+  # writers together. XFS may return ENOSPC for project quota exhaustion, but
+  # that result is accepted only after checking global free space and repquota.
   concurrent_stage="$stage_parent/.stepanel-release-$site-424241"
   install -d -o stepanel -g stepanel -m 0700 "$concurrent_stage"
   concurrent_project_id=$(/usr/local/sbin/stepanel-gitctl stage-limit "$site" "$site_user" "$concurrent_stage" 1048576)
@@ -491,13 +492,13 @@ PY
   concurrent_gate="$concurrent_stage/start"
   run_concurrent_quota_write() {
     local path=$1 ready=$2
-    runuser -u "$site_user" -- python3 - "$path" "$ready" "$concurrent_gate" <<'PY'
+    runuser -u "$site_user" -- python3 - "$path" "$ready" "$concurrent_gate" "$quota_fstype" <<'PY'
 import errno
 import os
 import sys
 import time
 
-path, ready, gate = sys.argv[1:]
+path, ready, gate, filesystem = sys.argv[1:]
 open(ready, "x").close()
 deadline = time.monotonic() + 15
 while not os.path.exists(gate):
@@ -524,6 +525,9 @@ except OSError as error:
     if error.errno == errno.EDQUOT:
         print("EDQUOT")
         raise SystemExit(10)
+    if error.errno == errno.ENOSPC and filesystem == "xfs":
+        print("XFS_ENOSPC")
+        raise SystemExit(11)
     print(f"concurrent quota write failed for another reason: errno={error.errno}: {error}", file=sys.stderr)
     raise SystemExit(2)
 print("complete")
@@ -552,12 +556,35 @@ PY
   wait "$concurrent_pid_b"; concurrent_status_b=$?
   set -e
   cat "$concurrent_output_a" "$concurrent_output_b"
-  [[ ( $concurrent_status_a == 0 || $concurrent_status_a == 10 ) &&
-     ( $concurrent_status_b == 0 || $concurrent_status_b == 10 ) &&
-     ( $concurrent_status_a == 10 || $concurrent_status_b == 10 ) ]] || {
+  [[ ( $concurrent_status_a == 0 || $concurrent_status_a == 10 || $concurrent_status_a == 11 ) &&
+     ( $concurrent_status_b == 0 || $concurrent_status_b == 10 || $concurrent_status_b == 11 ) &&
+     ( $concurrent_status_a != 0 || $concurrent_status_b != 0 ) ]] || {
     echo "concurrent project quota results were unexpected: statuses $concurrent_status_a/$concurrent_status_b" >&2
     exit 1
   }
+  concurrent_quota_report=$(repquota -P -n -v -O csv "$quota_mount") || {
+    echo "could not inspect Git stage project quota $concurrent_project_id after concurrent writes" >&2
+    exit 1
+  }
+  concurrent_global_free=$(df -B1 --output=avail -- "$quota_mount" | tail -n1 | tr -d '[:space:]')
+  [[ $concurrent_global_free =~ ^[0-9]+$ ]] || {
+    echo "could not verify global free space after concurrent quota writes: ${concurrent_global_free:-unknown}" >&2
+    exit 1
+  }
+  concurrent_allocated_bytes=$(python3 - "$concurrent_file_a" "$concurrent_file_b" <<'PY'
+import os
+import sys
+
+print(sum(os.stat(path).st_blocks * 512 for path in sys.argv[1:] if os.path.exists(path)))
+PY
+  )
+  if ! printf '%s\n' "$concurrent_quota_report" | \
+      python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_concurrent_quota_rejection; verify_concurrent_quota_rejection(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), 700 * 1024, int(sys.argv[3]))' \
+        "$concurrent_project_id" "$concurrent_global_free" "$concurrent_allocated_bytes"
+  then
+    echo "concurrent rejection was not proven to come from project quota $concurrent_project_id" >&2
+    exit 1
+  fi
   rm -f -- "$concurrent_output_a" "$concurrent_output_b"
   /usr/local/sbin/stepanel-gitctl stage-clear "$site" "$site_user" "$concurrent_stage" "$concurrent_project_id"
   rm -rf -- "$concurrent_stage"

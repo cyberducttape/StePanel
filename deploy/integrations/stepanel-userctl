@@ -711,7 +711,24 @@ account_lock() {
   (( account_private_mounts == 0 )) || return 0
   [[ ! -L $account_lock_file ]] || { echo 'the account lock file is unsafe' >&2; exit 1; }
   exec 9>>"$account_lock_file"
-  flock -w "${1:-$account_lock_wait}" 9 || { echo 'another hosting account operation is still running; try again' >&2; exit 1; }
+  local wait_seconds=${1:-$account_lock_wait} started_ms finished_ms rc
+  started_ms=$(date +%s%3N)
+  if flock -E 75 -w "$wait_seconds" 9; then
+    finished_ms=$(date +%s%3N)
+    if [[ ${STEPANEL_USERCTL_TRACE_LOCK:-0} == 1 ]]; then
+      printf 'ACCOUNT_LOCK_ACQUIRED action=%s wait_ms=%s\n' "$action" "$((finished_ms - started_ms))" >&2
+    fi
+  else
+    rc=$?
+    finished_ms=$(date +%s%3N)
+    if (( rc == 75 )); then
+      printf 'ACCOUNT_LOCK_CONTENTION action=%s wait_ms=%s\n' "$action" "$((finished_ms - started_ms))" >&2
+      echo 'another hosting account operation is still running; try again' >&2
+      exit 75
+    fi
+    printf 'Unable to acquire the hosting account lock (flock exit %s).\n' "$rc" >&2
+    exit 1
+  fi
   if [[ $action == account-ensure || $action == account-delete ]]; then account_enter_namespace; fi
 }
 

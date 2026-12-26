@@ -431,16 +431,67 @@ pass "random SIGKILL: $interrupted confirmed interruptions and $completed comple
 
 # 9. Simultaneous operations on one account and on different accounts.
 name 9; u=$REPLY; name 10; v=$REPLY
+concurrent_dir=$(mktemp -d "$work/concurrent.XXXXXX")
+run_concurrent_ensure() {
+  local user=$1 label=$2 attempt=0 started_ms finished_ms status=1
+  local output="$concurrent_dir/$label.log" summary="$concurrent_dir/$label.summary"
+  started_ms=$(date +%s%3N)
+  while (( attempt < 3 )); do
+    attempt=$((attempt + 1))
+    if STEPANEL_USERCTL_TRACE_LOCK=1 "$helper" account-ensure "$user" >>"$output" 2>&1; then
+      status=0
+      break
+    else
+      status=$?
+      if (( status != 75 || attempt == 3 )); then break; fi
+      printf 'ACCOUNT_LOCK_RETRY action=account-ensure attempt=%s\n' "$attempt" >>"$output"
+      sleep "0.$((attempt * 2))"
+    fi
+  done
+  finished_ms=$(date +%s%3N)
+  printf 'status=%s elapsed_ms=%s attempts=%s\n' "$status" "$((finished_ms - started_ms))" "$attempt" >"$summary"
+  return "$status"
+}
+run_concurrent_delete() {
+  local user=$1 attempt=0 started_ms finished_ms status=1
+  started_ms=$(date +%s%3N)
+  while (( attempt < 3 )); do
+    attempt=$((attempt + 1))
+    if STEPANEL_USERCTL_TRACE_LOCK=1 "$helper" account-delete "$user" >>"$concurrent_dir/delete.log" 2>&1; then
+      status=0
+      break
+    else
+      status=$?
+      if (( status != 75 || attempt == 3 )); then break; fi
+      printf 'ACCOUNT_LOCK_RETRY action=account-delete attempt=%s\n' "$attempt" >>"$concurrent_dir/delete.log"
+      sleep "0.$((attempt * 2))"
+    fi
+  done
+  finished_ms=$(date +%s%3N)
+  printf 'status=%s elapsed_ms=%s attempts=%s\n' "$status" "$((finished_ms - started_ms))" "$attempt" >"$concurrent_dir/delete.summary"
+  return "$status"
+}
 pids=()
-for _ in 1 2 3 4; do "$helper" account-ensure "$u" >/dev/null 2>&1 & pids+=($!); done
-"$helper" account-ensure "$v" >/dev/null 2>&1 & pids+=($!)
-for pid in "${pids[@]}"; do wait "$pid" || fail 'a concurrent account-ensure failed'; done
+for i in 1 2 3 4; do run_concurrent_ensure "$u" "same-$i" & pids+=($!); done
+run_concurrent_ensure "$v" different & pids+=($!)
+concurrent_failed=0
+for pid in "${pids[@]}"; do wait "$pid" || concurrent_failed=1; done
+for summary in "$concurrent_dir"/*.summary; do
+  printf 'concurrent account invocation: %s ' "$(basename "$summary" .summary)"
+  cat "$summary"
+  cat "${summary%.summary}.log"
+done
+(( concurrent_failed == 0 )) || fail 'a concurrent account-ensure failed; see per-invocation status, elapsed time, and lock diagnostics above'
 assert_complete "$u"; assert_complete "$v"
 before=$(fingerprint "$u")
-"$helper" account-ensure "$u" >/dev/null 2>&1 & ensure_pid=$!
-"$helper" account-delete "$v" >/dev/null 2>&1 & delete_pid=$!
-wait "$ensure_pid" || fail 'account-ensure beside a deletion failed'
-wait "$delete_pid" || fail 'account-delete beside an ensure failed'
+run_concurrent_ensure "$u" beside-delete & ensure_pid=$!
+run_concurrent_delete "$v" & delete_pid=$!
+if wait "$ensure_pid"; then ensure_status=0; else ensure_status=$?; fi
+if wait "$delete_pid"; then delete_status=0; else delete_status=$?; fi
+printf 'ensure beside delete: '; cat "$concurrent_dir/beside-delete.summary"
+printf 'delete beside ensure: '; cat "$concurrent_dir/delete.summary"
+cat "$concurrent_dir/beside-delete.log" "$concurrent_dir/delete.log"
+[[ $ensure_status == 0 && $delete_status == 0 ]] || fail 'account-ensure beside a deletion failed; see helper output and timing above'
 [[ $(fingerprint "$u") == "$before" ]] || fail 'a concurrent run changed a complete account'
 assert_absent "$v"
 pass 'simultaneous operations: one valid account, no destructive race'

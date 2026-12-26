@@ -78,6 +78,36 @@ def verify_xfs_enospc_is_project_quota_exhaustion(
     return remaining_quota_bytes
 
 
+def verify_concurrent_quota_rejection(
+    report,
+    project_id,
+    expected_hard_kib,
+    global_free_bytes,
+    requested_bytes,
+    allocated_bytes,
+):
+    """Prove concurrent write rejection came from the project hard limit."""
+    remaining = verify_xfs_enospc_is_project_quota_exhaustion(
+        report,
+        project_id,
+        expected_hard_kib,
+        global_free_bytes,
+        requested_bytes,
+    )
+    if allocated_bytes < requested_bytes - remaining:
+        raise ValueError(
+            f"concurrent files account for only {allocated_bytes} allocated bytes; "
+            f"at least {requested_bytes - remaining} bytes must have consumed "
+            "the project quota"
+        )
+    if allocated_bytes > expected_hard_kib * 1024:
+        raise ValueError(
+            f"concurrent files account for {allocated_bytes} allocated bytes, "
+            f"above the {expected_hard_kib * 1024}-byte project hard limit"
+        )
+    return remaining
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2 or not argv[0].isdigit() or not argv[1].isdigit():

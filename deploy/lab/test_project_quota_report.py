@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from project_quota_report import (
     verify_project_hard_limit,
+    verify_concurrent_quota_rejection,
     verify_xfs_enospc_is_project_quota_exhaustion,
 )
 
@@ -60,6 +61,29 @@ class ProjectQuotaReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "project quota exhaustion is not proven"):
             verify_xfs_enospc_is_project_quota_exhaustion(
                 report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024
+            )
+
+    def test_concurrent_rejection_requires_quota_usage_and_allocations(self):
+        report = HEADER + f"{PROJECT},ok,ok,900,0,1024,,2,0,0,\n"
+        self.assertEqual(
+            124 * 1024,
+            verify_concurrent_quota_rejection(
+                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024, 900 * 1024
+            ),
+        )
+
+    def test_concurrent_rejection_rejects_both_writers_below_limit(self):
+        report = HEADER + f"{PROJECT},ok,ok,100,0,1024,,2,0,0,\n"
+        with self.assertRaisesRegex(ValueError, "quota exhaustion is not proven"):
+            verify_concurrent_quota_rejection(
+                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024, 200 * 1024
+            )
+
+    def test_concurrent_allocations_cannot_exceed_hard_limit(self):
+        report = HEADER + f"{PROJECT},ok,ok,1024,0,1024,,2,0,0,\n"
+        with self.assertRaisesRegex(ValueError, "above the 1048576-byte"):
+            verify_concurrent_quota_rejection(
+                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024, 1100 * 1024
             )
 
 

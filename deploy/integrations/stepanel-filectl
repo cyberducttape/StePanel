@@ -302,11 +302,20 @@ def write_file(rootfd, parts, max_bytes, max_read, expected_revision):
             os.close(fd)
         if expected_revision != "*":
             current_fd = None
+            revision_identity = None
             try:
                 current_fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
                 current_info = os.fstat(current_fd)
                 if not stat.S_ISREG(current_info.st_mode) or current_info.st_size > max_read:
                     raise Refused("file changed since it was opened")
+                revision_identity = (
+                    current_info.st_dev,
+                    current_info.st_ino,
+                    current_info.st_size,
+                    current_info.st_mtime_ns,
+                    current_info.st_ctime_ns,
+                    stat.S_IMODE(current_info.st_mode),
+                )
                 digest = hashlib.sha256()
                 hashed = 0
                 while True:
@@ -324,6 +333,23 @@ def write_file(rootfd, parts, max_bytes, max_read, expected_revision):
             finally:
                 if current_fd is not None:
                     os.close(current_fd)
+            try:
+                latest_info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+            except OSError:
+                raise Refused("file changed since it was opened") from None
+            latest_identity = (
+                latest_info.st_dev,
+                latest_info.st_ino,
+                latest_info.st_size,
+                latest_info.st_mtime_ns,
+                latest_info.st_ctime_ns,
+                stat.S_IMODE(latest_info.st_mode),
+            )
+            # Narrow the race with SFTP, SSH, Git and application writers.
+            # The rename below is not a filesystem compare-and-swap, so an
+            # uncooperative writer can still race after this final check.
+            if not stat.S_ISREG(latest_info.st_mode) or latest_identity != revision_identity:
+                raise Refused("file changed since it was opened")
         if expected_revision == "*":
             rename_noreplace(parent, temp, parent, leaf)
         else:

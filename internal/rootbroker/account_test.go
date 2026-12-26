@@ -157,6 +157,47 @@ func TestBrokerResolvesPlacedSitesToTheAccountUser(t *testing.T) {
 	}
 }
 
+func TestBrokerRetriesOnlyAccountLockContention(t *testing.T) {
+	broker, _, _ := newAccountBroker(t)
+	ctx := context.Background()
+	countPath := filepath.Join(t.TempDir(), "attempts")
+	stub := filepath.Join(t.TempDir(), "stepanel-userctl-retry")
+	script := "#!/bin/sh\n" +
+		"count=0; [ ! -f '" + countPath + "' ] || count=$(cat '" + countPath + "')\n" +
+		"count=$((count + 1)); printf '%s' \"$count\" > '" + countPath + "'\n" +
+		"if [ \"$count\" -lt 3 ]; then echo ACCOUNT_LOCK_CONTENTION; exit 75; fi\n" +
+		"exit 0\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	broker.userctl = stub
+	resp, err := broker.handleAccountRequest(ctx, &AccountRequest{Action: "ensure", Account: "alice"})
+	if err != nil || !resp.OK {
+		t.Fatalf("account ensure after lock contention = %+v, %v", resp, err)
+	}
+	if got, err := os.ReadFile(countPath); err != nil || string(got) != "3" {
+		t.Fatalf("helper attempts = %q, %v; want exactly 3", got, err)
+	}
+
+	if err := os.Remove(countPath); err != nil {
+		t.Fatal(err)
+	}
+	script = "#!/bin/sh\n" +
+		"count=0; [ ! -f '" + countPath + "' ] || count=$(cat '" + countPath + "')\n" +
+		"count=$((count + 1)); printf '%s' \"$count\" > '" + countPath + "'\n" +
+		"echo provisioning-failed >&2; exit 2\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = broker.handleAccountRequest(ctx, &AccountRequest{Action: "ensure", Account: "alice"})
+	if err != nil || resp.OK {
+		t.Fatalf("ordinary helper failure = %+v, %v; want failure", resp, err)
+	}
+	if got, err := os.ReadFile(countPath); err != nil || string(got) != "1" {
+		t.Fatalf("ordinary helper failure attempts = %q, %v; want exactly 1", got, err)
+	}
+}
+
 func TestValidatorUsesPlacedDocumentAndStageRoots(t *testing.T) {
 	v := NewValidator("/var/www")
 	v.placements = func(site string) (sitelayout.Placement, error) {
