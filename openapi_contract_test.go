@@ -266,3 +266,31 @@ func TestOpenAPIVersionSync(t *testing.T) {
 		t.Errorf("OpenAPI spec version %q does not match Version constant %q", specVersion, Version)
 	}
 }
+
+func TestOpenAPIFileWritesDocumentRequiredPreconditions(t *testing.T) {
+	spec := readSpecFile(t)
+	start := strings.Index(spec, "  /api/v1/sites/files/:")
+	if start < 0 {
+		t.Fatal("file-manager route missing from OpenAPI spec")
+	}
+	end := strings.Index(spec[start+1:], "  /api/v1/sites/files/{site}/uploads:")
+	if end < 0 {
+		t.Fatal("file-manager upload route missing after file-write route")
+	}
+	fileRoute := spec[start : start+1+end]
+	for _, required := range []string{
+		"requires the revision returned by a prior content read in If-Match",
+		"Creating a new file requires If-None-Match: *",
+		"'400':",
+		"'412':",
+		"'428':",
+		"Independent SFTP, SSH, Git, or application writers do not participate in that lease",
+	} {
+		if !strings.Contains(fileRoute, required) {
+			t.Errorf("file-write OpenAPI contract is missing %q", required)
+		}
+	}
+	if strings.Contains(fileRoute, "Omit If-Match only for an intentional unconditional upload") {
+		t.Error("file-write OpenAPI contract still allows unconditional replacement")
+	}
+}
