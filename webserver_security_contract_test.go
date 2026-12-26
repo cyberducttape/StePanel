@@ -245,6 +245,28 @@ func TestApacheVHostDeniesSensitiveFilesAndDirectories(t *testing.T) {
 	}
 }
 
+func TestApacheReloadChecksAndRestoresServiceLiveness(t *testing.T) {
+	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-vhostctl"))
+	start := strings.Index(source, "apache_reload() {")
+	if start < 0 {
+		t.Fatal("Apache reload helper is missing")
+	}
+	end := strings.Index(source[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("Apache reload helper is unterminated")
+	}
+	helper := source[start : start+end]
+	precheck := strings.Index(helper, `systemctl is-active --quiet "$apache_service" || {`)
+	reload := strings.Index(helper, `systemctl reload "$apache_service" || return 1`)
+	postcheck := strings.Index(helper, `systemctl is-active --quiet "$apache_service" && return 0`)
+	recover := strings.Index(helper, `systemctl start "$apache_service"`)
+	verifyRecovery := strings.LastIndex(helper, `systemctl is-active --quiet "$apache_service" || {`)
+	if precheck < 0 || reload < 0 || postcheck < 0 || recover < 0 || verifyRecovery < 0 ||
+		!(precheck < reload && reload < postcheck && postcheck < recover && recover < verifyRecovery) {
+		t.Fatal("Apache route reload must refuse a pre-stopped service, verify liveness after reload, and restart/verify only a service that stopped during reload")
+	}
+}
+
 func TestCaddyFastCGIUsesCanonicalSiteRoot(t *testing.T) {
 	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
 	if !strings.Contains(source, `if [[ -f "$public_root/index.php" && ! -L "$public_root/index.php" ]]`) ||
