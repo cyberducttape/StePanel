@@ -150,8 +150,8 @@ source N-1 matrix
 has seven of eight cases passed; its final v0.7.0 Apache QEMU guest case is
 active. The recovery cohort
 [52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
-is running its first Ubuntu and AlmaLinux host jobs; the remaining four host
-jobs are queued. Fresh quota runs on product-code-equivalent source
+has three host jobs active and three queued. Fresh quota runs on
+product-code-equivalent source
 `de5f7015` are active: ext4
 [52013244494](https://github.com/cyberducttape/StePanel/actions/runs/52013244494)
 and XFS

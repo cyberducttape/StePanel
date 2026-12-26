@@ -42,8 +42,8 @@ race checks passed. It adds optional 100- and 250-site capacity runs and
 strengthens concurrent quota free-space validation. The 100-site Apache KVM
 profile passed with 2.89 million site requests and zero failures, 4,457
 confirmed database writes with no errors, and 9/9 idle-boundary cycles. Its
-500-site Caddy repeat is active; 250-site Apache is active and 500-site Apache
-is queued. See the
+500-site Caddy repeat, 250-site Apache, and 500-site Apache runs are active.
+See the
 [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
 and limits. Production remains **NO-GO**.
 
@@ -57,7 +57,7 @@ and N-1 matrix [52016546263](https://github.com/cyberducttape/StePanel/actions/r
 are running; seven of eight N-1 cases have passed, with the last v0.7.0 QEMU
 case still active. The 20-repeat recovery cohort
 [52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
-has started its first two host jobs. Fresh ext4 and XFS quota runs
+has three host jobs active and three queued. Fresh ext4 and XFS quota runs
 [52013244494](https://github.com/cyberducttape/StePanel/actions/runs/52013244494)
 and [52015768824](https://github.com/cyberducttape/StePanel/actions/runs/52015768824)
 are still running. The full local repository production gate
