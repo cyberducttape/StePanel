@@ -3,16 +3,43 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-12-21
+**Last reviewed:** 2026-12-26
 
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere.
 
-The repository production gate passed locally on source `7f8ea47f` on
-2026-12-21. Exact-source hosted CI and quota runs are still queued or pending,
-and the installed-host, repeated recovery, external connectivity, and
-production capacity gates remain open. See the
-[authoritative gate tracker](./V1_PRODUCTION_GATES.md); production remains
+The latest six-host installation matrix passed on product source `4079019e`
+(all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
+interruption and concurrent account-operation checks passed on every host.
+The current `main` commit is `d44e8706`. PR #159's code tree passed required
+test, CodeQL, race, and UI checks before merge. CI integration on parent
+`c4b0bbda` failed on a wall-clock-sensitive notification retry assertion.
+PR #163 rounds retry deadlines up and removes the test's live-clock race; its
+targeted tests passed 100 consecutive local runs, the complete
+operator-notification test group passed locally, and it merged after all
+required checks passed. The Ubuntu 24.04/Caddy
+installed-host smoke on product source `10d62e63` passed one recovery
+iteration, including 22 SIGKILL account interruptions, concurrent account
+operations, and a WordPress HTTPS/database recovery proof (6,107 ms RTO).
+That disposable container did not provide project-quota, nftables, or
+`+BPF_FRAMEWORK` evidence. The XFS quota job passed on code-equivalent source
+`4079019e`, including concurrent ENOSPC attribution and account lifecycle
+checks. The Caddy 500-site capacity job is still running on that source.
+The first Apache 500-site attempts stopped before scale-out: the first used
+HTTPS against the lab's HTTP-only Apache setup. The next exposed a profiler
+bug decoding Apache's chunked JSON response. PR #159 fixed the parser and
+merged after all required checks passed. Its replacement small Apache
+validation passed; that precheck is not 500-site capacity certification.
+PR #164 adds optional 100- and 250-site capacity runs. Its test, UI, docs, and
+CodeQL checks passed; its race check is running. The KVM runs at those
+intermediate sizes have not run yet. See the
+[authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
+and limits. Production remains **NO-GO**.
+
+The repository production gate record from 2026-12-21 is on source
+`7f8ea47f`; it is historical. Current hosted results and remaining release
+gates are tracked in the
+[authoritative gate tracker](./V1_PRODUCTION_GATES.md). Production remains
 **NO-GO**.
 
 ## Where to find what
