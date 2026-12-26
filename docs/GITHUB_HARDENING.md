@@ -9,14 +9,25 @@ settings under **Settings → Code security and analysis**:
 - Code scanning using the CodeQL workflow in this repository
 - Private vulnerability reporting
 
-Under **Settings → Branches**, protect `main` with:
+Under **Settings → Rules → Rulesets**, the active `stepanel` ruleset targets
+`~DEFAULT_BRANCH` and strictly requires these checks:
 
-- Pull requests required before merging
-- At least one approving review
-- Dismiss stale approvals after new commits
-- Required status checks for `CI / test` and `CodeQL / Analyze Go`
-- Conversations resolved before merging
-- Force pushes and branch deletion disabled
+- `test`
+- `Analyze Go`
+- `Race tests (sharded)`
+- `ui-e2e`
+
+It also blocks branch deletion and non-fast-forward updates. Verify the
+*effective* rules for `main` after changing ruleset conditions; a ruleset can
+exist without matching the default branch. For example:
+
+```sh
+gh api repos/cyberducttape/StePanel/rules/branches/main
+```
+
+The current ruleset does not require a pull request, approving review, or
+resolved conversations. Add those rules if the repository has enough
+independent reviewers to keep merges practical.
 
 For releases, verify that GitHub displays the build provenance attestation and
 SBOM on the release page. Pin production deployments to a reviewed release

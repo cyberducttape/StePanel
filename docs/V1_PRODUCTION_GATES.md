@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-25
+**Last Updated:** 2026-12-26
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -13,6 +13,127 @@ historical and must not be treated as current approval.
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
+
+**Latest hosted evidence snapshot (2026-12-26 20:42 UTC):** `main` is at
+`d44e8706` after PR #163 merged the notification retry-deadline correction.
+The six-host installation matrix on product source `4079019e`, run
+[51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
+passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
+account interruption and concurrent account-operation checks passed on all
+six hosts. The exact-source ext4 quota run
+[51980140516](https://github.com/cyberducttape/StePanel/actions/runs/51980140516)
+and N-1 upgrade run
+[51986012913](https://github.com/cyberducttape/StePanel/actions/runs/51986012913)
+passed on `4079019e`; these are product-code-equivalent to `10d62e63` but not
+exact-head runs. The ext4 artifact shows five simultaneous account ensures
+succeeded, with lock waits up to 26.9 seconds.
+
+PR #159's code tree passed required test, CodeQL, race, and UI checks before
+merge. On the prior commit `c4b0bbda`, CodeQL passed in
+[52000317885](https://github.com/cyberducttape/StePanel/actions/runs/52000317885)
+with zero open code-scanning alerts, and documentation passed in
+[52000317810](https://github.com/cyberducttape/StePanel/actions/runs/52000317810).
+CI integration
+[52000317840](https://github.com/cyberducttape/StePanel/actions/runs/52000317840)
+failed one race-suite assertion in
+`TestOperatorNotificationChannelsUseIndependentRetryDeadlines`. This was a
+wall-clock boundary in the test and exposed second-precision retry-deadline
+truncation; the run had no data-race report. PR #163 rounds retry deadlines up
+and removes the wall-clock-sensitive channel assertion. Its targeted tests
+passed 100 consecutive runs locally, and all operator-notification tests
+passed locally. It merged as `d44e8706` after test, CodeQL, race, and UI checks
+passed. The Ubuntu 24.04/Caddy
+installed-host smoke
+[51997104167](https://github.com/cyberducttape/StePanel/actions/runs/51997104167)
+completed successfully on product source `10d62e63`: 22 SIGKILL interruptions
+and two completed account operations recovered, simultaneous account ensures
+passed, and the installed WordPress HTTPS/database recovery proof reported
+6,107 ms RTO. This was one recovery iteration in a disposable container; it
+does not provide project-quota, nftables, or `+BPF_FRAMEWORK` evidence. Exact
+source release evidence [52000847022](https://github.com/cyberducttape/StePanel/actions/runs/52000847022)
+still recorded NO-GO, with 18 of 22 P0 gates incomplete.
+
+The XFS quota run
+[51987730378](https://github.com/cyberducttape/StePanel/actions/runs/51987730378)
+passed on `4079019e`. Its concurrent test observed XFS `ENOSPC` for one
+writer and a completed write for the other, then verified the configured
+project limit, host free space, and allocated blocks. The same run passed
+randomized account interruption and concurrent account-operation checks; its
+longest account-lock wait was 24.5 seconds. The Caddy 500-site KVM capacity
+run [51986255349](https://github.com/cyberducttape/StePanel/actions/runs/51986255349)
+is still running and does not count as a pass. The first Apache
+500-site harness run
+[51990306029](https://github.com/cyberducttape/StePanel/actions/runs/51990306029)
+failed its representative-site precheck because it used HTTPS on port 443
+while the lab Apache configuration served HTTP on port 80. It stopped before
+scale-out and provides no PHP capacity result. PR #159 corrects the probe
+scheme; its small Apache KVM validation
+[51994220532](https://github.com/cyberducttape/StePanel/actions/runs/51994220532)
+failed before scale-out because Apache's valid chunked JSON response was not decoded by the profiler. PR #159 adds
+chunked-transfer decoding and a regression test; local capacity-profile tests
+passed 44/44. Its replacement small Apache run
+[51999734115](https://github.com/cyberducttape/StePanel/actions/runs/51999734115)
+passed on `e9c90d7e`. That small profile is a protocol precheck, not 500-site
+capacity certification. PR #159 merged as `3a5e4cb1` after its test, UI,
+CodeQL, and race checks passed.
+
+PR #162 merged as `c4b0bbda`. The effective main ruleset requires `test`,
+`Analyze Go`, `Race tests (sharded)`, and `ui-e2e`. Main CI on `c4b0bbda`
+failed only `TestOperatorNotificationChannelsUseIndependentRetryDeadlines`:
+the test compared a one-second retry to the live clock, and the persisted
+second-precision deadline could become due between assertions. PR #163 rounds
+retry deadlines up and checks webhook state before/after email delivery; its
+targeted tests passed 100 local repetitions and 20 race-enabled repetitions.
+PR #163 merged as `d44e8706` after all required checks passed. The XFS quota
+gate passed; Caddy 500-site capacity remains active and unverified.
+
+PR #164 (`61829e02`) adds an optional capacity site-count override for the
+100- and 250-site runs while preserving the existing 25/150/500 defaults.
+Local shell syntax and all 44 capacity-profile tests passed; the hosted
+test, UI, docs, and CodeQL checks passed, with the race check still running.
+The new intermediate profiles have not yet been run on KVM and are not
+capacity evidence.
+
+The merged quota/account hardening in PR #152 distinguishes XFS quota
+`ENOSPC` from unrelated write errors and verifies the project limit, free
+filesystem space, and allocated blocks before accepting the concurrent quota
+result. Its focused quota report tests pass. Production remains **NO-GO**:
+repeated recovery, 500-site capacity, external DNS/trusted
+HTTPS/login, rollback qualification, and physical power-loss evidence remain
+open.
+
+**SP-001–SP-007 audit reconciliation (2026-12-26):**
+- **SP-001, concurrent quota classification — resolved in PR #152.** XFS run
+  `51987730378` passed. Its artifact records the expected XFS `ENOSPC` path,
+  a successful competing write, and a passing project-quota/free-space/
+  allocation verification. Ext4 run `51980140516` also passed.
+- **SP-002, concurrent account provisioning — instrumentation and bounded
+  contention retry are present.** Ext4 and XFS artifacts preserve per-call
+  status, elapsed time, and lock wait. Both runs passed concurrent account
+  operations; observed maximum lock waits were 26.9 seconds (ext4) and 24.5
+  seconds (XFS) against the 30-second helper window. This is passing evidence,
+  but the margin is narrow under heavier host load and should remain visible
+  in future capacity runs.
+- **SP-003, PHP-FPM scalability — open.** The 500-site Caddy KVM run
+  `51986255349` is still running. The 60-second `ondemand` idle timeout and
+  boundary probes are mitigations and regression coverage, not proof that
+  the workload is free of timeouts or inside the memory envelope.
+- **SP-004, conditional file replacement — mitigated and bounded.** PR #149
+  added a final inode/metadata recheck; PR #154 injects an external write at
+  that boundary and proves it is rejected. The API documentation explicitly
+  records that an uncooperative writer can still race after the final check;
+  this implementation does not claim filesystem compare-and-swap semantics.
+- **SP-005, OAuth admission fairness — implemented in PR #155.** Authorization
+  validates inexpensive parameters first, uses per-source and per-client/source
+  budgets, and caps concurrent work at 32 with retryable responses and
+  rejection metrics.
+- **SP-006, quota workflow interference — resolved.** The workflow concurrency
+  group includes the filesystem input, so ext4 and XFS runs do not replace
+  one another while pending.
+- **SP-007, required main CI — resolved in repository configuration.** The
+  active main ruleset strictly requires `test`, `Analyze Go`,
+  `Race tests (sharded)`, and `ui-e2e`; branch deletion and non-fast-forward
+  updates are blocked.
 
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
