@@ -14,6 +14,15 @@ printf 'remove me\n' > "$repo/deleted.txt"
 git -C "$repo" add tracked.txt deleted.txt
 git -C "$repo" commit -qm 'fixture base'
 
+# A clean checkout is the normal CI case. Packaging must succeed without
+# piping an empty diff to git apply.
+clean_archive="$tmp/clean-source.tar.gz"
+bash "$root/scripts/package-kvm-source.sh" "$repo" "$clean_archive"
+mkdir "$tmp/clean-unpacked"
+tar -xzf "$clean_archive" -C "$tmp/clean-unpacked"
+[[ $(cat "$tmp/clean-unpacked/tracked.txt") == 'original' ]] || { echo 'clean KVM source archive did not preserve the committed file' >&2; exit 1; }
+[[ -f $tmp/clean-unpacked/deleted.txt ]] || { echo 'clean KVM source archive omitted a committed file' >&2; exit 1; }
+
 # The package must preserve tracked local edits, including deletion, while
 # excluding arbitrary workspace state that is not in Git.
 printf 'tracked edit\n' > "$repo/tracked.txt"

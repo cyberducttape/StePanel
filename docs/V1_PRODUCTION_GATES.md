@@ -38,9 +38,12 @@ entries list as queued or pending have finished:
   the documented PHP-FPM `ondemand` idle-worker race (see the
   [reviewed report](./lab-results/2026-12-21-capacity-large-failed-19ccf990.md)
   and [PERFORMANCE.md](./PERFORMANCE.md#php-fpm-idle-workers-known-limitation)).
-  With the 10-second idle timeout, the capacity gate's zero-error rule will
-  keep failing intermittently on that upstream race. Closing it needs a
-  decision on the pool default, not a longer test timeout.
+  New managed pools use a 60-second idle timeout, and the installer atomically
+  migrates existing trusted StePanel pools before package scripts can restart
+  PHP-FPM. This reduces worker teardown frequency while retaining `ondemand`
+  memory reclamation. Exact-source 500-site capacity evidence must verify
+  that the race is no longer observed and memory stays inside the tested host
+  envelope; this gate remains open until that result is recorded.
 - **Cancelled when newer commits superseded their source:** CI, CodeQL, the
   quota run, Edge binaries, and release evidence on `7f8ea47f`; the XFS quota
   run [50859828826](https://github.com/cyberducttape/StePanel/actions/runs/50859828826);

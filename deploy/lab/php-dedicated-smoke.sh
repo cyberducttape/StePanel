@@ -41,7 +41,8 @@ http_get() {
 
 # open_basedir keeps PHP inside its own site, so the probe only reports its
 # worker's PID; root then reads that worker's cgroup and mount namespace.
-# Idle workers live for ten seconds (pm.process_idle_timeout), long enough.
+# Idle workers remain available for one minute (pm.process_idle_timeout),
+# avoiding frequent process teardown for bursty site traffic.
 cat > "$probe" <<'PHP'
 <?php
 header('Content-Type: text/plain');

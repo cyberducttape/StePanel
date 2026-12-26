@@ -496,14 +496,14 @@ stage_legacy_php_pool_flags() {
   fi
   (( ! found )) || echo 'staged historical numeric PHP-FPM flags for candidate upgrade migration'
 }
-assert_legacy_php_pool_flags_migrated() {
+assert_legacy_php_pool_settings_migrated() {
   local pool
   local -a pools=()
   for pool in /etc/php/*/fpm/pool.d/stepanel-"$legacy_site".conf /etc/php-fpm.d/stepanel-"$legacy_site".conf; do
     [[ -e $pool || -L $pool ]] || continue
     pools+=("$pool")
   done
-  upgrade_assert_legacy_php_pool_migrated \
+  upgrade_assert_legacy_php_pool_settings_migrated \
     "$legacy_site" "$STEPANEL_PREVIOUS_VERSION" "${pools[@]}"
 }
 if (( ! resume )); then
@@ -791,7 +791,7 @@ assert_served_upgrade_fixture
 assert_legacy_sftp_continuity
 assert_isolated_site_parent
 assert_legacy_backup_schedule
-assert_legacy_php_pool_flags_migrated
+assert_legacy_php_pool_settings_migrated
 exercise_scheduled_backup_after_upgrade
 grep -Fxq 'STEPANEL_GIT_ALLOWED_HOSTS="git.example.test,code.example.test"' /etc/ste-panel.env || {
   echo 'candidate upgrade dropped operator-managed Git host configuration' >&2
@@ -884,7 +884,7 @@ assert_populated_upgrade_fixture
 assert_served_upgrade_fixture
 assert_legacy_sftp_continuity
 assert_legacy_backup_schedule
-assert_legacy_php_pool_flags_migrated
+assert_legacy_php_pool_settings_migrated
 echo 'upgrade drain refused while a job ran, and the job completed afterwards'
 
 # Exercise the installer's transaction rollback using a release tree whose
@@ -927,7 +927,7 @@ if [[ -n "$broken_root" ]]; then
   assert_served_upgrade_fixture
   assert_legacy_sftp_continuity
   assert_legacy_backup_schedule
-  assert_legacy_php_pool_flags_migrated
+  assert_legacy_php_pool_settings_migrated
   # The broken candidate really did damage the database (its copy was kept
   # aside), and the database now in place is the sound pre-upgrade one.
   compgen -G "$control_db.failed-upgrade-*" >/dev/null || { echo 'broken candidate never reached the database; rollback was not exercised' >&2; exit 1; }
@@ -1037,7 +1037,7 @@ if (( post_upgrade_rollback )); then
   assert_legacy_sftp_continuity
   assert_isolated_site_parent
   assert_legacy_backup_schedule
-  assert_legacy_php_pool_flags_migrated
+  assert_legacy_php_pool_settings_migrated
   # Take a quiescent audit snapshot: v0.6/v0.7 do not coordinate writes from
   # the panel and worker across processes, and the verifier itself does not
   # lock the log. Checking while those legacy writers are active can observe
@@ -1152,7 +1152,7 @@ PY
   assert_legacy_sftp_continuity
   assert_isolated_site_parent
   assert_legacy_backup_schedule
-  assert_legacy_php_pool_flags_migrated
+  assert_legacy_php_pool_settings_migrated
   /opt/stepanel/stepanel restore-control-plane "$control_db" --dry-run
   # The repeat upgrade moves the backups into per-site directories again,
   # and the candidate verifies each one, archive included.

@@ -2541,12 +2541,13 @@
   workload: waking sweep 5/5,048 stalled, passive sweep 1/5,184, no sweep
   1/5,186.
 - Still open: the underlying php-fpm race remains at about 0.02% of requests
-  for sites whose traffic gaps match the idle timeout. Mitigations (a longer
-  `pm.process_idle_timeout`, or `pm = dynamic` at a per-site memory cost) are
-  a default change. Decision (2026-11-21): keep `ondemand` with a 10 s idle
-  timeout, documented as a known php-fpm limitation in `docs/PERFORMANCE.md`. Capacity run 44848048837 on pre-fix
-  source supplies a before-fix baseline. A post-fix run is required before
-  any capacity claim.
+  for sites whose traffic gaps match the idle timeout. Decision (2026-12-25):
+  raise managed `ondemand` pools from a 10 s to a 60 s idle timeout to reduce
+  worker teardown frequency while still reclaiming idle processes. The exact-
+  source 500-site capacity run must verify both zero timeout failures and
+  memory use before the capacity gate can close. Capacity run 44848048837 on
+  pre-fix source supplies a before-fix baseline; the 2026-12-21 failure on
+  19ccf990 gives a current 10 s comparison.
 - The before-fix run 44848048837 failed 193/9,903 site requests (1.95%), all
   15-second first-byte timeouts; FPM RSS averaged 3.4 GiB. Failure-correlated
   FPM samples showed only weak enrichment (28% of failures vs 17% of sites

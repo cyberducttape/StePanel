@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 MODULE_PATH = Path(__file__).with_name("capacity-profile.py")
@@ -377,6 +377,21 @@ class CapacityProbeTest(unittest.TestCase):
                 patch.object(capacity_profile, "DATABASE_CLIENTS", 0):
             with self.assertRaisesRegex(SystemExit, "CAPACITY_DATABASE_CLIENTS"):
                 capacity_profile.main()
+
+    def test_main_stops_on_representative_site_failure_before_scale_out(self):
+        panel = Mock()
+        with patch.object(capacity_profile, "PASSWORD", "test"), \
+                patch.object(capacity_profile, "TOTP_SECRET", "test"), \
+                patch.object(capacity_profile, "DATABASE_CLIENTS", 1), \
+                patch.object(capacity_profile, "Panel", return_value=panel), \
+                patch.object(capacity_profile, "create_site", return_value="/srv/cap-000") as create_site, \
+                patch.object(capacity_profile, "site_get", return_value=(503, 0.1, "PHP failed", {})) as site_get, \
+                patch.object(capacity_profile, "log"):
+            with self.assertRaisesRegex(SystemExit, "representative PHP site failed before scale-out"):
+                capacity_profile.main()
+
+        create_site.assert_called_once_with(panel, "cap-000", "cap-000.localhost")
+        site_get.assert_called_once_with("cap-000.localhost")
 
     def probe(self, response):
         context = FakeContext(response)
