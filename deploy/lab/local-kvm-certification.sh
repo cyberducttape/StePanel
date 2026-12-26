@@ -314,13 +314,20 @@ fi
 # --- Install, smoke workflows, and the full recovery matrix ------------------
 if has_phase install; then
   start=$SECONDS
+  capacity_webserver=${CAPACITY_WEBSERVER:-caddy}
+  [[ $capacity_webserver == caddy || $capacity_webserver == apache ]] || { echo 'CAPACITY_WEBSERVER must be caddy or apache' >&2; exit 64; }
   # The timeout above includes installation/setup and the lease-recovery matrix.
   matrix=${CERT_INSTALL_RECOVERY_MATRIX:-1}
   [[ $matrix == 0 || $matrix == 1 ]] || { echo 'CERT_INSTALL_RECOVERY_MATRIX must be 0 or 1' >&2; exit 64; }
-  if guest_job install "$install_timeout_minutes" "env RECOVERY_MATRIX_REPEATS=$matrix_repeats STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET STEPANEL_UNSAFE_LAB=1 STEPANEL_QUOTA_SMOKE=1 STEPANEL_DB_ENGINE=mariadb STEPANEL_WEBSERVER=caddy STEPANEL_RUN_RECOVERY_MATRIX=$matrix STEPANEL_RUN_RECOVERY_MATRIX_FULL=$matrix bash /work/deploy/lab/install-smoke.sh"; then
+  if guest_job install "$install_timeout_minutes" "env RECOVERY_MATRIX_REPEATS=$matrix_repeats STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET STEPANEL_UNSAFE_LAB=1 STEPANEL_QUOTA_SMOKE=1 STEPANEL_DB_ENGINE=mariadb STEPANEL_WEBSERVER=$capacity_webserver STEPANEL_RUN_RECOVERY_MATRIX=$matrix STEPANEL_RUN_RECOVERY_MATRIX_FULL=$matrix bash /work/deploy/lab/install-smoke.sh"; then
     record install PASS $((SECONDS - start)) "$(grep -c 'smoke passed\|matrix passed' "$run_dir/install.log") smoke/matrix passes"
   else
-    guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl cat caddy || true; sudo ls -ldZ /var/lib/caddy /etc/caddy /usr/bin/caddy 2>&1 || true; sudo getenforce 2>&1 || true; sudo ausearch -m AVC -ts recent -c caddy 2>&1 || true; sudo journalctl -u caddy -b --no-pager -n 160 || true' > "$run_dir/install-caddy-diagnostics.log" 2>&1 || true
+    if [[ $capacity_webserver == caddy ]]; then
+      guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl cat caddy || true; sudo ls -ldZ /var/lib/caddy /etc/caddy /usr/bin/caddy 2>&1 || true; sudo journalctl -u caddy -b --no-pager -n 160 || true' > "$run_dir/install-caddy-diagnostics.log" 2>&1 || true
+    else
+      guest 'sudo systemctl status httpd --no-pager || true; sudo systemctl cat httpd || true; sudo journalctl -u httpd -b --no-pager -n 160 || true' > "$run_dir/install-apache-diagnostics.log" 2>&1 || true
+    fi
+    guest 'sudo getenforce 2>&1 || true; sudo ausearch -m AVC -ts recent 2>&1 || true' > "$run_dir/install-selinux-diagnostics.log" 2>&1 || true
     record install FAIL $((SECONDS - start)) "$(grep -E 'smoke failed|exited with status|unbound|error' "$run_dir/install.log" | tail -1)"
     exit 1
   fi
@@ -342,12 +349,14 @@ if has_phase capacity; then
   start=$SECONDS
   capacity_profile=${CAPACITY_PROFILE:-small}
   capacity_duration=${CAPACITY_DURATION:-600}
+  capacity_webserver=${CAPACITY_WEBSERVER:-caddy}
   [[ $capacity_profile =~ ^(small|node|large)$ ]] || { echo 'CAPACITY_PROFILE must be small, node, or large' >&2; exit 64; }
+  [[ $capacity_webserver == caddy || $capacity_webserver == apache ]] || { echo 'CAPACITY_WEBSERVER must be caddy or apache' >&2; exit 64; }
   [[ $capacity_duration =~ ^[0-9]{2,5}$ ]] || { echo 'CAPACITY_DURATION must be seconds' >&2; exit 64; }
   [[ -z ${CAPACITY_SITES:-} || $CAPACITY_SITES =~ ^[0-9]{1,4}$ ]] || { echo 'CAPACITY_SITES must be a number' >&2; exit 64; }
-  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${CAPACITY_SITES:+ CAPACITY_SITES=$CAPACITY_SITES}"
+  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_WEBSERVER=$capacity_webserver CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${CAPACITY_SITES:+ CAPACITY_SITES=$CAPACITY_SITES}"
   if guest_job capacity 300 "bash /work/deploy/lab/capacity-observe.sh -- env $capacity_env python3 -I /work/deploy/lab/capacity-profile.py"; then
-    record capacity PASS $((SECONDS - start)) "profile $capacity_profile; see capacity-report.md"
+    record capacity PASS $((SECONDS - start)) "profile $capacity_profile on $capacity_webserver; see capacity-report.md"
   else
     record capacity FAIL $((SECONDS - start)) "$(tail -1 "$run_dir/capacity.log")"
     guest 'sudo bash /work/deploy/lab/capacity-php-diagnose.sh' \
@@ -356,10 +365,13 @@ if has_phase capacity; then
     # broker journals. Also record how large systemd has grown and what one
     # daemon-reload costs at this size.
     guest 'sudo journalctl -u stepanel.service -u stepanel-worker.service -u stepanel-root-broker.service --since "-30 min" --no-pager' > "$run_dir/capacity-journal.log" 2>&1 || true
-    # A Caddy reload can fail while the previous server keeps running. Capture
-    # both the service journal and active route count to distinguish that from
-    # a stopped listener or a configuration that never received new routes.
-    guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl show caddy --property=ActiveState,SubState,MainPID,Result,NRestarts,MemoryCurrent,MemoryPeak,TasksCurrent,LimitNOFILE --no-pager || true; sudo journalctl -u caddy -b --since "-30 min" --no-pager -n 300 || true; sudo ss -lntp | grep -E ":(80|443|2019)( |$)" || true; curl --fail --silent --show-error --max-time 10 http://127.0.0.1:2019/config/apps/http/servers | python3 -c "import json,sys; data=json.load(sys.stdin); print({name:len(server.get(\"routes\", [])) for name,server in data.items()})" || true; sudo journalctl -k -b --since "-30 min" --no-pager | grep -Ei "oom|killed process|out of memory" || true' > "$run_dir/capacity-caddy-diagnostics.log" 2>&1 || true
+    web_unit=caddy
+    [[ $capacity_webserver != apache ]] || web_unit=httpd
+    if [[ $capacity_webserver == caddy ]]; then
+      guest 'sudo systemctl status caddy --no-pager || true; sudo systemctl show caddy --property=ActiveState,SubState,MainPID,Result,NRestarts,MemoryCurrent,MemoryPeak,TasksCurrent,LimitNOFILE --no-pager || true; sudo journalctl -u caddy -b --since "-30 min" --no-pager -n 300 || true; sudo ss -lntp | grep -E ":(80|443|2019)( |$)" || true; curl --fail --silent --show-error --max-time 10 http://127.0.0.1:2019/config/apps/http/servers | python3 -c "import json,sys; data=json.load(sys.stdin); print({name:len(server.get(\"routes\", [])) for name,server in data.items()})" || true; sudo journalctl -k -b --since "-30 min" --no-pager | grep -Ei "oom|killed process|out of memory" || true' > "$run_dir/capacity-caddy-diagnostics.log" 2>&1 || true
+    else
+      guest 'sudo systemctl status httpd --no-pager || true; sudo systemctl show httpd --property=ActiveState,SubState,MainPID,Result,NRestarts,MemoryCurrent,MemoryPeak,TasksCurrent,LimitNOFILE --no-pager || true; sudo journalctl -u httpd -b --since "-30 min" --no-pager -n 300 || true; sudo httpd -S 2>&1 || true; sudo find /etc/httpd/conf.d/stepanel-sites -maxdepth 1 -type f -name "*.conf" -printf "%f\n" 2>/dev/null | sort || true; sudo ss -lntp | grep -E ":(80|443)( |$)" || true; sudo journalctl -k -b --since "-30 min" --no-pager | grep -Ei "oom|killed process|out of memory" || true' > "$run_dir/capacity-apache-diagnostics.log" 2>&1 || true
+    fi
     guest 'echo "units: $(systemctl list-units --all --no-legend | wc -l)"; echo "unit files: $(ls /etc/systemd/system | wc -l)"; start=$(date +%s%N); sudo systemctl daemon-reload; echo "daemon-reload ms: $(( ($(date +%s%N) - start) / 1000000 ))"' > "$run_dir/capacity-systemd.log" 2>&1 || true
   fi
   mkdir -p "$run_dir/capacity-diagnostics"

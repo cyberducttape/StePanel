@@ -20,12 +20,18 @@ on:
         description: Measured seconds of traffic (the heavy backups start at a quarter)
         required: true
         default: '600'
+      webserver:
+        description: Web server used for installation and the capacity workload
+        required: true
+        default: caddy
+        type: choice
+        options: [caddy, apache]
 
 permissions:
   contents: read
 
 concurrency:
-  group: stepanel-capacity-profile-${{ github.ref }}
+  group: stepanel-capacity-profile-${{ github.ref }}-${{ inputs.webserver || 'caddy' }}
   cancel-in-progress: false
 
 jobs:
@@ -77,6 +83,7 @@ jobs:
           CERT_INSTALL_RECOVERY_MATRIX: '0'
           CAPACITY_PROFILE: ${{ inputs.profile }}
           CAPACITY_DURATION: ${{ inputs.duration }}
+          CAPACITY_WEBSERVER: ${{ inputs.webserver }}
           VM_MEMORY_MB: ${{ inputs.profile == 'large' && '10240' || inputs.profile == 'node' && '7168' || '4096' }}
         run: bash deploy/lab/local-kvm-certification.sh "$ROCKY_IMAGE_PATH" "$RUN_DIR"
       - name: Show results
@@ -88,7 +95,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: capacity-${{ inputs.profile }}-${{ github.sha }}
+          name: capacity-${{ inputs.profile }}-${{ inputs.webserver }}-${{ github.sha }}
           path: |
             ${{ env.RUN_DIR }}/results.tsv
             ${{ env.RUN_DIR }}/capacity-report.*
