@@ -4,15 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/safehttp"
+	"github.com/cyberducttape/StePanel/internal/sqliteutil"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,11 +36,53 @@ func openTestStore(t *testing.T) (*Store, *time.Time) {
 	return &Store{DB: db, Now: func() time.Time { return now }}, &now
 }
 
-func allowAll(_ string, scopes []string) ([]string, error) {
+func allowAll(_ context.Context, _ sqliteutil.QueryRower, _ string, scopes []string) ([]string, error) {
 	if len(scopes) == 2 {
 		return []string{"site:read", "deploy:write"}, nil
 	}
 	return []string{"site:read"}, nil
+}
+
+func TestExchangeCodeHonorsCancellationWhilePoolConnectionIsUnavailable(t *testing.T) {
+	store, _ := openTestStore(t)
+	blocker, err := store.DB.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	started := make(chan struct{})
+	initialWaitCount := store.DB.Stats().WaitCount
+	go func() {
+		close(started)
+		_, _, err := store.ExchangeCode(ctx, "code", "client", "redirect", "verifier", "", allowAll)
+		done <- err
+	}()
+	<-started
+	waitDeadline := time.Now().Add(time.Second)
+	for store.DB.Stats().WaitCount == initialWaitCount && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if store.DB.Stats().WaitCount == initialWaitCount {
+		cancel()
+		_ = blocker.Close()
+		t.Fatal("exchange did not wait for the occupied single-connection pool")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled exchange error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled exchange remained blocked waiting for the pool connection")
+	}
+	if err := blocker.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.PingContext(context.Background()); err != nil {
+		t.Fatalf("database connection remained unavailable after canceled exchange: %v", err)
+	}
 }
 
 func issue(t *testing.T, store *Store, clientID, redirect string, scopes []string) (code, verifier string) {
@@ -69,16 +114,16 @@ func TestStoreAuthorizationLifecycle(t *testing.T) {
 
 	redirect := "https://agent.stepanel.test/cb"
 	code, verifier := issue(t, store, client.ClientID, redirect, []string{ScopeRead, ScopeManage})
-	if _, _, err := store.ExchangeCode(code, "dyn_other", redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.ExchangeCode(context.Background(), code, "dyn_other", redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("exchange by another client = %v", err)
 	}
 	// The failed attempt spent the code.
-	if _, _, err := store.ExchangeCode(code, client.ClientID, redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("spent code = %v", err)
 	}
 
 	code, verifier = issue(t, store, client.ClientID, redirect, []string{ScopeRead, ScopeManage})
-	grant, tokens, err := store.ExchangeCode(code, client.ClientID, redirect, verifier, testResource+"/", allowAll)
+	grant, tokens, err := store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, testResource+"/", allowAll)
 	if err != nil || grant.Username != "alice" || !strings.HasPrefix(tokens.AccessToken, AccessTokenPrefix) || !strings.HasPrefix(tokens.RefreshToken, RefreshTokenPrefix) {
 		t.Fatalf("ExchangeCode = %+v %+v %v", grant, tokens, err)
 	}
@@ -87,7 +132,7 @@ func TestStoreAuthorizationLifecycle(t *testing.T) {
 		t.Fatalf("access token row = %q %q %v", scopes, audience, err)
 	}
 	// Replaying a redeemed code revokes the grant it produced.
-	if _, _, err := store.ExchangeCode(code, client.ClientID, redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("code replay = %v", err)
 	}
 	if active, err := store.GrantActive(grant.ID); err != nil || active {
@@ -96,28 +141,30 @@ func TestStoreAuthorizationLifecycle(t *testing.T) {
 
 	// A fresh connection: refresh rotation, expiry, and reuse detection.
 	code, verifier = issue(t, store, client.ClientID, redirect, []string{ScopeRead})
-	grant, tokens, err = store.ExchangeCode(code, client.ClientID, redirect, verifier, "", allowAll)
+	grant, tokens, err = store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", allowAll)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.Refresh(tokens.RefreshToken, client.ClientID, "https://other.stepanel.test/mcp", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.Refresh(context.Background(), tokens.RefreshToken, client.ClientID, "https://other.stepanel.test/mcp", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("refresh for another resource = %v", err)
 	}
-	if _, _, err := store.Refresh("not-a-refresh-token", client.ClientID, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.Refresh(context.Background(), "not-a-refresh-token", client.ClientID, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("malformed refresh = %v", err)
 	}
 	*now = now.Add(time.Hour)
-	_, rotated, err := store.Refresh(tokens.RefreshToken, client.ClientID, "", allowAll)
+	_, rotated, err := store.Refresh(context.Background(), tokens.RefreshToken, client.ClientID, "", allowAll)
 	if err != nil || rotated.RefreshToken == tokens.RefreshToken {
 		t.Fatalf("Refresh = %+v %v", rotated, err)
 	}
-	if _, _, err := store.Refresh(rotated.RefreshToken, "dyn_other", "", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.Refresh(context.Background(), rotated.RefreshToken, "dyn_other", "", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("refresh by another client = %v", err)
 	}
-	if _, _, err := store.Refresh(rotated.RefreshToken, client.ClientID, "", func(string, []string) ([]string, error) { return nil, errors.New("suspended") }); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.Refresh(context.Background(), rotated.RefreshToken, client.ClientID, "", func(context.Context, sqliteutil.QueryRower, string, []string) ([]string, error) {
+		return nil, errors.New("suspended")
+	}); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("refresh for a suspended account = %v", err)
 	}
-	reused, _, err := store.Refresh(tokens.RefreshToken, client.ClientID, "", allowAll)
+	reused, _, err := store.Refresh(context.Background(), tokens.RefreshToken, client.ClientID, "", allowAll)
 	if !errors.Is(err, ErrRefreshTokenReused) || reused.ID != grant.ID {
 		t.Fatalf("refresh reuse = %+v %v", reused, err)
 	}
@@ -127,7 +174,7 @@ func TestStoreAuthorizationLifecycle(t *testing.T) {
 
 	// Listing and revocation.
 	code, verifier = issue(t, store, client.ClientID, redirect, []string{ScopeRead})
-	grant, _, err = store.ExchangeCode(code, client.ClientID, redirect, verifier, "", allowAll)
+	grant, _, err = store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", allowAll)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +193,7 @@ func TestStoreAuthorizationLifecycle(t *testing.T) {
 		t.Fatalf("revoked access tokens = %d %v", revoked, err)
 	}
 	code, verifier = issue(t, store, client.ClientID, redirect, []string{ScopeRead})
-	if _, _, err := store.ExchangeCode(code, client.ClientID, redirect, verifier, "", allowAll); err != nil {
+	if _, _, err := store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", allowAll); err != nil {
 		t.Fatal(err)
 	}
 	if count, err := store.RevokeUser("alice"); err != nil || count != 1 {
@@ -159,12 +206,12 @@ func TestStoreAuthorizationLifecycle(t *testing.T) {
 	// Codes expire.
 	code, verifier = issue(t, store, client.ClientID, redirect, []string{ScopeRead})
 	*now = now.Add(CodeTTL + time.Second)
-	if _, _, err := store.ExchangeCode(code, client.ClientID, redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", allowAll); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("expired code = %v", err)
 	}
 	// A mapper that grants nothing refuses the exchange.
 	code, verifier = issue(t, store, client.ClientID, redirect, []string{ScopeRead})
-	if _, _, err := store.ExchangeCode(code, client.ClientID, redirect, verifier, "", func(string, []string) ([]string, error) { return nil, nil }); !errors.Is(err, ErrInvalidGrant) {
+	if _, _, err := store.ExchangeCode(context.Background(), code, client.ClientID, redirect, verifier, "", func(context.Context, sqliteutil.QueryRower, string, []string) ([]string, error) { return nil, nil }); !errors.Is(err, ErrInvalidGrant) {
 		t.Fatalf("exchange with no scopes = %v", err)
 	}
 }
@@ -182,6 +229,40 @@ func TestStoreUnavailable(t *testing.T) {
 	}
 	if _, err := store.RevokeUser("x"); err == nil {
 		t.Fatal("nil store revoked")
+	}
+}
+
+func TestRegisterClientPrunesStaleRegistrationsButKeepsLiveGrants(t *testing.T) {
+	store, clock := openTestStore(t)
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	*clock = now
+	stale := int64(now.Add(-dynamicClientRetention - time.Second).Unix())
+	if _, err := store.DB.Exec(`INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at, last_used_at) VALUES
+		('stale', 'Old app', '["https://agent.test/cb"]', ?, ?),
+		('active', 'Active app', '["https://agent.test/cb"]', ?, ?),
+		('recent', 'Recent app', '["https://agent.test/cb"]', ?, ?)`, stale, stale, stale, stale,
+		now.Unix(), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(`INSERT INTO oauth_grants (id, username, client_id, client_name, scopes, resource, created_at, last_used_at) VALUES ('g-live', 'alice', 'active', 'Active app', 'stepanel:read', ?, ?, ?)`, testResource, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.Exec(`INSERT INTO oauth_authorization_codes (code_hash, client_id, client_name, username, redirect_uri, code_challenge, scopes, resource, expires_at) VALUES ('pending', 'recent', 'Recent app', 'alice', 'https://agent.test/cb', 'challenge', 'stepanel:read', ?, ?)`, testResource, now.Add(time.Minute).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	used, limit, warning, err := store.RegistrationCapacity()
+	if err != nil || used != 3 || limit != maxDynamicClients || warning {
+		t.Fatalf("capacity = %d/%d warning=%t err=%v", used, limit, warning, err)
+	}
+	if _, err := store.RegisterClient(ClientMetadata{ClientName: "New app", RedirectURIs: []string{"https://agent.test/cb"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"stale", "active", "recent"} {
+		_, ok, err := store.RegisteredClient(id)
+		want := id != "stale"
+		if err != nil || ok != want {
+			t.Errorf("client %s present=%t, want %t (err %v)", id, ok, want, err)
+		}
 	}
 }
 
@@ -223,6 +304,76 @@ func TestMetadataFetcherFetchesAndCaches(t *testing.T) {
 	for _, path := range []string{"/html.json", "/big.json", "/missing.json"} {
 		if _, err := fetch(server.URL + path); err == nil {
 			t.Errorf("%s was accepted", path)
+		}
+	}
+}
+
+func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
+	var requests atomic.Int32
+	entered := make(chan struct{}, 16)
+	release := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		entered <- struct{}{}
+		<-release
+		clientID := "https://" + r.Host + r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"client_id":"` + clientID + `","client_name":"Agent","redirect_uris":["https://agent.stepanel.test/cb"]}`))
+	}))
+	defer server.Close()
+	fetcher := NewMetadataFetcher(safehttp.Policy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}})
+	fetcher.client = server.Client()
+	// This URL returns a valid document and concurrent calls should share one
+	// outbound request.
+	sharedID := server.URL + "/shared.json"
+	sharedResults := make(chan error, 12)
+	for i := 0; i < cap(sharedResults); i++ {
+		go func() { _, err := fetcher.fetchURL(context.Background(), sharedID); sharedResults <- err }()
+	}
+	<-entered
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("coalesced fetches sent %d requests", got)
+	}
+	close(release)
+	for i := 0; i < cap(sharedResults); i++ {
+		if err := <-sharedResults; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Use a fresh fetcher and block distinct metadata IDs. At most eight
+	// outbound requests may execute; further unique work fails promptly.
+	releaseDistinct := make(chan struct{})
+	var distinctRequests atomic.Int32
+	distinctServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		distinctRequests.Add(1)
+		entered <- struct{}{}
+		<-releaseDistinct
+		clientID := "https://" + r.Host + r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"client_id":"` + clientID + `","client_name":"Agent","redirect_uris":["https://agent.stepanel.test/cb"]}`))
+	}))
+	defer distinctServer.Close()
+	bounded := NewMetadataFetcher(safehttp.Policy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}})
+	bounded.client = distinctServer.Client()
+	results := make(chan error, 9)
+	for i := 0; i < 8; i++ {
+		id := fmt.Sprintf("%s/%d.json", distinctServer.URL, i)
+		go func(id string) { _, err := bounded.fetchURL(context.Background(), id); results <- err }(id)
+	}
+	for i := 0; i < 8; i++ {
+		<-entered
+	}
+	if distinctRequests.Load() != 8 {
+		t.Fatalf("active metadata requests = %d, want 8", distinctRequests.Load())
+	}
+	if _, err := bounded.fetchURL(context.Background(), distinctServer.URL+"/overflow.json"); err == nil {
+		t.Fatal("metadata fetch beyond concurrency bound was accepted")
+	}
+	close(releaseDistinct)
+	for i := 0; i < 8; i++ {
+		if err := <-results; err != nil {
+			t.Fatal(err)
 		}
 	}
 }

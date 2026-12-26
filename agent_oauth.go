@@ -16,6 +16,7 @@ import (
 	authpolicy "github.com/cyberducttape/StePanel/internal/auth"
 	"github.com/cyberducttape/StePanel/internal/oauth"
 	"github.com/cyberducttape/StePanel/internal/safehttp"
+	"github.com/cyberducttape/StePanel/internal/sqliteutil"
 )
 
 // AI agent connections (Claude and other MCP clients).
@@ -81,6 +82,10 @@ func (a *App) oauthStore() *oauth.Store {
 // agentAPIScopes resolves what an agent's next access token may carry for
 // username now. A removed or suspended account gets none.
 func (a *App) agentAPIScopes(username string, scopes []string) ([]string, error) {
+	return a.agentAPIScopesWith(context.Background(), nil, username, scopes)
+}
+
+func (a *App) agentAPIScopesWith(ctx context.Context, queryer sqliteutil.QueryRower, username string, scopes []string) ([]string, error) {
 	manage := slices.Contains(scopes, oauth.ScopeManage)
 	if a.Auth.IsAdministratorActor(username) {
 		if manage {
@@ -91,10 +96,26 @@ func (a *App) agentAPIScopes(username string, scopes []string) ([]string, error)
 	if a.Accounts == nil {
 		return nil, errors.New("accounts are unavailable")
 	}
-	if _, ok := a.Accounts.Get(username); !ok {
+	var accountExists bool
+	if queryer == nil {
+		_, accountExists = a.Accounts.Get(username)
+	} else {
+		_, accountExists = a.Accounts.GetWithQuery(ctx, queryer, username)
+	}
+	if !accountExists {
 		return nil, errors.New("account no longer exists")
 	}
-	if a.Accounts.TenantSuspended(username) {
+	var suspended bool
+	if queryer == nil {
+		suspended = a.Accounts.TenantSuspended(username)
+	} else {
+		var err error
+		suspended, err = a.Accounts.TenantSuspensionCheck(ctx, queryer, username)
+		if err != nil {
+			return nil, fmt.Errorf("could not verify account suspension state: %w", err)
+		}
+	}
+	if suspended {
 		return nil, errors.New("account is suspended")
 	}
 	granted := slices.Clone(agentCustomerReadScopes)
@@ -253,6 +274,20 @@ func (a *App) parseAgentAuthorization(r *http.Request, values url.Values) (reque
 	if clientID == "" || len(clientID) > 2048 {
 		return request, "", "", errors.New("the request does not name an application (client_id)")
 	}
+	// Reject malformed protocol requests before resolving a remote metadata URL.
+	if values.Get("response_type") != "code" {
+		return request, "", "", errors.New("only the authorization code flow is supported")
+	}
+	if values.Get("code_challenge_method") != "S256" || !oauth.ValidChallenge(values.Get("code_challenge")) {
+		return request, "", "", errors.New("PKCE with code_challenge_method S256 is required")
+	}
+	if len(values.Get("state")) > 1024 {
+		return request, "", "", errors.New("state is too long")
+	}
+	resource := a.agentResource()
+	if requested := values.Get("resource"); requested != "" && !oauth.CanonicalResource(requested, resource) {
+		return request, "", "", errors.New("this server issues tokens only for " + resource)
+	}
 	client, err := a.resolveAgentClient(r.Context(), clientID)
 	if err != nil {
 		return request, "", "", fmt.Errorf("the application could not be verified: %w", err)
@@ -265,17 +300,8 @@ func (a *App) parseAgentAuthorization(r *http.Request, values url.Values) (reque
 	if len(request.state) > 1024 {
 		return request, "invalid_request", "state is too long", nil
 	}
-	if values.Get("response_type") != "code" {
-		return request, "unsupported_response_type", "only the authorization code flow is supported", nil
-	}
-	if values.Get("code_challenge_method") != "S256" || !oauth.ValidChallenge(values.Get("code_challenge")) {
-		return request, "invalid_request", "PKCE with code_challenge_method S256 is required", nil
-	}
 	request.challenge = values.Get("code_challenge")
-	request.resource = a.agentResource()
-	if resource := values.Get("resource"); resource != "" && !oauth.CanonicalResource(resource, request.resource) {
-		return request, "invalid_target", "this server issues tokens only for " + request.resource, nil
-	}
+	request.resource = resource
 	request.scopes = oauth.ParseScopes(values.Get("scope"))
 	return request, "", "", nil
 }
@@ -316,6 +342,15 @@ func (a *App) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		values = r.PostForm
+	}
+	clientID := values.Get("client_id")
+	if a.agentAuthorizeGlobalLimiter != nil && !a.agentAuthorizeGlobalLimiter.Allow("authorize:global") {
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts; try again later")
+		return
+	}
+	if a.agentAuthorizeClientLimiter != nil && clientID != "" && !a.agentAuthorizeClientLimiter.Allow(clientID) {
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many connection attempts for this application; try again later")
+		return
 	}
 	request, redirectCode, redirectDescription, userErr := a.parseAgentAuthorization(r, values)
 	if userErr != nil {
@@ -410,10 +445,9 @@ func (a *App) agentConsentPage(w http.ResponseWriter, r *http.Request, request a
 	}
 	hidden += fmt.Sprintf(`<input type="hidden" name="csrf" value="%s">`, html.EscapeString(a.Auth.CSRFToken(r)))
 	manage := ""
-	manageChecked, readChecked := "", " checked"
+	readChecked := " checked"
 	if slices.Contains(request.scopes, oauth.ScopeManage) {
-		manageChecked, readChecked = " checked", ""
-		manage = `<label class="choice"><input type="radio" name="access" value="manage"` + manageChecked + `><span><strong>Read and manage</strong><br>Everything above, and deploy from Git, create backups, and edit site files.</span></label>`
+		manage = `<label class="choice"><input type="radio" name="access" value="manage"><span><strong>Read and manage</strong><br>Everything above, and deploy from Git, create backups, and edit site files.</span></label>`
 	}
 	account := html.EscapeString(username)
 	if a.Auth.IsAdministratorActor(username) {
@@ -493,11 +527,14 @@ func (a *App) oauthToken(w http.ResponseWriter, r *http.Request) {
 	var grant oauth.Grant
 	var tokens oauth.TokenSet
 	var err error
+	mapScopes := func(ctx context.Context, queryer sqliteutil.QueryRower, username string, scopes []string) ([]string, error) {
+		return a.agentAPIScopesWith(ctx, queryer, username, scopes)
+	}
 	switch form.Get("grant_type") {
 	case "authorization_code":
-		grant, tokens, err = store.ExchangeCode(form.Get("code"), clientID, form.Get("redirect_uri"), form.Get("code_verifier"), form.Get("resource"), a.agentAPIScopes)
+		grant, tokens, err = store.ExchangeCode(r.Context(), form.Get("code"), clientID, form.Get("redirect_uri"), form.Get("code_verifier"), form.Get("resource"), mapScopes)
 	case "refresh_token":
-		grant, tokens, err = store.Refresh(form.Get("refresh_token"), clientID, form.Get("resource"), a.agentAPIScopes)
+		grant, tokens, err = store.Refresh(r.Context(), form.Get("refresh_token"), clientID, form.Get("resource"), mapScopes)
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
 		return
@@ -607,9 +644,9 @@ func (a *App) agentConnections(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// newAgentLimiters bounds the unauthenticated OAuth endpoints per client.
-func newAgentLimiters() (registration, token *authpolicy.Limiter) {
-	return authpolicy.NewLimiterWithPolicy(20, time.Hour), authpolicy.NewLimiterWithPolicy(120, time.Minute)
+// newAgentLimiters bounds unauthenticated OAuth requests globally and per client.
+func newAgentLimiters() (registration, token, authorizeClient, authorizeGlobal *authpolicy.Limiter) {
+	return authpolicy.NewLimiterWithPolicy(20, time.Hour), authpolicy.NewLimiterWithPolicy(120, time.Minute), authpolicy.NewLimiterWithPolicy(20, time.Minute), authpolicy.NewLimiterWithPolicy(120, time.Minute)
 }
 
 func newAgentClientMetadataFetcher() *oauth.MetadataFetcher {

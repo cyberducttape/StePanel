@@ -97,7 +97,7 @@ func (v *Validator) validateFilesRequest(req *FilesRequest) error {
 		if !req.StreamContent || req.ContentReader == nil {
 			return errors.New("file writes require a streamed content body")
 		}
-		if req.ExpectedRevision != "" && !sitefiles.ValidRevision(req.ExpectedRevision) {
+		if !sitefiles.ValidWritePrecondition(req.ExpectedRevision) {
 			return errors.New("file write revision is invalid")
 		}
 	} else if req.StreamContent || req.ContentReader != nil {
@@ -394,8 +394,8 @@ func (c *Client) filesWrite(ctx context.Context, action, site, tenantID, rel str
 		return err
 	}
 	if !resp.OK {
-		if _, message, found := strings.Cut(resp.Error, "files write failed: "); found {
-			if message == sitefiles.ErrRevisionConflict.Error() {
+		if _, message, found := strings.Cut(resp.Error, "files "+action+" failed: "); found {
+			if message == sitefiles.ErrRevisionConflict.Error() || (expectedRevision == sitefiles.CreateOnlyPrecondition && message == "destination already exists") {
 				return sitefiles.ErrRevisionConflict
 			}
 			if strings.Contains(message, "parent directory durability is uncertain") {

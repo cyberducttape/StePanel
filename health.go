@@ -169,6 +169,13 @@ func (a *App) operationalHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	addReadinessStates(checks)
 	response := map[string]any{"ok": operational, "operational": operational, "checks": checks, "time": time.Now().UTC()}
+	if a.Config.MCPEnabled {
+		if used, limit, warning, err := a.oauthStore().RegistrationCapacity(); err == nil {
+			response["oauth_registration_capacity"] = map[string]any{"used": used, "limit": limit, "warning": warning}
+		} else {
+			response["oauth_registration_capacity"] = map[string]any{"available": false}
+		}
+	}
 	if a.Notifications != nil {
 		response["operator_notifications"] = notificationStatus
 	}

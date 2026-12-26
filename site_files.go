@@ -341,7 +341,23 @@ func (a *App) siteFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		expectedRevision := r.Header.Get("If-Match")
-		if expectedRevision != "" && !sitefiles.ValidRevision(expectedRevision) {
+		createOnly := r.Header.Get("If-None-Match")
+		if expectedRevision != "" && createOnly != "" {
+			http.Error(w, "send either If-Match or If-None-Match, not both", http.StatusBadRequest)
+			return
+		}
+		if expectedRevision == "" {
+			if createOnly == "" {
+				http.Error(w, "file writes require If-Match or If-None-Match: *", http.StatusPreconditionRequired)
+				return
+			}
+			if createOnly != "*" {
+				http.Error(w, "If-None-Match must be * for a create-only file write", http.StatusBadRequest)
+				return
+			}
+			expectedRevision = sitefiles.CreateOnlyPrecondition
+		}
+		if expectedRevision != sitefiles.CreateOnlyPrecondition && !sitefiles.ValidRevision(expectedRevision) {
 			http.Error(w, "If-Match must contain a StePanel file revision", http.StatusBadRequest)
 			return
 		}
@@ -414,6 +430,7 @@ func (a *App) siteFileUpload(w http.ResponseWriter, r *http.Request, site string
 			Size             int64  `json:"size"`
 			SHA256           string `json:"sha256"`
 			ExpectedRevision string `json:"expected_revision"`
+			CreateOnly       bool   `json:"create_only"`
 		}
 		if err := decodeJSON(w, r, 16<<10, &input); err != nil {
 			http.Error(w, "invalid upload request", http.StatusBadRequest)
@@ -426,6 +443,16 @@ func (a *App) siteFileUpload(w http.ResponseWriter, r *http.Request, site string
 		}
 		if input.Size < 1 || input.Size > sitefiles.MaxResumableUploadBytes {
 			http.Error(w, sitefiles.ErrTooLarge.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
+		if input.CreateOnly {
+			if input.ExpectedRevision != "" {
+				http.Error(w, "create_only cannot be combined with expected_revision", http.StatusBadRequest)
+				return
+			}
+			input.ExpectedRevision = sitefiles.CreateOnlyPrecondition
+		} else if input.ExpectedRevision == "" {
+			http.Error(w, "resumable writes require expected_revision or create_only", http.StatusPreconditionRequired)
 			return
 		}
 		release, admitted := siteFileWrites.acquire(access.TenantID())
@@ -709,10 +736,12 @@ func writeSiteFilesError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sitefiles.ErrUploadIncomplete), errors.Is(err, sitefiles.ErrUploadOffset):
 		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, sitefiles.ErrPreconditionRequired):
+		http.Error(w, err.Error(), http.StatusPreconditionRequired)
 	case errors.Is(err, sitefiles.ErrUploadChecksum):
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 	case errors.Is(err, sitefiles.ErrRevisionConflict):
-		http.Error(w, sitefiles.ErrRevisionConflict.Error(), http.StatusConflict)
+		http.Error(w, sitefiles.ErrRevisionConflict.Error(), http.StatusPreconditionFailed)
 	case errors.Is(err, sitefiles.ErrNotFound):
 		http.Error(w, "the file or directory does not exist", http.StatusNotFound)
 	case errors.Is(err, errSiteNotPlaced):

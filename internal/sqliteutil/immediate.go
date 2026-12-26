@@ -18,6 +18,13 @@ type ImmediateTx struct {
 	done bool
 }
 
+// QueryRower is the read surface shared by *sql.DB and ImmediateTx. Passing
+// this interface into transaction-aware callbacks keeps their reads on the
+// transaction's already-reserved connection.
+type QueryRower interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // BeginImmediate starts a transaction that takes the write lock first.
 func BeginImmediate(ctx context.Context, db *sql.DB) (*ImmediateTx, error) {
 	conn, err := db.Conn(ctx)
@@ -44,6 +51,12 @@ func (t *ImmediateTx) Query(query string, args ...any) (*sql.Rows, error) {
 // QueryRow runs a single-row query inside the transaction.
 func (t *ImmediateTx) QueryRow(query string, args ...any) *sql.Row {
 	return t.conn.QueryRowContext(t.ctx, query, args...)
+}
+
+// QueryRowContext reads on the transaction connection. The supplied context
+// can cancel the query without acquiring another connection from the pool.
+func (t *ImmediateTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return t.conn.QueryRowContext(ctx, query, args...)
 }
 
 // Commit commits the transaction and returns its connection to the pool.
