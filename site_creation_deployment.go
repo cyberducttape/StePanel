@@ -8,15 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
 	"github.com/cyberducttape/StePanel/internal/recovery"
+	"golang.org/x/sys/unix"
 )
 
 // Git and Node site templates create a site and then deploy into it.
@@ -403,20 +402,24 @@ func (a *App) committedSiteCreationResult(req durableSiteCreationRequest) ([]byt
 	return checkpoint.Result, true
 }
 
-// siteRootIdentity names the site's document root by device and inode, so a
-// root removed and created again under the same path is told apart.
+// siteRootIdentity names the site's document root by device, inode, birth
+// time, and change time. The timestamps distinguish a replacement directory
+// when the filesystem quickly reuses the removed root's inode number.
 func siteRootIdentity(cfg Config, site string) (string, error) {
 	root, err := siteDocRoot(cfg, site)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Lstat(root)
-	if err != nil {
+	var stat unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, root, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &stat); err != nil {
 		return "", err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() {
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return "", errors.New("site root is not a directory")
 	}
-	return fmt.Sprintf("%d:%d", uint64(stat.Dev), stat.Ino), nil
+	birth := stat.Btime
+	if stat.Mask&unix.STATX_BTIME == 0 {
+		birth = stat.Ctime
+	}
+	return fmt.Sprintf("%d:%d:%d:%d:%d:%d:%d", stat.Dev_major, stat.Dev_minor, stat.Ino, birth.Sec, birth.Nsec, stat.Ctime.Sec, stat.Ctime.Nsec), nil
 }
