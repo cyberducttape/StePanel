@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -323,6 +324,8 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 	var requests atomic.Int32
 	entered := make(chan struct{}, 16)
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHandlers := func() { releaseOnce.Do(func() { close(release) }) }
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		entered <- struct{}{}
@@ -332,6 +335,7 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 		_, _ = w.Write([]byte(`{"client_id":"` + clientID + `","client_name":"Agent","redirect_uris":["https://agent.stepanel.test/cb"]}`))
 	}))
 	defer server.Close()
+	defer releaseHandlers()
 	fetcher := NewMetadataFetcher(safehttp.Policy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}})
 	fetcher.client = server.Client()
 	// This URL returns a valid document and concurrent calls should share one
@@ -345,7 +349,7 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("coalesced fetches sent %d requests", got)
 	}
-	close(release)
+	releaseHandlers()
 	for i := 0; i < cap(sharedResults); i++ {
 		if err := <-sharedResults; err != nil {
 			t.Fatal(err)
@@ -355,6 +359,8 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 	// Use a fresh fetcher and block distinct metadata IDs. At most eight
 	// outbound requests may execute; further unique work fails promptly.
 	releaseDistinct := make(chan struct{})
+	var releaseDistinctOnce sync.Once
+	releaseDistinctHandlers := func() { releaseDistinctOnce.Do(func() { close(releaseDistinct) }) }
 	var distinctRequests atomic.Int32
 	distinctServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		distinctRequests.Add(1)
@@ -365,6 +371,7 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 		_, _ = w.Write([]byte(`{"client_id":"` + clientID + `","client_name":"Agent","redirect_uris":["https://agent.stepanel.test/cb"]}`))
 	}))
 	defer distinctServer.Close()
+	defer releaseDistinctHandlers()
 	bounded := NewMetadataFetcher(safehttp.Policy{AllowPrefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}})
 	bounded.client = distinctServer.Client()
 	results := make(chan error, 9)
@@ -393,7 +400,7 @@ func TestMetadataFetcherCoalescesAndBoundsConcurrentFetches(t *testing.T) {
 	if _, err := bounded.fetchURL(context.Background(), distinctServer.URL+"/overflow.json"); err == nil {
 		t.Fatal("metadata fetch beyond concurrency bound was accepted")
 	}
-	close(releaseDistinct)
+	releaseDistinctHandlers()
 	for i := 0; i < 8; i++ {
 		if err := <-results; err != nil {
 			t.Fatal(err)
