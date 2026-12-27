@@ -8,10 +8,11 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:36 UTC, `main` is `4a345574`. PR #168 merged the
+As of 2026-12-27 01:37 UTC, `main` is `4a345574`. PR #168 merged the
 concurrent quota proof; PR #169 merged the Apache reload-test ShellCheck fix.
-Exact-source release evidence for `4a345574` (52038946443) and CI integration
-(52038621384) are running. Strict ext4/XFS quota runs (52027126918 and
+Exact-source release evidence for `4a345574` (52038946443) completed NO-GO:
+0 executable checks passed, 9 incomplete, 0 failed, and 6 without equivalent
+evidence. CI integration (52038621384) is still running. Strict ext4/XFS quota runs (52027126918 and
 52027130030) and the 20-repeat recovery cohort (52017571959) remain active
 on older but product-equivalent sources.
 
@@ -38,9 +39,10 @@ on product-equivalent `78e0feb7`. Main CI integration 52034673131 failed
 ShellCheck SC2034 on `apache_service` in the Apache reload regression test;
 PR #169 fixed this and merged after all required checks passed.
 
-Exact-source release evidence 52037103085 completed with a NO-GO decision:
-0 executable checks passed, 8 incomplete, 1 failed, and 4 without equivalent
-evidence. The full breakdown is in the authoritative gate tracker.
+The predecessor exact-source release evidence 52037103085 recorded a NO-GO
+with one failed ShellCheck check. PR #169 fixed that issue and merged; the
+current exact-source report above now has no failed executable checks, but
+the required host and release evidence remains incomplete.
 
 The default Ubuntu 24.04/Caddy installed-host smoke (52013244524) passed
 account interruption and concurrency, application lifecycle, and one recovery

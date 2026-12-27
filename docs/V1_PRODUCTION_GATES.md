@@ -14,11 +14,12 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-27 01:36 UTC):** `main` is at
+**Latest evidence snapshot (2026-12-27 01:37 UTC):** `main` is at
 `4a345574`, which includes PR #168's stricter concurrent quota proof and
-PR #169's Apache reload-test ShellCheck fix. The latest exact-source release
-evidence for predecessor `78e0feb7` recorded NO-GO; evidence for `4a345574` is
-running as workflow 52038946443.
+PR #169's Apache reload-test ShellCheck fix. Exact-source release evidence
+for `4a345574` [52038946443](https://github.com/cyberducttape/StePanel/actions/runs/52038946443)
+finished with NO-GO: 0 executable checks passed, 9 incomplete, 0 failed, and
+6 without equivalent-source evidence.
 CodeQL reports zero open alerts on the repository. Recent evidence still does
 not close capacity, quota, repeat-recovery, trusted external HTTPS, or rollback
 qualification gates. On the preceding code tree,
@@ -178,7 +179,7 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:36 UTC):** `main` is at `4a345574`.
+**Current-main hosted runs (2026-12-27 01:37 UTC):** `main` is at `4a345574`.
 The previous-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
 passed all six hosts on `953d8a4`. The N-1 matrix
