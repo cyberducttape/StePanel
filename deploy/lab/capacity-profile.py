@@ -1109,14 +1109,20 @@ class Sampler(threading.Thread):
 
 
 def main():
+    if FPM_IDLE_TIMEOUT_S <= 0 or FPM_IDLE_MARGIN_S < 1 or FPM_IDLE_BURST_REQUESTS < 1:
+        raise SystemExit("PHP-FPM idle timeout must be positive, margin at least one second, and burst requests positive")
+    boundary_schedule = idle_boundary_schedule(DURATION)
+    if not boundary_schedule:
+        raise SystemExit(
+            f"capacity duration {DURATION}s is too short for an idle-boundary probe "
+            f"after the {FPM_IDLE_TIMEOUT_S}s PHP-FPM idle timeout"
+        )
     if WEB_SERVER not in ("apache", "caddy"):
         raise SystemExit("CAPACITY_WEBSERVER must be apache or caddy")
     if not PASSWORD or not TOTP_SECRET:
         raise SystemExit("STEPANEL_ADMIN_PASSWORD and STEPANEL_ADMIN_TOTP_SECRET must come from the disposable install run")
     if DATABASE_CLIENTS < 1 or DATABASE_INTERVAL <= 0:
         raise SystemExit("CAPACITY_DATABASE_CLIENTS must be positive and CAPACITY_DATABASE_INTERVAL must be greater than zero")
-    if FPM_IDLE_TIMEOUT_S <= 0 or FPM_IDLE_MARGIN_S < 1 or FPM_IDLE_BURST_REQUESTS < 1:
-        raise SystemExit("PHP-FPM idle timeout must be positive, margin at least one second, and burst requests positive")
     started_at = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     panel = Panel()
@@ -1442,13 +1448,6 @@ def main():
             f"HTTP {boundary_status} {boundary_detail[:300]}"
         )
     boundary_warm_at = time.monotonic()
-    boundary_schedule = idle_boundary_schedule(DURATION)
-    if not boundary_schedule:
-        raise SystemExit(
-            f"capacity duration {DURATION}s is too short for an idle-boundary probe "
-            f"after the {FPM_IDLE_TIMEOUT_S}s PHP-FPM idle timeout"
-        )
-
     def customer_probe(username, session):
         owned = account_plan[username]
         while not stop.is_set():

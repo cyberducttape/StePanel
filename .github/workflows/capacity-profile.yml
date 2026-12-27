@@ -22,7 +22,7 @@ on:
         default: 0
         type: number
       duration:
-        description: Measured seconds of traffic (the heavy backups start at a quarter)
+        description: Measured seconds of traffic (minimum 62 for the 60-second PHP-FPM boundary probe)
         required: true
         default: '600'
       webserver:
@@ -55,6 +55,7 @@ jobs:
         run: |
           python3 -m unittest deploy/lab/test_capacity_profile.py
           bash deploy/lab/test_capacity_observe.sh
+          bash deploy/lab/test-capacity-duration-preflight.sh
       - name: Enable KVM for the runner user
         run: |
           set -eu
