@@ -19,9 +19,11 @@ record of each gate's status and remaining work.
 race, UI, and CodeQL checks passed. There is not yet exact-source release-gate
 evidence for this commit. Production remains **NO-GO**.
 
-The exact-current-source six-host installation matrix
+The push-triggered installation smoke
 [52043181621](https://github.com/cyberducttape/StePanel/actions/runs/52043181621)
-is active, and the N-1 matrix
+covers Ubuntu 24.04/Caddy only. The full six-host installation matrix
+[52044086936](https://github.com/cyberducttape/StePanel/actions/runs/52044086936)
+is pending. The N-1 matrix
 [52043584427](https://github.com/cyberducttape/StePanel/actions/runs/52043584427)
 has started on `26b3bc54`. The N-1 matrix covers v0.6.0 and v0.7.0 container
 and QEMU cases, including interrupted migration; no result is available yet.

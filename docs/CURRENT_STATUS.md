@@ -14,11 +14,12 @@ Apache recovery after a clean daemon exit and rejects an undersized
 PHP-FPM-boundary profile before guest setup. No exact-source release evidence
 has been generated for `26b3bc54`; production remains **NO-GO**.
 
-Current-source installed-host checks are underway. The six-host installation
-matrix (52043181621) is active on `26b3bc54`, and the N-1 upgrade matrix
-(52043584427) has started on the same commit. The latter covers v0.6.0 and
-v0.7.0 container and QEMU cases, including interrupted migration. Neither
-matrix has a result yet.
+Current-source installed-host checks are underway. The push-triggered install
+smoke (52043181621) covers Ubuntu 24.04/Caddy only. The full six-host
+installation matrix (52044086936) is queued on `26b3bc54`. The N-1 upgrade
+matrix (52043584427) has started on the same commit. It covers v0.6.0 and
+v0.7.0 container and QEMU cases, including interrupted migration. None of
+these matrix runs has a result yet.
 
 The small Apache capacity run (52041169580) is still active on the merged PR
 #170 tree with a 180-second window. The 500-site Apache capacity run
