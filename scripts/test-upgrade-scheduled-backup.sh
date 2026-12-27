@@ -25,7 +25,7 @@ upgrade_backup_schedule_api() {
     restored_schedule=1
     printf '%s\n' '{}'
   elif [[ $method == GET && $path == /api/backup-schedules ]]; then
-    printf '%s\n' '{"schedules":[{"site":"upgrade-customer","enabled":true,"interval_minutes":5,"next_run":"2020-01-01T00:00:00Z","last_run":null,"keep_last":11,"include_databases":false}]}'
+    printf '{"schedules":[{"site":"%s","enabled":true,"interval_minutes":5,"next_run":"2020-01-01T00:00:00Z","last_run":null,"keep_last":11,"include_databases":false}]}\n' "$legacy_site"
   elif [[ $method == GET && $path == /api/jobs ]]; then
     job_polls=$((job_polls + 1))
     if [[ $backup_mode == completed ]]; then

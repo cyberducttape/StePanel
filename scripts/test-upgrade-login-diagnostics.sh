@@ -11,9 +11,9 @@ sed -n '/^admin_login_jar() {$/,/^upgrade_backup_schedule_cookies=/p' \
 # shellcheck disable=SC1090
 source "$source_file"
 
-STEPANEL_ADMIN_USERNAME=admin
-STEPANEL_ADMIN_PASSWORD='test-password-must-not-be-logged'
-STEPANEL_ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXP
+export STEPANEL_ADMIN_USERNAME=admin
+export STEPANEL_ADMIN_PASSWORD='test-password-must-not-be-logged'
+export STEPANEL_ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXP
 CURL_STATUS=503
 CURL_RESPONSE_BODY='{"error_code":"security_audit_unavailable","error":"Sign in is temporarily unavailable.","request_id":"support-123","retry_after_seconds":60}'
 wait_ready() { :; }
