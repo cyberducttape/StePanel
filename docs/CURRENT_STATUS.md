@@ -8,14 +8,12 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:24 UTC, `main` is `78e0feb7`. PR #168 merged the
-concurrent quota proof and account-lock diagnostics/retry changes. Strict ext4
-and XFS quota runs (52027126918 and 52027130030) are still running against
-that PR head. The 20-repeat recovery cohort (52017571959) is also active in
-its first repetition. PR #169 (Apache reload test ShellCheck) and PR #170
-(Apache clean-exit recovery policy) remain open with required race checks
-pending. Their CodeQL, Go analysis, and UI checks have passed; #169 and #170
-unit checks have passed as well.
+As of 2026-12-27 01:36 UTC, `main` is `4a345574`. PR #168 merged the
+concurrent quota proof; PR #169 merged the Apache reload-test ShellCheck fix.
+Exact-source release evidence for `4a345574` (52038946443) and CI integration
+(52038621384) are running. Strict ext4/XFS quota runs (52027126918 and
+52027130030) and the 20-repeat recovery cohort (52017571959) remain active
+on older but product-equivalent sources.
 
 The 500-site Apache run 52022757990 failed before measurement after 500 sites
 were provisioned: a later route apply returned HTTP 503 after `httpd.service`
@@ -25,16 +23,20 @@ daemon exit has not been established. The first small Apache KVM run
 that Apache stayed stopped but failed because a restart counter changed after
 the stop request. PR #170 now checks the stopped state and main PID directly.
 Another small run (52036467112) is active; these small runs are not capacity
-certification. The six-host install
-matrix (52016575481) and N-1 upgrade matrix (52016546263) passed on the prior
-main revision, including all eight v0.6.0/v0.7.0 container and QEMU cases.
-They need exact-current-source reruns before closing those gates.
+certification. The six-host install matrix (52016575481) and N-1 upgrade
+matrix (52016546263) passed on `953d8a4`, including all eight v0.6.0/v0.7.0
+container and QEMU cases. They need exact-current-source reruns before closing
+those gates.
 
-Exact-main installed-host and ext4 quota runs (52034673262 and 52034673178)
-are active. Main CI integration 52034673131 failed ShellCheck SC2034 on
-`apache_service` in the Apache reload regression test; PR #169 exports the
-variable and adds the script to warning-level ShellCheck coverage. Its
-required test and race checks are still pending.
+PR #170 remains open at `0caccb5c` with auto-merge enabled. Its Apache KVM
+smoke run (52036467112, on the pre-rebase head `84c73606`) is still running;
+its required CI checks have restarted on the rebased branch. The smoke run
+does not replace 500-site capacity certification.
+
+Installed-host and ext4 quota runs (52034673262 and 52034673178) remain active
+on product-equivalent `78e0feb7`. Main CI integration 52034673131 failed
+ShellCheck SC2034 on `apache_service` in the Apache reload regression test;
+PR #169 fixed this and merged after all required checks passed.
 
 Exact-source release evidence 52037103085 completed with a NO-GO decision:
 0 executable checks passed, 8 incomplete, 1 failed, and 4 without equivalent

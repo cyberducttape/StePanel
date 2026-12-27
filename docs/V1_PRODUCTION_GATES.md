@@ -14,9 +14,11 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-27 01:24 UTC):** `main` is at
-`78e0feb7`, which includes PR #168's stricter concurrent quota proof and
-account contention diagnostics/retry.
+**Latest evidence snapshot (2026-12-27 01:36 UTC):** `main` is at
+`4a345574`, which includes PR #168's stricter concurrent quota proof and
+PR #169's Apache reload-test ShellCheck fix. The latest exact-source release
+evidence for predecessor `78e0feb7` recorded NO-GO; evidence for `4a345574` is
+running as workflow 52038946443.
 CodeQL reports zero open alerts on the repository. Recent evidence still does
 not close capacity, quota, repeat-recovery, trusted external HTTPS, or rollback
 qualification gates. On the preceding code tree,
@@ -30,11 +32,13 @@ These are repository-level checks, not installed-host, production filesystem,
 power-loss, or capacity certification.
 Exact-source release evidence
 [52037103085](https://github.com/cyberducttape/StePanel/actions/runs/52037103085)
-was generated at 01:24 UTC on this commit: decision **NO-GO**, with 0
+was generated at 01:24 UTC on `78e0feb7`: decision **NO-GO**, with 0
 executable checks passed, 8 incomplete, 1 failed, and 4 without equivalent
 evidence. The failed check is CI integration 52034673131 (the ShellCheck
-SC2034 finding recorded below); the current installed-host smoke and ext4
-quota run were still active when this report was generated.
+SC2034 finding recorded below). The replacement commit `4a345574` has a green
+CodeQL run [52038621377](https://github.com/cyberducttape/StePanel/actions/runs/52038621377);
+its CI integration [52038621384](https://github.com/cyberducttape/StePanel/actions/runs/52038621384)
+and exact-source release evidence 52038946443 are still running.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -174,10 +178,10 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:24 UTC):** `main` is at `78e0feb7`.
-The exact-source six-host install matrix
+**Current-main hosted runs (2026-12-27 01:36 UTC):** `main` is at `4a345574`.
+The previous-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
-passed all six hosts. The exact-source N-1 matrix
+passed all six hosts on `953d8a4`. The N-1 matrix
 [52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
 passed all eight v0.6.0/v0.7.0 container and QEMU cases, including interrupted
 filesystem migration and guest-loss recovery. The recovery cohort
@@ -195,15 +199,17 @@ recovery iteration. Its container did not provide project-quota, nftables, or
 `+BPF_FRAMEWORK` evidence. The quota and repeated recovery runs remain in
 progress and do not yet close their corresponding gates.
 
-New exact-main validation is also active: the default installed-host smoke
+The default installed-host smoke
 [52034673262](https://github.com/cyberducttape/StePanel/actions/runs/52034673262)
 and ext4 quota smoke
 [52034673178](https://github.com/cyberducttape/StePanel/actions/runs/52034673178)
-are running on `78e0feb7`. Main CI integration
+are still running on product-equivalent source `78e0feb7`; PR #169 changes
+only regression-test and workflow files. Main CI integration
 [52034673131](https://github.com/cyberducttape/StePanel/actions/runs/52034673131)
 failed in ShellCheck on SC2034 for `apache_service` in the Apache reload
-regression test. PR #169 exports the variable and adds that test to warning
-level ShellCheck; its required test and race jobs remain pending.
+regression test. PR #169 exports the variable, adds the test to warning-level
+ShellCheck, passed all required checks, and merged as `4a345574`. The new
+main-source integration run 52038621384 is active.
 
 **SP-001–SP-007 audit update (2026-12-27):** The concurrent quota test now
 passes the filesystem type to each writer, distinguishes `EDQUOT` from XFS
