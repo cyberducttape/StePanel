@@ -68,31 +68,68 @@ class ProjectQuotaReportTests(unittest.TestCase):
         self.assertEqual(
             124 * 1024,
             verify_concurrent_quota_rejection(
-                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024, 900 * 1024
+                report,
+                "1000000000",
+                1024,
+                4 * 700 * 1024,
+                2 * 700 * 1024,
+                700 * 1024,
+                900 * 1024,
             ),
         )
 
     def test_concurrent_rejection_requires_space_for_both_writes(self):
         report = HEADER + f"{PROJECT},ok,ok,900,0,1024,,2,0,0,\n"
         with self.assertRaisesRegex(
-            ValueError, "physical space exhaustion could have rejected a writer"
+            ValueError, "at least 2867200 bytes are required"
         ):
             verify_concurrent_quota_rejection(
-                report, "1000000000", 1024, 1200 * 1024, 700 * 1024, 900 * 1024
+                report,
+                "1000000000",
+                1024,
+                1200 * 1024,
+                1200 * 1024,
+                700 * 1024,
+                900 * 1024,
+            )
+
+    def test_concurrent_rejection_requires_post_write_global_headroom(self):
+        report = HEADER + f"{PROJECT},ok,ok,900,0,1024,,2,0,0,\n"
+        with self.assertRaisesRegex(ValueError, "must remain to rule out concurrent physical space exhaustion"):
+            verify_concurrent_quota_rejection(
+                report,
+                "1000000000",
+                1024,
+                4 * 700 * 1024,
+                1200 * 1024,
+                700 * 1024,
+                900 * 1024,
             )
 
     def test_concurrent_rejection_rejects_both_writers_below_limit(self):
         report = HEADER + f"{PROJECT},ok,ok,100,0,1024,,2,0,0,\n"
         with self.assertRaisesRegex(ValueError, "quota exhaustion is not proven"):
             verify_concurrent_quota_rejection(
-                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024, 200 * 1024
+                report,
+                "1000000000",
+                1024,
+                4 * 700 * 1024,
+                2 * 700 * 1024,
+                700 * 1024,
+                200 * 1024,
             )
 
     def test_concurrent_allocations_cannot_exceed_hard_limit(self):
         report = HEADER + f"{PROJECT},ok,ok,1024,0,1024,,2,0,0,\n"
         with self.assertRaisesRegex(ValueError, "above the 1048576-byte"):
             verify_concurrent_quota_rejection(
-                report, "1000000000", 1024, 24 * (1 << 30), 700 * 1024, 1100 * 1024
+                report,
+                "1000000000",
+                1024,
+                4 * 700 * 1024,
+                2 * 700 * 1024,
+                700 * 1024,
+                1100 * 1024,
             )
 
 

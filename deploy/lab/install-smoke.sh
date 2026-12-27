@@ -478,7 +478,8 @@ PY
   # Two individually sub-limit writes must not both bypass the same project
   # limit when they allocate blocks concurrently. A gate file releases both
   # writers together. XFS may return ENOSPC for project quota exhaustion, but
-  # that result is accepted only after checking global free space and repquota.
+  # that result is accepted only after checking headroom before and after the
+  # writes, plus the project's repquota allocation.
   concurrent_stage="$stage_parent/.stepanel-release-$site-424241"
   install -d -o stepanel -g stepanel -m 0700 "$concurrent_stage"
   concurrent_project_id=$(/usr/local/sbin/stepanel-gitctl stage-limit "$site" "$site_user" "$concurrent_stage" 1048576)
@@ -498,8 +499,8 @@ PY
     echo "could not verify global free space before concurrent quota writes: ${concurrent_global_free_before:-unknown}" >&2
     exit 1
   }
-  if (( concurrent_global_free_before < 2 * 700 * 1024 )); then
-    echo "filesystem has only $concurrent_global_free_before bytes free before two 716800-byte quota writes" >&2
+  if (( concurrent_global_free_before < 4 * 700 * 1024 )); then
+    echo "filesystem has only $concurrent_global_free_before bytes free before two 716800-byte quota writes; at least 2867200 bytes are required" >&2
     exit 1
   fi
   run_concurrent_quota_write() {
@@ -586,6 +587,8 @@ PY
     echo "could not verify global free space after concurrent quota writes: ${concurrent_global_free:-unknown}" >&2
     exit 1
   }
+  printf 'concurrent quota filesystem free space: before=%s after=%s bytes\n' \
+    "$concurrent_global_free_before" "$concurrent_global_free"
   concurrent_allocated_bytes=$(python3 - "$concurrent_file_a" "$concurrent_file_b" <<'PY'
 import os
 import sys
@@ -594,8 +597,8 @@ print(sum(os.stat(path).st_blocks * 512 for path in sys.argv[1:] if os.path.exis
 PY
   )
   if ! printf '%s\n' "$concurrent_quota_report" | \
-      python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_concurrent_quota_rejection; verify_concurrent_quota_rejection(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), 700 * 1024, int(sys.argv[3]))' \
-        "$concurrent_project_id" "$concurrent_global_free_before" "$concurrent_allocated_bytes"
+      python3 -c 'import sys; sys.path.insert(0, "/work/deploy/lab"); from project_quota_report import verify_concurrent_quota_rejection; verify_concurrent_quota_rejection(sys.stdin.read(), sys.argv[1], 1024, int(sys.argv[2]), int(sys.argv[3]), 700 * 1024, int(sys.argv[4]))' \
+        "$concurrent_project_id" "$concurrent_global_free_before" "$concurrent_global_free" "$concurrent_allocated_bytes"
   then
     echo "concurrent rejection was not proven to come from project quota $concurrent_project_id" >&2
     exit 1
