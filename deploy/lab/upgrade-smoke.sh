@@ -196,6 +196,54 @@ PY
     sleep 10
   done
   [[ $state == completed ]] || {
+    echo 'post-upgrade scheduled backup timed out; persisted schedule state follows' >&2
+    if response=$(upgrade_backup_schedule_api GET /api/backup-schedules); then
+      python3 - "$legacy_site" "$response" <<'PY' >&2
+import json
+import sys
+
+site = sys.argv[1]
+payload = json.loads(sys.argv[2])
+for schedule in payload.get("schedules", []):
+    if schedule.get("site") == site:
+        print(json.dumps({key: schedule.get(key) for key in (
+            "site", "enabled", "interval_minutes", "next_run", "last_run",
+            "keep_last", "include_databases",
+        )}, sort_keys=True))
+        break
+else:
+    print(f"no persisted schedule found for {site}")
+PY
+    else
+      echo 'could not read persisted schedule state at timeout' >&2
+    fi
+    echo 'matching durable backup jobs follow' >&2
+    if response=$(upgrade_backup_schedule_api GET /api/jobs); then
+      python3 - "$legacy_site" "$response" <<'PY' >&2
+import json
+import sys
+
+site = sys.argv[1]
+prefix = f"schedule:{site}:"
+payload = json.loads(sys.argv[2])
+matches = [
+    {key: job.get(key) for key in (
+        "id", "kind", "user", "operation_key", "state", "created_at",
+        "started_at", "updated_at", "error",
+    )}
+    for job in payload.get("jobs", [])
+    if job.get("kind") == "site.backup" and job.get("user") == site
+    and job.get("operation_key", "").startswith(prefix)
+]
+for job in matches:
+    error = job.get("error")
+    if isinstance(error, str) and len(error) > 400:
+        job["error"] = error[:400] + "..."
+print(json.dumps(matches, sort_keys=True))
+PY
+    else
+      echo 'could not read durable job state at timeout' >&2
+    fi
     echo 'the post-upgrade scheduled backup did not complete within 450 seconds' >&2
     return 1
   }
