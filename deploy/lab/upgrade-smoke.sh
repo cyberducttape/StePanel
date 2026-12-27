@@ -147,14 +147,41 @@ if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("i
 PY
 }
 exercise_scheduled_backup_after_upgrade() {
-  local response since state deadline
+  local response since state deadline schedule_wait next_run_epoch wait_seconds
   if ! response=$(upgrade_backup_schedule_api PUT /api/backup-schedules \
       "{\"site\":\"$legacy_site\",\"interval_minutes\":5,\"keep_last\":11,\"include_databases\":false}"); then
     echo 'could not arm a post-upgrade scheduled backup' >&2
     return 1
   fi
   since=$(date +%s)
-  deadline=$((SECONDS + 450))
+  if ! schedule_wait=$(python3 - "$response" <<'PY'
+import datetime
+import json
+import sys
+import time
+
+schedule = json.loads(sys.argv[1])
+next_run = schedule.get("next_run")
+if not isinstance(next_run, str):
+    raise SystemExit("backup schedule response omitted next_run")
+due = int(datetime.datetime.fromisoformat(
+    next_run.replace("Z", "+00:00")
+).timestamp())
+# The scheduler polls once a minute. Allow that tick and then give the actual
+# backup a separate bounded 450-second completion window.
+wait_seconds = max(0, due - int(time.time())) + 60 + 450
+print(due, wait_seconds)
+PY
+  ); then
+    echo 'could not determine the scheduled backup due time' >&2
+    return 1
+  fi
+  read -r next_run_epoch wait_seconds <<<"$schedule_wait"
+  [[ $next_run_epoch =~ ^[0-9]+$ && $wait_seconds =~ ^[0-9]+$ ]] || {
+    echo "invalid scheduled backup wait values: $schedule_wait" >&2
+    return 1
+  }
+  deadline=$((SECONDS + wait_seconds))
   while (( SECONDS < deadline )); do
     response=$(upgrade_backup_schedule_api GET /api/jobs)
     state=$(python3 - "$legacy_site" "$since" "$response" <<'PY'
@@ -244,7 +271,7 @@ PY
     else
       echo 'could not read durable job state at timeout' >&2
     fi
-    echo 'the post-upgrade scheduled backup did not complete within 450 seconds' >&2
+    echo "the post-upgrade scheduled backup did not complete within its due-time and 450-second execution window (next_run_epoch=$next_run_epoch)" >&2
     return 1
   }
   upgrade_backup_schedule_api PUT /api/backup-schedules \
