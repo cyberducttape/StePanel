@@ -3,78 +3,42 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-12-26
+**Last reviewed:** 2026-12-27
 
 This page is a short summary. It does not approve releases and does not
-repeat details kept elsewhere.
+repeat details kept elsewhere. Production remains **NO-GO**.
 
-The latest six-host installation matrix passed on product source `4079019e`
-(all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
-interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `953d8a45`. PR #159's code tree passed required
-test, CodeQL, race, and UI checks before merge. CI integration on parent
-`c4b0bbda` failed on a wall-clock-sensitive notification retry assertion.
-PR #163 rounds retry deadlines up and removes the test's live-clock race; its
-targeted tests passed 100 consecutive local runs, the complete
-operator-notification test group passed locally, and it merged after all
-required checks passed. The Ubuntu 24.04/Caddy
-installed-host smoke on product source `10d62e63` passed one recovery
-iteration, including 22 SIGKILL account interruptions, concurrent account
-operations, and a WordPress HTTPS/database recovery proof (6,107 ms RTO).
-That disposable container did not provide project-quota, nftables, or
-`+BPF_FRAMEWORK` evidence. The XFS quota job passed on code-equivalent source
-`4079019e`, including concurrent ENOSPC attribution and account lifecycle
-checks. The Caddy 500-site capacity run on `4079019e` has now passed one
-ten-minute measured interval: 68,491 site requests with no failures, 9/9
-PHP-FPM idle-boundary cycles, and no saturated pools. Minimum reported
-available memory was 6,252 MiB; `systemd-cgtop` sampled the PHP-FPM cgroup at
-about 1.7 GiB with 617 children. Summed per-process RSS counts shared pages
-multiple times and is not unique memory use. Panel restart recovered
-readiness in 3.3 seconds; admin and customer probes failed only inside that
-deliberate restart window. Repeated/current-head validation remains open.
-The first Apache 500-site attempts stopped before scale-out: the first used
-HTTPS against the lab's HTTP-only Apache setup. The next exposed a profiler
-bug decoding Apache's chunked JSON response. PR #159 fixed the parser and
-merged after all required checks passed. Its replacement small Apache
-validation passed; that precheck is not 500-site capacity certification.
-PR #164 merged as `de5f7015` after its test, UI, docs, CodeQL, Go analysis, and
-race checks passed. It adds optional 100- and 250-site capacity runs and
-strengthens concurrent quota free-space validation. The 100-site Apache KVM
-profile passed with 2.89 million site requests and zero failures, 4,457
-confirmed database writes with no errors, and 9/9 idle-boundary cycles. Its
-500-site Caddy repeat remains active. The 250-site Apache and 500-site Apache
-profiles failed before measurement when `httpd` became inactive during a
-graceful reload; diagnostics and the follow-up are in the gate tracker.
-See the
-[authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
-and limits. Production remains **NO-GO**.
+As of 2026-12-27 02:21 UTC, `main` is `26b3bc54`. PR #170 merged after its
+required test, analysis, race, UI, and CodeQL checks passed. It adds guarded
+Apache recovery after a clean daemon exit and rejects an undersized
+PHP-FPM-boundary profile before guest setup. No exact-source release evidence
+has been generated for `26b3bc54`; production remains **NO-GO**.
 
-On current `main`, the default Ubuntu 24.04/Caddy installed-host smoke
-[52013244524](https://github.com/cyberducttape/StePanel/actions/runs/52013244524)
-passed its account interruption/concurrency checks, application lifecycle,
-and one recovery-matrix iteration. Its disposable container did not provide
-project-quota, nftables, or `+BPF_FRAMEWORK` evidence. The exact-current-main
-six-host install matrix [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
-passed all six hosts. The exact-source N-1 matrix
-[52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
-passed all eight v0.6.0/v0.7.0 container and QEMU cases, including guest-loss
-filesystem migration.
-The 20-repeat recovery cohort
-[52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
-has all six host jobs active in its first repetition. Fresh ext4 and XFS quota runs
-[52013244494](https://github.com/cyberducttape/StePanel/actions/runs/52013244494)
-and [52015768824](https://github.com/cyberducttape/StePanel/actions/runs/52015768824)
-are still running. Apache runs [52009590239](https://github.com/cyberducttape/StePanel/actions/runs/52009590239)
-and [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
-failed before the measured workload: `systemctl reload httpd` exited successfully
-while the unit became inactive, then the next route failed with HTTP 503. PR
-[#167](https://github.com/cyberducttape/StePanel/pull/167) adds a guarded
-post-reload liveness check and recovery; its exact-source 500-site Apache rerun
-[52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990)
-is queued. The full local repository production gate
-passed on the code tree in `main`, including Go tests, all coverage floors,
-race suites, recovery drills, and mixed load. It explicitly does not close
-real-host quota, power-loss, distro, or capacity gates.
+Current-source installed-host checks are underway. The push-triggered install
+smoke (52043181621) covers Ubuntu 24.04/Caddy only. The full six-host
+installation matrix (52044086936) is queued on `26b3bc54`. The N-1 upgrade
+matrix (52043584427) has started on the same commit. It covers v0.6.0 and
+v0.7.0 container and QEMU cases, including interrupted migration. None of
+these matrix runs has a result yet.
+
+The small Apache capacity run (52041169580) is still active on the merged PR
+#170 tree with a 180-second window. The 500-site Apache capacity run
+(52043042606) is pending behind it, configured for 600 seconds. The small run
+is not 500-site certification. A previous 500-site Apache run failed after
+`httpd.service` became inactive during a graceful reload; the cause of that
+exit remains unestablished. PR #170 adds service recovery, but the capacity
+gate stays open until the large run passes.
+
+The ext4 quota run (52034673178) remains active on product-equivalent source
+`78e0feb7`; an exact-current-main ext4 run (52043181631) is pending. The XFS
+quota run (52027130030) passed on `31e04283`, including concurrent project
+quota enforcement and account operations, but is not exact-current-source
+evidence. The Ubuntu 24.04/Caddy installed-host smoke (52034673262) passed on
+`78e0feb7`, including account interruption and concurrency, application
+lifecycle, and one WordPress HTTPS/database recovery proof (6,222 ms). That
+single disposable-container run does not close repeated recovery or quota
+gates. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for
+scope and limits.
 
 The repository production gate record from 2026-12-21 is on source
 `7f8ea47f`; it is historical. Current hosted results and remaining release

@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-26
+**Last Updated:** 2026-12-27
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -14,9 +14,45 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-26 23:10 UTC):** `main` is at
-`953d8a45` after PR #165 merged the capacity evidence update. The merge is
-documentation-only relative to `de5f7015`. On the current code tree,
+**Current hosted status (2026-12-27 02:21 UTC):** `main` is
+`26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
+race, UI, and CodeQL checks passed. There is not yet exact-source release-gate
+evidence for this commit. Production remains **NO-GO**.
+
+The push-triggered installation smoke
+[52043181621](https://github.com/cyberducttape/StePanel/actions/runs/52043181621)
+covers Ubuntu 24.04/Caddy only. The full six-host installation matrix
+[52044086936](https://github.com/cyberducttape/StePanel/actions/runs/52044086936)
+is pending. The N-1 matrix
+[52043584427](https://github.com/cyberducttape/StePanel/actions/runs/52043584427)
+has started on `26b3bc54`. The N-1 matrix covers v0.6.0 and v0.7.0 container
+and QEMU cases, including interrupted migration; no result is available yet.
+The exact-current-main ext4 quota run
+[52043181631](https://github.com/cyberducttape/StePanel/actions/runs/52043181631)
+is pending. The older product-equivalent ext4 run
+[52034673178](https://github.com/cyberducttape/StePanel/actions/runs/52034673178)
+is still active on `78e0feb7`.
+
+The small Apache capacity run
+[52041169580](https://github.com/cyberducttape/StePanel/actions/runs/52041169580)
+is active on the merged PR #170 code tree with a 180-second profile. It is not
+500-site certification. The large Apache profile
+[52043042606](https://github.com/cyberducttape/StePanel/actions/runs/52043042606)
+is pending behind it, configured for 500 sites and 600 seconds. The large
+capacity gate remains open until that run completes successfully. The cause
+of the earlier `httpd.service` clean exit during reload is not established;
+PR #170 adds guarded service recovery and real-host validation remains
+necessary.
+
+**Prior exact-source evidence snapshot (2026-12-27 01:48 UTC):** `main` was at
+`4a345574`, which includes PR #168's stricter concurrent quota proof and
+PR #169's Apache reload-test ShellCheck fix. Exact-source release evidence
+for `4a345574` [52038946443](https://github.com/cyberducttape/StePanel/actions/runs/52038946443)
+finished with NO-GO: 0 executable checks passed, 9 incomplete, 0 failed, and
+6 without equivalent-source evidence.
+CodeQL reports zero open alerts on the repository. Recent evidence still does
+not close capacity, quota, repeat-recovery, trusted external HTTPS, or rollback
+qualification gates. On the preceding code tree,
 `bash scripts/production-gate.sh` passed locally with Go 1.26.12: `go vet`,
 the full Go suite and all coverage floors, all root race shards, workflow
 interruption and remaining-package race tests, repository recovery drills,
@@ -25,6 +61,16 @@ contracts. The mixed-load test recorded 180 requests over 200 sites with four
 readers and 20 backup jobs; p95 was 29.2 ms and the maximum was 130.5 ms.
 These are repository-level checks, not installed-host, production filesystem,
 power-loss, or capacity certification.
+Exact-source release evidence
+[52037103085](https://github.com/cyberducttape/StePanel/actions/runs/52037103085)
+was generated at 01:24 UTC on `78e0feb7`: decision **NO-GO**, with 0
+executable checks passed, 8 incomplete, 1 failed, and 4 without equivalent
+evidence. The failed check is CI integration 52034673131 (the ShellCheck
+SC2034 finding recorded below). The replacement commit `4a345574` has a green
+CodeQL run [52038621377](https://github.com/cyberducttape/StePanel/actions/runs/52038621377);
+its CI integration [52038621384](https://github.com/cyberducttape/StePanel/actions/runs/52038621384)
+is still running. Exact-source release evidence 52038946443 completed with the
+NO-GO result recorded above.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -142,30 +188,52 @@ at `1484a5ff` (product code `de5f7015`). Both Apache logs show `httpd.service`
 becoming inactive during a graceful reload that systemd reported successful;
 the next route failed with HTTP 503. The 500-site Caddy repeat is still active.
 
-PR [#167](https://github.com/cyberducttape/StePanel/pull/167) adds an Apache
-pre-reload active-state check, post-reload verification, and guarded recovery
-when a service that was active stops during reload. It leaves a service that
-was already stopped untouched. Mocked systemd-state tests cover normal reload,
-reload exit with the service stopped, pre-stopped state, and failed recovery.
-Go tests and vet passed locally. The exact-source 500-site Apache rerun
+PR [#170](https://github.com/cyberducttape/StePanel/pull/170) adds an
+`httpd.service` clean-exit restart policy with installer transaction support,
+and removes it only during an explicit Apache-to-Caddy migration. The
+focused installer contract test passed locally. Its first small Apache KVM
+run [52034171324](https://github.com/cyberducttape/StePanel/actions/runs/52034171324)
+failed because the transient smoke probe exited successfully on every restart
+and raced its intentional-stop assertion. A corrected probe exits cleanly
+once and stays alive after restart. Its first rerun
+[52035427107](https://github.com/cyberducttape/StePanel/actions/runs/52035427107)
+confirmed that the service remained inactive after `systemctl stop`, but the
+smoke incorrectly failed on a changed `NRestarts` counter. The test now checks
+inactive state and zero main PID, not the counter. The latest small Apache run
+[52036467112](https://github.com/cyberducttape/StePanel/actions/runs/52036467112)
+completed installation successfully but failed before measurement because its
+60-second duration could not reach the 62-second PHP-FPM idle-boundary probe.
+PR #170 now validates the duration before guest setup and validates the
+profile again before site provisioning. Its target tests pass locally. PR
+#170 merged as `26b3bc54` after its required checks passed. The
+180-second small Apache rerun
+[52041169580](https://github.com/cyberducttape/StePanel/actions/runs/52041169580)
+is active, while the 500-site Apache rerun
+[52043042606](https://github.com/cyberducttape/StePanel/actions/runs/52043042606)
+is pending behind it. Neither small run is capacity certification.
+The exact-source 500-site Apache run
 [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990)
-is queued; PR checks are pending, so the fix and capacity gate are not yet
-certified.
+failed after provisioning 500 sites: the representative PHP/database check
+passed, then a later route apply returned HTTP 503 after `httpd.service`
+became inactive following a successful graceful reload. The cause of the
+daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-26 23:10 UTC):** `main` is at `953d8a45`.
-The exact-source six-host install matrix
+**Historical hosted-runs snapshot (2026-12-27 01:58 UTC):** `main` was at `4a345574`.
+The previous-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
-passed all six hosts. The exact-source N-1 matrix
+passed all six hosts on `953d8a4`. The N-1 matrix
 [52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
 passed all eight v0.6.0/v0.7.0 container and QEMU cases, including interrupted
 filesystem migration and guest-loss recovery. The recovery cohort
 [52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
-has all six host jobs active in its first repetition. Fresh quota runs on
-product-code-equivalent source
-`de5f7015` are active: ext4
-[52013244494](https://github.com/cyberducttape/StePanel/actions/runs/52013244494)
-and XFS
-[52015768824](https://github.com/cyberducttape/StePanel/actions/runs/52015768824).
+is active in its first repetition. The strict XFS quota run
+[52027130030](https://github.com/cyberducttape/StePanel/actions/runs/52027130030)
+passed on the PR #168 head `31e04283`; its quota, account, and workflow files
+are identical to main `4a345574`. Both concurrent writers reported XFS
+`ENOSPC`, quota and host-space verification passed, and concurrent account
+operations passed with maximum lock wait 21.8 seconds. The strict ext4 run
+[52027126918](https://github.com/cyberducttape/StePanel/actions/runs/52027126918)
+remains active.
 The default Ubuntu 24.04/Caddy installed-host smoke
 [52013244524](https://github.com/cyberducttape/StePanel/actions/runs/52013244524)
 passed account interruption and concurrency, application lifecycle, and one
@@ -173,27 +241,49 @@ recovery iteration. Its container did not provide project-quota, nftables, or
 `+BPF_FRAMEWORK` evidence. The quota and repeated recovery runs remain in
 progress and do not yet close their corresponding gates.
 
-**SP-001–SP-007 audit update (2026-12-26):** The concurrent quota test now
+The Ubuntu 24.04/Caddy installed-host smoke
+[52034673262](https://github.com/cyberducttape/StePanel/actions/runs/52034673262)
+completed successfully on `78e0feb7`: 23 SIGKILL interruptions, simultaneous
+account operations, application lifecycle, and WordPress HTTPS/database
+recovery with 6,222 ms RTO. This was one recovery iteration in a disposable
+container without project-quota or nftables evidence. The ext4 quota smoke
+[52034673178](https://github.com/cyberducttape/StePanel/actions/runs/52034673178)
+is still running on product-equivalent source `78e0feb7`; PR #169 changes
+only regression-test and workflow files. Main CI integration
+[52034673131](https://github.com/cyberducttape/StePanel/actions/runs/52034673131)
+failed in ShellCheck on SC2034 for `apache_service` in the Apache reload
+regression test. PR #169 exports the variable, adds the test to warning-level
+ShellCheck, passed all required checks, and merged as `4a345574`. The new
+main-source integration run 52038621384 is active.
+
+**SP-001–SP-007 audit update (2026-12-27):** The concurrent quota test now
 passes the filesystem type to each writer, distinguishes `EDQUOT` from XFS
 project-quota `ENOSPC`, checks initial host free space, and validates the
 configured project limit, remaining host free space, and actual allocated
 blocks before accepting rejection. This does not accept arbitrary `ENOSPC`.
-The focused quota-report suite passed 12/12 locally. Current exact-source
-ext4 and XFS host runs remain active, so fresh certification is pending.
+The focused quota-report suite passed 13/13 locally. The strict XFS quota run
+[52027130030](https://github.com/cyberducttape/StePanel/actions/runs/52027130030)
+completed successfully on `31e04283`. Its quota, account, and workflow files
+are identical to `4a345574`; this is product-equivalent evidence, not an
+exact-commit run. Both concurrent writers reported XFS `ENOSPC`, and account
+concurrency checks passed with a maximum observed lock wait of 21.8 seconds.
+The strict ext4 run [52027126918](https://github.com/cyberducttape/StePanel/actions/runs/52027126918)
+is still active, so ext4 certification for the merged behavior remains open.
 
 Concurrent account smoke invocations preserve output, exit status, elapsed
-time, and lock-wait diagnostics; retry the helper's specific recoverable
+time, and lock-wait diagnostics; retry the helper's explicit recoverable
 contention status up to three times. Earlier ext4/XFS host runs passed, with
 maximum lock waits of 26.9 and 24.5 seconds against the 30-second helper
-window. That limited margin under heavy load remains a capacity/usability
-concern. The exact-source six-host matrix passed all hosts. Its artifacts show
-account operations succeeding; the maximum lock acquisition wait was 702 ms
-across the six artifacts. The separate Apache scale failure occurred later in
-web-server reload handling and did not exercise measured capacity traffic.
+window. The helper now returns a distinct contention status and the broker
+allows a two-minute account lifecycle deadline for bounded retries. The strict
+XFS run above verifies the merged behavior on XFS. The strict ext4 run remains
+active; the 30-second helper lock window and heavy-load behavior still warrant
+monitoring.
 
 The PHP-FPM `ondemand` idle-worker risk remains open. Existing 500-site Caddy
-evidence is one successful ten-minute run on older product code; the current
-repeat Caddy profile is active and the Apache rerun is queued behind PR #167.
+evidence is one successful ten-minute run on older product code; repeat Caddy
+and exact-head Apache capacity evidence are still required. PR #170's small
+Apache KVM precheck does not substitute for the 500-site run.
 No release claim
 should treat raising the idle timeout to 60 seconds as eliminating the race.
 The file replacement API documents the remaining race against uncooperative
@@ -202,7 +292,7 @@ has per-source/client fairness and a global concurrency bound. Ext4 and XFS
 quota workflows have distinct concurrency groups. Main ruleset requirements
 are recorded above in this document's prior audit reconciliation.
 
-The merged quota/account hardening in PR #152 distinguishes XFS quota
+The merged quota/account hardening in PR #168 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free
 filesystem space, and allocated blocks before accepting the concurrent quota
 result. Its focused quota report tests pass. Production remains **NO-GO**:
@@ -249,6 +339,16 @@ open.
   active main ruleset strictly requires `test`, `Analyze Go`,
   `Race tests (sharded)`, and `ui-e2e`; branch deletion and non-fast-forward
   updates are blocked.
+
+**Later re-review supersedes parts of that reconciliation:** PR #168 fixes a
+gap in the concurrent quota writer path that the PR #152 run did not exercise;
+its fresh XFS host run passed and its ext4 host run remains active. The account
+smoke already has per-call diagnostics and bounded retry for the helper's
+explicit lock contention status, and the account broker deadline is now two
+minutes. Those changes do not close capacity evidence: maximum lock waits of
+24.5–26.9 seconds on older ext4/XFS runs still warrant monitoring under load.
+The 500-site Apache clean-exit failure remains under investigation as
+described above.
 
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
