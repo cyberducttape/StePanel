@@ -48,25 +48,35 @@ apache_test() {
   else httpd -t
   fi
 }
+apache_wait_active() {
+  local attempt=0
+  while ! systemctl is-active --quiet "$apache_service"; do
+    (( attempt < 20 )) || return 1
+    sleep 0.25
+    attempt=$((attempt + 1))
+  done
+  (( attempt == 0 )) || echo 'Apache became active after a systemd-managed restart' >&2
+  return 0
+}
 apache_reload() {
   # Never start Apache as a side effect of a route change if an operator had
   # already stopped it. A graceful reload can nevertheless exit successfully
   # after the main process has disappeared; systemd may kill the daemon that
   # `httpd -k graceful` tries to start in that case. Verify the unit after the
   # reload and recover only when it was active before this operation.
-  systemctl is-active --quiet "$apache_service" || {
+  apache_wait_active || {
     echo 'Apache is not active; refusing to reload managed routes' >&2
     return 1
   }
   systemctl reload "$apache_service" || return 1
-  systemctl is-active --quiet "$apache_service" && return 0
+  apache_wait_active && return 0
 
   echo 'Apache became inactive during reload; starting it with the validated configuration' >&2
   systemctl start "$apache_service" || {
     echo 'Apache could not be restarted after its graceful reload stopped the service' >&2
     return 1
   }
-  systemctl is-active --quiet "$apache_service" || {
+  apache_wait_active || {
     echo 'Apache is still not active after restart' >&2
     return 1
   }
