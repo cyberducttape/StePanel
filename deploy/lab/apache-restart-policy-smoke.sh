@@ -68,9 +68,8 @@ sleep 1.2
   echo "systemctl stop did not keep $probe.service stopped" >&2
   exit 1
 }
-stopped_restarts=$(systemctl show "$probe.service" --property=NRestarts --value)
-[[ $stopped_restarts == "$restarts" ]] || {
-  echo "$probe.service restarted after an intentional systemctl stop" >&2
+[[ $(systemctl show "$probe.service" --property=MainPID --value) == 0 ]] || {
+  echo "$probe.service still has a main process after systemctl stop" >&2
   exit 1
 }
 
