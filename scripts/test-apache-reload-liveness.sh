@@ -10,7 +10,7 @@ sed -n '/^apache_reload() {$/,/^}$/p' "$helper" > "$source_file"
 # shellcheck disable=SC1090
 source "$source_file"
 
-apache_service=httpd
+export apache_service=httpd
 service_state=active
 drop_during_reload=0
 reload_fails=0
