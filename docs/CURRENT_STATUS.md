@@ -30,6 +30,12 @@ matrix (52016575481) and N-1 upgrade matrix (52016546263) passed on the prior
 main revision, including all eight v0.6.0/v0.7.0 container and QEMU cases.
 They need exact-current-source reruns before closing those gates.
 
+Exact-main installed-host and ext4 quota runs (52034673262 and 52034673178)
+are active. Main CI integration 52034673131 failed ShellCheck SC2034 on
+`apache_service` in the Apache reload regression test; PR #169 exports the
+variable and adds the script to warning-level ShellCheck coverage. Its
+required test and race checks are still pending.
+
 The default Ubuntu 24.04/Caddy installed-host smoke (52013244524) passed
 account interruption and concurrency, application lifecycle, and one recovery
 iteration. Its disposable container did not provide project-quota, nftables,

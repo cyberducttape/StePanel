@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-27 01:13 UTC):** `main` is at
+**Latest evidence snapshot (2026-12-27 01:20 UTC):** `main` is at
 `78e0feb7`, which includes PR #168's stricter concurrent quota proof and
 account contention diagnostics/retry.
 CodeQL reports zero open alerts on the repository. Recent evidence still does
@@ -167,7 +167,7 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:13 UTC):** `main` is at `78e0feb7`.
+**Current-main hosted runs (2026-12-27 01:20 UTC):** `main` is at `78e0feb7`.
 The exact-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
 passed all six hosts. The exact-source N-1 matrix
@@ -187,6 +187,16 @@ passed account interruption and concurrency, application lifecycle, and one
 recovery iteration. Its container did not provide project-quota, nftables, or
 `+BPF_FRAMEWORK` evidence. The quota and repeated recovery runs remain in
 progress and do not yet close their corresponding gates.
+
+New exact-main validation is also active: the default installed-host smoke
+[52034673262](https://github.com/cyberducttape/StePanel/actions/runs/52034673262)
+and ext4 quota smoke
+[52034673178](https://github.com/cyberducttape/StePanel/actions/runs/52034673178)
+are running on `78e0feb7`. Main CI integration
+[52034673131](https://github.com/cyberducttape/StePanel/actions/runs/52034673131)
+failed in ShellCheck on SC2034 for `apache_service` in the Apache reload
+regression test. PR #169 exports the variable and adds that test to warning
+level ShellCheck; its required test and race jobs remain pending.
 
 **SP-001–SP-007 audit update (2026-12-27):** The concurrent quota test now
 passes the filesystem type to each writer, distinguishes `EDQUOT` from XFS
