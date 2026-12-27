@@ -26,16 +26,20 @@ grep -Fxq 'RestartSec=1s' "$policy" || {
 }
 
 probe="stepanel-restart-policy-smoke-$$"
+probe_marker="/run/$probe.started"
 cleanup() {
   systemctl stop "$probe.service" >/dev/null 2>&1 || true
   systemctl reset-failed "$probe.service" >/dev/null 2>&1 || true
+  rm -f -- "$probe_marker"
 }
 trap cleanup EXIT
+rm -f -- "$probe_marker"
 systemd-run --quiet --unit="$probe" \
   --property=Type=simple \
   --property=Restart=on-success \
   --property=RestartSec=1s \
-  /bin/sh -c 'exit 0'
+  /bin/sh -c 'marker=$1; if [ ! -e "$marker" ]; then : >"$marker"; exit 0; fi; exec sleep 60' \
+  stepanel-restart-policy-smoke "$probe_marker"
 
 restarts=0
 for _ in {1..60}; do
@@ -49,6 +53,10 @@ for _ in {1..60}; do
 done
 (( restarts >= 1 )) || {
   echo "systemd did not restart $probe.service after its clean exit" >&2
+  exit 1
+}
+[[ $(systemctl show "$probe.service" --property=ActiveState --value) == active ]] || {
+  echo "$probe.service did not remain active after its clean-exit restart" >&2
   exit 1
 }
 
