@@ -14,9 +14,17 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest hosted evidence snapshot (2026-12-26 21:50 UTC):** `main` is at
-`de5f7015` after PR #164 merged the capacity profile overrides and the
-concurrent quota free-space check.
+**Latest evidence snapshot (2026-12-26 23:10 UTC):** `main` is at
+`953d8a45` after PR #165 merged the capacity evidence update. The merge is
+documentation-only relative to `de5f7015`. On the current code tree,
+`bash scripts/production-gate.sh` passed locally with Go 1.26.12: `go vet`,
+the full Go suite and all coverage floors, all root race shards, workflow
+interruption and remaining-package race tests, repository recovery drills,
+benchmarks, the 200-site mixed-load test, and the script/documentation
+contracts. The mixed-load test recorded 180 requests over 200 sites with four
+readers and 20 backup jobs; p95 was 29.2 ms and the maximum was 130.5 ms.
+These are repository-level checks, not installed-host, production filesystem,
+power-loss, or capacity certification.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -125,12 +133,74 @@ quota-report suite passes 12/12, and shell syntax, ShellCheck, and whitespace
 checks pass. The 100-site Apache KVM run `52006258895` passed. The 250-site
 Apache run
 [52009590239](https://github.com/cyberducttape/StePanel/actions/runs/52009590239)
-is active on `13fac8c6`; the repeat 500-site Caddy run
+failed before measurement on `13fac8c6`. The repeat 500-site Caddy run
 [52009968394](https://github.com/cyberducttape/StePanel/actions/runs/52009968394)
 is active on `6076deb0`; and the 500-site Apache run
 [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
-is active on documentation branch `docs/dec26-capacity-runs` at `1484a5ff`.
-The 250- and 500-site Apache and repeat Caddy profiles have not completed.
+failed before measurement on documentation branch `docs/dec26-capacity-runs`
+at `1484a5ff` (product code `de5f7015`). Both Apache logs show `httpd.service`
+becoming inactive during a graceful reload that systemd reported successful;
+the next route failed with HTTP 503. The 500-site Caddy repeat is still active.
+
+PR [#167](https://github.com/cyberducttape/StePanel/pull/167) adds an Apache
+pre-reload active-state check, post-reload verification, and guarded recovery
+when a service that was active stops during reload. It leaves a service that
+was already stopped untouched. Mocked systemd-state tests cover normal reload,
+reload exit with the service stopped, pre-stopped state, and failed recovery.
+Go tests and vet passed locally. The exact-source 500-site Apache rerun
+[52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990)
+is queued; PR checks are pending, so the fix and capacity gate are not yet
+certified.
+
+**Current-main hosted runs (2026-12-26 23:10 UTC):** `main` is at `953d8a45`.
+The exact-source six-host install matrix
+[52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
+passed all six hosts. The exact-source N-1 matrix
+[52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
+passed all eight v0.6.0/v0.7.0 container and QEMU cases, including interrupted
+filesystem migration and guest-loss recovery. The recovery cohort
+[52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
+has all six host jobs active in its first repetition. Fresh quota runs on
+product-code-equivalent source
+`de5f7015` are active: ext4
+[52013244494](https://github.com/cyberducttape/StePanel/actions/runs/52013244494)
+and XFS
+[52015768824](https://github.com/cyberducttape/StePanel/actions/runs/52015768824).
+The default Ubuntu 24.04/Caddy installed-host smoke
+[52013244524](https://github.com/cyberducttape/StePanel/actions/runs/52013244524)
+passed account interruption and concurrency, application lifecycle, and one
+recovery iteration. Its container did not provide project-quota, nftables, or
+`+BPF_FRAMEWORK` evidence. The quota and repeated recovery runs remain in
+progress and do not yet close their corresponding gates.
+
+**SP-001–SP-007 audit update (2026-12-26):** The concurrent quota test now
+passes the filesystem type to each writer, distinguishes `EDQUOT` from XFS
+project-quota `ENOSPC`, checks initial host free space, and validates the
+configured project limit, remaining host free space, and actual allocated
+blocks before accepting rejection. This does not accept arbitrary `ENOSPC`.
+The focused quota-report suite passed 12/12 locally. Current exact-source
+ext4 and XFS host runs remain active, so fresh certification is pending.
+
+Concurrent account smoke invocations preserve output, exit status, elapsed
+time, and lock-wait diagnostics; retry the helper's specific recoverable
+contention status up to three times. Earlier ext4/XFS host runs passed, with
+maximum lock waits of 26.9 and 24.5 seconds against the 30-second helper
+window. That limited margin under heavy load remains a capacity/usability
+concern. The exact-source six-host matrix passed all hosts. Its artifacts show
+account operations succeeding; the maximum lock acquisition wait was 702 ms
+across the six artifacts. The separate Apache scale failure occurred later in
+web-server reload handling and did not exercise measured capacity traffic.
+
+The PHP-FPM `ondemand` idle-worker risk remains open. Existing 500-site Caddy
+evidence is one successful ten-minute run on older product code; the current
+repeat Caddy profile is active and the Apache rerun is queued behind PR #167.
+No release claim
+should treat raising the idle timeout to 60 seconds as eliminating the race.
+The file replacement API documents the remaining race against uncooperative
+external writers after its final metadata check. OAuth authorization admission
+has per-source/client fairness and a global concurrency bound. Ext4 and XFS
+quota workflows have distinct concurrency groups. Main ruleset requirements
+are recorded above in this document's prior audit reconciliation.
 
 The merged quota/account hardening in PR #152 distinguishes XFS quota
 `ENOSPC` from unrelated write errors and verifies the project limit, free
