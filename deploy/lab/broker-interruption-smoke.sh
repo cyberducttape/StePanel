@@ -166,7 +166,7 @@ account_is_managed() {
 }
 
 account_diagnostic() {
-  local user=$1 marker="/etc/stepanel/account-creation/$1"
+  local user=$1 marker="/etc/stepanel/account-creation/$1" registry="/etc/stepanel/sites" site_dir="/etc/stepanel/sites/$1"
   printf '%s\n' "--- account recovery evidence: $user ---" >&2
   if [[ -e $marker || -L $marker ]]; then
     stat -c 'journal type=%F mode=%a uid=%u gid=%g size=%s' -- "$marker" >&2 2>/dev/null || :
@@ -179,6 +179,24 @@ account_diagnostic() {
   getent group stepanel-users >&2 || :
   stat -- "/home/$user" >&2 2>/dev/null || :
   getfacl -p -- "/home/$user" >&2 2>/dev/null || :
+  printf '%s\n' "--- site placement recovery evidence: $site_dir ---" >&2
+  if [[ -d $site_dir || -L $site_dir ]]; then
+    stat -c 'site registry entry type=%F mode=%a uid=%u gid=%g inode=%d:%i path=%n' -- "$site_dir" >&2 2>/dev/null || :
+    find "$site_dir" -mindepth 1 -maxdepth 1 -printf 'child type=%y mode=%m owner=%u:%g path=%p\n' >&2 2>/dev/null || :
+    if [[ -f $site_dir/location && ! -L $site_dir/location ]]; then
+      cat -- "$site_dir/location" >&2 2>/dev/null || :
+    fi
+  else
+    echo 'site registry entry absent' >&2
+  fi
+  for staged in "$registry"/.stepanel-place-"$user".??????; do
+    [[ -e $staged || -L $staged ]] || continue
+    stat -c 'staged placement type=%F mode=%a uid=%u gid=%g inode=%d:%i path=%n' -- "$staged" >&2 2>/dev/null || :
+    find "$staged" -mindepth 1 -maxdepth 1 -printf 'staged child type=%y mode=%m owner=%u:%g path=%p\n' >&2 2>/dev/null || :
+    if [[ -f $staged/location && ! -L $staged/location ]]; then
+      cat -- "$staged/location" >&2 2>/dev/null || :
+    fi
+  done
 }
 
 create_site() {
