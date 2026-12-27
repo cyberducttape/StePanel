@@ -8,7 +8,7 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:13 UTC, `main` is `78e0feb7`. PR #168 merged the
+As of 2026-12-27 01:24 UTC, `main` is `78e0feb7`. PR #168 merged the
 concurrent quota proof and account-lock diagnostics/retry changes. Strict ext4
 and XFS quota runs (52027126918 and 52027130030) are still running against
 that PR head. The 20-repeat recovery cohort (52017571959) is also active in
@@ -35,6 +35,10 @@ are active. Main CI integration 52034673131 failed ShellCheck SC2034 on
 `apache_service` in the Apache reload regression test; PR #169 exports the
 variable and adds the script to warning-level ShellCheck coverage. Its
 required test and race checks are still pending.
+
+Exact-source release evidence 52037103085 completed with a NO-GO decision:
+0 executable checks passed, 8 incomplete, 1 failed, and 4 without equivalent
+evidence. The full breakdown is in the authoritative gate tracker.
 
 The default Ubuntu 24.04/Caddy installed-host smoke (52013244524) passed
 account interruption and concurrency, application lifecycle, and one recovery

@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-27 01:20 UTC):** `main` is at
+**Latest evidence snapshot (2026-12-27 01:24 UTC):** `main` is at
 `78e0feb7`, which includes PR #168's stricter concurrent quota proof and
 account contention diagnostics/retry.
 CodeQL reports zero open alerts on the repository. Recent evidence still does
@@ -28,6 +28,13 @@ contracts. The mixed-load test recorded 180 requests over 200 sites with four
 readers and 20 backup jobs; p95 was 29.2 ms and the maximum was 130.5 ms.
 These are repository-level checks, not installed-host, production filesystem,
 power-loss, or capacity certification.
+Exact-source release evidence
+[52037103085](https://github.com/cyberducttape/StePanel/actions/runs/52037103085)
+was generated at 01:24 UTC on this commit: decision **NO-GO**, with 0
+executable checks passed, 8 incomplete, 1 failed, and 4 without equivalent
+evidence. The failed check is CI integration 52034673131 (the ShellCheck
+SC2034 finding recorded below); the current installed-host smoke and ext4
+quota run were still active when this report was generated.
 The six-host installation matrix on product source `4079019e`, run
 [51986042201](https://github.com/cyberducttape/StePanel/actions/runs/51986042201),
 passed all Ubuntu 24.04, AlmaLinux 9, and Rocky 9 Apache/Caddy jobs. Its
@@ -167,7 +174,7 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:20 UTC):** `main` is at `78e0feb7`.
+**Current-main hosted runs (2026-12-27 01:24 UTC):** `main` is at `78e0feb7`.
 The exact-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
 passed all six hosts. The exact-source N-1 matrix
