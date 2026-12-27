@@ -11,7 +11,7 @@ repeat details kept elsewhere.
 The latest six-host installation matrix passed on product source `4079019e`
 (all six Ubuntu/AlmaLinux/Rocky × Apache/Caddy combinations). Its account
 interruption and concurrent account-operation checks passed on every host.
-The current `main` commit is `de5f7015`. PR #159's code tree passed required
+The current `main` commit is `953d8a45`. PR #159's code tree passed required
 test, CodeQL, race, and UI checks before merge. CI integration on parent
 `c4b0bbda` failed on a wall-clock-sensitive notification retry assertion.
 PR #163 rounds retry deadlines up and removes the test's live-clock race; its
@@ -42,10 +42,39 @@ race checks passed. It adds optional 100- and 250-site capacity runs and
 strengthens concurrent quota free-space validation. The 100-site Apache KVM
 profile passed with 2.89 million site requests and zero failures, 4,457
 confirmed database writes with no errors, and 9/9 idle-boundary cycles. Its
-500-site Caddy repeat is active; 250-site Apache is active and 500-site Apache
-is queued. See the
+500-site Caddy repeat remains active. The 250-site Apache and 500-site Apache
+profiles failed before measurement when `httpd` became inactive during a
+graceful reload; diagnostics and the follow-up are in the gate tracker.
+See the
 [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for run IDs, scope,
 and limits. Production remains **NO-GO**.
+
+On current `main`, the default Ubuntu 24.04/Caddy installed-host smoke
+[52013244524](https://github.com/cyberducttape/StePanel/actions/runs/52013244524)
+passed its account interruption/concurrency checks, application lifecycle,
+and one recovery-matrix iteration. Its disposable container did not provide
+project-quota, nftables, or `+BPF_FRAMEWORK` evidence. The exact-current-main
+six-host install matrix [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
+passed all six hosts. The exact-source N-1 matrix
+[52016546263](https://github.com/cyberducttape/StePanel/actions/runs/52016546263)
+passed all eight v0.6.0/v0.7.0 container and QEMU cases, including guest-loss
+filesystem migration.
+The 20-repeat recovery cohort
+[52017571959](https://github.com/cyberducttape/StePanel/actions/runs/52017571959)
+has all six host jobs active in its first repetition. Fresh ext4 and XFS quota runs
+[52013244494](https://github.com/cyberducttape/StePanel/actions/runs/52013244494)
+and [52015768824](https://github.com/cyberducttape/StePanel/actions/runs/52015768824)
+are still running. Apache runs [52009590239](https://github.com/cyberducttape/StePanel/actions/runs/52009590239)
+and [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
+failed before the measured workload: `systemctl reload httpd` exited successfully
+while the unit became inactive, then the next route failed with HTTP 503. PR
+[#167](https://github.com/cyberducttape/StePanel/pull/167) adds a guarded
+post-reload liveness check and recovery; its exact-source 500-site Apache rerun
+[52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990)
+is queued. The full local repository production gate
+passed on the code tree in `main`, including Go tests, all coverage floors,
+race suites, recovery drills, and mixed load. It explicitly does not close
+real-host quota, power-loss, distro, or capacity gates.
 
 The repository production gate record from 2026-12-21 is on source
 `7f8ea47f`; it is historical. Current hosted results and remaining release
