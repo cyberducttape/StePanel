@@ -90,7 +90,9 @@ install_apache_restart_policy() {
     printf '%s' unchanged
     return 0
   fi
-  install -d -m 0755 -o "$owner_id" -g "$group_id" -- "$dir" || return 1
+  if [[ ! -d $dir ]]; then
+    install -d -m 0755 -o "$owner_id" -g "$group_id" -- "$dir" || return 1
+  fi
   tmp=$(mktemp "$dir/.stepanel-restart.XXXXXX") || return 1
   if ! printf '%s\n' "$policy" > "$tmp" || ! chmod 0644 -- "$tmp" || \
      ! chown "$owner_id:$group_id" -- "$tmp" || ! mv -fT -- "$tmp" "$target"; then

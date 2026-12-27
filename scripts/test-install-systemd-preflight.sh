@@ -73,6 +73,9 @@ restart_policy="$restart_policy_root/httpd.service.d/stepanel-restart.conf"
 [[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s' ]]
 [[ $(stat -c '%a' -- "$restart_policy") == 644 ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == unchanged ]]
+chmod 0700 "$restart_policy_root/httpd.service.d"
+[[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == unchanged ]]
+[[ $(stat -c '%a' -- "$restart_policy_root/httpd.service.d") == 700 ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid") == changed ]]
 [[ ! -e $restart_policy ]]
 
