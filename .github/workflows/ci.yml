@@ -43,7 +43,7 @@ jobs:
       - name: Shell syntax checks
         run: bash -n install.sh deploy/lib/*.sh deploy/integrations/*
       - name: ShellCheck changed privileged and lab helpers
-        run: shellcheck -S warning -x -P SCRIPTDIR deploy/integrations/stepanel-filectl deploy/integrations/stepanel-userctl deploy/lab/install-smoke.sh deploy/lab/userctl-interruption-smoke.sh scripts/test-apache-reload-liveness.sh
+        run: shellcheck -S warning -x -P SCRIPTDIR deploy/integrations/stepanel-filectl deploy/integrations/stepanel-userctl deploy/lab/install-smoke.sh deploy/lab/userctl-interruption-smoke.sh scripts/test-apache-reload-liveness.sh deploy/lab/apache-restart-policy-smoke.sh
 
   race:
     name: Race tests (sharded)

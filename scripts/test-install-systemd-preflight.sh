@@ -8,6 +8,15 @@ systemd_check_line=$(grep -n 'install_preflight_systemd); then' "$ROOT_DIR/insta
 guided_setup_line=$(grep -n 'stepanel" setup --output' "$ROOT_DIR/install.sh" | head -n1 | cut -d: -f1)
 package_mutation_line=$(grep -n 'install_apt_packages php php-cli php-fpm' "$ROOT_DIR/install.sh" | cut -d: -f1)
 (( systemd_check_line < guided_setup_line && systemd_check_line < package_mutation_line ))
+apache_policy_target_line=$(grep -nF 'managed_targets+=("/etc/systemd/system/$APACHE_SERVICE.service.d/stepanel-restart.conf")' "$ROOT_DIR/install.sh" | cut -d: -f1)
+snapshot_loop_line=$(grep -nF 'for managed_target in "${managed_targets[@]}"; do' "$ROOT_DIR/install.sh" | head -n1 | cut -d: -f1)
+apache_policy_apply_line=$(grep -nF 'install_apache_restart_policy \' "$ROOT_DIR/install.sh" | head -n1 | cut -d: -f1)
+(( apache_policy_target_line < snapshot_loop_line && snapshot_loop_line < apache_policy_apply_line )) || {
+  echo 'Apache restart policy is not registered transactionally before it is applied' >&2
+  exit 1
+}
+grep -Fq '"$APACHE_SERVICE" ensure); then' "$ROOT_DIR/install.sh"
+grep -Fq '"$migration_service" remove); then' "$ROOT_DIR/install.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/systemd"
@@ -55,6 +64,42 @@ if message=$(install_preflight_systemd "$tmp/systemd" missing-stepanel-systemctl
 fi
 grep -Fq 'systemctl is missing' <<<"$message"
 grep -Fq 'use `bash scripts/evaluate-local.sh` for a local UI-only demo' <<<"$message"
+
+restart_policy_root="$tmp/restart-systemd"
+restart_uid=$(id -u)
+restart_gid=$(id -g)
+[[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
+restart_policy="$restart_policy_root/httpd.service.d/stepanel-restart.conf"
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s' ]]
+[[ $(stat -c '%a' -- "$restart_policy") == 644 ]]
+[[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == unchanged ]]
+[[ $(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid") == changed ]]
+[[ ! -e $restart_policy ]]
+
+printf '%s\n' 'operator override' > "$restart_policy"
+if message=$(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid" 2>&1); then
+  echo 'unexpected Apache restart policy was overwritten' >&2
+  exit 1
+fi
+grep -Fq 'Refusing to replace an unexpected Apache restart drop-in' <<<"$message"
+[[ $(<"$restart_policy") == 'operator override' ]]
+if message=$(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid" 2>&1); then
+  echo 'unexpected Apache restart policy was removed during migration cleanup' >&2
+  exit 1
+fi
+[[ $(<"$restart_policy") == 'operator override' ]]
+rm -f -- "$restart_policy"
+
+mkdir -p "$restart_policy_root/apache2.service.d"
+outside_policy="$tmp/outside-restart-policy"
+printf '%s\n' 'operator-owned file' > "$outside_policy"
+ln -s "$outside_policy" "$restart_policy_root/apache2.service.d/stepanel-restart.conf"
+if message=$(install_apache_restart_policy "$restart_policy_root" apache2 ensure "$restart_uid" "$restart_gid" 2>&1); then
+  echo 'symlinked Apache restart policy was accepted' >&2
+  exit 1
+fi
+grep -Fq 'Refusing an unsafe Apache restart drop-in' <<<"$message"
+[[ $(<"$outside_policy") == 'operator-owned file' ]]
 
 export SYSTEMD_RUN_ARGS="$tmp/systemd-run.args"
 [[ $(install_preflight_mount_namespace "$tmp/bin/systemd-run" "$tmp/bin/unshare") == \
