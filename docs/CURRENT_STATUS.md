@@ -8,13 +8,24 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:37 UTC, `main` is `4a345574`. PR #168 merged the
+As of 2026-12-27 01:48 UTC, `main` is `4a345574`. PR #168 merged the
 concurrent quota proof; PR #169 merged the Apache reload-test ShellCheck fix.
 Exact-source release evidence for `4a345574` (52038946443) completed NO-GO:
 0 executable checks passed, 9 incomplete, 0 failed, and 6 without equivalent
-evidence. CI integration (52038621384) is still running. Strict ext4/XFS quota runs (52027126918 and
-52027130030) and the 20-repeat recovery cohort (52017571959) remain active
+evidence. CI integration (52038621384) is still running. The strict XFS quota
+run (52027130030) completed successfully on `31e04283`; its quota, account,
+and workflow files are identical to `4a345574`. Both concurrent writers hit
+the project quota with XFS `ENOSPC`, and the account concurrency checks passed
+with a maximum observed lock wait of 21.8 seconds. The strict ext4 quota run
+(52027126918) and the 20-repeat recovery cohort (52017571959) remain active
 on older but product-equivalent sources.
+
+The Ubuntu 24.04/Caddy installed-host smoke (52034673262) completed on
+`78e0feb7`, product-code-equivalent to `4a345574`. It passed account
+interruption and concurrent-operation checks, application lifecycle, and one
+WordPress HTTPS/database recovery proof (6,222 ms). The disposable container
+does not provide project-quota or nftables evidence; this is one recovery
+iteration, not repeated-host certification.
 
 The 500-site Apache run 52022757990 failed before measurement after 500 sites
 were provisioned: a later route apply returned HTTP 503 after `httpd.service`
