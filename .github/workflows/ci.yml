@@ -34,6 +34,8 @@ jobs:
         run: go vet ./...
       - name: Go unit and package security tests
         run: go test -p 1 -timeout 10m ./...
+      - name: Project quota report tests
+        run: python3 deploy/lab/test_project_quota_report.py
       - name: Frontend unit tests
         run: |
           npm ci --no-audit --no-fund
