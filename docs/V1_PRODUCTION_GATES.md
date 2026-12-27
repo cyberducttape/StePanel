@@ -260,6 +260,16 @@ open.
   `Race tests (sharded)`, and `ui-e2e`; branch deletion and non-fast-forward
   updates are blocked.
 
+**Later re-review supersedes parts of that reconciliation:** PR #168 fixes a
+gap in the concurrent quota writer path that the PR #152 run did not exercise;
+its fresh ext4/XFS host runs are still active. The account smoke already has
+per-call diagnostics and bounded retry for the helper's explicit lock
+contention status, and the account broker deadline is now two minutes. Those
+changes do not close capacity evidence: maximum lock waits of 24.5–26.9
+seconds on older ext4/XFS runs still warrant monitoring under load. The
+500-site Apache clean-exit failure remains under investigation as described
+above.
+
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
 entries list as queued or pending have finished:
