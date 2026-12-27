@@ -51,6 +51,33 @@ cpus=${VM_CPUS:-4}
 port=${SSH_PORT:-2232}
 host_reserve=${VM_HOST_RESERVE_MB:-2048}
 phases=${PHASES:-boot install runner abrupt-loss abrupt-loss-under-load abrupt-loss-operations enospc db-enospc operator-alerts}
+
+# Reject an undersized capacity window before QEMU boots or the install matrix
+# runs. The profile always includes a PHP-FPM idle-boundary probe, so the
+# measurement must reach one full timeout plus its configured safety margin.
+validate_capacity_duration_preflight() {
+  local duration=${CAPACITY_DURATION:-600}
+  local idle_timeout=${CAPACITY_FPM_IDLE_TIMEOUT_S:-60}
+  local idle_margin=${CAPACITY_FPM_IDLE_MARGIN_S:-2}
+  local minimum
+  [[ $duration =~ ^[0-9]{2,5}$ ]] || {
+    echo 'CAPACITY_DURATION must be an integer from 10 through 99999 seconds' >&2
+    return 64
+  }
+  [[ $idle_timeout =~ ^[1-9][0-9]{0,3}$ && $idle_margin =~ ^[1-9][0-9]{0,3}$ ]] || {
+    echo 'capacity PHP-FPM idle timeout and margin must be positive integer seconds' >&2
+    return 64
+  }
+  minimum=$((10#$idle_timeout + 10#$idle_margin))
+  if (( 10#$duration < minimum )); then
+    echo "CAPACITY_DURATION must be at least ${minimum}s to include one PHP-FPM idle-boundary probe (got ${duration}s)" >&2
+    return 64
+  fi
+}
+if [[ " $phases " == *" capacity "* ]]; then
+  validate_capacity_duration_preflight || exit $?
+fi
+
 disk_cache=${VM_DISK_CACHE:-writeback}
 case $disk_cache in writeback|none|directsync|writethrough) ;; *) echo 'VM_DISK_CACHE must be writeback, none, directsync, or writethrough' >&2; exit 1 ;; esac
 matrix_repeats=${RECOVERY_MATRIX_REPEATS:-1}
@@ -350,13 +377,15 @@ if has_phase capacity; then
   capacity_profile=${CAPACITY_PROFILE:-small}
   capacity_duration=${CAPACITY_DURATION:-600}
   capacity_webserver=${CAPACITY_WEBSERVER:-caddy}
+  capacity_idle_timeout=${CAPACITY_FPM_IDLE_TIMEOUT_S:-60}
+  capacity_idle_margin=${CAPACITY_FPM_IDLE_MARGIN_S:-2}
   capacity_sites=${CAPACITY_SITES:-}
   [[ $capacity_sites != 0 ]] || capacity_sites=''
   [[ $capacity_profile =~ ^(small|node|large)$ ]] || { echo 'CAPACITY_PROFILE must be small, node, or large' >&2; exit 64; }
   [[ $capacity_webserver == caddy || $capacity_webserver == apache ]] || { echo 'CAPACITY_WEBSERVER must be caddy or apache' >&2; exit 64; }
   [[ $capacity_duration =~ ^[0-9]{2,5}$ ]] || { echo 'CAPACITY_DURATION must be seconds' >&2; exit 64; }
   [[ -z $capacity_sites || $capacity_sites =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'CAPACITY_SITES must be a positive site count up to 9999' >&2; exit 64; }
-  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_WEBSERVER=$capacity_webserver CAPACITY_DURATION=$capacity_duration STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${capacity_sites:+ CAPACITY_SITES=$capacity_sites}"
+  capacity_env="CAPACITY_PROFILE=$capacity_profile CAPACITY_WEBSERVER=$capacity_webserver CAPACITY_DURATION=$capacity_duration CAPACITY_FPM_IDLE_TIMEOUT_S=$capacity_idle_timeout CAPACITY_FPM_IDLE_MARGIN_S=$capacity_idle_margin STEPANEL_ADMIN_PASSWORD=$STEPANEL_ADMIN_PASSWORD STEPANEL_ADMIN_TOTP_SECRET=$STEPANEL_ADMIN_TOTP_SECRET${capacity_sites:+ CAPACITY_SITES=$capacity_sites}"
   if guest_job capacity 300 "bash /work/deploy/lab/capacity-observe.sh -- env $capacity_env python3 -I /work/deploy/lab/capacity-profile.py"; then
     record capacity PASS $((SECONDS - start)) "profile $capacity_profile on $capacity_webserver; see capacity-report.md"
   else
