@@ -12,6 +12,10 @@ fail() { echo "userctl interrupted-creation contract: $*" >&2; exit 1; }
 helper=deploy/integrations/stepanel-userctl
 
 awk '/^account_sites\(\) \{/,/^\}/
+     /^site_registry_unpublished_dir\(\) \{/,/^\}/
+     /^site_registry_unpublished_legacy_dir\(\) \{/,/^\}/
+     /^publish_site_record\(\) \{/,/^\}/
+     /^ensure_registry\(\) \{/,/^\}/
      /^account_creation_marker\(\) \{/,/^\}/
      /^begin_account_creation\(\) \{/,/^\}/
      /^advance_account_creation\(\) \{/,/^\}/
@@ -45,6 +49,11 @@ for name in account_sites account_creation_marker begin_account_creation advance
 done
 # shellcheck source=/dev/null
 . "$work/functions.sh"
+
+# Keep the account-registry fixture writable by this unprivileged test while
+# preserving the production helper's root-owned/mode checks through stat.
+ensure_registry() { mkdir -p -- "$stepanel_site_registry" && chmod 0755 -- "$stepanel_site_registry"; }
+chown() { [[ $1 == root:root && $2 == "$stepanel_site_registry"/* ]]; }
 
 # The account-home implementation is tested in Go. This test exercises the
 # journal-to-helper arguments while keeping every deletion inside its temp
@@ -161,6 +170,80 @@ partial() {
 }
 marker() { mkdir -p "$account_creation_markers"; : > "$account_creation_markers/$1"; }
 stage_legacy_delete_marker() { mkdir -p "$account_creation_markers"; printf 'delete\n' > "$account_creation_markers/$1"; }
+
+# A root-owned empty final directory was the crash window in the former
+# placement publisher. It is not a published placement and must not strand
+# recovery. Arbitrary contents remain an error.
+reset
+mkdir -m 0755 "$stepanel_site_registry/orphan"
+[[ -z $(account_sites acct) ]] || fail 'an empty interrupted placement directory was treated as a site'
+mkdir -m 0755 "$stepanel_site_registry/ambiguous"
+printf 'operator data\n' > "$stepanel_site_registry/ambiguous/notes"
+if account_sites acct >/dev/null 2>&1; then fail 'an arbitrary incomplete registry directory was ignored'; fi
+rm -rf -- "$stepanel_site_registry/ambiguous"
+
+# Placement publication is an atomic directory rename. Killing immediately
+# before it leaves only an ignored root-owned staging directory; a retry
+# removes that exact transaction residue and publishes one complete record.
+reset
+registry_content=$'user=acct\ndirectory=public_html'
+
+# Recover the exact temporary-file shape left by the former publisher when
+# it was killed after creating its site directory but before the final mv.
+legacy_content=$'user=other\ndirectory=public_html'
+mkdir -m 0755 "$stepanel_site_registry/legacy"
+printf '%s\n' "$legacy_content" > "$stepanel_site_registry/legacy/.location.A1b2C3"
+chmod 0644 "$stepanel_site_registry/legacy/.location.A1b2C3"
+[[ -z $(account_sites acct) ]] || fail 'an unpublished legacy temporary file appeared as a placement'
+publish_site_record legacy "$legacy_content" || fail 'legacy interrupted placement did not recover'
+[[ $(<"$stepanel_site_registry/legacy/location") == "$legacy_content" ]] || fail 'legacy placement recovery changed its requested record'
+
+killbin=$work/kill-mv-before
+mkdir -p "$killbin"
+cat > "$killbin/mv" <<'SH'
+#!/usr/bin/env bash
+target=${*: -1}
+if [[ ${STEPANEL_TEST_KILL_PHASE:-} == before && $target == "$STEPANEL_SITE_REGISTRY/$STEPANEL_TEST_SITE" ]]; then
+  kill -KILL "$PPID"
+  sleep 0.1
+  exit 137
+fi
+exec /bin/mv "$@"
+SH
+chmod 0755 "$killbin/mv"
+if (PATH="$killbin:$PATH" STEPANEL_SITE_REGISTRY="$stepanel_site_registry" STEPANEL_TEST_SITE=crash-before STEPANEL_TEST_KILL_PHASE=before publish_site_record crash-before "$registry_content") 2>/dev/null; then
+  fail 'pre-publication broker interruption unexpectedly completed'
+else
+  status=$?
+  [[ $status == 137 || $status == 9 ]] || fail "pre-publication interruption returned $status"
+fi
+[[ -z $(account_sites acct) ]] || fail 'an unpublished staged placement appeared in account inventory'
+publish_site_record crash-before "$registry_content" || fail 'placement did not recover after interruption before rename'
+[[ $(<"$stepanel_site_registry/crash-before/location") == "$registry_content" ]] || fail 'recovered placement record differs from its request'
+
+# Killing immediately after the atomic rename leaves a complete published
+# record. The next place call is idempotent and does not create another state.
+registry_content_after=$'user=other\ndirectory=public_html'
+cat > "$killbin/mv" <<'SH'
+#!/usr/bin/env bash
+target=${*: -1}
+if [[ ${STEPANEL_TEST_KILL_PHASE:-} == after && $target == "$STEPANEL_SITE_REGISTRY/$STEPANEL_TEST_SITE" ]]; then
+  /bin/mv "$@"
+  kill -KILL "$PPID"
+  sleep 0.1
+  exit 137
+fi
+exec /bin/mv "$@"
+SH
+chmod 0755 "$killbin/mv"
+if (PATH="$killbin:$PATH" STEPANEL_SITE_REGISTRY="$stepanel_site_registry" STEPANEL_TEST_SITE=crash-after STEPANEL_TEST_KILL_PHASE=after publish_site_record crash-after "$registry_content_after") 2>/dev/null; then
+  fail 'post-publication broker interruption unexpectedly completed'
+else
+  status=$?
+  [[ $status == 137 || $status == 9 ]] || fail "post-publication interruption returned $status"
+fi
+[[ $(account_sites acct) == crash-before ]] || fail 'complete placements were not visible after post-rename interruption'
+publish_site_record crash-after "$registry_content_after" || fail 'placement retry was not idempotent after rename'
 
 # The interrupted-creation case from the recovery cohort: user and group
 # written, no home, marker present. Both are removed.

@@ -111,13 +111,165 @@ remove_journaled_home() {
 }
 
 # account_sites USER lists the sites whose location record names USER.
+# A placement record is published by renaming a complete staging directory
+# into the site registry. A broker killed before that rename can leave a
+# root-only staging directory, or (from older helpers) an empty final
+# directory with a temporary .location file. Neither state is a published
+# placement. Keep those shapes recognizable so an account retry can recover
+# them without treating missing evidence as proof that an arbitrary registry
+# entry is safe.
+site_registry_unpublished_dir() {
+  local directory=$1 children metadata
+  [[ -d $directory && ! -L $directory ]] || return 1
+  metadata=$(stat -c '%u:%a' -- "$directory") || return 1
+  [[ $metadata == 0:700 || $metadata == 0:755 ]] || return 1
+  children=$(find "$directory" -mindepth 1 -maxdepth 1 -printf '%f\n') || return 1
+  [[ -z $children ]] && return 0
+  [[ $children == location && -f $directory/location && ! -L $directory/location ]] || return 1
+  metadata=$(stat -c '%u:%a' -- "$directory/location") || return 1
+  [[ $metadata == 0:600 || $metadata == 0:644 ]]
+}
+
+site_registry_unpublished_legacy_dir() {
+  local directory=$1 children metadata
+  [[ -d $directory && ! -L $directory && $(stat -c '%u:%a' -- "$directory") == 0:755 ]] || return 1
+  children=$(find "$directory" -mindepth 1 -maxdepth 1 -printf '%f\n') || return 1
+  [[ -z $children ]] && return 0
+  [[ $children =~ ^\.location\.[A-Za-z0-9]{6}$ && -f $directory/$children && ! -L $directory/$children ]] || return 1
+  metadata=$(stat -c '%u:%a' -- "$directory/$children") || return 1
+  [[ $metadata == 0:600 || $metadata == 0:644 ]]
+}
+
+publish_site_record() {
+  local site=$1 content=$2 record_dir record stage staged children metadata
+  [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; return 1; }
+  ensure_registry || return 1
+  [[ -d $stepanel_site_registry && ! -L $stepanel_site_registry &&
+     $(stat -c '%u:%a' -- "$stepanel_site_registry") == 0:755 ]] || {
+    echo 'site location registry is unsafe' >&2
+    return 1
+  }
+  record_dir="$stepanel_site_registry/$site"
+  record="$record_dir/location"
+
+  if [[ -e $record || -L $record ]]; then
+    [[ -d $record_dir && ! -L $record_dir && $(stat -c '%u:%a' -- "$record_dir") == 0:755 &&
+       -f $record && ! -L $record && $(stat -c '%u:%a' -- "$record") == 0:644 && $(<"$record") == "$content" ]] || {
+      echo "site $site is already placed elsewhere or has an unsafe record" >&2
+      return 1
+    }
+    return 0
+  fi
+
+  # Recover only exact crash residues from this helper. The final directory
+  # is renamed into place atomically below; the legacy empty-directory and
+  # temporary-file case is retained for upgrades from older helper versions.
+  if [[ -e $record_dir || -L $record_dir ]]; then
+    if site_registry_unpublished_legacy_dir "$record_dir"; then
+      children=$(find "$record_dir" -mindepth 1 -maxdepth 1 -printf '%f\n') || return 1
+      if [[ -n $children ]]; then
+        staged="$record_dir/$children"
+        local old_content
+        old_content=$(cat -- "$staged") || return 1
+        [[ -z $old_content || $content == "$old_content"* ]] || {
+          echo "interrupted placement for $site conflicts with the requested account or directory; operator review is required" >&2
+          return 1
+        }
+        rm -f -- "$staged" || return 1
+      fi
+      rmdir -- "$record_dir" || return 1
+    else
+      echo "site $site has an unsafe or ambiguous unpublished registry directory" >&2
+      return 1
+    fi
+  fi
+
+  # Retire an earlier root-only staging directory for this same site only
+  # when its contents are a prefix of this exact record (including empty,
+  # which is the state between mktemp and the write).
+  for stage in "$stepanel_site_registry"/.stepanel-place-"$site".??????; do
+    [[ -e $stage || -L $stage ]] || continue
+    if ! site_registry_unpublished_dir "$stage"; then
+      echo "site $site has an unsafe interrupted placement stage; operator review is required" >&2
+      return 1
+    fi
+    if [[ -f $stage/location ]]; then
+      local old_content
+      old_content=$(cat -- "$stage/location") || return 1
+      [[ -z $old_content || $content == "$old_content"* ]] || {
+        echo "interrupted placement for $site conflicts with the requested account or directory; operator review is required" >&2
+        return 1
+      }
+      rm -f -- "$stage/location" || return 1
+    fi
+    rmdir -- "$stage" || return 1
+  done
+
+  stage=$(mktemp -d "$stepanel_site_registry/.stepanel-place-$site.XXXXXX") || return 1
+  if ! printf '%s\n' "$content" > "$stage/location" ||
+      ! chown root:root "$stage/location" || ! chmod 0644 "$stage/location" ||
+      ! chmod 0755 "$stage"; then
+    rm -f -- "$stage/location" 2>/dev/null || :
+    rmdir -- "$stage" 2>/dev/null || :
+    return 1
+  fi
+  if ! mv -Tn -- "$stage" "$record_dir"; then
+    echo "could not atomically publish site placement for $site" >&2
+    return 1
+  fi
+  # GNU mv -n can return success when a concurrent root operation created the
+  # destination. Accept only the exact desired record and remove our own
+  # still-staged directory; otherwise leave both states for operator review.
+  if [[ -d $stage ]]; then
+    if [[ -f $record && ! -L $record && $(stat -c '%u:%a' -- "$record_dir") == 0:755 &&
+          $(stat -c '%u:%a' -- "$record") == 0:644 && $(<"$record") == "$content" ]]; then
+      rm -f -- "$stage/location" || return 1
+      rmdir -- "$stage" || return 1
+      return 0
+    fi
+    echo "site $site placement destination changed during publication" >&2
+    return 1
+  fi
+  [[ -d $record_dir && ! -L $record_dir && $(stat -c '%u:%a' -- "$record_dir") == 0:755 &&
+     -f $record && ! -L $record && $(stat -c '%u:%a' -- "$record") == 0:644 && $(<"$record") == "$content" ]] || {
+    echo "site $site placement publication could not be verified" >&2
+    return 1
+  }
+}
+
 account_sites() {
   local user=$1 record site entries content key value owner directory
   [[ -d $stepanel_site_registry && ! -L $stepanel_site_registry && -r $stepanel_site_registry && -x $stepanel_site_registry && $(stat -c '%u:%a' -- "$stepanel_site_registry") == 0:755 ]] || { echo 'Cannot verify account sites: registry missing or unsafe' >&2; return 1; }
   entries=$(find "$stepanel_site_registry" -mindepth 1 -maxdepth 1 -printf '%f\n') || return 1
   [[ -n $entries ]] || return 0
   while IFS= read -r site; do
+    # Staging directories are root-owned, private, and never represent a
+    # published placement. An interrupted placement is reconciled by the
+    # next place call; do not make an unrelated account operation fail just
+    # because the broker died before its atomic rename.
+    if [[ $site =~ ^\.stepanel-place-[a-z0-9_-]{1,32}\.[A-Za-z0-9]{6}$ ]]; then
+      site_registry_unpublished_dir "$stepanel_site_registry/$site" || {
+        echo 'Unsafe interrupted site placement stage in registry' >&2
+        return 1
+      }
+      continue
+    fi
     [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'Malformed site registry entry' >&2; return 1; }
+    # The former publisher made the final directory before writing the
+    # location file. Treat only an empty directory or its exact root-owned
+    # temporary-file shape as unpublished, and let place repair it.
+    if [[ -d $stepanel_site_registry/$site && ! -L $stepanel_site_registry/$site &&
+          ! -e $stepanel_site_registry/$site/location && ! -L $stepanel_site_registry/$site/location ]]; then
+      site_registry_unpublished_legacy_dir "$stepanel_site_registry/$site" || {
+        echo "Cannot verify incomplete site record $site" >&2
+        return 1
+      }
+      continue
+    fi
+    if [[ $site == .stepanel-place-* ]]; then
+      echo 'Malformed site placement staging entry in registry' >&2
+      return 1
+    fi
     record="$stepanel_site_registry/$site/location"
     [[ -d $stepanel_site_registry/$site && ! -L $stepanel_site_registry/$site && $(stat -c '%u:%a' -- "$stepanel_site_registry/$site") == 0:755 && -f $record && ! -L $record && -r $record && $(stat -c '%u:%a' -- "$record") == 0:644 ]] || { echo "Cannot verify site record $site" >&2; return 1; }
     content=$(cat -- "$record") || return 1
@@ -1200,17 +1352,13 @@ case "$action" in
     record="$record_dir/location"
     content=$(printf 'user=%s\ndirectory=%s' "$user" "$directory")
     if [[ -e $record || -L $record ]]; then
-      [[ -f $record && ! -L $record && $(<"$record") == "$content" ]] || { echo "site $site is already placed elsewhere" >&2; exit 1; }
+      publish_site_record "$site" "$content" || exit 1
     else
       for other in "$stepanel_site_registry"/*/location; do
         [[ -f $other && ! -L $other ]] || continue
         [[ $(<"$other") != "$content" ]] || { echo "directory $directory of $user is already used by site $(basename "$(dirname "$other")")" >&2; exit 1; }
       done
-      install -d -m 0755 -o root -g root "$record_dir"
-      staged=$(mktemp "$record_dir/.location.XXXXXX")
-      printf '%s\n' "$content" > "$staged"
-      chown root:root "$staged"; chmod 0644 "$staged"
-      mv -f "$staged" "$record"
+      publish_site_record "$site" "$content" || exit 1
     fi
     stepanel_site_location "$site"
     stepanel_install_dir 0711 "$user" "$user" "$site_home" "$site_home/.stepanel" "$site_home/.stepanel/sites" || exit 1
