@@ -93,7 +93,7 @@ export STEPANEL_OFFSITE_TARGET=local:/tmp/stepanel-offsite
 # worker-drain exercise. Wait for a fresh counter each time so replay
 # protection remains part of that test.
 admin_login_jar() {
-  local jar=$1 totp
+  local jar=$1 totp response http_status response_body
   wait_ready 'panel before administrator login'
   sleep $((31 - $(date +%s) % 30))
   totp=$(python3 -c '
@@ -107,10 +107,42 @@ print("%06d" % code)
 ' "$STEPANEL_ADMIN_TOTP_SECRET")
   rm -f -- "$jar"
   curl --fail --silent --show-error --max-time 10 -c "$jar" http://127.0.0.1:8090/login >/dev/null
-  curl --fail --silent --show-error --max-time 10 -L -b "$jar" -c "$jar" \
+  if ! response=$(curl --silent --show-error --max-time 10 -L -b "$jar" -c "$jar" \
+    -H 'Accept: application/json' \
     --data-urlencode "username=${STEPANEL_ADMIN_USERNAME:-admin}" \
     --data-urlencode "password=$STEPANEL_ADMIN_PASSWORD" \
-    --data-urlencode "totp=$totp" http://127.0.0.1:8090/login >/dev/null
+    --data-urlencode "totp=$totp" \
+    -w $'\nSTEPANEL_HTTP_STATUS=%{http_code}' \
+    http://127.0.0.1:8090/login); then
+    echo 'administrator login request failed before receiving an HTTP response' >&2
+    return 1
+  fi
+  http_status=${response##*$'\nSTEPANEL_HTTP_STATUS='}
+  response_body=${response%$'\nSTEPANEL_HTTP_STATUS='*}
+  if [[ ! $http_status =~ ^2[0-9][0-9]$ ]]; then
+    printf 'administrator login returned HTTP %s' "${http_status:-unknown}" >&2
+    if detail=$(python3 - "$response_body" <<'PY'
+import json
+import sys
+
+try:
+    payload = json.loads(sys.argv[1])
+except (json.JSONDecodeError, TypeError):
+    raise SystemExit(0)
+fields = {
+    key: payload.get(key)
+    for key in ("error_code", "error", "request_id", "retry_after_seconds")
+    if payload.get(key) is not None
+}
+if fields:
+    print(json.dumps(fields, sort_keys=True))
+PY
+    ); then
+      [[ -z $detail ]] || printf ': %s' "$detail" >&2
+    fi
+    printf '\n' >&2
+    return 1
+  fi
 }
 
 upgrade_backup_schedule_cookies=$(mktemp)
