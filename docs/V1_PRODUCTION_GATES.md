@@ -171,8 +171,13 @@ confirmed that the service remained inactive after `systemctl stop`, but the
 smoke incorrectly failed on a changed `NRestarts` counter. The test now checks
 inactive state and zero main PID, not the counter. The latest small Apache run
 [52036467112](https://github.com/cyberducttape/StePanel/actions/runs/52036467112)
-is active on the updated PR head. This is a follow-up to the Apache
-clean-exit failure, not capacity certification.
+completed installation successfully but failed before measurement because its
+60-second duration could not reach the 62-second PHP-FPM idle-boundary probe.
+PR #170 now validates the duration before guest setup and validates the
+profile again before site provisioning. Its target tests pass locally. A
+180-second rerun [52041169580](https://github.com/cyberducttape/StePanel/actions/runs/52041169580)
+is queued on the updated head `effc6abb`. Neither small run is capacity
+certification.
 The exact-source 500-site Apache run
 [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990)
 failed after provisioning 500 sites: the representative PHP/database check
@@ -180,7 +185,7 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:48 UTC):** `main` is at `4a345574`.
+**Current-main hosted runs (2026-12-27 01:58 UTC):** `main` is at `4a345574`.
 The previous-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
 passed all six hosts on `953d8a4`. The N-1 matrix

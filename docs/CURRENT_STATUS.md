@@ -8,7 +8,7 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:48 UTC, `main` is `4a345574`. PR #168 merged the
+As of 2026-12-27 01:58 UTC, `main` is `4a345574`. PR #168 merged the
 concurrent quota proof; PR #169 merged the Apache reload-test ShellCheck fix.
 Exact-source release evidence for `4a345574` (52038946443) completed NO-GO:
 0 executable checks passed, 9 incomplete, 0 failed, and 6 without equivalent
@@ -27,6 +27,14 @@ WordPress HTTPS/database recovery proof (6,222 ms). The disposable container
 does not provide project-quota or nftables evidence; this is one recovery
 iteration, not repeated-host certification.
 
+The first Apache KVM rerun (52036467112) completed with installation passing
+but capacity failing before measurement: the requested 60-second window was
+shorter than the PHP-FPM 60-second idle timeout plus its 2-second margin. PR
+#170 now rejects such a duration before guest setup and before capacity-site
+provisioning. A new small Apache run at 180 seconds (52041169580) is queued.
+It still needs a successful real-host result; the 500-site Apache gate remains
+open.
+
 The 500-site Apache run 52022757990 failed before measurement after 500 sites
 were provisioned: a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
@@ -34,19 +42,22 @@ daemon exit has not been established. The first small Apache KVM run
 (52034171324) caught a smoke-probe bug. Its follow-up (52035427107) confirmed
 that Apache stayed stopped but failed because a restart counter changed after
 the stop request. PR #170 now checks the stopped state and main PID directly.
-Another small run (52036467112) is active; these small runs are not capacity
-certification. The six-host install matrix (52016575481) and N-1 upgrade
+The six-host install matrix (52016575481) and N-1 upgrade
 matrix (52016546263) passed on `953d8a4`, including all eight v0.6.0/v0.7.0
 container and QEMU cases. They need exact-current-source reruns before closing
 those gates.
 
-PR #170 remains open at `0caccb5c` with auto-merge enabled. Its Apache KVM
-smoke run (52036467112, on the pre-rebase head `84c73606`) is still running;
-its required CI checks have restarted on the rebased branch. The smoke run
-does not replace 500-site capacity certification.
+PR #170 remains open at `effc6abb` with auto-merge enabled. Its capacity
+preflight fix has targeted tests passing locally. The initial rerun
+(52036467112, pre-rebase head `84c73606`) failed only after the 23-minute
+install phase because its 60-second profile could not reach the 62-second
+idle-boundary probe. A 180-second rerun (52041169580) is queued on `effc6abb`;
+CI checks are also queued for this head. Neither small run is capacity
+certification.
 
-Installed-host and ext4 quota runs (52034673262 and 52034673178) remain active
-on product-equivalent `78e0feb7`. Main CI integration 52034673131 failed
+The installed-host run 52034673262 completed on product-equivalent `78e0feb7`
+as described above. The ext4 quota run 52034673178 remains active on that
+source. Main CI integration 52034673131 failed
 ShellCheck SC2034 on `apache_service` in the Apache reload regression test;
 PR #169 fixed this and merged after all required checks passed.
 
