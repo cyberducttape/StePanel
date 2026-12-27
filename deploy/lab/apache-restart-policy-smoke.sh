@@ -42,21 +42,23 @@ systemd-run --quiet --unit="$probe" \
   stepanel-restart-policy-smoke "$probe_marker"
 
 restarts=0
+state=
 for _ in {1..60}; do
   restarts=$(systemctl show "$probe.service" --property=NRestarts --value)
   [[ $restarts =~ ^[0-9]+$ ]] || {
     echo "systemd returned an invalid restart count for $probe.service: $restarts" >&2
     exit 1
   }
-  (( restarts >= 1 )) && break
+  state=$(systemctl show "$probe.service" --property=ActiveState --value)
+  (( restarts >= 1 )) && [[ $state == active ]] && break
   sleep 0.1
 done
 (( restarts >= 1 )) || {
   echo "systemd did not restart $probe.service after its clean exit" >&2
   exit 1
 }
-[[ $(systemctl show "$probe.service" --property=ActiveState --value) == active ]] || {
-  echo "$probe.service did not remain active after its clean-exit restart" >&2
+[[ $state == active ]] || {
+  echo "$probe.service did not remain active after its clean-exit restart (state: $state)" >&2
   exit 1
 }
 
