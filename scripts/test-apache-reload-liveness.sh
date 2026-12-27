@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 helper="$root/deploy/integrations/stepanel-vhostctl"
 source_file=$(mktemp)
 trap 'rm -f -- "$source_file"' EXIT
-sed -n '/^apache_reload() {$/,/^}$/p' "$helper" > "$source_file"
+sed -n '/^apache_wait_active() {$/,/^}$/p; /^apache_reload() {$/,/^}$/p' "$helper" > "$source_file"
 [[ -s $source_file ]] || { echo 'could not extract apache_reload from stepanel-vhostctl' >&2; exit 1; }
 # shellcheck disable=SC1090
 source "$source_file"
@@ -17,10 +17,17 @@ reload_fails=0
 start_fails=0
 reload_calls=0
 start_calls=0
+recover_after_checks=0
+
+sleep() { :; }
 
 systemctl() {
   case $1 in
     is-active)
+      if [[ $service_state == inactive && $recover_after_checks -gt 0 ]]; then
+        recover_after_checks=$((recover_after_checks - 1))
+        if (( recover_after_checks == 0 )); then service_state=active; fi
+      fi
       [[ $service_state == active ]]
       ;;
     reload)
@@ -49,8 +56,19 @@ if apache_reload; then :; else fail 'active Apache reload failed'; fi
   fail 'active Apache reload changed unexpected service state or called start'
 pass 'active reload remains active without restart'
 
+service_state=inactive
+recover_after_checks=3
+drop_during_reload=0
+reload_calls=0
+start_calls=0
+if apache_reload; then :; else fail 'Apache did not wait for a pending systemd-managed restart'; fi
+[[ $service_state == active && $reload_calls == 1 && $start_calls == 0 ]] ||
+  fail 'pending systemd recovery was not allowed to finish before reload'
+pass 'pending systemd restart completes before route reload'
+
 service_state=active
 drop_during_reload=1
+recover_after_checks=0
 reload_calls=0
 start_calls=0
 if apache_reload; then :; else fail 'Apache did not recover when it stopped during reload'; fi
@@ -59,6 +77,7 @@ if apache_reload; then :; else fail 'Apache did not recover when it stopped duri
 pass 'service that stops during reload is started and verified'
 
 service_state=inactive
+recover_after_checks=0
 drop_during_reload=0
 reload_calls=0
 start_calls=0
