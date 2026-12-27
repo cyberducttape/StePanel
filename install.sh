@@ -1317,6 +1317,15 @@ elif [[ "$WEB_SERVER" == "caddy" ]]; then
     done < "$apache_route_plan"
   fi
 fi
+if [[ "$WEB_SERVER" == "apache" ]]; then
+  managed_targets+=("/etc/systemd/system/$APACHE_SERVICE.service.d/stepanel-restart.conf")
+elif [[ "$WEB_SERVER" == "caddy" ]]; then
+  for migration_service in apache2 httpd; do
+    if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *" $migration_service "* ]]; then
+      managed_targets+=("/etc/systemd/system/$migration_service.service.d/stepanel-restart.conf")
+    fi
+  done
+fi
 if [[ "$INSTALL_TLS" == "1" && "$WEB_SERVER" == "apache" ]]; then managed_targets+=(/usr/local/sbin/stepanel-certbot); fi
 if [[ -n "$FPM_LENS_BINARY" ]]; then managed_targets+=(/usr/local/bin/fpm-lens); fi
 if [[ "$INSTALL_SECURITY" == "1" ]]; then managed_targets+=(/usr/local/sbin/stepanel-malware-guard /etc/systemd/system/stepanel-malware-guard.service); fi
@@ -2033,6 +2042,36 @@ if [[ -e /etc/systemd/system/stepanel-nosymfollow.service ]]; then
     umount /var/www
   fi
   install_journal_record legacy_mount_retirement complete manual "legacy nosymfollow service retired; inspect mount state after failure"
+fi
+if [[ "$WEB_SERVER" == "apache" ]]; then
+  install_journal_record apache_restart_policy started reversible \
+    "ensuring a systemd recovery policy for $APACHE_SERVICE; the managed file snapshot is transactional"
+  if ! apache_restart_policy_result=$(install_apache_restart_policy \
+      /etc/systemd/system "$APACHE_SERVICE" ensure); then
+    echo "Could not install the managed restart policy for $APACHE_SERVICE." >&2
+    exit 1
+  fi
+  if [[ $apache_restart_policy_result == changed ]]; then
+    systemctl daemon-reload
+  fi
+  install_journal_record apache_restart_policy complete reversible \
+    "systemd loaded the managed restart policy for $APACHE_SERVICE"
+elif [[ "$WEB_SERVER" == "caddy" ]]; then
+  for migration_service in apache2 httpd; do
+    [[ " ${MIGRATING_WEB_SERVICES[*]} " == *" $migration_service "* ]] || continue
+    install_journal_record apache_restart_policy started reversible \
+      "removing StePanel's restart policy from migrated $migration_service; the managed file snapshot is transactional"
+    if ! apache_restart_policy_result=$(install_apache_restart_policy \
+        /etc/systemd/system "$migration_service" remove); then
+      echo "Could not remove StePanel's restart policy from migrated $migration_service." >&2
+      exit 1
+    fi
+    if [[ $apache_restart_policy_result == changed ]]; then
+      systemctl daemon-reload
+    fi
+    install_journal_record apache_restart_policy complete reversible \
+      "systemd dropped StePanel's restart policy for migrated $migration_service"
+  done
 fi
 if [[ "$WEB_SERVER" == "apache" ]]; then
   if command -v apachectl >/dev/null 2>&1; then apachectl -t; else httpd -t; fi

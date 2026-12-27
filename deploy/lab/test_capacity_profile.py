@@ -68,6 +68,14 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_short_measurement_fails_before_panel_setup(self):
+        with patch.object(capacity_profile, "DURATION", 60), patch.object(
+            capacity_profile, "Panel"
+        ) as panel_type:
+            with self.assertRaisesRegex(SystemExit, "too short for an idle-boundary probe"):
+                capacity_profile.main()
+        panel_type.assert_not_called()
+
     def test_idle_boundary_schedule_repeats_after_timeout_with_margin(self):
         self.assertEqual(
             capacity_profile.idle_boundary_schedule(600, 60, 2),

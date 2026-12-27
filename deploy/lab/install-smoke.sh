@@ -147,6 +147,11 @@ if ! ./install.sh "${install_args[@]}"; then
   journalctl -u stepanel.service -u stepanel-worker.service --no-pager -n 100 || true
   exit 1
 fi
+if [[ $STEPANEL_WEBSERVER == apache ]]; then
+  apache_service=apache2
+  [[ ! -x /usr/sbin/httpd ]] || apache_service=httpd
+  bash /work/deploy/lab/apache-restart-policy-smoke.sh "$apache_service"
+fi
 [[ -x /usr/local/bin/stepanelctl ]] || { echo 'native installer did not install stepanelctl' >&2; exit 1; }
 [[ $(stat -c %u /usr/local/bin/stepanelctl) == 0 ]] || { echo 'stepanelctl is not root-owned' >&2; exit 1; }
 /usr/local/bin/stepanelctl help >/dev/null 2>&1 || { echo 'installed stepanelctl help command failed' >&2; exit 1; }
