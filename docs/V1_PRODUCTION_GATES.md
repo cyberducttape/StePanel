@@ -14,7 +14,35 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-27 01:48 UTC):** `main` is at
+**Current hosted status (2026-12-27 02:21 UTC):** `main` is
+`26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
+race, UI, and CodeQL checks passed. There is not yet exact-source release-gate
+evidence for this commit. Production remains **NO-GO**.
+
+The exact-current-source six-host installation matrix
+[52043181621](https://github.com/cyberducttape/StePanel/actions/runs/52043181621)
+is active, and the N-1 matrix
+[52043584427](https://github.com/cyberducttape/StePanel/actions/runs/52043584427)
+has started on `26b3bc54`. The N-1 matrix covers v0.6.0 and v0.7.0 container
+and QEMU cases, including interrupted migration; no result is available yet.
+The exact-current-main ext4 quota run
+[52043181631](https://github.com/cyberducttape/StePanel/actions/runs/52043181631)
+is pending. The older product-equivalent ext4 run
+[52034673178](https://github.com/cyberducttape/StePanel/actions/runs/52034673178)
+is still active on `78e0feb7`.
+
+The small Apache capacity run
+[52041169580](https://github.com/cyberducttape/StePanel/actions/runs/52041169580)
+is active on the merged PR #170 code tree with a 180-second profile. It is not
+500-site certification. The large Apache profile
+[52043042606](https://github.com/cyberducttape/StePanel/actions/runs/52043042606)
+is pending behind it, configured for 500 sites and 600 seconds. The large
+capacity gate remains open until that run completes successfully. The cause
+of the earlier `httpd.service` clean exit during reload is not established;
+PR #170 adds guarded service recovery and real-host validation remains
+necessary.
+
+**Prior exact-source evidence snapshot (2026-12-27 01:48 UTC):** `main` was at
 `4a345574`, which includes PR #168's stricter concurrent quota proof and
 PR #169's Apache reload-test ShellCheck fix. Exact-source release evidence
 for `4a345574` [52038946443](https://github.com/cyberducttape/StePanel/actions/runs/52038946443)
@@ -174,10 +202,13 @@ inactive state and zero main PID, not the counter. The latest small Apache run
 completed installation successfully but failed before measurement because its
 60-second duration could not reach the 62-second PHP-FPM idle-boundary probe.
 PR #170 now validates the duration before guest setup and validates the
-profile again before site provisioning. Its target tests pass locally. A
-180-second rerun [52041169580](https://github.com/cyberducttape/StePanel/actions/runs/52041169580)
-is queued on the updated head `effc6abb`. Neither small run is capacity
-certification.
+profile again before site provisioning. Its target tests pass locally. PR
+#170 merged as `26b3bc54` after its required checks passed. The
+180-second small Apache rerun
+[52041169580](https://github.com/cyberducttape/StePanel/actions/runs/52041169580)
+is active, while the 500-site Apache rerun
+[52043042606](https://github.com/cyberducttape/StePanel/actions/runs/52043042606)
+is pending behind it. Neither small run is capacity certification.
 The exact-source 500-site Apache run
 [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990)
 failed after provisioning 500 sites: the representative PHP/database check
@@ -185,7 +216,7 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:58 UTC):** `main` is at `4a345574`.
+**Historical hosted-runs snapshot (2026-12-27 01:58 UTC):** `main` was at `4a345574`.
 The previous-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
 passed all six hosts on `953d8a4`. The N-1 matrix

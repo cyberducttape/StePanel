@@ -8,69 +8,36 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:58 UTC, `main` is `4a345574`. PR #168 merged the
-concurrent quota proof; PR #169 merged the Apache reload-test ShellCheck fix.
-Exact-source release evidence for `4a345574` (52038946443) completed NO-GO:
-0 executable checks passed, 9 incomplete, 0 failed, and 6 without equivalent
-evidence. CI integration (52038621384) is still running. The strict XFS quota
-run (52027130030) completed successfully on `31e04283`; its quota, account,
-and workflow files are identical to `4a345574`. Both concurrent writers hit
-the project quota with XFS `ENOSPC`, and the account concurrency checks passed
-with a maximum observed lock wait of 21.8 seconds. The strict ext4 quota run
-(52027126918) and the 20-repeat recovery cohort (52017571959) remain active
-on older but product-equivalent sources.
+As of 2026-12-27 02:21 UTC, `main` is `26b3bc54`. PR #170 merged after its
+required test, analysis, race, UI, and CodeQL checks passed. It adds guarded
+Apache recovery after a clean daemon exit and rejects an undersized
+PHP-FPM-boundary profile before guest setup. No exact-source release evidence
+has been generated for `26b3bc54`; production remains **NO-GO**.
 
-The Ubuntu 24.04/Caddy installed-host smoke (52034673262) completed on
-`78e0feb7`, product-code-equivalent to `4a345574`. It passed account
-interruption and concurrent-operation checks, application lifecycle, and one
-WordPress HTTPS/database recovery proof (6,222 ms). The disposable container
-does not provide project-quota or nftables evidence; this is one recovery
-iteration, not repeated-host certification.
+Current-source installed-host checks are underway. The six-host installation
+matrix (52043181621) is active on `26b3bc54`, and the N-1 upgrade matrix
+(52043584427) has started on the same commit. The latter covers v0.6.0 and
+v0.7.0 container and QEMU cases, including interrupted migration. Neither
+matrix has a result yet.
 
-The first Apache KVM rerun (52036467112) completed with installation passing
-but capacity failing before measurement: the requested 60-second window was
-shorter than the PHP-FPM 60-second idle timeout plus its 2-second margin. PR
-#170 now rejects such a duration before guest setup and before capacity-site
-provisioning. A new small Apache run at 180 seconds (52041169580) is queued.
-It still needs a successful real-host result; the 500-site Apache gate remains
-open.
+The small Apache capacity run (52041169580) is still active on the merged PR
+#170 tree with a 180-second window. The 500-site Apache capacity run
+(52043042606) is pending behind it, configured for 600 seconds. The small run
+is not 500-site certification. A previous 500-site Apache run failed after
+`httpd.service` became inactive during a graceful reload; the cause of that
+exit remains unestablished. PR #170 adds service recovery, but the capacity
+gate stays open until the large run passes.
 
-The 500-site Apache run 52022757990 failed before measurement after 500 sites
-were provisioned: a later route apply returned HTTP 503 after `httpd.service`
-became inactive following a successful graceful reload. The cause of the
-daemon exit has not been established. The first small Apache KVM run
-(52034171324) caught a smoke-probe bug. Its follow-up (52035427107) confirmed
-that Apache stayed stopped but failed because a restart counter changed after
-the stop request. PR #170 now checks the stopped state and main PID directly.
-The six-host install matrix (52016575481) and N-1 upgrade
-matrix (52016546263) passed on `953d8a4`, including all eight v0.6.0/v0.7.0
-container and QEMU cases. They need exact-current-source reruns before closing
-those gates.
-
-PR #170 remains open at `effc6abb` with auto-merge enabled. Its capacity
-preflight fix has targeted tests passing locally. The initial rerun
-(52036467112, pre-rebase head `84c73606`) failed only after the 23-minute
-install phase because its 60-second profile could not reach the 62-second
-idle-boundary probe. A 180-second rerun (52041169580) is queued on `effc6abb`;
-CI checks are also queued for this head. Neither small run is capacity
-certification.
-
-The installed-host run 52034673262 completed on product-equivalent `78e0feb7`
-as described above. The ext4 quota run 52034673178 remains active on that
-source. Main CI integration 52034673131 failed
-ShellCheck SC2034 on `apache_service` in the Apache reload regression test;
-PR #169 fixed this and merged after all required checks passed.
-
-The predecessor exact-source release evidence 52037103085 recorded a NO-GO
-with one failed ShellCheck check. PR #169 fixed that issue and merged; the
-current exact-source report above now has no failed executable checks, but
-the required host and release evidence remains incomplete.
-
-The default Ubuntu 24.04/Caddy installed-host smoke (52013244524) passed
-account interruption and concurrency, application lifecycle, and one recovery
-iteration. Its disposable container did not provide project-quota, nftables,
-or `+BPF_FRAMEWORK` evidence. See the [authoritative gate
-tracker](./V1_PRODUCTION_GATES.md) for run scope and limits.
+The ext4 quota run (52034673178) remains active on product-equivalent source
+`78e0feb7`; an exact-current-main ext4 run (52043181631) is pending. The XFS
+quota run (52027130030) passed on `31e04283`, including concurrent project
+quota enforcement and account operations, but is not exact-current-source
+evidence. The Ubuntu 24.04/Caddy installed-host smoke (52034673262) passed on
+`78e0feb7`, including account interruption and concurrency, application
+lifecycle, and one WordPress HTTPS/database recovery proof (6,222 ms). That
+single disposable-container run does not close repeated recovery or quota
+gates. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for
+scope and limits.
 
 The repository production gate record from 2026-12-21 is on source
 `7f8ea47f`; it is historical. Current hosted results and remaining release
