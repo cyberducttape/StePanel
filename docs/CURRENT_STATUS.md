@@ -8,7 +8,7 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 01:03 UTC, `main` is `78e0feb7`. PR #168 merged the
+As of 2026-12-27 01:13 UTC, `main` is `78e0feb7`. PR #168 merged the
 concurrent quota proof and account-lock diagnostics/retry changes. Strict ext4
 and XFS quota runs (52027126918 and 52027130030) are still running against
 that PR head. The 20-repeat recovery cohort (52017571959) is also active in
@@ -21,10 +21,11 @@ The 500-site Apache run 52022757990 failed before measurement after 500 sites
 were provisioned: a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit has not been established. The first small Apache KVM run
-(52034171324) caught a false failure in the restart-policy smoke probe: it
-continued exiting cleanly while the test tried to stop it. PR #170 now changes
-the probe to exit once and stay alive after restart. A second small run
-(52035427107) is active; neither small run is capacity certification. The six-host install
+(52034171324) caught a smoke-probe bug. Its follow-up (52035427107) confirmed
+that Apache stayed stopped but failed because a restart counter changed after
+the stop request. PR #170 now checks the stopped state and main PID directly.
+Another small run (52036467112) is active; these small runs are not capacity
+certification. The six-host install
 matrix (52016575481) and N-1 upgrade matrix (52016546263) passed on the prior
 main revision, including all eight v0.6.0/v0.7.0 container and QEMU cases.
 They need exact-current-source reruns before closing those gates.

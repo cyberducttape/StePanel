@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Latest evidence snapshot (2026-12-27 01:03 UTC):** `main` is at
+**Latest evidence snapshot (2026-12-27 01:13 UTC):** `main` is at
 `78e0feb7`, which includes PR #168's stricter concurrent quota proof and
 account contention diagnostics/retry.
 CodeQL reports zero open alerts on the repository. Recent evidence still does
@@ -151,9 +151,13 @@ and removes it only during an explicit Apache-to-Caddy migration. The
 focused installer contract test passed locally. Its first small Apache KVM
 run [52034171324](https://github.com/cyberducttape/StePanel/actions/runs/52034171324)
 failed because the transient smoke probe exited successfully on every restart
-and raced its intentional-stop assertion. The probe now exits cleanly once,
-stays alive after restart, then tests stop; a second small Apache run
+and raced its intentional-stop assertion. A corrected probe exits cleanly
+once and stays alive after restart. Its first rerun
 [52035427107](https://github.com/cyberducttape/StePanel/actions/runs/52035427107)
+confirmed that the service remained inactive after `systemctl stop`, but the
+smoke incorrectly failed on a changed `NRestarts` counter. The test now checks
+inactive state and zero main PID, not the counter. The latest small Apache run
+[52036467112](https://github.com/cyberducttape/StePanel/actions/runs/52036467112)
 is active on the updated PR head. This is a follow-up to the Apache
 clean-exit failure, not capacity certification.
 The exact-source 500-site Apache run
@@ -163,7 +167,7 @@ passed, then a later route apply returned HTTP 503 after `httpd.service`
 became inactive following a successful graceful reload. The cause of the
 daemon exit is not established. The small-run probe is not 500-site evidence.
 
-**Current-main hosted runs (2026-12-27 01:03 UTC):** `main` is at `78e0feb7`.
+**Current-main hosted runs (2026-12-27 01:13 UTC):** `main` is at `78e0feb7`.
 The exact-source six-host install matrix
 [52016575481](https://github.com/cyberducttape/StePanel/actions/runs/52016575481)
 passed all six hosts. The exact-source N-1 matrix
