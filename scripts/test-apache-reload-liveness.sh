@@ -23,6 +23,7 @@ apache_lifecycle_diagnostics() { printf 'diagnostic: %s\n' "$*" >&2; }
 systemctl() {
   case "$1" in
     show)
+      local shown_state shown_substate reloading_from reloading_through
       snapshot_calls=$(($(state_get snapshot_calls) + 1))
       state_set snapshot_calls "$snapshot_calls"
       recover_at_snapshot=$(state_get recover_at_snapshot)
@@ -39,8 +40,11 @@ systemctl() {
             snapshot_calls <= reloading_through )); then
         shown_state=reloading
       fi
+      shown_substate=$shown_state
+      [[ $shown_state == active ]] && shown_substate=running
+      [[ $shown_state == inactive ]] && shown_substate=dead
       printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nResult=%s\n' \
-        "$shown_state" "$([[ $shown_state == active ]] && printf running || printf "$shown_state")" \
+        "$shown_state" "$shown_substate" \
         "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
       ;;
     kill)
