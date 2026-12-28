@@ -14,7 +14,22 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted status (2026-12-27 02:21 UTC):** `main` is
+**Hosted stabilization update (2026-12-28 03:51 UTC):** `main` is
+`308aac68`. Its latest CI, CodeQL, and Ubuntu 24.04/Caddy installation smoke
+passed. Apache stabilization PR #178 now includes an explicit SELinux relabel
+and path-permission diagnostic change at `79250bdb`; its required checks and
+replacement KVM run are queued. The preceding Rocky Linux 9 / Apache 500-site
+run [52216277126](https://github.com/cyberducttape/StePanel/actions/runs/52216277126)
+failed during installation, before capacity measurement. Apache remained
+active, but repeated reloads failed because it could not open a newly
+published file under `stepanel-sites` (`Permission denied`). SELinux was
+enforcing and the captured AVC query had no matches, so a bad SELinux label is
+the leading hypothesis, not a confirmed cause. The replacement run is
+[52219860658](https://github.com/cyberducttape/StePanel/actions/runs/52219860658).
+The 500-site Apache gate remains open until a same-source installed-host run
+completes successfully and records workload measurements.
+
+**Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
 `26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
 race, UI, and CodeQL checks passed. There is not yet exact-source release-gate
 evidence for this commit. Production remains **NO-GO**.
