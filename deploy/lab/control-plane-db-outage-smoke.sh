@@ -8,7 +8,7 @@ set -Eeuo pipefail
   echo 'control-plane database outage smoke is restricted to the disposable install lab' >&2
   exit 1
 }
-for command in curl systemctl journalctl; do
+for command in curl systemctl journalctl python3 runuser; do
   command -v "$command" >/dev/null || { echo "control-plane outage smoke requires $command" >&2; exit 77; }
 done
 
@@ -19,14 +19,81 @@ db_path=$(awk -F '"' '$1 == "STEPANEL_CONTROL_PLANE_DB=" { print $2; exit }' "$e
   exit 77
 }
 [[ -f $db_path && ! -L $db_path ]] || { echo "control-plane database is missing or unsafe: $db_path" >&2; exit 1; }
+original_database_identity=$(stat -c '%d:%i:%u:%g:%a' -- "$db_path") || {
+  echo "could not record the original control-plane database identity: $db_path" >&2
+  exit 1
+}
 
 work=$(mktemp -d /var/lib/ste-panel/.db-outage-smoke.XXXXXX)
 chmod 0700 "$work"
 stashed=0
 services_stopped=0
 
+recovery_diagnostics() {
+  local reason=${1:-control-plane database recovery failed} suffix
+  printf '%s\n' "$reason" >&2
+  printf 'Database path and parent metadata:\n' >&2
+  ls -ldn -- "$(dirname -- "$db_path")" "$db_path" "$db_path-wal" "$db_path-shm" "$db_path-journal" >&2 || true
+  stat -c '%n type=%F device=%d inode=%i owner=%u:%g mode=%a size=%s' -- \
+    "$(dirname -- "$db_path")" "$db_path" "$db_path-wal" "$db_path-shm" "$db_path-journal" >&2 || true
+  if command -v namei >/dev/null 2>&1; then namei -l -- "$db_path" >&2 || true; fi
+  printf 'Preserved outage fixture contents (%s):\n' "$work" >&2
+  find "$work" -maxdepth 1 -mindepth 1 -printf '%f type=%y owner=%u:%g mode=%m size=%s inode=%i\n' >&2 || true
+  printf 'StePanel service state:\n' >&2
+  systemctl show stepanel-root-broker.service stepanel.service stepanel-worker.service \
+    --property=ActiveState --property=SubState --property=Result --property=MainPID \
+    --property=NRestarts --no-pager >&2 || true
+  systemctl status stepanel-root-broker.service stepanel.service stepanel-worker.service \
+    --no-pager >&2 || true
+  journalctl -u stepanel-root-broker.service -u stepanel.service -u stepanel-worker.service \
+    --no-pager -n 120 >&2 || true
+  df -h -- "$(dirname -- "$db_path")" >&2 || true
+  for suffix in '' -wal -shm -journal; do
+    [[ ! -e $work/database$suffix && ! -L $work/database$suffix ]] ||
+      printf 'Recovery copy remains: %s/database%s\n' "$work" "$suffix" >&2
+  done
+}
+
+verify_restored_database() {
+  local restored_identity
+  [[ -f $db_path && ! -L $db_path ]] || {
+    recovery_diagnostics "restored control-plane database is missing or unsafe: $db_path"
+    return 1
+  }
+  restored_identity=$(stat -c '%d:%i:%u:%g:%a' -- "$db_path") || {
+    recovery_diagnostics "could not inspect restored control-plane database: $db_path"
+    return 1
+  }
+  [[ $restored_identity == "$original_database_identity" ]] || {
+    recovery_diagnostics "control-plane database identity changed during outage recovery (expected $original_database_identity, got $restored_identity)"
+    return 1
+  }
+  if ! runuser -u stepanel -- python3 - "$db_path" <<'PY'
+import sqlite3
+import sys
+
+path = sys.argv[1]
+connection = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+try:
+    result = connection.execute("PRAGMA quick_check").fetchone()
+    if result != ("ok",):
+        raise SystemExit(f"control-plane database quick_check failed: {result!r}")
+    version = connection.execute(
+        "SELECT COALESCE(MAX(version), 0) FROM control_plane_migrations"
+    ).fetchone()[0]
+    if version <= 0:
+        raise SystemExit("control-plane database has no applied migrations")
+finally:
+    connection.close()
+PY
+  then
+    recovery_diagnostics 'restored control-plane database failed read-only integrity verification as the stepanel service user'
+    return 1
+  fi
+}
+
 restore_database() {
-  local suffix
+  local suffix unit
   systemctl stop stepanel-worker.service stepanel.service stepanel-root-broker.service || true
   if [[ -d $db_path && ! -L $db_path ]]; then
     rmdir -- "$db_path" || { echo "database outage path is not empty; preserving recovery files in $work" >&2; return 1; }
@@ -42,12 +109,19 @@ restore_database() {
       }
     fi
   done
+  verify_restored_database || return 1
   stashed=0
   systemctl reset-failed stepanel-root-broker.service stepanel.service stepanel-worker.service 2>/dev/null || true
-  systemctl start stepanel-root-broker.service stepanel.service stepanel-worker.service || {
-    echo "could not restart StePanel after restoring the control-plane database; inspect $work" >&2
-    return 1
-  }
+  for unit in stepanel-root-broker.service stepanel.service stepanel-worker.service; do
+    if ! systemctl start "$unit"; then
+      recovery_diagnostics "could not restart $unit after restoring the control-plane database"
+      return 1
+    fi
+    if ! systemctl is-active --quiet "$unit"; then
+      recovery_diagnostics "$unit did not remain active after start with the restored database"
+      return 1
+    fi
+  done
   for _ in $(seq 1 120); do
     if systemctl is-active --quiet stepanel.service && \
        systemctl is-active --quiet stepanel-worker.service && \
