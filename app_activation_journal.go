@@ -97,6 +97,13 @@ func (j *appActivationJournal) cleanup() error {
 // also waits out the lease of an operation the crash interrupted. lockSite
 // may be nil (tests and installs without a lock table).
 func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time.Duration) ([]string, error) {
+	return recoverAppActivationJournalsContext(context.Background(), cfg, lockSite, lockWait)
+}
+
+// recoverAppActivationJournalsContext reconciles durable activation records
+// under the caller's cancellation and deadline. Runtime reconciliation uses
+// this form so a stuck broker or site lock cannot outlive its bounded pass.
+func recoverAppActivationJournalsContext(parent context.Context, cfg Config, lockSite siteLocker, lockWait time.Duration) ([]string, error) {
 	entries, err := os.ReadDir(cfg.AppRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -106,6 +113,9 @@ func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time
 	}
 	var recovered []string
 	for _, entry := range entries {
+		if err := parent.Err(); err != nil {
+			return recovered, err
+		}
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), ".activation-") || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
@@ -137,7 +147,7 @@ func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time
 			}
 		}
 		journal.path = path
-		siteCtx, unlock, err := lockAppRecoverySite(lockSite, lockWait, journal.Site)
+		siteCtx, unlock, err := lockAppRecoverySite(parent, lockSite, lockWait, journal.Site)
 		if err != nil {
 			return recovered, fmt.Errorf("lock application %s for activation recovery: %w", journal.Site, err)
 		}
@@ -151,13 +161,24 @@ func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time
 	return recovered, nil
 }
 
+// reconcileAppActivations makes durable application activation recovery part
+// of the existing startup/runtime host reconciliation loop.
+func (a *App) reconcileAppActivations(ctx context.Context) (reconciled []string, failed map[string]string) {
+	failed = make(map[string]string)
+	reconciled, err := recoverAppActivationJournalsContext(ctx, a.Config, a.acquireSiteMutationLockContext, recoveredSiteLockWait)
+	if err != nil {
+		failed["pending-activation"] = err.Error()
+	}
+	return reconciled, failed
+}
+
 // lockAppRecoverySite takes site's mutation lock for startup recovery and
 // returns its context, which carries the broker fencing token.
-func lockAppRecoverySite(lockSite siteLocker, lockWait time.Duration, site string) (context.Context, func(), error) {
+func lockAppRecoverySite(parent context.Context, lockSite siteLocker, lockWait time.Duration, site string) (context.Context, func(), error) {
 	if lockSite == nil {
-		return context.Background(), func() {}, nil
+		return parent, func() {}, nil
 	}
-	waitCtx, cancel := context.WithTimeout(context.Background(), lockWait)
+	waitCtx, cancel := context.WithTimeout(parent, lockWait)
 	siteCtx, release, err := lockSite(waitCtx, site)
 	if err != nil {
 		cancel()

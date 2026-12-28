@@ -20,6 +20,10 @@ type hostReconciler struct {
 
 func (a *App) hostReconcilers() []hostReconciler {
 	return []hostReconciler{
+		// Application activation journals can remain after a runtime rollback
+		// could not finish. Recover them during the normal retry cycle as well
+		// as startup, while holding the same per-site fenced mutation lock.
+		{"application activation", a.reconcileAppActivations},
 		// Suspension runs first so no later domain can bring a suspended
 		// site back before its suspension is re-applied.
 		{"site suspension", a.reconcileSiteSuspensions},
