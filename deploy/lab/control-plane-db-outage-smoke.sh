@@ -94,7 +94,16 @@ PY
 
 restore_database() {
   local suffix unit
-  systemctl stop stepanel-worker.service stepanel.service stepanel-root-broker.service || true
+  if ! systemctl stop stepanel-worker.service stepanel.service stepanel-root-broker.service; then
+    recovery_diagnostics 'could not stop StePanel services before restoring the control-plane database'
+    return 1
+  fi
+  for unit in stepanel-worker.service stepanel.service stepanel-root-broker.service; do
+    if systemctl is-active --quiet "$unit"; then
+      recovery_diagnostics "$unit remained active before control-plane database restoration"
+      return 1
+    fi
+  done
   if [[ -d $db_path && ! -L $db_path ]]; then
     rmdir -- "$db_path" || { echo "database outage path is not empty; preserving recovery files in $work" >&2; return 1; }
   elif [[ -e $db_path || -L $db_path ]]; then
