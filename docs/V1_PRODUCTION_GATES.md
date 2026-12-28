@@ -27,8 +27,16 @@ no persistent `semanage fcontext` mapping for StePanel's custom Apache config
 directories. The PR now registers `httpd_config_t` mappings for the site and
 proxy directories and relabels them with a fail-closed contract test. A fresh
 enforcing-mode KVM install is still required before the Apache gate can close.
-The failed run did not reach the 500-site workload. The capacity and delayed
-Apache-exit gates remain open.
+The failed run did not reach the 500-site workload. A separate prior 500-site
+run, [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990),
+did complete installation, then failed a route update with HTTP 503 after
+`httpd.service` exited successfully two seconds after a successful graceful
+reload. Its final systemd state was `Result=success`, `MainPID=0`, and
+`NRestarts=0`; the captured diagnostics did not show an OOM kill. This
+confirms that systemd did not recover Apache after the delayed clean exit. PR
+#178 adds an `on-success` restart policy and process/route verification, but
+the exact-source 500-site recovery result is still pending. The capacity and
+delayed Apache-exit gates remain open.
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
 `26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
