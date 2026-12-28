@@ -25,7 +25,7 @@ trap cleanup EXIT
 trap diagnose ERR
 
 apply_task() {
-  "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' 0 30 "$1" 60 "${2:-run_once}" 100 128 64 ''
+  "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' 0 30 "$1" 60 "${2:-run_once}" 100 128 64 "${3:-}"
 }
 
 kill_bin=$(mktemp -d)
@@ -44,6 +44,14 @@ esac
 if (( matched )); then kill -KILL "$PPID"; fi
 MOCK_MV
 chmod 0755 "$kill_bin/mv"
+
+apply_task dHJ1ZQ== run_once https://example.test/task-notification
+task_site_user=$(sed -n 's/^User=//p' "/etc/systemd/system/$unit" | head -n 1)
+[[ $task_site_user =~ ^sp-[a-z0-9][a-z0-9-]{1,28}$ ]]
+grep -Fq "task-notify $site $task_site_user $name " "/etc/systemd/system/$unit"
+notify_generation=$(sed -n "s#^ExecStopPost=.*task-notify $site $task_site_user $name \([0-9][0-9-]*\) .*#\1#p" "/etc/systemd/system/$unit" | head -n 1)
+[[ $notify_generation =~ ^[0-9]{1,20}-[0-9]+$ && -f "/var/lib/stepanel/tasks/$site/$name.$notify_generation.env" ]]
+apply_task dHJ1ZQ==
 
 for phase in script notify service timer; do
   if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ==; then
@@ -69,7 +77,6 @@ task_site_user=$(sed -n 's/^User=//p' "/etc/systemd/system/$unit" | head -n 1)
 [[ $task_site_user =~ ^sp-[a-z0-9][a-z0-9-]{1,28}$ ]]
 grep -Fq "task-start $site $task_site_user $name" "/etc/systemd/system/$unit"
 grep -Fq "task-result $site $task_site_user $name" "/etc/systemd/system/$unit"
-grep -Fq "task-notify $site $task_site_user $name " "/etc/systemd/system/$unit"
 grep -Fq "/var/lib/stepanel/tasks/$site/$name." "/etc/systemd/system/$unit"
 apply_task dHJ1ZQ== skip
 grep -Fxq 'Persistent=false' "/etc/systemd/system/$timer"
