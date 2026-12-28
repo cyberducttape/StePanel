@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 21:37 UTC, `main` is `835454cc` (PR #194). PR #190 merged
+As of 2026-12-28 22:22 UTC, `main` is `835454cc` (PR #194). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
 deployment/restart overlap coverage; PR #194 fixed recovery of a partially
@@ -22,13 +22,11 @@ normalized site-placement stage after broker interruption. Apache's earlier
 clean MainPID exit under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-Current-main CI [52378833043](https://github.com/cyberducttape/StePanel/actions/runs/52378833043),
-CodeQL [52378833136](https://github.com/cyberducttape/StePanel/actions/runs/52378833136),
-and documentation [52378833079](https://github.com/cyberducttape/StePanel/actions/runs/52378833079)
-passed. Local pinned Go 1.26.12 unit tests and `go vet ./...` passed, as did
-the shell-contract target on this source. One full `make check` attempt had a
-non-reproducible `test-evaluation-bootstrap.sh` failure; that test passed on
-direct rerun and in the subsequent shell-contract run.
+PR #195 runtime activation reconciliation has passed test, race, and CodeQL;
+its UI check is running. PR #196 task-inventory installer preflight has passed
+CodeQL and UI, with test and race checks still running. PR #197 fixes the
+installed-host Python deployment/restart fixture, has passed test, CodeQL, and
+UI, and is waiting on race checks.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
@@ -37,9 +35,13 @@ root-owned staged placement record at mode 0660; account recovery rejected
 that safe intermediate mode. PR #194 merged after all required test, race,
 UI, analysis, and CodeQL checks passed. The main push smoke
 [52389424497](https://github.com/cyberducttape/StePanel/actions/runs/52389424497)
-on `835454cc` is running Ubuntu/Caddy; the previous six-host run has
-four other hosts passed and two still running, but those do not validate the
-merged fix.
+on `835454cc` failed in the Python deployment/restart overlap fixture because
+it omitted the persisted site account argument; `stepanel-appctl` correctly
+rejected the request. The six-host run
+[52391069291](https://github.com/cyberducttape/StePanel/actions/runs/52391069291)
+is still running; both Ubuntu jobs hit the same fixture defect. PR #197 fixes
+the invocation and adds a shell-contract assertion, but it is not yet
+merged-main host evidence.
 
 The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
 finished with all eight cases failed. Their logs show post-upgrade reconciliation returning
@@ -52,17 +54,24 @@ runtime recovery for durable application activation journals; it is separate
 from this task-inventory failure and remains under required CI.
 
 XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366)
-and 500-site Caddy/Apache capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138),
+and 500-site Caddy capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138)
+remain in progress on `1d068d2e`. Apache capacity
 [52379712460](https://github.com/cyberducttape/StePanel/actions/runs/52379712460)
-remain in progress on `1d068d2e`. These results are not certification of
-`0b5b0d5b`.
+failed during setup after 500 base sites: Apache's parent exited cleanly
+after repeated graceful reloads, systemd restarted it, and the operation
+restored the prior route. The failure cause is not established; see the
+[run report](./lab-results/2026-12-28-capacity-large-apache-52379712460.md).
+A current-main Apache capacity rerun
+[52398199363](https://github.com/cyberducttape/StePanel/actions/runs/52398199363)
+is running. None of these runs is production certification.
 
 Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
-Open auto-merge PRs are #192 (this gate snapshot) and #195 (runtime application
-activation reconciliation). PRs #193 and #194 are merged. PR #195 was rebased
-onto `835454cc` and its required checks are queued or running. PR #192 is
-up-to-date with main; its required checks are queued or running. Production remains **NO-GO** pending the exact-source
+Open auto-merge PRs are #192 (this gate snapshot), #195 (runtime application
+activation reconciliation), #196 (task-inventory preflight and handoff
+diagnostics), and #197 (Python restart smoke fixture correction). PRs #193
+and #194 are merged. All four open PRs target `835454cc`; their required
+checks are queued or running. Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS workflow failure
