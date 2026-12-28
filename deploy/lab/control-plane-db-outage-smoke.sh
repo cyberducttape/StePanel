@@ -138,24 +138,35 @@ restore_database() {
 
 cleanup() {
   local status=$?
+  local recovery_status=0
   trap - EXIT INT TERM
   if (( stashed )); then
-    restore_database || exit 1
+    restore_database || recovery_status=$?
   elif (( services_stopped )); then
-    systemctl start stepanel-root-broker.service stepanel.service stepanel-worker.service || {
+    if ! systemctl start stepanel-root-broker.service stepanel.service stepanel-worker.service; then
       echo 'could not restart StePanel services; operator recovery is required' >&2
-      exit 1
-    }
-    for _ in $(seq 1 120); do
-      if curl --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null; then
-        services_stopped=0
-        break
+      recovery_status=1
+    else
+      for _ in $(seq 1 120); do
+        if curl --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null; then
+          services_stopped=0
+          break
+        fi
+        sleep 1
+      done
+      if (( services_stopped )); then
+        echo 'readiness did not recover during cleanup; operator recovery is required' >&2
+        recovery_status=1
       fi
-      sleep 1
-    done
-    (( services_stopped == 0 )) || { echo 'readiness did not recover during cleanup' >&2; exit 1; }
+    fi
   fi
-  if (( stashed == 0 )); then rm -rf -- "$work"; fi
+  if (( recovery_status == 0 && stashed == 0 && status == 0 )); then
+    rm -rf -- "$work"
+  else
+    printf 'Recovery evidence and any remaining database files were preserved in %s\n' "$work" >&2
+    status=1
+  fi
+  (( recovery_status == 0 )) || status=1
   return "$status"
 }
 trap cleanup EXIT
