@@ -39,4 +39,12 @@ The exact cause requires a rerun with the expanded diagnostics.
 
 This is a failed installed-host run, not a passing quota certification. Its
 quota subchecks passed, but the complete smoke did not. A successful full XFS
-run on the intended release-candidate source is still required.
+run on a later product-equivalent source, `0e637cb6`, passed as
+[workflow 52254609877](https://github.com/cyberducttape/StePanel/actions/runs/52254609877).
+The later source's task smoke and `task-apply` publication path match this
+failed run; its `stepanel-appctl` difference is limited to pending-disable
+inventory and filtering. That pass shows the disconnect did not reproduce and
+was not a deterministic XFS failure, but it does not identify the original
+cause or certify the intended release-candidate source. PR #190 adds manager
+diagnostics for a future occurrence; exact-source full XFS evidence remains
+required.

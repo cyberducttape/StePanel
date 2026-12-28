@@ -489,9 +489,16 @@ full install smoke later failed in scheduled-task setup when
 message bus without replying.” The run is not a successful full XFS smoke and
 does not establish a quota defect. Its diagnostics did not preserve enough
 PID 1, D-Bus, systemd-manager, kernel, or resource state to determine the
-disconnect cause. The [reviewed failure report](./lab-results/2026-12-27-xfs-task-dbus-disconnect-52061670121.md)
-records this limit. PR #190 adds those diagnostics for the next occurrence;
-an exact-source successful full XFS run remains required.
+disconnect cause. A later full XFS smoke
+[52254609877](https://github.com/cyberducttape/StePanel/actions/runs/52254609877)
+passed on `0e637cb6`; its task smoke and `task-apply` publication path match
+the failed run, while the `stepanel-appctl` source difference is limited to
+pending-disable inventory and filtering. This is evidence that the disconnect
+did not reproduce and was not a deterministic XFS failure, but it does not
+identify the original cause or certify the release-candidate source. The
+[reviewed failure report](./lab-results/2026-12-27-xfs-task-dbus-disconnect-52061670121.md)
+records these limits. PR #190 adds manager diagnostics for a future
+occurrence; exact-source full XFS evidence remains required.
 
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
