@@ -70,6 +70,7 @@ shell-contract-check:
 	python3 scripts/test-capacity-profile-selinux.py
 	python3 deploy/lab/test_project_quota_report.py
 	bash scripts/test-install-journal.sh
+	bash scripts/test-apache-reload-liveness.sh
 	bash scripts/test-upgrade-scheduled-backup.sh
 	bash scripts/test-upgrade-login-diagnostics.sh
 	python3 scripts/test_install_state.py
