@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=deploy/integrations/stepanel-apache-lifecycle.sh
 source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
 
-apache_service=httpd
+export apache_service=httpd
 state_file=$(mktemp)
 trap 'rm -f -- "$state_file"' EXIT
 state_get() { awk -F= -v key="$1" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$state_file"; }
