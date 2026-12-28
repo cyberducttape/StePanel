@@ -97,6 +97,13 @@ func (j *appActivationJournal) cleanup() error {
 // also waits out the lease of an operation the crash interrupted. lockSite
 // may be nil (tests and installs without a lock table).
 func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time.Duration) ([]string, error) {
+	return recoverAppActivationJournalsContext(context.Background(), cfg, lockSite, lockWait)
+}
+
+// recoverAppActivationJournalsContext reconciles durable activation records
+// under the caller's cancellation and deadline. Runtime reconciliation uses
+// this form so a stuck broker or site lock cannot outlive its bounded pass.
+func recoverAppActivationJournalsContext(parent context.Context, cfg Config, lockSite siteLocker, lockWait time.Duration) ([]string, error) {
 	entries, err := os.ReadDir(cfg.AppRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -105,59 +112,87 @@ func recoverAppActivationJournals(cfg Config, lockSite siteLocker, lockWait time
 		return nil, fmt.Errorf("read application activation journals: %w", err)
 	}
 	var recovered []string
+	var recoveryErrors []error
 	for _, entry := range entries {
+		if err := parent.Err(); err != nil {
+			recoveryErrors = append(recoveryErrors, err)
+			break
+		}
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), ".activation-") || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		path := filepath.Join(cfg.AppRoot, entry.Name())
 		data, err := readStateFile(path, maxAppActivationJournalBytes)
 		if err != nil {
-			return recovered, err
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("read application activation journal %s: %w", entry.Name(), err))
+			continue
 		}
 		var journal appActivationJournal
-		if err := json.Unmarshal(data, &journal); err != nil || journal.Version < 1 || journal.Version > appActivationJournalVersion || safeUser(journal.Site) == "" || filepath.Clean(journal.ManifestPath) != filepath.Clean(filepath.Join(cfg.AppRoot, journal.Site+".json")) {
-			return recovered, fmt.Errorf("invalid application activation journal %s", entry.Name())
+		if err := json.Unmarshal(data, &journal); err != nil {
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("invalid application activation journal %s: %w", entry.Name(), err))
+			continue
+		}
+		if journal.Version < 1 || journal.Version > appActivationJournalVersion || safeUser(journal.Site) == "" || filepath.Clean(journal.ManifestPath) != filepath.Clean(filepath.Join(cfg.AppRoot, journal.Site+".json")) {
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("invalid application activation journal %s", entry.Name()))
+			continue
 		}
 		if !validAppActivationState(journal.State) {
-			return recovered, fmt.Errorf("application activation journal %s has unknown state %q", entry.Name(), journal.State)
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has unknown state %q", entry.Name(), journal.State))
+			continue
 		}
 		if journal.HadPrevious {
 			var recorded AppManifest
 			if journal.RestoreManifest == nil || json.Unmarshal(journal.Previous, &recorded) != nil || !validAppManifest(cfg, recorded, journal.Site) || recorded != *journal.RestoreManifest {
-				return recovered, fmt.Errorf("application activation journal %s has invalid previous generation", entry.Name())
+				recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has invalid previous generation", entry.Name()))
+				continue
 			}
 		} else if journal.RestoreManifest != nil || len(journal.Previous) != 0 {
-			return recovered, fmt.Errorf("application activation journal %s has inconsistent previous generation", entry.Name())
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has inconsistent previous generation", entry.Name()))
+			continue
 		}
 		if journal.ProxyRollback {
 			var target AppManifest
 			if journal.Version < 4 || journal.RestoreManifest == nil ||
 				json.Unmarshal(journal.TargetManifest, &target) != nil || !validAppManifest(cfg, target, journal.Site) {
-				return recovered, fmt.Errorf("application activation journal %s has an invalid proxy rollback target", entry.Name())
+				recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has an invalid proxy rollback target", entry.Name()))
+				continue
 			}
 		}
 		journal.path = path
-		siteCtx, unlock, err := lockAppRecoverySite(lockSite, lockWait, journal.Site)
+		siteCtx, unlock, err := lockAppRecoverySite(parent, lockSite, lockWait, journal.Site)
 		if err != nil {
-			return recovered, fmt.Errorf("lock application %s for activation recovery: %w", journal.Site, err)
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("lock application %s for activation recovery: %w", journal.Site, err))
+			continue
 		}
 		id, err := recoverAppActivationJournal(siteCtx, cfg, &journal)
 		unlock()
 		if err != nil {
-			return recovered, err
+			recoveryErrors = append(recoveryErrors, err)
+			continue
 		}
 		recovered = append(recovered, id)
 	}
-	return recovered, nil
+	return recovered, errors.Join(recoveryErrors...)
+}
+
+// reconcileAppActivations makes durable application activation recovery part
+// of the existing startup/runtime host reconciliation loop.
+func (a *App) reconcileAppActivations(ctx context.Context) (reconciled []string, failed map[string]string) {
+	failed = make(map[string]string)
+	reconciled, err := recoverAppActivationJournalsContext(ctx, a.Config, a.acquireSiteMutationLockContext, recoveredSiteLockWait)
+	if err != nil {
+		failed["pending-activation"] = err.Error()
+	}
+	return reconciled, failed
 }
 
 // lockAppRecoverySite takes site's mutation lock for startup recovery and
 // returns its context, which carries the broker fencing token.
-func lockAppRecoverySite(lockSite siteLocker, lockWait time.Duration, site string) (context.Context, func(), error) {
+func lockAppRecoverySite(parent context.Context, lockSite siteLocker, lockWait time.Duration, site string) (context.Context, func(), error) {
 	if lockSite == nil {
-		return context.Background(), func() {}, nil
+		return parent, func() {}, nil
 	}
-	waitCtx, cancel := context.WithTimeout(context.Background(), lockWait)
+	waitCtx, cancel := context.WithTimeout(parent, lockWait)
 	siteCtx, release, err := lockSite(waitCtx, site)
 	if err != nil {
 		cancel()
