@@ -179,16 +179,17 @@ if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("i
 PY
 }
 exercise_scheduled_backup_after_upgrade() {
-  local response since state deadline schedule_wait next_run_epoch wait_seconds
+  local response state deadline schedule_wait next_run_epoch wait_seconds operation_key artifact expected_sha256
   if ! response=$(upgrade_backup_schedule_api PUT /api/backup-schedules \
       "{\"site\":\"$legacy_site\",\"interval_minutes\":5,\"keep_last\":11,\"include_databases\":false}"); then
     echo 'could not arm a post-upgrade scheduled backup' >&2
     return 1
   fi
-  since=$(date +%s)
   if ! schedule_wait=$(python3 - "$response" <<'PY'
+import calendar
 import datetime
 import json
+import re
 import sys
 import time
 
@@ -196,65 +197,64 @@ schedule = json.loads(sys.argv[1])
 next_run = schedule.get("next_run")
 if not isinstance(next_run, str):
     raise SystemExit("backup schedule response omitted next_run")
-due = int(datetime.datetime.fromisoformat(
-    next_run.replace("Z", "+00:00")
-).timestamp())
+match = re.fullmatch(r"(.*?)(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})", next_run)
+if not match:
+    raise SystemExit("backup schedule response contained an invalid next_run")
+whole, fraction, zone = match.groups()
+parsed = datetime.datetime.fromisoformat(whole + ("+00:00" if zone == "Z" else zone))
+due = calendar.timegm(parsed.utctimetuple())
+scheduled_ns = due * 1_000_000_000 + int((fraction or "").ljust(9, "0") or "0")
+operation_key = f"schedule:{schedule.get('site')}:{scheduled_ns}"
 # The scheduler polls once a minute. Allow that tick and then give the actual
 # backup a separate bounded 450-second completion window.
 wait_seconds = max(0, due - int(time.time())) + 60 + 450
-print(due, wait_seconds)
+print(due, wait_seconds, operation_key)
 PY
   ); then
     echo 'could not determine the scheduled backup due time' >&2
     return 1
   fi
-  read -r next_run_epoch wait_seconds <<<"$schedule_wait"
-  [[ $next_run_epoch =~ ^[0-9]+$ && $wait_seconds =~ ^[0-9]+$ ]] || {
+  read -r next_run_epoch wait_seconds operation_key <<<"$schedule_wait"
+  [[ $next_run_epoch =~ ^[0-9]+$ && $wait_seconds =~ ^[0-9]+$ &&
+     $operation_key == "schedule:$legacy_site:"* ]] || {
     echo "invalid scheduled backup wait values: $schedule_wait" >&2
     return 1
   }
   deadline=$((SECONDS + wait_seconds))
   while (( SECONDS < deadline )); do
     response=$(upgrade_backup_schedule_api GET /api/jobs)
-    state=$(python3 - "$legacy_site" "$since" "$response" <<'PY'
-import datetime
+    state=$(python3 - "$legacy_site" "$operation_key" "$response" <<'PY'
 import json
 import sys
 
 site = sys.argv[1]
-since = int(sys.argv[2])
+operation_key = sys.argv[2]
 payload = json.loads(sys.argv[3])
-prefix = f"schedule:{site}:"
-matches = []
-for job in payload.get("jobs", []):
-    started = job.get("started_at")
-    if not started:
-        continue
-    timestamp = datetime.datetime.fromisoformat(
-        started.replace("Z", "+00:00")
-    ).timestamp()
-    if (job.get("kind") == "site.backup" and job.get("user") == site and
-            job.get("operation_key", "").startswith(prefix) and
-            timestamp >= since):
-        matches.append(job)
-if any(job.get("state") == "completed" for job in matches):
-    print("completed")
-elif any(job.get("state") in {"failed", "dead-letter", "cancelled"}
-        for job in matches):
-    failed = next(job for job in matches if job.get("state") in
-                  {"failed", "dead-letter", "cancelled"})
+job = next((job for job in payload.get("jobs", [])
+            if job.get("kind") == "site.backup" and job.get("user") == site
+            and job.get("operation_key") == operation_key), None)
+if job is None:
+    print("pending")
+elif job.get("state") == "completed":
+    backup = job.get("backup")
+    if not isinstance(backup, dict) or not backup.get("path") or not backup.get("archive_sha256"):
+        print("failed: completed scheduled job has no durable backup artifact result")
+    else:
+        print("completed\t" + backup["path"] + "\t" + backup["archive_sha256"])
+elif job.get("state") in {"failed", "dead-letter", "cancelled"}:
+    failed = job
     print(f"failed: {failed.get('state')} {failed.get('error', '')}")
 else:
     print("pending")
 PY
 )
     case $state in
-      completed) break ;;
+      completed$'\t'*) IFS=$'\t' read -r _ artifact expected_sha256 <<<"$state"; break ;;
       failed:*) echo "post-upgrade scheduled backup $state" >&2; return 1 ;;
     esac
     sleep 10
   done
-  [[ $state == completed ]] || {
+  [[ $state == completed$'\t'* && -n ${artifact:-} && -n ${expected_sha256:-} ]] || {
     echo 'post-upgrade scheduled backup timed out; persisted schedule state follows' >&2
     if response=$(upgrade_backup_schedule_api GET /api/backup-schedules); then
       python3 - "$legacy_site" "$response" <<'PY' >&2
@@ -278,21 +278,21 @@ PY
     fi
     echo 'matching durable backup jobs follow' >&2
     if response=$(upgrade_backup_schedule_api GET /api/jobs); then
-      python3 - "$legacy_site" "$response" <<'PY' >&2
+      python3 - "$legacy_site" "$operation_key" "$response" <<'PY' >&2
 import json
 import sys
 
 site = sys.argv[1]
-prefix = f"schedule:{site}:"
-payload = json.loads(sys.argv[2])
+operation_key = sys.argv[2]
+payload = json.loads(sys.argv[3])
 matches = [
     {key: job.get(key) for key in (
         "id", "kind", "user", "operation_key", "state", "created_at",
-        "started_at", "updated_at", "error",
+        "started_at", "updated_at", "error", "backup",
     )}
     for job in payload.get("jobs", [])
     if job.get("kind") == "site.backup" and job.get("user") == site
-    and job.get("operation_key", "").startswith(prefix)
+    and job.get("operation_key") == operation_key
 ]
 for job in matches:
     error = job.get("error")
@@ -303,9 +303,26 @@ PY
     else
       echo 'could not read durable job state at timeout' >&2
     fi
-    echo "the post-upgrade scheduled backup did not complete within its due-time and 450-second execution window (next_run_epoch=$next_run_epoch)" >&2
+    echo "the post-upgrade scheduled backup did not complete within its due-time and 450-second execution window (next_run_epoch=$next_run_epoch, operation_key=$operation_key)" >&2
     return 1
   }
+  response=$(upgrade_backup_schedule_api GET "/api/backups?site=$legacy_site&limit=500") || {
+    echo 'scheduled backup job completed, but its backup artifact could not be listed' >&2
+    return 1
+  }
+  python3 - "$artifact" "$expected_sha256" "$response" <<'PY' || return 1
+import json
+import sys
+
+artifact, expected_sha256, response = sys.argv[1:]
+payload = json.loads(response)
+match = next((backup for backup in payload.get("backups", [])
+              if backup.get("path") == artifact), None)
+if match is None:
+    raise SystemExit("completed scheduled job artifact is absent from the durable backup inventory")
+if match.get("archive_sha256") != expected_sha256:
+    raise SystemExit("scheduled job artifact digest differs from the durable backup inventory")
+PY
   upgrade_backup_schedule_api PUT /api/backup-schedules \
     "{\"site\":\"$legacy_site\",\"interval_minutes\":1440,\"keep_last\":11,\"include_databases\":false}" >/dev/null
   assert_legacy_backup_schedule
