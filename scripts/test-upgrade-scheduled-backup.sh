@@ -20,7 +20,7 @@ assert_legacy_backup_schedule() { :; }
 upgrade_backup_schedule_api() {
   local method=$1 path=$2 body=${3:-}
   if [[ $method == PUT && $body == *'"interval_minutes":5'* ]]; then
-    printf '%s\n' '{"next_run":"2020-01-01T00:00:00Z"}'
+    printf '%s\n' '{"site":"upgrade-customer","next_run":"2020-01-01T00:00:00Z"}'
   elif [[ $method == PUT && $body == *'"interval_minutes":1440'* ]]; then
     restored_schedule=1
     printf '%s\n' '{}'
@@ -28,22 +28,35 @@ upgrade_backup_schedule_api() {
     printf '{"schedules":[{"site":"%s","enabled":true,"interval_minutes":5,"next_run":"2020-01-01T00:00:00Z","last_run":null,"keep_last":11,"include_databases":false}]}\n' "$legacy_site"
   elif [[ $method == GET && $path == /api/jobs ]]; then
     job_polls=$((job_polls + 1))
-    if [[ $backup_mode == completed ]]; then
+    if [[ $backup_mode == completed || $backup_mode == missing-artifact ]]; then
       python3 - <<'PY'
-import datetime
 import json
 
 print(json.dumps({"jobs": [{
     "kind": "site.backup",
     "user": "upgrade-customer",
-    "operation_key": "schedule:upgrade-customer:123",
+    "operation_key": "schedule:upgrade-customer:1577836800000000000",
     "state": "completed",
-    "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "backup": {"path": "/var/backups/upgrade-customer/2020-01-01T00:00:00Z.tar.zst", "archive_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+}, {
+    "kind": "site.backup",
+    "user": "upgrade-customer",
+    "operation_key": "schedule:upgrade-customer:1577836800000000001",
+    "state": "completed",
+    "backup": {"path": "/var/backups/unrelated.tar.zst", "archive_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 }]}))
 PY
+    elif [[ $backup_mode == unrelated ]]; then
+      printf '%s\n' '{"jobs":[{"kind":"site.backup","user":"upgrade-customer","operation_key":"schedule:upgrade-customer:1577836800000000001","state":"completed","backup":{"path":"/var/backups/unrelated.tar.zst","archive_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}'
     else
       printf '%s\n' 'durable job poll' >&2
       printf '%s\n' '{"jobs":[]}'
+    fi
+  elif [[ $method == GET && $path == /api/backups\?* ]]; then
+    if [[ $backup_mode == missing-artifact ]]; then
+      printf '%s\n' '{"backups":[]}'
+    else
+      printf '%s\n' '{"backups":[{"path":"/var/backups/upgrade-customer/2020-01-01T00:00:00Z.tar.zst","archive_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}'
     fi
   else
     echo "unexpected backup API request: $method $path" >&2
@@ -59,10 +72,29 @@ if exercise_scheduled_backup_after_upgrade; then :; else fail 'completed schedul
   fail 'completed scheduled backup did not restore the customer schedule'
 pass 'completed scheduled backup is accepted and daily schedule is restored'
 
+sleep() { SECONDS=$((SECONDS + 10)); }
+backup_mode=unrelated
+restored_schedule=0
+SECONDS=100
+if output=$(exercise_scheduled_backup_after_upgrade 2>&1); then
+  fail 'a different scheduled occurrence satisfied the upgrade smoke'
+fi
+[[ $restored_schedule == 0 ]] || fail 'unrelated backup completion unexpectedly restored the daily schedule'
+grep -Fq '450-second execution window' <<<"$output" || fail 'unrelated backup diagnostic omitted the completion window'
+pass 'a completed job from a different scheduled occurrence is ignored'
+
+backup_mode=missing-artifact
+restored_schedule=0
+if output=$(exercise_scheduled_backup_after_upgrade 2>&1); then
+  fail 'a completed job without a listed artifact satisfied the upgrade smoke'
+fi
+[[ $restored_schedule == 0 ]] || fail 'missing backup artifact unexpectedly restored the daily schedule'
+grep -Fq 'absent from the durable backup inventory' <<<"$output" || fail "missing artifact diagnostic was not actionable: $output"
+pass 'completed scheduled job must reference a durable listed backup artifact'
+
 backup_mode=timeout
 restored_schedule=0
 job_polls=0
-sleep() { SECONDS=$((SECONDS + 10)); }
 SECONDS=100
 if timeout_output=$(exercise_scheduled_backup_after_upgrade 2>&1); then
   fail 'missing scheduled backup was accepted'
