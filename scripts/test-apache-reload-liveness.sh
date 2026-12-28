@@ -32,8 +32,15 @@ systemctl() {
         state_set unit_restarts "$(($(state_get unit_restarts) + 1))"
         state_set recover_at_snapshot 0
       fi
+      shown_state=$(state_get unit_state)
+      reloading_from=$(state_get reloading_from_snapshot)
+      reloading_through=$(state_get reloading_through_snapshot)
+      if (( reloading_from > 0 && snapshot_calls >= reloading_from &&
+            snapshot_calls <= reloading_through )); then
+        shown_state=reloading
+      fi
       printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nResult=%s\n' \
-        "$(state_get unit_state)" "$([[ $(state_get unit_state) == active ]] && printf running || printf dead)" \
+        "$shown_state" "$([[ $shown_state == active ]] && printf running || printf "$shown_state")" \
         "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
       ;;
     kill)
@@ -122,6 +129,8 @@ reload_stops=0
 signal_fails=0
 recover_at_snapshot=0
 snapshot_calls=0
+reloading_from_snapshot=0
+reloading_through_snapshot=0
 probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
@@ -168,6 +177,13 @@ state_set live_revision new
 apache_lifecycle_probe example.test new || fail 'new live route revision was not accepted'
 [[ $(state_get probe_calls) == 7 ]] || fail 'route activation did not require seven stable live observations'
 pass 'same-process reload requires seven route and systemd identity observations'
+
+reset_case
+state_set reloading_from_snapshot 2
+state_set reloading_through_snapshot 4
+apache_lifecycle_probe example.test old || fail 'a transient systemd reload state rejected a route that recovered successfully'
+[[ $(state_get probe_calls) -eq 8 ]] || fail 'route stability samples included responses from the reloading transition'
+pass 'transient systemd reloading state is observed until active and stable route responses resume'
 
 reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'

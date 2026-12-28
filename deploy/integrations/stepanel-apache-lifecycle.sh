@@ -245,6 +245,18 @@ apache_lifecycle_probe() {
     before_state=$(apache_lifecycle_value "$before" ActiveState)
     before_pid=$(apache_lifecycle_value "$before" MainPID)
     before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    if [[ $before_state == reloading && $before_pid =~ ^[1-9][0-9]*$ && $before_restarts =~ ^[0-9]+$ ]]; then
+      # systemd reports ActiveState=reloading while ExecReload or Apache's
+      # graceful restart is still settling. This is not proof of failure, but
+      # it is also not a sample that can establish route availability. Keep
+      # observing within the existing deadline and only probe once the unit
+      # returns to active.
+      stable_samples=0
+      stable_pid=''
+      stable_restarts=''
+      sleep 0.2
+      continue
+    fi
     if [[ $before_state != active || ! $before_pid =~ ^[1-9][0-9]*$ || ! $before_restarts =~ ^[0-9]+$ ]]; then
       apache_lifecycle_diagnostics "Apache left its active process state during live route verification (state: $before_state, MainPID: $before_pid, NRestarts: $before_restarts)"
       return 1
@@ -295,6 +307,16 @@ apache_lifecycle_probe() {
     state=$(apache_lifecycle_value "$after" ActiveState)
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
+    if [[ $state == reloading && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
+      # The request may have completed just as systemd began a reload. Do not
+      # count that response toward the stable window; the next active sample
+      # must prove the route and process identity after the transition.
+      stable_samples=0
+      stable_pid=''
+      stable_restarts=''
+      sleep 0.2
+      continue
+    fi
     if [[ $state != active || ! $pid =~ ^[1-9][0-9]*$ || ! $restarts =~ ^[0-9]+$ ]]; then
       apache_lifecycle_diagnostics "Apache stopped during live route verification (state: $state, MainPID: $pid, NRestarts: $restarts)"
       return 1
