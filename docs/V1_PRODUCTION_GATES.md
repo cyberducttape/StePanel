@@ -14,30 +14,56 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Hosted stabilization update (2026-12-28):** `main` is
-`816268b4` after scheduled-task publication PR #177 and exact scheduled-backup
-occurrence PR #181 merged. Apache stabilization PR #178, source
-`89f0097c`, was exercised by
-[52223427985](https://github.com/cyberducttape/StePanel/actions/runs/52223427985).
-That Rocky Linux 9 enforcing-mode install failed before capacity measurement.
-The archived AVCs again show Apache denied reads of generated route files
-labeled `tmp_t`, even though this source had already added persistent
-`httpd_config_t` mappings and `restorecon` calls. The previous diagnosis was
-therefore incomplete: the configuration change did not ensure that the
-effective label on each atomically published route matched policy. PR #178 now
-verifies the actual label after `restorecon` both during install and before a
-route activation; a mismatch stops publication and emits expected/actual label
-diagnostics. The source needs another enforcing-mode KVM run before this gate
-can close. The failed run did not reach the 500-site workload. A separate prior 500-site
-run, [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990),
-did complete installation, then failed a route update with HTTP 503 after
-`httpd.service` exited successfully two seconds after a successful graceful
-reload. Its final systemd state was `Result=success`, `MainPID=0`, and
-`NRestarts=0`; the captured diagnostics did not show an OOM kill. This
-confirms that systemd did not recover Apache after the delayed clean exit. PR
-#178 adds an `on-success` restart policy and process/route verification, but
-the exact-source 500-site recovery result is still pending. The capacity and
-delayed Apache-exit gates remain open.
+**Current hosted stabilization update (2026-12-28):** live `main` is
+`fc90cd12` (PR #187). PR #188 fixes a scheduled-task
+reconciliation regression found by N-1 run
+[52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390):
+startup sent a host-wide mutating task-reconciliation request without a site
+fencing lease, so the broker rejected it and readiness remained degraded. All
+eight jobs failed with this error, including the v0.6.0 QEMU guest-loss/
+filesystem-migration case. That QEMU log also records a worker startup exit after
+SQLite `SQLITE_BUSY`; the later explicit readiness failure is the missing
+fencing token, and the SQLite event needs separate confirmation. The fix
+enumerates pending markers read-only, then reconciles each under its site's
+mutation lock and fencing lease, with a 32-marker per-pass bound. Current-head
+N-1 workflow [52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
+is queued, as are the required PR checks. The N-1 run was dispatched before
+this status-documentation update. Main CI run
+[52279280418](https://github.com/cyberducttape/StePanel/actions/runs/52279280418)
+also failed ShellCheck `SC2034` for the Apache liveness test's service fixture,
+which is consumed by a sourced lifecycle script. PR #188 exports the fixture
+variable; the Apache regression test passed locally after that change. PR #188
+has auto-merge enabled but is blocked until required checks pass.
+
+The repository production gate passed locally on the PR's product code: full
+Go tests, `go vet`, package coverage floors, all race shards, interruption and
+recovery drills, benchmarks, documentation checks, and Apache lifecycle
+regressions. The 200-site mixed-load run had 180 HTTP requests and 20 backup
+jobs, with p95 31.9 ms and maximum 152.8 ms. Control-plane microbenchmarks
+recorded 0.72–0.81 ms per operation across 10–500 benchmark sites and 36.1 ms
+for a batch of 50 backup/restore jobs. These local tests do not replace
+installed-host capacity evidence.
+
+The six-host install matrix
+[52254259908](https://github.com/cyberducttape/StePanel/actions/runs/52254259908)
+passed on product-equivalent source `3c0ec4c7`. Ext4 quota run
+[52254605899](https://github.com/cyberducttape/StePanel/actions/runs/52254605899)
+and XFS quota run
+[52254609877](https://github.com/cyberducttape/StePanel/actions/runs/52254609877)
+passed on older product-equivalent source `0e637cb6`; neither validates the
+current PR head. The 500-site Caddy capacity run
+[52254230204](https://github.com/cyberducttape/StePanel/actions/runs/52254230204)
+completed on product-equivalent source `3c0ec4c7`. Its 600-second measured
+workload had zero site-page errors (p95 121.9 ms baseline and 147.8 ms during
+two concurrent backups), 3,485 confirmed MariaDB writes, and 9/9 PHP-FPM
+idle-boundary probes passed. The intentional panel/worker restart caused 33
+admin/customer probes to fail within the restart window; no failures were
+recorded outside it. All 2,002 routes activated, but route provisioning took
+7,021.637 seconds (0.29 routes/second), making bulk provisioning a measured
+scalability problem. This is one older-source Caddy run, not repeat or exact-
+head evidence and not Apache capacity evidence. The earlier delayed clean
+Apache exit after a graceful reload remains unexplained. Production remains
+**NO-GO**. See the [run report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
 `26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,

@@ -326,6 +326,12 @@ access, workers, PHP, Python, tasks, resource profiles, environments) fail
 `/readyz` too, but they do not close the barrier. They are retried in the
 background, and readiness recovers when they apply.
 
+Interrupted scheduled-task disables are inventoried read-only, then each timer
+is reconciled while holding its site's mutation lock and fencing lease. A pass
+handles at most 32 pending disables. If more remain, readiness stays degraded
+and the next reconciliation pass continues the backlog; check `/readyz` for the
+affected task and systemd diagnostics before intervening manually.
+
 Dead-letter jobs intentionally keep readiness failed until reviewed. After
 ordinary job cleanup does not prune unresolved dead-letter records, even after
 the normal completed-job retention period; the record survives a panel restart

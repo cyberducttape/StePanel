@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 
-sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
+sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
   "$root/deploy/integrations/stepanel-appctl" > "$tmp/functions.sh"
 # shellcheck disable=SC1091
 source "$tmp/functions.sh"
@@ -150,3 +150,19 @@ unit_owned_result=false
 if reconcile_pending_task_disables; then fail 'foreign timer ownership was accepted'; fi
 [[ -f "$task_state_root/ci/job.disable-pending" ]] || fail 'ownership conflict removed pending marker'
 pass 'foreign timer ownership conflict is preserved for operator review'
+
+mkdir -p "$task_state_root/other"
+touch "$task_state_root/ci/job.disable-pending" "$task_state_root/other/backup.disable-pending"
+inventory=$(list_pending_task_disables) || fail 'pending marker inventory failed'
+[[ $inventory == $'ci\tjob\nother\tbackup' ]] || fail "unexpected pending marker inventory: $inventory"
+mkdir -p "$task_state_root/limit"
+for index in $(seq 1 33); do printf -v suffix '%02d' "$index"; touch "$task_state_root/limit/pending-$suffix.disable-pending"; done
+bounded_inventory=$(list_pending_task_disables) || fail 'bounded pending marker inventory failed'
+[[ $(printf '%s\n' "$bounded_inventory" | wc -l) -eq 33 && $(printf '%s\n' "$bounded_inventory" | tail -n 1) == __more__ ]] || fail 'pending marker inventory did not signal its 32-item bound'
+rm -rf -- "$task_state_root/limit"
+unit_owned_result=true
+stop_rc=0; show_rc=0; mock_active_state=inactive; disable_rc=0; reload_rc=0
+mock_enabled_state=disabled; enabled_rc=1
+reconcile_pending_task_disables ci job || fail 'scoped marker reconciliation failed'
+[[ ! -e "$task_state_root/ci/job.disable-pending" && -e "$task_state_root/other/backup.disable-pending" ]] || fail 'scoped reconciliation changed another site marker'
+pass 'pending marker inventory is read-only and reconciliation is site scoped'

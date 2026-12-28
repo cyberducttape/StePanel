@@ -50,7 +50,7 @@ var typedTimeouts = map[string]map[string]time.Duration{
 		"restart": timeoutLifecycle,
 	},
 	"runner":      {"build": timeoutContainer, "artifact-cleanup": 3 * time.Minute},
-	"task":        {"apply": timeoutLifecycle, "delete": timeoutLifecycle, "kill": timeoutLifecycle, "history": timeoutConfig, "reconcile-pending": timeoutLifecycle},
+	"task":        {"apply": timeoutLifecycle, "delete": timeoutLifecycle, "kill": timeoutLifecycle, "history": timeoutConfig, "pending-list": timeoutConfig, "reconcile-pending": timeoutLifecycle},
 	"environment": {"apply": timeoutLifecycle},
 	"resource":    {"apply-account": timeoutConfig, "apply-site": timeoutConfig, "status": timeoutConfig},
 	// wp-cli boots WordPress for every call; updates download packages and
