@@ -97,15 +97,62 @@ valid_task_webhook() {
   [[ $host == *.* && $host != .* && $host != *..* ]]
 }
 task_state_dir() { printf '/var/lib/stepanel/tasks/%s' "$1"; }
+task_systemd_unit_dir=/etc/systemd/system
 task_unit_name() { printf 'stepanel-task-%s-%s.service' "$1" "$2"; }
+task_disable_pending() {
+  local task_root=$1 name=$2 staged
+  install -d -m 0755 -o root -g root "$task_root" || return 1
+  staged=$(mktemp "$task_root/.$name.disable-pending.XXXXXX") || return 1
+  if ! printf '%s\n' "$(date +%s)" > "$staged" ||
+     ! chmod 0600 "$staged" || ! chown root:root "$staged" ||
+     ! sync -- "$staged" || ! mv -f -- "$staged" "$task_root/$name.disable-pending" ||
+     ! sync -- "$task_root"; then
+    rm -f -- "$staged"
+    return 1
+  fi
+}
 disable_task_timer() {
-  local timer
+  local timer active_state enabled_state rc task_root
   timer="stepanel-task-$1-$2.timer"
-  systemctl stop "$timer" 2>/dev/null || true
+  task_root=$(task_state_dir "$1")
+  # A missing unit is already disabled. For an installed unit, retain
+  # systemd's diagnostics and verify the requested state instead of treating
+  # every stop/disable error as success.
+  [[ -e "$task_systemd_unit_dir/$timer" ]] || { rm -f -- "$task_root/$2.disable-pending"; return 0; }
+  task_disable_pending "$task_root" "$2" || { echo "could not persist pending disable for scheduled task $timer" >&2; return 1; }
+  if ! systemctl stop "$timer"; then
+    echo "could not stop scheduled task timer $timer; it may still run" >&2
+    return 1
+  fi
+  active_state=$(systemctl show "$timer" --property=ActiveState --value) || {
+    echo "could not verify scheduled task timer $timer is stopped" >&2
+    return 1
+  }
+  [[ $active_state == inactive ]] || {
+    echo "scheduled task timer $timer remains $active_state after stop" >&2
+    return 1
+  }
   systemd_lock
-  systemctl --no-reload disable "$timer" 2>/dev/null || true
-  systemctl daemon-reload
+  if ! systemctl --no-reload disable "$timer"; then
+    systemd_unlock
+    echo "could not disable scheduled task timer $timer" >&2
+    return 1
+  fi
+  if ! systemctl daemon-reload; then
+    systemd_unlock
+    echo "systemd could not reload after disabling $timer; reconciliation is required" >&2
+    return 1
+  fi
   systemd_unlock
+  enabled_state=$(systemctl is-enabled "$timer" 2>&1) && rc=0 || rc=$?
+  if (( rc == 0 )) || [[ $enabled_state != disabled ]]; then
+    printf 'scheduled task timer %s did not reach disabled state (state: %s, status: %s)\n' "$timer" "$enabled_state" "$rc" >&2
+    return 1
+  fi
+  rm -f -- "$task_root/$2.disable-pending" || {
+    echo "timer $timer is disabled, but its pending journal could not be cleared" >&2
+    return 1
+  }
 }
 enable_units() {
   systemd_lock
@@ -116,12 +163,20 @@ enable_units() {
   systemd_unlock
 }
 disable_units() {
+  local unit enabled_state rc
   systemd_lock
   if ! systemctl --no-reload disable "$@" || ! systemctl daemon-reload; then
     systemd_unlock
     return 1
   fi
   systemd_unlock
+  for unit in "$@"; do
+    enabled_state=$(systemctl is-enabled "$unit" 2>&1) && rc=0 || rc=$?
+    if (( rc == 0 )) || [[ $enabled_state != disabled ]]; then
+      printf 'unit %s did not reach disabled state (state: %s, status: %s)\n' "$unit" "$enabled_state" "$rc" >&2
+      return 1
+    fi
+  done
 }
 
 # Unit names do not identify their site (see owned_site_units below), so a
@@ -668,18 +723,34 @@ if [[ $action == suspend ]]; then
   if [[ ! -f $suspension_units ]]; then
     staged=$(mktemp "$suspension_root/.$site.units.XXXXXX")
     for unit in "${units[@]}"; do
-      if systemctl is-enabled --quiet "$unit" 2>/dev/null; then printf '%s\n' "$unit"; fi
-    done > "$staged"
+      enabled_state=$(systemctl is-enabled "$unit" 2>&1) && enabled_rc=0 || enabled_rc=$?
+      if (( enabled_rc == 0 )) && [[ $enabled_state == enabled || $enabled_state == enabled-runtime || $enabled_state == linked || $enabled_state == linked-runtime ]]; then
+        printf '%s\n' "$unit" >> "$staged"
+      elif (( enabled_rc == 1 )) && [[ $enabled_state == disabled || $enabled_state == static || $enabled_state == indirect ]]; then
+        : # A known, valid non-enabled state is safe to omit from restoration.
+      else
+        rm -f -- "$staged"
+        printf 'could not determine whether unit %s is enabled (state: %s, status: %s); suspension was not started\n' "$unit" "$enabled_state" "$enabled_rc" >&2
+        exit 1
+      fi
+    done
     chmod 0600 "$staged"
     mv -fT -- "$staged" "$suspension_units"
   fi
   if (( ${#units[@]} > 0 )); then
     running=("${units[@]}")
     for unit in "${units[@]}"; do [[ $unit != *.timer ]] || running+=("${unit%.timer}.service"); done
-    systemctl stop "${running[@]}" 2>/dev/null || true
+    if ! systemctl stop "${running[@]}"; then
+      echo 'could not stop every application, worker, and scheduled task for the suspended site' >&2
+      exit 1
+    fi
     disable_units "${units[@]}" || { echo 'could not disable the units of the suspended site' >&2; exit 1; }
     for unit in "${running[@]}"; do
-      ! systemctl is-active --quiet "$unit" || { echo "unit $unit is still active after suspension" >&2; exit 1; }
+      unit_state=$(systemctl show "$unit" --property=ActiveState --value) || {
+        echo "could not verify unit $unit stopped during suspension" >&2
+        exit 1
+      }
+      [[ $unit_state == inactive ]] || { echo "unit $unit remains $unit_state after suspension" >&2; exit 1; }
     done
   fi
   printf 'app_suspended\t%s\t%s\n' "$site" "${#units[@]}"
@@ -1369,8 +1440,13 @@ EOF
       exit 1
     fi
     root=$public_root; task_root="/var/lib/stepanel/tasks/$site"; install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root"
+    staged= notify_staged= staged_unit= staged_timer=
+    trap 'for staged_file in "$staged" "$notify_staged" "$staged_unit" "$staged_timer"; do [[ -z $staged_file ]] || rm -f -- "$staged_file"; done' EXIT
     script="$task_root/$name.sh"; staged=$(mktemp "$task_root/.stepanel-task.XXXXXX")
     notify_env="$task_root/$name.env"; notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX")
+    unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
+    staged_unit=$(mktemp "/etc/systemd/system/${unit%.service}.XXXXXX.service")
+    staged_timer=$(mktemp "/etc/systemd/system/${timer%.timer}.XXXXXX.timer")
     if [[ -n $webhook ]]; then printf 'STEPANEL_TASK_WEBHOOK_URL=%s\n' "$webhook" > "$notify_staged"; fi
     chmod 0600 "$notify_staged"; chown root:root "$notify_staged"
     # Decode base64 command (supports both padded and unpadded variants)
@@ -1380,17 +1456,16 @@ EOF
     # splitting on whitespace into $0/$1/... positional parameters.
     { printf '#!/usr/bin/env bash\nset -Eeuo pipefail\ncd %q\n' "$root"; printf 'exec /bin/bash -lc %q\n' "$decoded_command"; } > "$staged"
     chown root:root "$staged"; chmod 0755 "$staged"
-    unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
     claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     # Checked again under the systemd lock: two sites whose names collide
     # could both have passed the check above before either published.
     systemd_lock
     if ! claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || ! claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; then
-      systemd_unlock; rm -f "$staged" "$notify_staged"; exit 1
+      systemd_unlock; exit 1
     fi
     tenant_egress=$(tenant_egress_policy)
-    cat > "/etc/systemd/system/$unit" <<EOF
+    cat > "$staged_unit" <<EOF
 [Unit]
 Description=StePanel scheduled task $site/$name
 After=$site_slice
@@ -1425,11 +1500,11 @@ EOF
       # The webhook URL may carry a credential, so it never enters the tenant
       # task's environment: it stays in the root-only $notify_env, which the
       # privileged task-notify step reads after the task has stopped.
-      cat >> "/etc/systemd/system/$unit" <<EOF
+      cat >> "$staged_unit" <<EOF
 ExecStopPost=-+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-notify $site $site_user $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
 EOF
     fi
-    cat > "/etc/systemd/system/$timer" <<EOF
+    cat > "$staged_timer" <<EOF
 [Unit]
 Description=StePanel scheduled task timer $site/$name
 [Timer]
@@ -1439,20 +1514,27 @@ Unit=$unit
 [Install]
 WantedBy=timers.target
 EOF
-    chmod 0644 "/etc/systemd/system/$unit" "/etc/systemd/system/$timer"; chown root:root "/etc/systemd/system/$unit" "/etc/systemd/system/$timer"
+    chmod 0644 "$staged_unit" "$staged_timer"; chown root:root "$staged_unit" "$staged_timer"
+    if ! systemd-analyze verify "$staged_unit" "$staged_timer"; then
+      systemd_unlock
+      echo 'staged scheduled task units failed systemd validation; existing units were left unchanged' >&2
+      exit 1
+    fi
+    # Each published file is complete and validated before it becomes visible
+    # at its final systemd path. A killed writer can therefore leave an old
+    # unit or a complete new unit, never a truncated unit that looks foreign.
     mv -f "$staged" "$script"
     mv -f "$notify_staged" "$notify_env"
+    mv -f "$staged_unit" "/etc/systemd/system/$unit"
+    mv -f "$staged_timer" "/etc/systemd/system/$timer"
+    trap - EXIT
     systemctl daemon-reload
     systemd_unlock
     if [[ $enabled == 1 ]]; then
       enable_units "$timer"
       systemctl start "$timer"
     else
-      systemctl stop "$timer" 2>/dev/null || true
-      systemd_lock
-      systemctl --no-reload disable "$timer" 2>/dev/null || true
-      systemctl daemon-reload
-      systemd_unlock
+      disable_task_timer "$site" "$name"
     fi ;;
   task-validate)
     (( $# == 4 )) || { echo 'usage: stepanel-appctl task-validate SITE ON_CALENDAR MIN_INTERVAL' >&2; exit 64; }
@@ -1514,7 +1596,9 @@ EOF
     [[ ! -f $task_root/$name.auto-disabled ]] || read -r disabled_at < "$task_root/$name.auto-disabled"
     [[ $disabled_at =~ ^[0-9]+$ ]] || disabled_at=0
     if [[ -f $history ]]; then failures=$(tac "$history" | awk -F '\t' '$3 != "success" {n++; next} {exit} END {print n+0}'); fi
-    printf '{"current_run_count":%s,"consecutive_failures":%s,"auto_disabled_at":%s,"enabled":%s,"executions":[' "$active" "$failures" "$disabled_at" "$enabled"
+    disable_pending=false
+    [[ ! -f $task_root/$name.disable-pending ]] || disable_pending=true
+    printf '{"current_run_count":%s,"consecutive_failures":%s,"auto_disabled_at":%s,"disable_pending":%s,"enabled":%s,"executions":[' "$active" "$failures" "$disabled_at" "$disable_pending" "$enabled"
     if [[ -f $history ]]; then
       first=1
       while IFS=$'\t' read -r started duration result exit_code exit_status; do
@@ -1538,12 +1622,66 @@ EOF
       { [[ -e /etc/systemd/system/$timer ]] && ! unit_owned "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; }; then
       echo "task $name belongs to another site" >&2; exit 1
     fi
-    systemctl stop "$timer" "$unit" 2>/dev/null || true
-    systemd_lock
-    systemctl --no-reload disable "$timer" 2>/dev/null || true
-    rm -f "/etc/systemd/system/$unit" "/etc/systemd/system/$timer" "/var/lib/stepanel/tasks/$site/$name.sh" "/var/lib/stepanel/tasks/$site/$name.env" "/var/lib/stepanel/tasks/$site/$name.history.tsv" "/var/lib/stepanel/tasks/$site/$name.started" "/var/lib/stepanel/tasks/$site/$name.auto-disabled" "/var/lib/stepanel/tasks/$site/.$name.history.lock" "$site_private/.stepanel-tasks/$name.sh"
-    systemctl daemon-reload
-    systemd_unlock ;;
+    task_delete_units=()
+    [[ ! -e /etc/systemd/system/$timer ]] || task_delete_units+=("$timer")
+    [[ ! -e /etc/systemd/system/$unit ]] || task_delete_units+=("$unit")
+    if ((${#task_delete_units[@]})); then
+      if ! systemctl stop "${task_delete_units[@]}"; then
+        echo "could not stop scheduled task $site/$name; its files were preserved" >&2
+        exit 1
+      fi
+    fi
+    task_root=$(task_state_dir "$site")
+    if [[ -e /etc/systemd/system/$timer ]]; then
+      task_timer_state=$(systemctl show "$timer" --property=ActiveState --value) || {
+        echo "could not verify scheduled task timer $timer is stopped; its files were preserved" >&2
+        exit 1
+      }
+      [[ $task_timer_state == inactive ]] || {
+        echo "scheduled task timer $timer remains $task_timer_state after stop; its files were preserved" >&2
+        exit 1
+      }
+      task_disable_pending "$task_root" "$name" || { echo "could not persist pending deletion for scheduled task $site/$name" >&2; exit 1; }
+      systemd_lock
+      if ! systemctl --no-reload disable "$timer"; then
+        systemd_unlock
+        echo "could not disable scheduled task timer $timer; its files were preserved" >&2
+        exit 1
+      fi
+    else
+      systemd_lock
+    fi
+    task_delete_paths=(
+      "/etc/systemd/system/$unit" "/etc/systemd/system/$timer"
+      "/var/lib/stepanel/tasks/$site/$name.sh" "/var/lib/stepanel/tasks/$site/$name.env"
+      "/var/lib/stepanel/tasks/$site/$name.history.tsv" "/var/lib/stepanel/tasks/$site/$name.started"
+      "/var/lib/stepanel/tasks/$site/$name.auto-disabled" "/var/lib/stepanel/tasks/$site/.$name.history.lock"
+      "$site_private/.stepanel-tasks/$name.sh"
+    )
+    if ! rm -f -- "${task_delete_paths[@]}"; then
+      echo "could not remove every scheduled task artifact for $site/$name; reconciliation is required" >&2
+      systemd_unlock
+      exit 1
+    fi
+    for task_delete_path in "${task_delete_paths[@]}"; do
+      if [[ -e $task_delete_path || -L $task_delete_path ]]; then
+        echo "scheduled task artifact remains after deletion: $task_delete_path" >&2
+        systemd_unlock
+        exit 1
+      fi
+    done
+    if ! systemctl daemon-reload; then
+      systemd_unlock
+      echo "scheduled task files were removed, but systemd could not reload; reconciliation is required" >&2
+      exit 1
+    fi
+    systemd_unlock
+    task_enabled_state=$(systemctl is-enabled "$timer" 2>&1) && task_enabled_rc=0 || task_enabled_rc=$?
+    if (( task_enabled_rc == 0 )) || [[ $task_enabled_state != disabled && $task_enabled_state != 'not-found' ]]; then
+      echo "scheduled task timer $timer was removed but is not confirmed disabled (state: $task_enabled_state, status: $task_enabled_rc)" >&2
+      exit 1
+    fi
+    rm -f -- "$task_root/$name.disable-pending" ;;
   env-apply)
     (( $# == 2 )) || { echo 'usage: stepanel-appctl env-apply SITE' >&2; exit 64; }
     # The directory is traversable so a site's user can read its own file,

@@ -141,9 +141,12 @@
             try {
               const details = await ctx.getJSON(`/api/tasks/${encodeURIComponent(site)}/${encodeURIComponent(task.name)}`);
               const executions = details.executions || [];
-              output.textContent = executions.length
+              const pending = details.disable_pending
+                ? 'Disable is pending because systemd did not confirm the timer stopped. The task may still run; an administrator should inspect systemd and retry reconciliation.\n'
+                : '';
+              output.textContent = pending + (executions.length
                 ? `${plural(details.consecutive_failures || 0, 'consecutive failure')}; ${executions.map((run) => `${new Date(run.started_at * 1000).toLocaleString()} · ${run.result} (${run.duration_seconds}s)`).join('\n')}`
-                : 'No recorded executions yet.';
+                : 'No recorded executions yet.');
             } catch (error) { output.textContent = error.message; }
           }),
           ctx.button('Stop run', async () => {
