@@ -93,7 +93,7 @@ export STEPANEL_OFFSITE_TARGET=local:/tmp/stepanel-offsite
 # worker-drain exercise. Wait for a fresh counter each time so replay
 # protection remains part of that test.
 admin_login_jar() {
-  local jar=$1 totp
+  local jar=$1 totp response http_status response_body
   wait_ready 'panel before administrator login'
   sleep $((31 - $(date +%s) % 30))
   totp=$(python3 -c '
@@ -107,10 +107,42 @@ print("%06d" % code)
 ' "$STEPANEL_ADMIN_TOTP_SECRET")
   rm -f -- "$jar"
   curl --fail --silent --show-error --max-time 10 -c "$jar" http://127.0.0.1:8090/login >/dev/null
-  curl --fail --silent --show-error --max-time 10 -L -b "$jar" -c "$jar" \
+  if ! response=$(curl --silent --show-error --max-time 10 -L -b "$jar" -c "$jar" \
+    -H 'Accept: application/json' \
     --data-urlencode "username=${STEPANEL_ADMIN_USERNAME:-admin}" \
     --data-urlencode "password=$STEPANEL_ADMIN_PASSWORD" \
-    --data-urlencode "totp=$totp" http://127.0.0.1:8090/login >/dev/null
+    --data-urlencode "totp=$totp" \
+    -w $'\nSTEPANEL_HTTP_STATUS=%{http_code}' \
+    http://127.0.0.1:8090/login); then
+    echo 'administrator login request failed before receiving an HTTP response' >&2
+    return 1
+  fi
+  http_status=${response##*$'\nSTEPANEL_HTTP_STATUS='}
+  response_body=${response%$'\nSTEPANEL_HTTP_STATUS='*}
+  if [[ ! $http_status =~ ^2[0-9][0-9]$ ]]; then
+    printf 'administrator login returned HTTP %s' "${http_status:-unknown}" >&2
+    if detail=$(python3 - "$response_body" <<'PY'
+import json
+import sys
+
+try:
+    payload = json.loads(sys.argv[1])
+except (json.JSONDecodeError, TypeError):
+    raise SystemExit(0)
+fields = {
+    key: payload.get(key)
+    for key in ("error_code", "error", "request_id", "retry_after_seconds")
+    if payload.get(key) is not None
+}
+if fields:
+    print(json.dumps(fields, sort_keys=True))
+PY
+    ); then
+      [[ -z $detail ]] || printf ': %s' "$detail" >&2
+    fi
+    printf '\n' >&2
+    return 1
+  fi
 }
 
 upgrade_backup_schedule_cookies=$(mktemp)
@@ -147,14 +179,41 @@ if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("i
 PY
 }
 exercise_scheduled_backup_after_upgrade() {
-  local response since state deadline
+  local response since state deadline schedule_wait next_run_epoch wait_seconds
   if ! response=$(upgrade_backup_schedule_api PUT /api/backup-schedules \
       "{\"site\":\"$legacy_site\",\"interval_minutes\":5,\"keep_last\":11,\"include_databases\":false}"); then
     echo 'could not arm a post-upgrade scheduled backup' >&2
     return 1
   fi
   since=$(date +%s)
-  deadline=$((SECONDS + 450))
+  if ! schedule_wait=$(python3 - "$response" <<'PY'
+import datetime
+import json
+import sys
+import time
+
+schedule = json.loads(sys.argv[1])
+next_run = schedule.get("next_run")
+if not isinstance(next_run, str):
+    raise SystemExit("backup schedule response omitted next_run")
+due = int(datetime.datetime.fromisoformat(
+    next_run.replace("Z", "+00:00")
+).timestamp())
+# The scheduler polls once a minute. Allow that tick and then give the actual
+# backup a separate bounded 450-second completion window.
+wait_seconds = max(0, due - int(time.time())) + 60 + 450
+print(due, wait_seconds)
+PY
+  ); then
+    echo 'could not determine the scheduled backup due time' >&2
+    return 1
+  fi
+  read -r next_run_epoch wait_seconds <<<"$schedule_wait"
+  [[ $next_run_epoch =~ ^[0-9]+$ && $wait_seconds =~ ^[0-9]+$ ]] || {
+    echo "invalid scheduled backup wait values: $schedule_wait" >&2
+    return 1
+  }
+  deadline=$((SECONDS + wait_seconds))
   while (( SECONDS < deadline )); do
     response=$(upgrade_backup_schedule_api GET /api/jobs)
     state=$(python3 - "$legacy_site" "$since" "$response" <<'PY'
@@ -196,7 +255,55 @@ PY
     sleep 10
   done
   [[ $state == completed ]] || {
-    echo 'the post-upgrade scheduled backup did not complete within 450 seconds' >&2
+    echo 'post-upgrade scheduled backup timed out; persisted schedule state follows' >&2
+    if response=$(upgrade_backup_schedule_api GET /api/backup-schedules); then
+      python3 - "$legacy_site" "$response" <<'PY' >&2
+import json
+import sys
+
+site = sys.argv[1]
+payload = json.loads(sys.argv[2])
+for schedule in payload.get("schedules", []):
+    if schedule.get("site") == site:
+        print(json.dumps({key: schedule.get(key) for key in (
+            "site", "enabled", "interval_minutes", "next_run", "last_run",
+            "keep_last", "include_databases",
+        )}, sort_keys=True))
+        break
+else:
+    print(f"no persisted schedule found for {site}")
+PY
+    else
+      echo 'could not read persisted schedule state at timeout' >&2
+    fi
+    echo 'matching durable backup jobs follow' >&2
+    if response=$(upgrade_backup_schedule_api GET /api/jobs); then
+      python3 - "$legacy_site" "$response" <<'PY' >&2
+import json
+import sys
+
+site = sys.argv[1]
+prefix = f"schedule:{site}:"
+payload = json.loads(sys.argv[2])
+matches = [
+    {key: job.get(key) for key in (
+        "id", "kind", "user", "operation_key", "state", "created_at",
+        "started_at", "updated_at", "error",
+    )}
+    for job in payload.get("jobs", [])
+    if job.get("kind") == "site.backup" and job.get("user") == site
+    and job.get("operation_key", "").startswith(prefix)
+]
+for job in matches:
+    error = job.get("error")
+    if isinstance(error, str) and len(error) > 400:
+        job["error"] = error[:400] + "..."
+print(json.dumps(matches, sort_keys=True))
+PY
+    else
+      echo 'could not read durable job state at timeout' >&2
+    fi
+    echo "the post-upgrade scheduled backup did not complete within its due-time and 450-second execution window (next_run_epoch=$next_run_epoch)" >&2
     return 1
   }
   upgrade_backup_schedule_api PUT /api/backup-schedules \

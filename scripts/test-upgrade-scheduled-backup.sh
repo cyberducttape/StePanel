@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+source_file=$(mktemp)
+trap 'rm -f -- "$source_file"' EXIT
+sed -n '/^exercise_scheduled_backup_after_upgrade() {$/,/^}$/p' \
+  "$root/deploy/lab/upgrade-smoke.sh" > "$source_file"
+[[ -s $source_file ]] || { echo 'could not extract scheduled-backup smoke' >&2; exit 1; }
+# shellcheck disable=SC1090
+source "$source_file"
+
+legacy_site=upgrade-customer
+backup_mode=completed
+restored_schedule=0
+job_polls=0
+
+assert_legacy_backup_schedule() { :; }
+
+upgrade_backup_schedule_api() {
+  local method=$1 path=$2 body=${3:-}
+  if [[ $method == PUT && $body == *'"interval_minutes":5'* ]]; then
+    printf '%s\n' '{"next_run":"2020-01-01T00:00:00Z"}'
+  elif [[ $method == PUT && $body == *'"interval_minutes":1440'* ]]; then
+    restored_schedule=1
+    printf '%s\n' '{}'
+  elif [[ $method == GET && $path == /api/backup-schedules ]]; then
+    printf '{"schedules":[{"site":"%s","enabled":true,"interval_minutes":5,"next_run":"2020-01-01T00:00:00Z","last_run":null,"keep_last":11,"include_databases":false}]}\n' "$legacy_site"
+  elif [[ $method == GET && $path == /api/jobs ]]; then
+    job_polls=$((job_polls + 1))
+    if [[ $backup_mode == completed ]]; then
+      python3 - <<'PY'
+import datetime
+import json
+
+print(json.dumps({"jobs": [{
+    "kind": "site.backup",
+    "user": "upgrade-customer",
+    "operation_key": "schedule:upgrade-customer:123",
+    "state": "completed",
+    "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+}]}))
+PY
+    else
+      printf '%s\n' 'durable job poll' >&2
+      printf '%s\n' '{"jobs":[]}'
+    fi
+  else
+    echo "unexpected backup API request: $method $path" >&2
+    return 99
+  fi
+}
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "ok: $*"; }
+
+if exercise_scheduled_backup_after_upgrade; then :; else fail 'completed scheduled backup was rejected'; fi
+[[ $restored_schedule == 1 ]] ||
+  fail 'completed scheduled backup did not restore the customer schedule'
+pass 'completed scheduled backup is accepted and daily schedule is restored'
+
+backup_mode=timeout
+restored_schedule=0
+job_polls=0
+sleep() { SECONDS=$((SECONDS + 10)); }
+SECONDS=100
+if timeout_output=$(exercise_scheduled_backup_after_upgrade 2>&1); then
+  fail 'missing scheduled backup was accepted'
+fi
+[[ $restored_schedule == 0 ]] || fail 'timed-out backup unexpectedly restored the daily schedule'
+poll_count=$(grep -c '^durable job poll$' <<<"$timeout_output" || true)
+[[ $poll_count -gt 1 ]] || fail 'timed-out backup did not continue polling the durable job list'
+grep -Fq 'persisted schedule state follows' <<<"$timeout_output" ||
+  fail 'timeout omitted persisted schedule diagnostics'
+grep -Fq 'matching durable backup jobs follow' <<<"$timeout_output" ||
+  fail 'timeout omitted durable job diagnostics'
+grep -Fq '450-second execution window' <<<"$timeout_output" ||
+  fail 'timeout omitted the bounded post-due execution window'
+pass 'missing scheduled backup remains a failure and emits schedule/job diagnostics'
