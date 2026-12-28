@@ -24,18 +24,31 @@ apache_lifecycle_report_config_access() {
   if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
 }
 
+apache_lifecycle_report_error_log() {
+  local config_output=$1 error_log
+  error_log=$(sed -n 's/^[[:space:]]*Main ErrorLog: "\([^"]*\)".*/\1/p' <<< "$config_output" | head -n 1)
+  [[ -n $error_log ]] || return 0
+  if [[ $error_log != /* || ! -f $error_log || -L $error_log ]]; then
+    printf 'Apache main error log is not a safe readable regular file: %s\n' "$error_log" >&2
+    return 0
+  fi
+  printf 'Recent Apache error log (%s):\n' "$error_log" >&2
+  tail -n 120 -- "$error_log" >&2 || printf 'Could not read Apache error log: %s\n' "$error_log" >&2
+}
+
 apache_lifecycle_diagnostics() {
   local reason=${1:-Apache lifecycle operation failed} output
   printf '%s\n' "$reason" >&2
   if command -v apachectl >/dev/null 2>&1; then
-    output=$(apachectl -t 2>&1) || true
+    output=$(apachectl -t -D DUMP_RUN_CFG 2>&1) || true
   elif command -v httpd >/dev/null 2>&1; then
-    output=$(httpd -t 2>&1) || true
+    output=$(httpd -t -D DUMP_RUN_CFG 2>&1) || true
   else
     output='neither apachectl nor httpd is available'
   fi
   [[ -z $output ]] || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
   apache_lifecycle_report_config_access "$output"
+  apache_lifecycle_report_error_log "$output"
   systemctl status "$apache_service" --no-pager >&2 || true
   journalctl -u "$apache_service" --no-pager -n 80 >&2 || true
   if command -v ausearch >/dev/null 2>&1; then
