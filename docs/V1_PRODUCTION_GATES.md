@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 22:22 UTC, `main` is `835454cc` (PR #194). PR #190 merged
+As of 2026-12-28 22:31 UTC, `main` is `b02c54ce` (PR #195). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
 deployment/restart overlap coverage; PR #194 fixed recovery of a partially
@@ -22,11 +22,11 @@ normalized site-placement stage after broker interruption. Apache's earlier
 clean MainPID exit under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-PR #195 runtime activation reconciliation has passed test, race, and CodeQL;
-its UI check is running. PR #196 task-inventory installer preflight has passed
-CodeQL and UI, with test and race checks still running. PR #197 fixes the
-installed-host Python deployment/restart fixture, has passed test, CodeQL, and
-UI, and is waiting on race checks.
+PR #195 runtime activation reconciliation is merged after its CI integration,
+race, UI, and CodeQL checks passed. PR #196 task-inventory installer preflight
+and PR #197's Python restart fixture correction are rebased on current main;
+their CodeQL and Go analysis checks passed, while test, race, and UI checks are
+still running. Neither change has current-main installed-host evidence yet.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
@@ -39,10 +39,10 @@ on `835454cc` failed in the Python deployment/restart overlap fixture because
 it omitted the persisted site account argument; `stepanel-appctl` correctly
 rejected the request. In six-host run
 [52391069291](https://github.com/cyberducttape/StePanel/actions/runs/52391069291),
-both Ubuntu jobs are marked failed at the installed-host step while the other
-four jobs remain in progress. GitHub has not made the failed job logs
-available before the matrix finishes, so those failures are not yet
-attributed. PR #197 fixes the confirmed fixture defect and adds a
+both Ubuntu jobs are marked failed at the installed-host step; AlmaLinux
+Apache passed and the other three jobs remain in progress. GitHub has not made
+the failed job logs available before the matrix finishes, so those failures
+are not yet attributed. PR #197 fixes the confirmed fixture defect and adds a
 shell-contract assertion, but it is not yet merged-main host evidence.
 
 The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
@@ -52,8 +52,11 @@ finished with all eight cases failed. Their logs show post-upgrade reconciliatio
 `task-pending-list` from site-argument validation, so this points to an
 unresolved helper/version handoff during upgrade; it is not yet root-caused.
 Do not treat this as the same defect as PR #194. PR #195 adds automatic
-runtime recovery for durable application activation journals; it is separate
-from this task-inventory failure and remains under required CI.
+runtime recovery for durable application activation journals. PR #196 adds a
+site-less task-inventory preflight before activation, plus diagnostics for the
+installed helper and running broker binary; its required CI is still running.
+The exact legacy helper/version handoff remains to be verified on current-main
+N-1 runs after #196 merges.
 
 XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366)
 and 500-site Caddy capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138)
@@ -69,11 +72,11 @@ is running. None of these runs is production certification.
 
 Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
-Open auto-merge PRs are #192 (this gate snapshot), #195 (runtime application
-activation reconciliation), #196 (task-inventory preflight and handoff
-diagnostics), and #197 (Python restart smoke fixture correction). PRs #193
-and #194 are merged. All four open PRs target `835454cc`; their required
-checks are queued or running. Production remains **NO-GO** pending the exact-source
+Open auto-merge PRs are #192 (this gate snapshot), #196 (task-inventory
+preflight and handoff diagnostics), and #197 (Python restart smoke fixture
+correction). PRs #193, #194, and #195 are merged. The three open PRs target
+`b02c54ce`; required checks for #196 and #197 are queued or running.
+Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS workflow failure
