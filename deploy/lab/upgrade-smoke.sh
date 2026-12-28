@@ -179,7 +179,7 @@ if (schedule.get("interval_minutes"), schedule.get("keep_last"), schedule.get("i
 PY
 }
 exercise_scheduled_backup_after_upgrade() {
-  local response state deadline schedule_wait next_run_epoch wait_seconds operation_key artifact expected_sha256
+  local response state deadline schedule_wait next_run_epoch wait_seconds operation_key artifact expected_sha256 job_id
   if ! response=$(upgrade_backup_schedule_api PUT /api/backup-schedules \
       "{\"site\":\"$legacy_site\",\"interval_minutes\":5,\"keep_last\":11,\"include_databases\":false}"); then
     echo 'could not arm a post-upgrade scheduled backup' >&2
@@ -236,11 +236,9 @@ job = next((job for job in payload.get("jobs", [])
 if job is None:
     print("pending")
 elif job.get("state") == "completed":
-    backup = job.get("backup")
-    if not isinstance(backup, dict) or not backup.get("path") or not backup.get("archive_sha256"):
-        print("failed: completed scheduled job has no durable backup artifact result")
-    else:
-        print("completed\t" + backup["path"] + "\t" + backup["archive_sha256"])
+    # /api/jobs intentionally returns summaries without completed output.
+    # Fetch the matching job's detail record below before validating artifacts.
+    print("completed\t" + job["id"])
 elif job.get("state") in {"failed", "dead-letter", "cancelled"}:
     failed = job
     print(f"failed: {failed.get('state')} {failed.get('error', '')}")
@@ -249,7 +247,36 @@ else:
 PY
 )
     case $state in
-      completed$'\t'*) IFS=$'\t' read -r _ artifact expected_sha256 <<<"$state"; break ;;
+      completed$'\t'*)
+        IFS=$'\t' read -r _ job_id <<<"$state"
+        response=$(upgrade_backup_schedule_api GET "/api/jobs/$job_id") || {
+          echo "completed scheduled backup job $job_id has no readable detail record" >&2
+          return 1
+        }
+        state=$(python3 - "$job_id" "$operation_key" "$response" <<'PY'
+import json
+import sys
+
+job_id, operation_key, payload = sys.argv[1:]
+job = json.loads(payload)
+if job.get("id") != job_id or job.get("kind") != "site.backup" or job.get("operation_key") != operation_key:
+    print("failed: scheduled backup detail does not match the expected operation")
+elif job.get("state") != "completed":
+    print(f"failed: scheduled backup detail changed state to {job.get('state', 'unknown')}")
+else:
+    backup = job.get("backup")
+    if not isinstance(backup, dict) or not backup.get("path") or not backup.get("archive_sha256"):
+        print("failed: completed scheduled job has no durable backup artifact result")
+    else:
+        print("completed\t" + backup["path"] + "\t" + backup["archive_sha256"])
+PY
+)
+        case $state in
+          completed$'\t'*) IFS=$'\t' read -r _ artifact expected_sha256 <<<"$state"; break ;;
+          failed:*) echo "post-upgrade scheduled backup $state" >&2; return 1 ;;
+          *) echo "invalid scheduled backup detail response: $state" >&2; return 1 ;;
+        esac
+        ;;
       failed:*) echo "post-upgrade scheduled backup $state" >&2; return 1 ;;
     esac
     sleep 10

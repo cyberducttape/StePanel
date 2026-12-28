@@ -3,7 +3,8 @@ set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source_file=$(mktemp)
-trap 'rm -f -- "$source_file"' EXIT
+detail_requests=$(mktemp)
+trap 'rm -f -- "$source_file" "$detail_requests"' EXIT
 sed -n '/^exercise_scheduled_backup_after_upgrade() {$/,/^}$/p' \
   "$root/deploy/lab/upgrade-smoke.sh" > "$source_file"
 [[ -s $source_file ]] || { echo 'could not extract scheduled-backup smoke' >&2; exit 1; }
@@ -33,24 +34,31 @@ upgrade_backup_schedule_api() {
 import json
 
 print(json.dumps({"jobs": [{
+    "id": "scheduled-job-current",
     "kind": "site.backup",
     "user": "upgrade-customer",
     "operation_key": "schedule:upgrade-customer:1577836800000000000",
     "state": "completed",
-    "backup": {"path": "/var/backups/upgrade-customer/2020-01-01T00:00:00Z.tar.zst", "archive_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 }, {
+    "id": "scheduled-job-unrelated",
     "kind": "site.backup",
     "user": "upgrade-customer",
     "operation_key": "schedule:upgrade-customer:1577836800000000001",
     "state": "completed",
-    "backup": {"path": "/var/backups/unrelated.tar.zst", "archive_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 }]}))
 PY
     elif [[ $backup_mode == unrelated ]]; then
-      printf '%s\n' '{"jobs":[{"kind":"site.backup","user":"upgrade-customer","operation_key":"schedule:upgrade-customer:1577836800000000001","state":"completed","backup":{"path":"/var/backups/unrelated.tar.zst","archive_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}'
+      printf '%s\n' '{"jobs":[{"id":"scheduled-job-unrelated","kind":"site.backup","user":"upgrade-customer","operation_key":"schedule:upgrade-customer:1577836800000000001","state":"completed"}]}'
     else
       printf '%s\n' 'durable job poll' >&2
       printf '%s\n' '{"jobs":[]}'
+    fi
+  elif [[ $method == GET && $path == /api/jobs/scheduled-job-current ]]; then
+    printf '%s\n' "$path" >> "$detail_requests"
+    if [[ $backup_mode == missing-artifact ]]; then
+      printf '%s\n' '{"id":"scheduled-job-current","kind":"site.backup","user":"upgrade-customer","operation_key":"schedule:upgrade-customer:1577836800000000000","state":"completed"}'
+    else
+      printf '%s\n' '{"id":"scheduled-job-current","kind":"site.backup","user":"upgrade-customer","operation_key":"schedule:upgrade-customer:1577836800000000000","state":"completed","backup":{"path":"/var/backups/upgrade-customer/2020-01-01T00:00:00Z.tar.zst","archive_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
     fi
   elif [[ $method == GET && $path == /api/backups\?* ]]; then
     if [[ $backup_mode == missing-artifact ]]; then
@@ -70,6 +78,7 @@ pass() { echo "ok: $*"; }
 if exercise_scheduled_backup_after_upgrade; then :; else fail 'completed scheduled backup was rejected'; fi
 [[ $restored_schedule == 1 ]] ||
   fail 'completed scheduled backup did not restore the customer schedule'
+[[ $(wc -l < "$detail_requests") == 1 ]] || fail 'completed job summary was not expanded through its exact detail endpoint'
 pass 'completed scheduled backup is accepted and daily schedule is restored'
 
 sleep() { SECONDS=$((SECONDS + 10)); }
@@ -80,6 +89,7 @@ if output=$(exercise_scheduled_backup_after_upgrade 2>&1); then
   fail 'a different scheduled occurrence satisfied the upgrade smoke'
 fi
 [[ $restored_schedule == 0 ]] || fail 'unrelated backup completion unexpectedly restored the daily schedule'
+[[ $(wc -l < "$detail_requests") == 1 ]] || fail 'an unrelated schedule occurrence was fetched as the target job'
 grep -Fq '450-second execution window' <<<"$output" || fail 'unrelated backup diagnostic omitted the completion window'
 pass 'a completed job from a different scheduled occurrence is ignored'
 
@@ -89,7 +99,7 @@ if output=$(exercise_scheduled_backup_after_upgrade 2>&1); then
   fail 'a completed job without a listed artifact satisfied the upgrade smoke'
 fi
 [[ $restored_schedule == 0 ]] || fail 'missing backup artifact unexpectedly restored the daily schedule'
-grep -Fq 'absent from the durable backup inventory' <<<"$output" || fail "missing artifact diagnostic was not actionable: $output"
+grep -Fq 'completed scheduled job has no durable backup artifact result' <<<"$output" || fail "missing artifact diagnostic was not actionable: $output"
 pass 'completed scheduled job must reference a durable listed backup artifact'
 
 backup_mode=timeout
