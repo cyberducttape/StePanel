@@ -469,17 +469,17 @@ func TestValidateTypedTaskKillRequest(t *testing.T) {
 	}
 }
 
-func TestValidateGlobalTaskReconciliation(t *testing.T) {
+func TestValidateScopedTaskReconciliationAndPendingInventory(t *testing.T) {
 	v := NewValidator("/var/www")
-	if err := v.ValidateRequest(&Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending"}}); err != nil {
-		t.Fatalf("global task reconciliation rejected: %v", err)
+	if err := v.ValidateRequest(&Request{RequestType: "task", Task: &TaskRequest{Action: "pending-list"}}); err != nil {
+		t.Fatalf("read-only task inventory rejected: %v", err)
 	}
-	for _, task := range []*TaskRequest{
-		{Action: "reconcile-pending", Site: "demo"},
-		{Action: "reconcile-pending", Name: "nightly"},
-	} {
+	if err := v.ValidateRequest(&Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending", Site: "demo", Name: "nightly"}}); err != nil {
+		t.Fatalf("scoped task reconciliation rejected: %v", err)
+	}
+	for _, task := range []*TaskRequest{{Action: "reconcile-pending"}, {Action: "reconcile-pending", Site: "demo"}, {Action: "reconcile-pending", Name: "nightly"}} {
 		if err := v.ValidateRequest(&Request{RequestType: "task", Task: task}); err == nil {
-			t.Errorf("global task reconciliation accepted tenant scope: %#v", task)
+			t.Errorf("invalid task reconciliation scope accepted: %#v", task)
 		}
 	}
 }

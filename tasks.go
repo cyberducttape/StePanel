@@ -20,6 +20,8 @@ import (
 	"github.com/cyberducttape/StePanel/internal/safehttp"
 )
 
+var scheduledTaskNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
 // ScheduledTask is intentionally a systemd-timer definition, rather than a
 // writable crontab fragment. Commands execute as the isolated site identity;
 // the helper applies time, process and filesystem restrictions consistently.
@@ -619,12 +621,42 @@ func (a *App) recordTaskError(key string, applyErr error) {
 func (a *App) reconcileTasks(ctx context.Context) (reconciled []string, failed map[string]string) {
 	failed = map[string]string{}
 	if a.Config.Production || a.Config.AppCtl != "" {
-		_, err, handled := runTaskBroker(ctx, a.Config, rootbroker.TaskRequest{Action: "reconcile-pending"})
+		output, err, handled := runTaskBroker(ctx, a.Config, rootbroker.TaskRequest{Action: "pending-list"})
 		if !handled {
-			err = runHelperCommandWithTimeout(ctx, a.Config, helperServiceLifecycleTimeout, a.Config.AppCtl, "task-reconcile-pending")
+			output, err, _ = runAllowlistedHelperOutput(ctx, a.Config, nil, a.Config.AppCtl, "task-pending-list")
 		}
 		if err != nil {
 			failed["pending-disables"] = err.Error()
+		} else {
+			for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+				if line == "" {
+					continue
+				}
+				if line == "__more__" {
+					failed["pending-disables"] = "more than 32 scheduled-task disables are pending; remaining markers will be reconciled on the next pass"
+					continue
+				}
+				parts := strings.Split(line, "\t")
+				if len(parts) != 2 || !validSiteName(parts[0]) || !scheduledTaskNamePattern.MatchString(parts[1]) {
+					failed["pending-disables"] = "scheduled-task helper returned an invalid pending identity"
+					break
+				}
+				site, name := parts[0], parts[1]
+				key := site + "/" + name
+				operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(ctx, site)
+				if lockErr != nil {
+					failed[key] = lockErr.Error()
+					continue
+				}
+				_, reconcileErr, reconcileHandled := runTaskBroker(operationCtx, a.Config, rootbroker.TaskRequest{Action: "reconcile-pending", Site: site, Name: name})
+				if !reconcileHandled {
+					_, reconcileErr, _ = runAllowlistedHelperOutput(operationCtx, a.Config, nil, a.Config.AppCtl, "task-reconcile-pending", site, name)
+				}
+				if reconcileErr != nil {
+					failed[key] = reconcileErr.Error()
+				}
+				releaseUnlock()
+			}
 		}
 	}
 	a.Tasks.mu.RLock()

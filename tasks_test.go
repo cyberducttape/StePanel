@@ -63,8 +63,8 @@ func TestTaskReconciliationRetriesPendingDisableMarkers(t *testing.T) {
 		t.Fatalf("failed reconciliation was not surfaced: %#v", failed)
 	}
 	got, err := os.ReadFile(argsLog)
-	if err != nil || string(got) != "task-reconcile-pending\n" {
-		t.Fatalf("global reconciliation helper call = %q, error = %v", got, err)
+	if err != nil || string(got) != "task-pending-list\n" {
+		t.Fatalf("read-only reconciliation inventory helper call = %q, error = %v", got, err)
 	}
 }
 

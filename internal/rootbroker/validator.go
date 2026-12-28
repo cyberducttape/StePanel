@@ -554,9 +554,18 @@ func (v *Validator) validateTaskRequest(req *TaskRequest) error {
 	if req == nil {
 		return errors.New("task request must specify a supported action")
 	}
-	if req.Action == "reconcile-pending" {
+	if req.Action == "pending-list" {
 		if req.Site != "" || req.Name != "" {
-			return errors.New("global task reconciliation must not include a site or task name")
+			return errors.New("pending task inventory must not include a site or task name")
+		}
+		return nil
+	}
+	if req.Action == "reconcile-pending" {
+		if err := v.ValidateSiteName(req.Site); err != nil {
+			return fmt.Errorf("invalid task site: %w", err)
+		}
+		if !taskNamePattern.MatchString(req.Name) {
+			return errors.New("invalid task name")
 		}
 		return nil
 	}

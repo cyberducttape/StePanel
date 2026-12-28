@@ -43,7 +43,7 @@ publish_slice() {
 }
 
 action=${1:-}; site=${2:-}
-if [[ $action != ports-check && $action != task-reconcile-pending ]]; then
+if [[ $action != ports-check && $action != task-reconcile-pending && $action != task-pending-list ]]; then
   [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
 fi
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for application lifecycle locking' >&2; exit 1; }
@@ -61,7 +61,7 @@ case "$action" in
   # These are invoked from the task unit's ExecStartPre/ExecStopPost hooks.
   # They must not wait on the site lock while a task-delete/site-delete helper
   # holds that lock and synchronously asks systemd to stop the task unit.
-  task-start|task-result|task-notify|task-reconcile-pending|ports-sync|ports-check) ;;
+  task-start|task-result|task-notify|task-reconcile-pending|task-pending-list|ports-sync|ports-check) ;;
   *) exec 9>"/run/lock/stepanel/$lock_scope/$site.lock"; flock -x 9 ;;
 esac
 
@@ -248,8 +248,35 @@ enable_task_timer() {
     return 1
   }
 }
+list_pending_task_disables() {
+  local marker owner site name listed=0
+  [[ ! -e $task_state_root && ! -L $task_state_root ]] && return 0
+  [[ -d $task_state_root && ! -L $task_state_root && -r $task_state_root && -x $task_state_root ]] || {
+    echo "task state root is unavailable or unsafe: $task_state_root" >&2
+    return 1
+  }
+  shopt -s nullglob
+  for marker in "$task_state_root"/*/*.disable-pending; do
+    if (( listed >= 32 )); then
+      printf '__more__\n'
+      return 0
+    fi
+    [[ -f $marker && ! -L $marker ]] || { echo "unsafe pending scheduled-task marker: $marker" >&2; return 1; }
+    owner=$(stat -c '%u' -- "$marker") || return 1
+    [[ $owner == 0 ]] || { echo "pending scheduled-task marker is not root-owned: $marker" >&2; return 1; }
+    site=${marker#"$task_state_root"/}; site=${site%%/*}
+    name=${marker##*/}; name=${name%.disable-pending}
+    [[ $site =~ ^[a-z0-9_-]{1,32}$ && $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || {
+      echo "invalid pending scheduled-task marker preserved: $marker" >&2
+      return 1
+    }
+    printf '%s\t%s\n' "$site" "$name"
+    listed=$((listed + 1))
+  done
+}
 reconcile_pending_task_disables() {
-  local marker owner mode site name site_dir dir_mode root_mode processed=0 failed=0 lock_fd
+  local marker owner mode site name site_dir dir_mode root_mode processed=0 failed=0 lock_fd filter_site='' filter_name=''
+  if (( $# == 2 )); then filter_site=$1; filter_name=$2; fi
   if [[ ! -e $task_state_root && ! -L $task_state_root ]]; then return 0; fi
   [[ -d $task_state_root && ! -L $task_state_root && -r $task_state_root && -x $task_state_root ]] || {
     echo "task state root is unavailable or unsafe: $task_state_root" >&2
@@ -269,6 +296,7 @@ reconcile_pending_task_disables() {
     fi
     site=${marker#"$task_state_root"/}; site=${site%%/*}
     name=${marker##*/}; name=${name%.disable-pending}
+    [[ -z $filter_site || ( $site == "$filter_site" && $name == "$filter_name" ) ]] || continue
     site_dir=${marker%/*}
     [[ $site =~ ^[a-z0-9_-]{1,32}$ && $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || {
       echo "invalid pending scheduled-task marker preserved: $marker" >&2
@@ -1586,9 +1614,14 @@ EOF
       fi
     fi
     printf 'OOMEvents=%s\nOOMKillEvents=%s\nOOMEvidence=%s\n' "$oom_events" "$oom_kill" "$oom_evidence" ;;
+  task-pending-list)
+    (( $# == 1 )) || { echo 'usage: stepanel-appctl task-pending-list' >&2; exit 64; }
+    list_pending_task_disables || exit 1
+    exit 0 ;;
   task-reconcile-pending)
-    (( $# == 1 )) || { echo 'usage: stepanel-appctl task-reconcile-pending' >&2; exit 64; }
-    reconcile_pending_task_disables || exit 1
+    (( $# == 3 )) || { echo 'usage: stepanel-appctl task-reconcile-pending SITE NAME' >&2; exit 64; }
+    [[ $2 =~ ^[a-z0-9_-]{1,32}$ && $3 =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid scheduled task identity' >&2; exit 1; }
+    reconcile_pending_task_disables "$2" "$3" || exit 1
     printf 'pending scheduled-task disables reconciled\n'
     exit 0 ;;
   task-apply)
