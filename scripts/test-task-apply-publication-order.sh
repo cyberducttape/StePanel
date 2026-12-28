@@ -33,6 +33,10 @@ grep -Fq 'STEPANEL_TASK_TEST_KILL_PHASE="$phase"' "$smoke" || {
   echo 'installed-host task smoke no longer interrupts scheduled-task publication' >&2
   exit 1
 }
+grep -Fq '[[ $kill_status == 137 ]]' "$smoke" || {
+  echo 'installed-host task smoke accepts ordinary helper failures as SIGKILL interruptions' >&2
+  exit 1
+}
 for phase in units-stage-sync generation-sync script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
   grep -Fq "$phase" "$smoke" || {
     echo "installed-host task smoke is missing the $phase interruption boundary" >&2

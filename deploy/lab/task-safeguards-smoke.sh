@@ -142,7 +142,13 @@ for phase in units-stage-sync generation-sync script task-root-sync notify disab
   if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
     echo "scheduled task publication interruption at $phase was not observed" >&2
     exit 1
+  else
+    kill_status=$?
   fi
+  [[ $kill_status == 137 ]] || {
+    echo "scheduled task publication at $phase failed with status $kill_status instead of being SIGKILLed" >&2
+    exit 1
+  }
   [[ ! -e "$STEPANEL_TEST_STATE_DIR/daemon-reloads" ]] || rm -f -- "$STEPANEL_TEST_STATE_DIR/daemon-reloads"
   [[ ! -e "$STEPANEL_TEST_STATE_DIR/journals" ]] || rm -f -- "$STEPANEL_TEST_STATE_DIR/journals"
   if [[ $phase == units-stage-sync || $phase == generation-sync || $phase == script ||
