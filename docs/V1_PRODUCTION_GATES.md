@@ -15,7 +15,7 @@ Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
 **Current hosted stabilization update (2026-12-28):** live `main` is
-`fc90cd12` (PR #187). PR #188, head `2faced52`, fixes a scheduled-task
+`fc90cd12` (PR #187). PR #188, head `fd210c87`, fixes a scheduled-task
 reconciliation regression found by N-1 run
 [52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390):
 startup sent a host-wide mutating task-reconciliation request without a site
@@ -27,8 +27,12 @@ fencing token, and the SQLite event needs separate confirmation. The fix
 enumerates pending markers read-only, then reconciles each under its site's
 mutation lock and fencing lease, with a 32-marker per-pass bound. The fix-branch
 N-1 workflow [52285036340](https://github.com/cyberducttape/StePanel/actions/runs/52285036340)
-is queued on the fix branch, as are the required PR checks. PR #188 has
-auto-merge enabled but is blocked until required checks pass.
+is queued on the fix branch, as are the required PR checks. Main CI run
+[52279280418](https://github.com/cyberducttape/StePanel/actions/runs/52279280418)
+also failed ShellCheck `SC2034` for the Apache liveness test's service fixture,
+which is consumed by a sourced lifecycle script. PR #188 exports the fixture
+variable; the Apache regression test passed locally after that change. PR #188
+has auto-merge enabled but is blocked until required checks pass.
 
 The repository production gate passed locally on the PR's product code: full
 Go tests, `go vet`, package coverage floors, all race shards, interruption and
