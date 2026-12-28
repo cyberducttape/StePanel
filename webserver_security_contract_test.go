@@ -255,7 +255,7 @@ func TestApacheReloadChecksAndRestoresServiceLiveness(t *testing.T) {
 	for _, contract := range []string{
 		"--property=MainPID", "--property=NRestarts", "--property=ActiveState",
 		"systemctl reload \"$apache_service\"", "systemctl start \"$apache_service\"",
-		"X-StePanel-Route-Revision", "--max-time 2", "Apache did not return to an active state after reload",
+		"--max-time 2", "Apache did not return to an active state after reload",
 	} {
 		if !strings.Contains(lifecycle, contract) {
 			t.Errorf("shared Apache lifecycle contract is missing %q", contract)
@@ -268,6 +268,9 @@ func TestApacheReloadChecksAndRestoresServiceLiveness(t *testing.T) {
 		helper := string(mustReadTestFile(t, path))
 		if !strings.Contains(helper, ". \"$apache_lifecycle_file\"") || !strings.Contains(helper, "apache_lifecycle_probe") {
 			t.Errorf("%s must use shared Apache lifecycle and live-route verification", path)
+		}
+		if !strings.Contains(helper, "X-StePanel-Route-Revision") {
+			t.Errorf("%s must expose the local route revision used by the live probe", path)
 		}
 	}
 }
