@@ -64,6 +64,13 @@ case $phase in
   publication-intent)
     [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".publish-pending ]] && matched=1
     ;;
+  publication-service|publication-timer)
+    if [[ $phase == publication-service && $destination == /etc/systemd/system/"$STEPANEL_TEST_UNIT" ]] ||
+       [[ $phase == publication-timer && $destination == /etc/systemd/system/"$STEPANEL_TEST_TIMER" ]]; then
+      echo "injected scheduled-task $phase rename failure" >&2
+      exit 73
+    fi
+    ;;
   service) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_UNIT" ]]; then matched=1; fi ;;
   timer) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_TIMER" ]]; then matched=1; fi ;;
 esac
@@ -125,6 +132,17 @@ case "$phase:$*" in
     count=$((count + 1))
     printf '%s\n' "$count" > "$count_file"
     (( count == 2 )) && matched=1
+    ;;
+  publication-reload-fail:daemon-reload)
+    count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+    count=0
+    [[ ! -f $count_file ]] || read -r count < "$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
+    if (( count == 2 )); then
+      echo 'injected systemd publication reload failure' >&2
+      exit 74
+    fi
     ;;
   enable-reload:daemon-reload)
     count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
@@ -227,7 +245,7 @@ done
 # Ordinary command failures must be reported just like interruptions. Once
 # the old timer is stopped, a failed unit publication must leave the durable
 # marker available and let the next apply reconcile to a complete active pair.
-for phase in service-fail timer-fail; do
+for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail; do
   apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
   if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
     echo "scheduled task unit publication failure at $phase was reported as success" >&2

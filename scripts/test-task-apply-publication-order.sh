@@ -47,6 +47,12 @@ for phase in units-stage-sync generation-sync publication-intent-sync publicatio
     exit 1
   }
 done
+for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail; do
+  grep -Fq "for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail" "$smoke" || {
+    echo "installed-host task smoke is missing injected publication failure coverage for $phase" >&2
+    exit 1
+  }
+done
 grep -Fq 'timer remained active during interrupted publication at $phase' "$smoke" || {
   echo 'installed-host task smoke does not verify timer inactivity after publication interruption' >&2
   exit 1
