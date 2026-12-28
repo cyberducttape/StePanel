@@ -25,15 +25,25 @@ test's sourced service fixture. PR #188 exports that fixture variable, and
 the Apache regression test passes locally. Hosted verification for the
 latest PR head is still pending.
 
-The 500-site capacity run 52254230204 is still in progress; it has not
-produced capacity results. The repository production gate passed locally on
-the candidate product code, including all Go tests, vet, coverage floors,
-race shards, recovery drills, benchmarks, mixed load, and Apache lifecycle
-regressions. This does not replace installed-host capacity, exact-head N-1,
-external connectivity, or release evidence. The six-host install and ext4/XFS
-quota runs passed on older product-equivalent revisions and are not exact-head
-certification. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
-for details. Production remains **NO-GO**.
+The 500-site Caddy capacity run 52254230204 completed on product-equivalent
+source `3c0ec4c7`. All 2,002 routes activated, but provisioning took 7,021.6
+seconds (0.29 routes/second), a material scalability issue for bulk setup.
+During the 600-second workload, site-page traffic had zero errors (p95 121.9
+ms baseline and 147.8 ms during two backups), 3,485 database writes were
+confirmed, and all nine PHP-FPM idle-boundary probes passed. An intentional
+panel and worker restart caused 33 admin/customer probe failures inside its
+restart window; none occurred outside it. This is one older-source Caddy run,
+not current-head certification or Apache evidence. See the
+[reviewed report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
+
+The repository production gate passed locally on the candidate product code,
+including all Go tests, vet, coverage floors, race shards, recovery drills,
+benchmarks, mixed load, and Apache lifecycle regressions. This does not replace
+installed-host capacity, exact-head N-1, external connectivity, or release
+evidence. The six-host install and ext4/XFS quota runs passed on older
+product-equivalent revisions and are not exact-head certification. See the
+[authoritative gate tracker](./V1_PRODUCTION_GATES.md) for details. Production
+remains **NO-GO**.
 
 ## Where to find what
 

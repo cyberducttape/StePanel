@@ -51,11 +51,19 @@ passed on product-equivalent source `3c0ec4c7`. Ext4 quota run
 and XFS quota run
 [52254609877](https://github.com/cyberducttape/StePanel/actions/runs/52254609877)
 passed on older product-equivalent source `0e637cb6`; neither validates the
-current PR head. The 500-site capacity run
+current PR head. The 500-site Caddy capacity run
 [52254230204](https://github.com/cyberducttape/StePanel/actions/runs/52254230204)
-is still in progress. The earlier delayed clean Apache exit after a successful
-graceful reload remains unexplained, and current-source 500-site availability
-evidence is still required. Production remains **NO-GO**.
+completed on product-equivalent source `3c0ec4c7`. Its 600-second measured
+workload had zero site-page errors (p95 121.9 ms baseline and 147.8 ms during
+two concurrent backups), 3,485 confirmed MariaDB writes, and 9/9 PHP-FPM
+idle-boundary probes passed. The intentional panel/worker restart caused 33
+admin/customer probes to fail within the restart window; no failures were
+recorded outside it. All 2,002 routes activated, but route provisioning took
+7,021.637 seconds (0.29 routes/second), making bulk provisioning a measured
+scalability problem. This is one older-source Caddy run, not repeat or exact-
+head evidence and not Apache capacity evidence. The earlier delayed clean
+Apache exit after a graceful reload remains unexplained. Production remains
+**NO-GO**. See the [run report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
 `26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
