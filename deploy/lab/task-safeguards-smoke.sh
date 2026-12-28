@@ -20,6 +20,16 @@ diagnose() {
   echo "scheduled task smoke failed (exit $status)" >&2
   systemctl status "$unit" "$timer" --no-pager >&2 || true
   journalctl -u "$unit" -u "$timer" --no-pager -n 100 >&2 || true
+  echo 'system manager state at scheduled task failure:' >&2
+  ps -p 1 -o pid,stat,comm,args >&2 || true
+  systemctl is-system-running >&2 || true
+  systemctl show --property=Version --property=Features --no-pager >&2 || true
+  systemctl status dbus.service systemd-journald.service --no-pager >&2 || true
+  journalctl -b _PID=1 --no-pager -n 100 >&2 || true
+  journalctl -b -u dbus.service -u systemd-journald.service --no-pager -n 100 >&2 || true
+  dmesg --ctime 2>&1 | tail -n 100 >&2 || true
+  free -h >&2 || true
+  df -h /run /var/lib/systemd >&2 || true
   return "$status"
 }
 trap cleanup EXIT
