@@ -37,6 +37,18 @@ destination=${!#}
 matched=0
 phase=${STEPANEL_TASK_TEST_KILL_PHASE:-}
 case $phase in
+  service-fail)
+    if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_UNIT" ]]; then
+      echo 'injected scheduled-task service publication failure' >&2
+      exit 73
+    fi
+    ;;
+  timer-fail)
+    if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_TIMER" ]]; then
+      echo 'injected scheduled-task timer publication failure' >&2
+      exit 73
+    fi
+    ;;
   script) if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".*.sh ]]; then matched=1; fi ;;
   notify) if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".*.env ]]; then matched=1; fi ;;
   disable-intent|journal)
@@ -208,6 +220,30 @@ for phase in units-stage-sync generation-sync publication-intent-sync publicatio
   active_script=$(sed -n 's#^ExecStart=.* /bin/bash \(/var/lib/stepanel/tasks/[^ ]*\.sh\)$#\1#p' "/etc/systemd/system/$unit" | head -n 1)
   [[ -f $active_script && ! -L $active_script ]] || {
     echo "scheduled task recovery at $phase did not leave a complete referenced script" >&2
+    exit 1
+  }
+done
+
+# Ordinary command failures must be reported just like interruptions. Once
+# the old timer is stopped, a failed unit publication must leave the durable
+# marker available and let the next apply reconcile to a complete active pair.
+for phase in service-fail timer-fail; do
+  apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
+  if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
+    echo "scheduled task unit publication failure at $phase was reported as success" >&2
+    exit 1
+  else
+    publication_status=$?
+  fi
+  [[ $publication_status != 0 ]] || { echo "publication failure at $phase returned success" >&2; exit 1; }
+  [[ $(systemctl show "$timer" --property=ActiveState --value) == inactive &&
+     -f "/var/lib/stepanel/tasks/$site/$name.publish-pending" ]] || {
+    echo "publication failure at $phase did not preserve a disabled timer and recovery journal" >&2
+    exit 1
+  }
+  apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
+  [[ $(systemctl show "$timer" --property=ActiveState --value) == active ]] || {
+    echo "publication recovery after $phase did not reactivate the timer" >&2
     exit 1
   }
 done

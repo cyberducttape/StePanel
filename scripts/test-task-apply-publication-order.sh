@@ -19,8 +19,8 @@ script_generation=$(line_of 'mv -f -- "$staged" "$script"')
 notify_generation=$(line_of 'mv -f -- "$notify_staged" "$notify_env"')
 disable=$(line_of 'if ! disable_task_timer "$site" "$name"; then')
 disable_journal=$(line_of 'if ! task_disable_pending "$task_root" "$name"; then')
-service=$(line_of 'mv -f "$staged_unit" "/etc/systemd/system/$unit"')
-timer=$(line_of 'mv -f "$staged_timer" "/etc/systemd/system/$timer"')
+service=$(line_of 'mv -f -- "$staged_unit" "/etc/systemd/system/$unit"')
+timer=$(line_of 'mv -f -- "$staged_timer" "/etc/systemd/system/$timer"')
 durable=$(line_of 'sync -- "$task_systemd_unit_dir"')
 reload=$(line_of 'systemctl daemon-reload')
 activate=$(line_of 'if [[ $enabled == 1 ]]; then')
@@ -41,7 +41,7 @@ grep -Fq '[[ $kill_status == 137 ]]' "$smoke" || {
   echo 'installed-host task smoke accepts ordinary helper failures as SIGKILL interruptions' >&2
   exit 1
 }
-for phase in units-stage-sync generation-sync publication-intent-sync publication-intent script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
+for phase in units-stage-sync generation-sync publication-intent-sync publication-intent script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start service-fail timer-fail; do
   grep -Fq "$phase" "$smoke" || {
     echo "installed-host task smoke is missing the $phase interruption boundary" >&2
     exit 1

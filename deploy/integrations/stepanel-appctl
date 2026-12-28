@@ -1706,7 +1706,11 @@ EOF
       echo 'task calendar is invalid or runs more frequently than its minimum interval' >&2
       exit 1
     fi
-    root=$public_root; task_root="/var/lib/stepanel/tasks/$site"; install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root"
+    root=$public_root; task_root="/var/lib/stepanel/tasks/$site"
+    install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root" || {
+      echo "could not prepare scheduled-task state directory $task_root" >&2
+      exit 1
+    }
     cleanup_task_publication_staging "$site" "$name" "$task_root" || {
       echo 'could not safely clean verified scheduled-task publication remnants' >&2
       exit 1
@@ -1715,20 +1719,34 @@ EOF
     trap '[[ -z $staged ]] || rm -f -- "$staged"; [[ -z $notify_staged ]] || rm -f -- "$notify_staged"; [[ -z $staged_unit ]] || rm -f -- "$staged_unit"; [[ -z $staged_timer ]] || rm -f -- "$staged_timer"' EXIT
     task_generation="$(date +%s%N)-$RANDOM"
     [[ $task_generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || { echo 'could not create a safe scheduled task generation' >&2; exit 1; }
-    script="$task_root/$name.$task_generation.sh"; staged=$(mktemp "$task_root/.stepanel-task.XXXXXX")
-    notify_env="$task_root/$name.$task_generation.env"; notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX")
+    script="$task_root/$name.$task_generation.sh"
+    staged=$(mktemp "$task_root/.stepanel-task.XXXXXX") || { echo 'could not stage scheduled task script' >&2; exit 1; }
+    notify_env="$task_root/$name.$task_generation.env"
+    notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX") || { echo 'could not stage scheduled task notification configuration' >&2; exit 1; }
     unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
-    staged_unit=$(mktemp "/etc/systemd/system/${unit%.service}.XXXXXX.service")
-    staged_timer=$(mktemp "/etc/systemd/system/${timer%.timer}.XXXXXX.timer")
-    if [[ -n $webhook ]]; then printf 'STEPANEL_TASK_WEBHOOK_URL=%s\n' "$webhook" > "$notify_staged"; fi
-    chmod 0600 "$notify_staged"; chown root:root "$notify_staged"
+    staged_unit=$(mktemp "/etc/systemd/system/${unit%.service}.XXXXXX.service") || { echo 'could not stage scheduled-task service unit' >&2; exit 1; }
+    staged_timer=$(mktemp "/etc/systemd/system/${timer%.timer}.XXXXXX.timer") || { echo 'could not stage scheduled-task timer unit' >&2; exit 1; }
+    if [[ -n $webhook ]] && ! printf 'STEPANEL_TASK_WEBHOOK_URL=%s\n' "$webhook" > "$notify_staged"; then
+      echo 'could not stage scheduled-task notification configuration' >&2
+      exit 1
+    fi
+    if ! chmod 0600 "$notify_staged" || ! chown root:root "$notify_staged"; then
+      echo 'could not secure scheduled-task notification configuration' >&2
+      exit 1
+    fi
     # Decode base64 command (supports both padded and unpadded variants)
     decoded_command=$(printf '%s' "$command_b64" | base64 -d)
     # %q quotes the whole decoded command as a single shell word, so
     # `bash -lc` receives it as ONE argument (its command string) rather than
     # splitting on whitespace into $0/$1/... positional parameters.
-    { printf '#!/usr/bin/env bash\nset -Eeuo pipefail\ncd %q\n' "$root"; printf 'exec /bin/bash -lc %q\n' "$decoded_command"; } > "$staged"
-    chown root:root "$staged"; chmod 0755 "$staged"
+    if ! { printf '#!/usr/bin/env bash\nset -Eeuo pipefail\ncd %q\n' "$root"; printf 'exec /bin/bash -lc %q\n' "$decoded_command"; } > "$staged"; then
+      echo 'could not write scheduled-task script staging file' >&2
+      exit 1
+    fi
+    if ! chown root:root "$staged" || ! chmod 0755 "$staged"; then
+      echo 'could not secure scheduled-task script staging file' >&2
+      exit 1
+    fi
     claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     # Check under the systemd lock: two sites whose names collide could both
@@ -1789,7 +1807,10 @@ Unit=$unit
 [Install]
 WantedBy=timers.target
 EOF
-    chmod 0644 "$staged_unit" "$staged_timer"; chown root:root "$staged_unit" "$staged_timer"
+    if ! chmod 0644 "$staged_unit" "$staged_timer" || ! chown root:root "$staged_unit" "$staged_timer"; then
+      echo 'could not secure staged scheduled-task unit files' >&2
+      exit 1
+    fi
     if ! sync -- "$staged_unit" "$staged_timer"; then
       echo 'could not make staged scheduled task units durable; existing units were left unchanged' >&2
       exit 1
@@ -1840,15 +1861,27 @@ EOF
     # Each published file is complete and validated before it becomes visible
     # at its final systemd path. A killed writer can therefore leave an old
     # unit or a complete new unit, never a truncated unit that looks foreign.
-    mv -f "$staged_unit" "/etc/systemd/system/$unit"
-    mv -f "$staged_timer" "/etc/systemd/system/$timer"
+    if ! mv -f -- "$staged_unit" "/etc/systemd/system/$unit"; then
+      systemd_unlock
+      echo 'could not publish scheduled-task service unit; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
+    if ! mv -f -- "$staged_timer" "/etc/systemd/system/$timer"; then
+      systemd_unlock
+      echo 'could not publish scheduled-task timer unit; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
     if ! sync -- "$task_systemd_unit_dir"; then
       systemd_unlock
       echo 'scheduled task units were published, but directory durability is unconfirmed; timer remains disabled for reconciliation' >&2
       exit 1
     fi
     trap - EXIT
-    systemctl daemon-reload
+    if ! systemctl daemon-reload; then
+      systemd_unlock
+      echo 'systemd could not reload the published scheduled-task units; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
     systemd_unlock
     if [[ $enabled == 1 ]]; then
       enable_task_timer "$site" "$name"
