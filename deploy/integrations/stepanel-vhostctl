@@ -235,9 +235,20 @@ EOF
       # recorded completion. Validate and reload on replay so Apache's active
       # vhost set converges before the cleanup is acknowledged.
       apache_test || { echo 'Apache configuration is invalid after route deletion' >&2; exit 1; }
-      apache_lifecycle_reload || { echo 'could not reload Apache after route deletion' >&2; exit 1; }
+      if ! apache_lifecycle_reload; then
+        if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
+          apache_lifecycle_diagnostics 'could not reload Apache after route deletion replay'
+          exit 1
+        fi
+      fi
       if [[ -n $expected ]]; then
-        apache_lifecycle_probe "$expected" absent || { echo 'Apache still serves a previously deleted StePanel route' >&2; exit 1; }
+        if ! apache_lifecycle_probe "$expected" absent; then
+          if ! apache_lifecycle_recover || ! apache_lifecycle_reload ||
+             ! apache_lifecycle_probe "$expected" absent; then
+            apache_lifecycle_diagnostics 'Apache did not converge after replaying route deletion'
+            exit 1
+          fi
+        fi
       fi
       exit 0
     fi

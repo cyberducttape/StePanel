@@ -226,9 +226,25 @@ apache_lifecycle_read_revision() {
 
 apache_lifecycle_probe() {
   local domain=$1 expected_revision=$2 expected_status=${3:-any} absent_revision=${4:-}
-  local deadline=$((SECONDS + 12)) response status headers revision route_domain tls_response tls_status
+  local deadline=$((SECONDS + 20)) response status headers revision route_domain tls_response tls_status
+  local route_ok before after before_state before_pid before_restarts state pid restarts
+  local stable_samples=0 stable_pid='' stable_restarts=''
+  local required_stable_samples=7
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the live Apache route' >&2; return 1; }
   while (( SECONDS < deadline )); do
+    before=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache systemd state during live route verification'
+      return 1
+    }
+    before_state=$(apache_lifecycle_value "$before" ActiveState)
+    before_pid=$(apache_lifecycle_value "$before" MainPID)
+    before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    if [[ $before_state != active || ! $before_pid =~ ^[1-9][0-9]*$ || ! $before_restarts =~ ^[0-9]+$ ]]; then
+      apache_lifecycle_diagnostics "Apache left its active process state during live route verification (state: $before_state, MainPID: $before_pid, NRestarts: $before_restarts)"
+      return 1
+    fi
+
+    route_ok=0
     if response=$(curl --noproxy '*' --silent --show-error --connect-timeout 1 --max-time 2 \
       --resolve "$domain:80:127.0.0.1" --dump-header - --output /dev/null \
       --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" 2>/dev/null); then
@@ -239,32 +255,69 @@ apache_lifecycle_probe() {
       if [[ $expected_revision == absent ]]; then
         # An unmatched Host may reach Apache's first configured vhost. Its
         # revision marker belongs to another site and must not block deletion.
-        [[ $route_domain == "${domain,,}" ||
-           ( -n $absent_revision && $revision == "$absent_revision" ) ]] || return 0
+        if [[ $route_domain != "${domain,,}" &&
+              ( -z $absent_revision || $revision != "$absent_revision" ) ]]; then
+          route_ok=1
+        fi
       elif [[ $expected_revision == legacy || $revision == "$expected_revision" ]]; then
         case "$expected_status" in
-          any) [[ $status =~ ^[1-5][0-9][0-9]$ ]] && return 0 ;;
+          any) [[ $status =~ ^[1-5][0-9][0-9]$ ]] && route_ok=1 ;;
           503|non-503)
             if [[ $status == 503 && $expected_status == 503 ]] ||
                [[ $status =~ ^[1-5][0-9][0-9]$ && $status != 503 && $expected_status == non-503 ]]; then
-              return 0
+              route_ok=1
             fi
-            if [[ $status =~ ^30[1278]$ ]] &&
+            if (( ! route_ok )) && [[ $status =~ ^30[1278]$ ]] &&
                tls_response=$(curl --noproxy '*' --silent --show-error --insecure --connect-timeout 1 --max-time 2 \
                  --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
                  --write-out $'\nSTEPANEL_STATUS=%{http_code}' "https://$domain/" 2>/dev/null); then
               tls_status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$tls_response")
               if [[ $tls_status == 503 && $expected_status == 503 ]] ||
                  [[ $tls_status =~ ^[1-5][0-9][0-9]$ && $tls_status != 503 && $expected_status == non-503 ]]; then
-                return 0
+                route_ok=1
               fi
             fi
             ;;
         esac
       fi
     fi
+
+    after=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache systemd state after a live route response'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$after" ActiveState)
+    pid=$(apache_lifecycle_value "$after" MainPID)
+    restarts=$(apache_lifecycle_value "$after" NRestarts)
+    if [[ $state != active || ! $pid =~ ^[1-9][0-9]*$ || ! $restarts =~ ^[0-9]+$ ]]; then
+      apache_lifecycle_diagnostics "Apache stopped during live route verification (state: $state, MainPID: $pid, NRestarts: $restarts)"
+      return 1
+    fi
+
+    # A successful curl is only one observation. Require the route response
+    # and the same active systemd process identity to remain stable across
+    # several samples so a graceful-reload child that exits after signaling
+    # cannot produce an early false-success.
+    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" ]]; then
+      if [[ $stable_pid == "$pid" && $stable_restarts == "$restarts" ]]; then
+        stable_samples=$((stable_samples + 1))
+      else
+        stable_pid=$pid
+        stable_restarts=$restarts
+        stable_samples=1
+      fi
+      if (( stable_samples >= required_stable_samples )); then
+        printf 'Apache route verified across %s stable observations (MainPID %s, NRestarts %s)\n' \
+          "$stable_samples" "$pid" "$restarts" >&2
+        return 0
+      fi
+    else
+      stable_samples=0
+      stable_pid=$pid
+      stable_restarts=$restarts
+    fi
     sleep 0.2
   done
-  apache_lifecycle_diagnostics "live route verification timed out for $domain (expected revision: $expected_revision, status policy: $expected_status)"
+  apache_lifecycle_diagnostics "live route verification did not remain stable for $domain (expected revision: $expected_revision, status policy: $expected_status, stable observations: $stable_samples/$required_stable_samples, MainPID: $pid, NRestarts: $restarts)"
   return 1
 }

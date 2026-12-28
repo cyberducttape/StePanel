@@ -154,22 +154,27 @@ reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'
 state_set live_revision new
 apache_lifecycle_probe example.test new || fail 'new live route revision was not accepted'
-pass 'same-process reload requires and accepts the new live route revision'
+[[ $(state_get probe_calls) == 7 ]] || fail 'route activation did not require seven stable live observations'
+pass 'same-process reload requires seven route and systemd identity observations'
 
 reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'
+state_set live_revision new
 state_set delayed_probe_stop 6
-state_set recover_at_probe 8
-if apache_lifecycle_probe example.test new; then :; else fail 'route check did not wait through the delayed Apache exit and restart'; fi
-[[ $(state_get probe_calls) -ge 8 && $(state_get unit_state) == active && $(state_get unit_pid) == 400 ]] || fail 'delayed exit was accepted before recovery'
-pass 'six-observation delayed exit is not a false-success route activation'
+if apache_lifecycle_probe example.test new; then fail 'route response was accepted before a delayed Apache exit'; fi
+[[ $(state_get probe_calls) == 6 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
+apache_lifecycle_recover || fail 'Apache did not recover for rollback after a delayed exit'
+state_set live_revision old
+apache_lifecycle_probe example.test old || fail 'the previous route did not remain available after recovery'
+pass 'delayed exit after the correct route response is detected and rollback availability is verified'
 
 reset_case
 apache_lifecycle_reload || fail 'reload before route failure test was rejected'
+state_set live_revision new
 state_set delayed_probe_stop 6
 if apache_lifecycle_probe example.test new; then fail 'failed restart was reported as a live route'; fi
 [[ $(state_get unit_state) == inactive ]] || fail 'failed restart unexpectedly changed service state'
-pass 'unsuccessful service recovery reports route verification failure'
+pass 'service failure after a correct route response is reported to the rollback caller'
 
 reset_case
 state_set unit_state inactive
