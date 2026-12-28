@@ -28,6 +28,9 @@ apply_task() {
 apply_task dHJ1ZQ==
 systemd-analyze verify "/etc/systemd/system/$unit" "/etc/systemd/system/$timer"
 grep -Fxq 'Persistent=true' "/etc/systemd/system/$timer"
+grep -Fq "task-start $site $name" "/etc/systemd/system/$unit"
+grep -Fq "task-result $site $name" "/etc/systemd/system/$unit"
+grep -Fq "/var/lib/stepanel/tasks/$site/$name." "/etc/systemd/system/$unit"
 apply_task dHJ1ZQ== skip
 grep -Fxq 'Persistent=false' "/etc/systemd/system/$timer"
 apply_task dHJ1ZQ==

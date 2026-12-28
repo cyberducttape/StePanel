@@ -1442,8 +1442,10 @@ EOF
     root=$public_root; task_root="/var/lib/stepanel/tasks/$site"; install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root"
     staged= notify_staged= staged_unit= staged_timer=
     trap 'for staged_file in "$staged" "$notify_staged" "$staged_unit" "$staged_timer"; do [[ -z $staged_file ]] || rm -f -- "$staged_file"; done' EXIT
-    script="$task_root/$name.sh"; staged=$(mktemp "$task_root/.stepanel-task.XXXXXX")
-    notify_env="$task_root/$name.env"; notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX")
+    task_generation="$(date +%s%N)-$RANDOM"
+    [[ $task_generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || { echo 'could not create a safe scheduled task generation' >&2; exit 1; }
+    script="$task_root/$name.$task_generation.sh"; staged=$(mktemp "$task_root/.stepanel-task.XXXXXX")
+    notify_env="$task_root/$name.$task_generation.env"; notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX")
     unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
     staged_unit=$(mktemp "/etc/systemd/system/${unit%.service}.XXXXXX.service")
     staged_timer=$(mktemp "/etc/systemd/system/${timer%.timer}.XXXXXX.timer")
@@ -1493,15 +1495,15 @@ $(listen_policy)
 RuntimeDirectory=stepanel-task-$site-$name
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-ExecStartPre=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-start $site $site_user $name
-ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-result $site $site_user $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
+ExecStartPre=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-start $site $name
+ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-result $site $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
 EOF
     if [[ -n $webhook ]]; then
       # The webhook URL may carry a credential, so it never enters the tenant
       # task's environment: it stays in the root-only $notify_env, which the
       # privileged task-notify step reads after the task has stopped.
       cat >> "$staged_unit" <<EOF
-ExecStopPost=-+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-notify $site $site_user $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
+ExecStopPost=-+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-notify $site $name $task_generation \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
 EOF
     fi
     cat > "$staged_timer" <<EOF
@@ -1515,6 +1517,18 @@ Unit=$unit
 WantedBy=timers.target
 EOF
     chmod 0644 "$staged_unit" "$staged_timer"; chown root:root "$staged_unit" "$staged_timer"
+    # Publish the immutable generation artifacts first. Existing loaded units
+    # still reference their prior generation; an interrupted publication can
+    # leave only an unused generation, never a changed script behind a live
+    # timer. The durable desired task remains pending until this command and
+    # the control-plane save complete.
+    [[ ! -e $script && ! -L $script && ! -e $notify_env && ! -L $notify_env ]] || {
+      systemd_unlock
+      echo 'scheduled task generation path already exists; existing artifacts were preserved' >&2
+      exit 1
+    }
+    mv -f -- "$staged" "$script"
+    mv -f -- "$notify_staged" "$notify_env"
     if ! systemd-analyze verify "$staged_unit" "$staged_timer"; then
       systemd_unlock
       echo 'staged scheduled task units failed systemd validation; existing units were left unchanged' >&2
@@ -1523,8 +1537,6 @@ EOF
     # Each published file is complete and validated before it becomes visible
     # at its final systemd path. A killed writer can therefore leave an old
     # unit or a complete new unit, never a truncated unit that looks foreign.
-    mv -f "$staged" "$script"
-    mv -f "$notify_staged" "$notify_env"
     mv -f "$staged_unit" "/etc/systemd/system/$unit"
     mv -f "$staged_timer" "/etc/systemd/system/$timer"
     trap - EXIT
@@ -1542,8 +1554,10 @@ EOF
     if [[ ! $minimum =~ ^[0-9]+$ ]] || (( minimum < 60 || minimum > 31536000 )); then echo 'invalid task minimum interval' >&2; exit 1; fi
     validate_task_calendar_interval "$3" "$minimum" || { echo 'task calendar is invalid or runs more frequently than its minimum interval' >&2; exit 1; } ;;
   task-start)
-    (( $# == 3 )) || { echo 'usage: stepanel-appctl task-start SITE NAME' >&2; exit 64; }
-    name=$3; [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task name' >&2; exit 1; }
+    (( $# == 3 || $# == 4 )) || { echo 'usage: stepanel-appctl task-start SITE [LEGACY_SITE_USER] NAME' >&2; exit 64; }
+    name=$3
+    (( $# == 4 )) && name=$4
+    [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task name' >&2; exit 1; }
     task_root=$(task_state_dir "$site"); install -d -m 0755 -o root -g root "$task_root"
     printf '%s\n' "$(date +%s)" > "$task_root/$name.started"; chmod 0600 "$task_root/$name.started" ;;
   task-notify)
@@ -1552,18 +1566,27 @@ EOF
     # the unprivileged panel user, so it never appears in an environment or
     # argv a tenant process can read. The panel binary enforces the outbound
     # policy (public destinations only, no redirects) at send time.
-    (( $# == 6 )) || { echo 'usage: stepanel-appctl task-notify SITE NAME RESULT EXIT_CODE EXIT_STATUS' >&2; exit 64; }
-    name=$3; result=$4; exit_code=$5; exit_status=$6
+    (( $# == 7 )) || { echo 'usage: stepanel-appctl task-notify SITE NAME GENERATION RESULT EXIT_CODE EXIT_STATUS' >&2; exit 64; }
+    if [[ $4 =~ ^[0-9]{1,20}-[0-9]+$ ]]; then
+      name=$3; task_generation=$4; result=$5; exit_code=$6; exit_status=$7
+    else
+      # Older installed units pass SITE_USER before NAME and use the legacy
+      # notification file. Keep those units functional until task-apply
+      # republishes their generation-specific unit.
+      name=$4; task_generation=legacy; result=$5; exit_code=$6; exit_status=$7
+    fi
     [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ && $result =~ ^[A-Za-z0-9_-]{1,32}$ && $exit_code =~ ^[A-Za-z0-9_-]{1,32}$ && $exit_status =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task result' >&2; exit 1; }
-    notify_env="$(task_state_dir "$site")/$name.env"
+    if [[ $task_generation == legacy ]]; then notify_env="$(task_state_dir "$site")/$name.env"
+    else notify_env="$(task_state_dir "$site")/$name.$task_generation.env"; fi
     [[ -f $notify_env && ! -L $notify_env ]] || exit 0
     webhook=$(sed -n 's/^STEPANEL_TASK_WEBHOOK_URL=//p' "$notify_env" | head -n 1)
     [[ -n $webhook ]] || exit 0
     valid_task_webhook "$webhook" || { echo 'stored notification webhook is invalid' >&2; exit 1; }
     printf '%s\n' "$webhook" | runuser -u stepanel -- env -i /opt/stepanel/stepanel task-webhook - "$site" "$name" "$result" "$exit_code" "$exit_status" ;;
   task-result)
-    (( $# == 6 )) || { echo 'usage: stepanel-appctl task-result SITE NAME RESULT EXIT_CODE EXIT_STATUS' >&2; exit 64; }
-    name=$3; result=$4; exit_code=$5; exit_status=$6
+    (( $# == 6 || $# == 7 )) || { echo 'usage: stepanel-appctl task-result SITE [LEGACY_SITE_USER] NAME RESULT EXIT_CODE EXIT_STATUS' >&2; exit 64; }
+    if (( $# == 7 )); then name=$4; result=$5; exit_code=$6; exit_status=$7
+    else name=$3; result=$4; exit_code=$5; exit_status=$6; fi
     [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ && $result =~ ^[A-Za-z0-9_-]{1,32}$ && $exit_code =~ ^[A-Za-z0-9_-]{1,32}$ && $exit_status =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task result' >&2; exit 1; }
     task_root=$(task_state_dir "$site"); history="$task_root/$name.history.tsv"; start=0
     [[ ! -f $task_root/$name.started ]] || read -r start < "$task_root/$name.started"
@@ -1632,6 +1655,16 @@ EOF
       fi
     fi
     task_root=$(task_state_dir "$site")
+    if [[ -e /etc/systemd/system/$unit ]]; then
+      task_service_state=$(systemctl show "$unit" --property=ActiveState --value) || {
+        echo "could not verify scheduled task service $unit is stopped; its files were preserved" >&2
+        exit 1
+      }
+      [[ $task_service_state == inactive ]] || {
+        echo "scheduled task service $unit remains $task_service_state after stop; its files were preserved" >&2
+        exit 1
+      }
+    fi
     if [[ -e /etc/systemd/system/$timer ]]; then
       task_timer_state=$(systemctl show "$timer" --property=ActiveState --value) || {
         echo "could not verify scheduled task timer $timer is stopped; its files were preserved" >&2
@@ -1658,6 +1691,15 @@ EOF
       "/var/lib/stepanel/tasks/$site/$name.auto-disabled" "/var/lib/stepanel/tasks/$site/.$name.history.lock"
       "$site_private/.stepanel-tasks/$name.sh"
     )
+    for task_generation_artifact in "$task_root/$name".*.sh "$task_root/$name".*.env; do
+      [[ -e $task_generation_artifact || -L $task_generation_artifact ]] || continue
+      [[ -f $task_generation_artifact && ! -L $task_generation_artifact ]] || {
+        echo "scheduled task generation artifact is unsafe; preserved: $task_generation_artifact" >&2
+        systemd_unlock
+        exit 1
+      }
+      task_delete_paths+=("$task_generation_artifact")
+    done
     if ! rm -f -- "${task_delete_paths[@]}"; then
       echo "could not remove every scheduled task artifact for $site/$name; reconciliation is required" >&2
       systemd_unlock
