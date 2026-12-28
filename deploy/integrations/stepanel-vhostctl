@@ -126,9 +126,9 @@ case "$action" in
       systemctl is-active --quiet php-fpm.service || { echo 'PHP-FPM is not active' >&2; exit 1; }
     fi
     [[ -f $pool ]] || { echo 'isolated PHP-FPM pool is not configured for this site' >&2; exit 1; }
-    backup=$(mktemp)
+    backup=$(mktemp "$config_root/.stepanel-backup.XXXXXX")
     auth_file="$config_root/.stepanel-auth-$site"
-    auth_backup=$(mktemp)
+    auth_backup=$(mktemp "$config_root/.stepanel-auth-backup.XXXXXX")
     auth_existed=0
     auth_staged=
     if [[ $action == apply-auth ]]; then
@@ -246,7 +246,7 @@ EOF
     [[ -z $expected || $domain == "$expected" ]] || { echo 'site route serves another domain; refusing to delete it' >&2; exit 1; }
     domain_in_use "$domain" "$path" && { echo 'another Apache vhost still serves this domain; remove its TLS or external vhost first' >&2; exit 1; }
     previous_revision=$(apache_lifecycle_read_revision "$path") || { echo 'managed route revision marker is malformed' >&2; exit 1; }
-    backup=$(mktemp)
+    backup=$(mktemp "$config_root/.stepanel-backup.XXXXXX")
     trap 'rm -f "$backup"' EXIT
     cp -p "$path" "$backup"
     rm -f "$path"
@@ -283,7 +283,7 @@ EOF
     [[ -n $route_revision ]] || route_revision=legacy
     suspended_file="$config_root/.stepanel-suspended-$site.conf"
     [[ ! -L $suspended_file ]] || { echo 'site suspension file is unsafe' >&2; exit 1; }
-    backup=$(mktemp)
+    backup=$(mktemp "$config_root/.stepanel-suspension-backup.XXXXXX")
     existed=0
     [[ ! -f $suspended_file ]] || { cp -p "$suspended_file" "$backup"; existed=1; }
     trap 'rm -f "$backup" "${staged:-}"' EXIT

@@ -85,7 +85,7 @@ case "$action" in
       [[ $(awk 'tolower($1) == "servername" { print tolower($2); exit }' "$path") == "$domain" ]] || { echo 'proxy file already serves another domain' >&2; exit 1; }
     fi
     domain_in_use "$domain" "$path" && { echo 'domain is already assigned to another managed route' >&2; exit 1; }
-    backup=$(mktemp)
+    backup=$(mktemp "$CONFIG_ROOT/.stepanel-backup.XXXXXX")
     existed=0
     previous_revision=absent
     if [[ -f $path ]]; then
@@ -136,7 +136,7 @@ case "$action" in
     [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'managed proxy has an invalid ServerName' >&2; exit 1; }
     [[ -z $expected || $domain == "$expected" ]] || { echo 'proxy serves another domain; refusing to delete it' >&2; exit 1; }
     domain_in_use "$domain" "$path" && { echo 'another Apache vhost still serves this domain; remove its TLS or external vhost first' >&2; exit 1; }
-    backup=$(mktemp)
+    backup=$(mktemp "$CONFIG_ROOT/.stepanel-backup.XXXXXX")
     trap 'rm -f "$backup"' EXIT
     cp -p "$path" "$backup"
     previous_revision=$(apache_lifecycle_read_revision "$backup") || { echo 'managed proxy revision marker is malformed' >&2; exit 1; }
