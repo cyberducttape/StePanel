@@ -8,15 +8,23 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-28 16:27 UTC, `main` is `b0fb3dd9` (PR #189). PR #189 adds
+As of 2026-12-28 17:03 UTC, `main` is `b0fb3dd9` (PR #189). PR #189 adds
 separate route preview and apply measurements and merged after its Go, UI,
-docs, CodeQL, and sharded race checks passed. Its 500-site capacity run
+docs, CodeQL, and sharded race checks passed. Its 500-site Rocky/Apache
+capacity run
 [52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
-is still running and is not yet a performance result. PR #188's fenced
-scheduled-task reconciliation remains merged. Open stabilization PRs are #191
-(Apache systemd-directed graceful signal), #190 (crash-safe scheduled-task
-publication), and #192 (release-gate documentation). PR #190 and #191 are
-behind the new main commit, so their queued checks are not merge evidence.
+failed while applying route 176. The panel returned HTTP 503 because the
+Apache probe treated systemd's transient `ActiveState=reloading` as a service
+failure. Apache remained active with the same MainPID, no restart, a valid
+configuration, and prior routes in place. PR #191 now waits through that
+bounded transition and resets route stability observations; deterministic
+coverage passes locally, with hosted checks and a rerun pending. See the
+[failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md).
+PR #188's fenced scheduled-task reconciliation remains merged. Open
+stabilization PRs are #191 (Apache systemd-directed graceful signal), #190
+(crash-safe scheduled-task publication), and #192 (release-gate
+documentation). PR #191's latest head is `c63fcb7d`; PR #190 and #191 checks
+are queued and are not merge evidence.
 
 On `c732eea4`, main CI integration
 [52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669),
@@ -35,6 +43,17 @@ are pending. The quota run
 [52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641)
 is pending with no jobs. Full install, quota, N-1, capacity, and release gates
 remain open.
+
+For current main `b0fb3dd9`, CI integration
+[52336705825](https://github.com/cyberducttape/StePanel/actions/runs/52336705825),
+CodeQL
+[52336705858](https://github.com/cyberducttape/StePanel/actions/runs/52336705858),
+and Documentation
+[52336705795](https://github.com/cyberducttape/StePanel/actions/runs/52336705795)
+are queued; exact-source release evidence and the six-host install are
+pending. Local `make check` and four-shard `make test-race` passed on
+`b0fb3dd9` with the pinned Go 1.26.12 toolchain. Those local checks do not
+replace hosted or installed-host evidence.
 
 The XFS failure [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
 was a scheduled-task smoke failure, not a quota rejection. Its output records

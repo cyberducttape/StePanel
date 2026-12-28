@@ -14,8 +14,21 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted stabilization update (2026-12-28 15:59 UTC):** live `main` is
-`c732eea4` (PR #188). PR #188 fixes the scheduled-task reconciliation fencing
+**Current hosted stabilization update (2026-12-28 17:03 UTC):** live `main` is
+`b0fb3dd9` (PR #189). PR #189 added separate route preview and apply
+measurements and merged after required tests. Its 500-site Rocky/Apache run
+[52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
+failed during route 176. The route helper aborted because systemd reported
+`ActiveState=reloading` during live verification, although Apache remained
+active with the same MainPID, zero restarts, valid configuration, and routes
+through 175 in place. PR #191 adds bounded observation of this normal
+transition and resets the stability window; its focused tests pass locally,
+but hosted checks and a full capacity rerun remain pending. The detailed
+[failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+supersedes the prior wording that the current Apache profile was still
+running. No 500-site Apache workload measurement was produced.
+
+PR #188 fixes the scheduled-task reconciliation fencing
 failure found by N-1 run
 [52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390).
 It enumerates pending markers read-only, then reconciles each under that site's
@@ -29,18 +42,26 @@ exporting the sourced variable in PR #188; the focused Apache test passed
 locally.
 
 Open stabilization PRs are [#191](https://github.com/cyberducttape/StePanel/pull/191)
-(Apache systemd-directed graceful signal),
+(Apache systemd-directed graceful signal and reload-transition handling; head
+`c63fcb7d`),
 [#190](https://github.com/cyberducttape/StePanel/pull/190) (crash-safe
 scheduled-task publication), and
-[#189](https://github.com/cyberducttape/StePanel/pull/189) (route phase
-measurements). Auto-merge is enabled, but required checks remain queued or
+[#192](https://github.com/cyberducttape/StePanel/pull/192) (release-gate
+documentation). Auto-merge is enabled, but required checks remain queued or
 pending. Main-head CodeQL
 [52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614)
 and Documentation
 [52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
-passed. Main CI integration
+passed on the preceding `c732eea4` main head. Its CI integration
 [52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669)
-passed, including Go tests, sharded race tests, and UI E2E. The six-host install matrix
+also passed, including Go tests, sharded race tests, and UI E2E. On current
+main `b0fb3dd9`, CodeQL
+[52336705858](https://github.com/cyberducttape/StePanel/actions/runs/52336705858),
+Documentation
+[52336705795](https://github.com/cyberducttape/StePanel/actions/runs/52336705795),
+and CI integration
+[52336705825](https://github.com/cyberducttape/StePanel/actions/runs/52336705825)
+are queued. The six-host install matrix
 [52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969),
 the quota run
 [52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641),
@@ -58,7 +79,7 @@ XFS quota product defect. PR #190 adds durable task-publication recovery, but
 its hosted checks and installation smoke remain pending.
 
 The repository production gate and 200-site mixed-load evidence cited below
-were run on earlier product-equivalent code, not `c732eea4`; they do not replace
+were run on earlier product-equivalent code, not `b0fb3dd9`; they do not replace
 current-head hosted CI or installed-host release evidence. Main-head CI
 integration `52312713669`, CodeQL `52312713614`, and Documentation
 `52312713635` passed. Full install, quota, N-1, and exact-source release
@@ -82,8 +103,13 @@ admin/customer probes to fail within the restart window; no failures were
 recorded outside it. All 2,002 routes activated, but route provisioning took
 7,021.637 seconds (0.29 routes/second), making bulk provisioning a measured
 scalability problem. This is one older-source Caddy run, not repeat or exact-
-head evidence and not Apache capacity evidence. The earlier delayed clean
-Apache exit after a graceful reload remains unexplained. Production remains
+head evidence and not Apache capacity evidence. The new Apache run
+`52313906070` identified a separate false failure: systemd's transient
+`reloading` state is treated as fatal during route verification. It did not
+show an Apache process exit; the unit stayed active at the same MainPID with
+zero restarts. PR #191 now waits through that state, but hosted regression
+checks and a full scale rerun are pending. The earlier clean exit during a
+graceful reload is still unexplained. Production remains
 **NO-GO**. See the [run report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
@@ -400,11 +426,15 @@ open.
   100-site Apache profile `52006258895` passed with zero site errors; 250-site
   Apache `52009590239` and repeat 500-site Caddy `52009968394` are historical
   completed runs described above. Apache 500-site run `52013737607` created
-  the sites but failed before workload measurement as described above. A new
-  route-phase capacity run `52313906070` is currently running on PR #189, but
-  its result cannot establish Apache lifecycle or current-main capacity until
-  it completes and its web-server profile is confirmed. Repeat evidence and
-  the full Apache scale profile are still required before closing this gate.
+  the sites but failed before workload measurement as described above. The
+  newer route-phase Apache run `52313906070` failed at route 176 because the
+  probe treated systemd's transient `reloading` state as an immediate service
+  failure. Apache remained active and the prior route set was still present;
+  this is a confirmed false-negative in route activation, not evidence of an
+  Apache outage. PR #191 addresses the state handling, with deterministic
+  local coverage; hosted checks and a rerun remain required. Repeat evidence
+  and a complete Apache scale workload are still required before closing this
+  gate.
 - **SP-004, conditional file replacement — mitigated and bounded.** PR #149
   added a final inode/metadata recheck; PR #154 injects an external write at
   that boundary and proves it is rejected. The API documentation explicitly
