@@ -923,7 +923,11 @@ if [[ $action == resume ]]; then
   while IFS= read -r unit; do
     [[ $unit =~ ^stepanel-(app-${site}(-python)?\.service|worker-${site}-[A-Za-z0-9_-]{1,32}\.service|task-${site}-[A-Za-z0-9_-]{1,64}\.timer)$ ]] || { echo 'invalid unit in the suspension record' >&2; exit 1; }
     [[ -f /etc/systemd/system/$unit ]] || continue
-    if printf '%s\n' "${owned[@]}" | grep -qxF -- "$unit"; then restore+=("$unit"); fi
+    owned_match=0
+    for owned_unit in "${owned[@]}"; do
+      if [[ $owned_unit == "$unit" ]]; then owned_match=1; break; fi
+    done
+    if (( owned_match )); then restore+=("$unit"); fi
   done < "$suspension_units"
   if (( ${#restore[@]} > 0 )); then
     enable_units "${restore[@]}" || { echo 'could not re-enable the units of the resumed site' >&2; exit 1; }
