@@ -1495,15 +1495,15 @@ $(listen_policy)
 RuntimeDirectory=stepanel-task-$site-$name
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-ExecStartPre=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-start $site $name
-ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-result $site $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
+ExecStartPre=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-start $site $site_user $name
+ExecStopPost=+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-result $site $site_user $name \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
 EOF
     if [[ -n $webhook ]]; then
       # The webhook URL may carry a credential, so it never enters the tenant
       # task's environment: it stays in the root-only $notify_env, which the
       # privileged task-notify step reads after the task has stopped.
       cat >> "$staged_unit" <<EOF
-ExecStopPost=-+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-notify $site $name $task_generation \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
+ExecStopPost=-+/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/stepanel-appctl task-notify $site $site_user $name $task_generation \${SERVICE_RESULT} \${EXIT_CODE} \${EXIT_STATUS}
 EOF
     fi
     cat > "$staged_timer" <<EOF
@@ -1566,14 +1566,14 @@ EOF
     # the unprivileged panel user, so it never appears in an environment or
     # argv a tenant process can read. The panel binary enforces the outbound
     # policy (public destinations only, no redirects) at send time.
-    (( $# == 7 )) || { echo 'usage: stepanel-appctl task-notify SITE NAME GENERATION RESULT EXIT_CODE EXIT_STATUS' >&2; exit 64; }
-    if [[ $4 =~ ^[0-9]{1,20}-[0-9]+$ ]]; then
+    (( $# == 6 || $# == 7 )) || { echo 'usage: stepanel-appctl task-notify SITE [LEGACY_SITE_USER] NAME [GENERATION] RESULT EXIT_CODE EXIT_STATUS' >&2; exit 64; }
+    if (( $# == 7 )) && [[ $4 =~ ^[0-9]{1,20}-[0-9]+$ ]]; then
       name=$3; task_generation=$4; result=$5; exit_code=$6; exit_status=$7
     else
       # Older installed units pass SITE_USER before NAME and use the legacy
       # notification file. Keep those units functional until task-apply
       # republishes their generation-specific unit.
-      name=$4; task_generation=legacy; result=$5; exit_code=$6; exit_status=$7
+      name=$3; task_generation=legacy; result=$4; exit_code=$5; exit_status=$6
     fi
     [[ $name =~ ^[A-Za-z0-9_-]{1,32}$ && $result =~ ^[A-Za-z0-9_-]{1,32}$ && $exit_code =~ ^[A-Za-z0-9_-]{1,32}$ && $exit_status =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid task result' >&2; exit 1; }
     if [[ $task_generation == legacy ]]; then notify_env="$(task_state_dir "$site")/$name.env"
