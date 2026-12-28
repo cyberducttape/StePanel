@@ -14,8 +14,6 @@ legacy_site=upgrade-customer
 backup_mode=completed
 restored_schedule=0
 job_polls=0
-artifact_path=/var/backups/upgrade-customer/2020-01-01T00:00:00Z.tar.zst
-artifact_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 assert_legacy_backup_schedule() { :; }
 
