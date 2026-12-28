@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 helper="$root/deploy/integrations/stepanel-vhostctl"
 source_file=$(mktemp)
 trap 'rm -f -- "$source_file"' EXIT
-sed -n '/^apache_wait_active() {$/,/^}$/p; /^apache_reload() {$/,/^}$/p' "$helper" > "$source_file"
+sed -n '/^apache_wait_active() {$/,/^}$/p; /^apache_wait_reload_settled() {$/,/^}$/p; /^apache_reload() {$/,/^}$/p' "$helper" > "$source_file"
 [[ -s $source_file ]] || { echo 'could not extract apache_reload from stepanel-vhostctl' >&2; exit 1; }
 # shellcheck disable=SC1090
 source "$source_file"
@@ -18,8 +18,16 @@ start_fails=0
 reload_calls=0
 start_calls=0
 recover_after_checks=0
+delayed_stop_after_sleeps=0
+sleep_calls=0
 
-sleep() { :; }
+sleep() {
+  sleep_calls=$((sleep_calls + 1))
+  if (( delayed_stop_after_sleeps > 0 )); then
+    delayed_stop_after_sleeps=$((delayed_stop_after_sleeps - 1))
+    if (( delayed_stop_after_sleeps == 0 )); then service_state=inactive; fi
+  fi
+}
 
 systemctl() {
   case $1 in
@@ -65,6 +73,17 @@ if apache_reload; then :; else fail 'Apache did not wait for a pending systemd-m
 [[ $service_state == active && $reload_calls == 1 && $start_calls == 0 ]] ||
   fail 'pending systemd recovery was not allowed to finish before reload'
 pass 'pending systemd restart completes before route reload'
+
+service_state=active
+recover_after_checks=3
+delayed_stop_after_sleeps=3
+sleep_calls=0
+reload_calls=0
+start_calls=0
+if apache_reload; then :; else fail 'Apache did not wait for a delayed systemd restart'; fi
+[[ $service_state == active && $reload_calls == 1 && $start_calls == 0 && $sleep_calls -ge 3 ]] ||
+  fail 'delayed systemd recovery was missed after reload'
+pass 'reload does not report success before delayed systemd recovery settles'
 
 service_state=active
 drop_during_reload=1

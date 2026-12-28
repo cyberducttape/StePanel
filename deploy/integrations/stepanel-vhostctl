@@ -58,6 +58,22 @@ apache_wait_active() {
   (( attempt == 0 )) || echo 'Apache became active after a systemd-managed restart' >&2
   return 0
 }
+apache_wait_reload_settled() {
+  local attempt=0
+  # `systemctl reload` only waits for ExecReload. Apache's graceful command can
+  # return while the old main process is still shutting down, so an immediate
+  # is-active check may observe that old process before systemd applies the
+  # Restart=on-success policy. Observe one RestartSec interval plus a margin.
+  while (( attempt < 5 )); do
+    sleep 0.25
+    if ! systemctl is-active --quiet "$apache_service"; then
+      apache_wait_active || return 1
+      return 0
+    fi
+    attempt=$((attempt + 1))
+  done
+  return 0
+}
 apache_reload() {
   # Never start Apache as a side effect of a route change if an operator had
   # already stopped it. A graceful reload can nevertheless exit successfully
@@ -69,7 +85,7 @@ apache_reload() {
     return 1
   }
   systemctl reload "$apache_service" || return 1
-  apache_wait_active && return 0
+  apache_wait_reload_settled && return 0
 
   echo 'Apache became inactive during reload; starting it with the validated configuration' >&2
   systemctl start "$apache_service" || {
