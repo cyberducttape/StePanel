@@ -47,20 +47,11 @@ jobs:
           }
           bash scripts/check-release-channel.sh "$RELEASE_TAG"
           make release-check
-      - name: Verify immutable release toolchain pins
-        run: |
-          grep -Eq 'goreleaser/goreleaser-action@[0-9a-f]{40} +# v[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/release.yml
-          ! grep -Eq 'goreleaser/goreleaser-action@(v|main|master)' .github/workflows/release.yml
-          grep -Eq "version: '[v]?[0-9]+\.[0-9]+\.[0-9]+'" .github/workflows/release.yml
-          ! grep -Eq "version: '[^']*~>" .github/workflows/release.yml
-      - name: Build the release artifacts once
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      - name: Download the exact artifact set install-tested by the prerequisite job
+        uses: actions/download-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          distribution: goreleaser
-          version: 'v2.17.1'
-          args: release --skip=publish --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: stepanel-release-input-${{ github.sha }}
+          path: dist/
       - name: Generate exact-source release evidence
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

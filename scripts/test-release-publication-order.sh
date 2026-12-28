@@ -15,7 +15,7 @@ step_line() {
   printf '%s\n' "$line"
 }
 
-build=$(step_line 'Build the release artifacts once')
+download=$(step_line 'Download the exact artifact set install-tested by the prerequisite job')
 evidence=$(step_line 'Generate exact-source release evidence')
 sbom=$(step_line 'Generate SBOM')
 verify=$(step_line 'Verify the exact artifacts to be uploaded')
@@ -25,18 +25,22 @@ remote_verify=$(step_line 'Verify the draft release contains byte-identical veri
 container=$(step_line 'Build and publish the versioned multi-architecture container')
 promote=$(step_line 'Promote the verified draft release')
 
-if ! (( build < evidence && evidence < sbom && sbom < verify &&
+if ! (( download < evidence && evidence < sbom && sbom < verify &&
         verify < attest && attest < draft && draft < remote_verify &&
         remote_verify < container && container < promote )); then
   echo 'release build, verification, draft upload, remote verification, and promotion are out of order' >&2
   exit 1
 fi
-[[ $(grep -Fc 'args: release --skip=publish --clean' "$workflow") == 1 ]] || {
-  echo 'release artifacts must be built exactly once before publication' >&2
+if grep -Fq 'goreleaser/goreleaser-action' "$workflow"; then
+  echo 'release publication must consume the exact artifact set already install-tested' >&2
   exit 1
-}
-if grep -Eq 'args: release --clean' "$workflow"; then
-  echo 'release workflow must not rebuild artifacts while publishing' >&2
+fi
+smoke_upload=$(grep -nFx '      - name: Retain the exact install-tested release artifacts' .github/workflows/install-smoke.yml | cut -d: -f1)
+smoke_upload_action=$(grep -nF 'name: stepanel-release-input-${{ github.sha }}' .github/workflows/install-smoke.yml | cut -d: -f1)
+if [[ -z $smoke_upload || -z $smoke_upload_action || $smoke_upload_action -le $smoke_upload ]] ||
+   ! grep -Fq 'name: stepanel-release-input-${{ github.sha }}' "$workflow" ||
+   ! grep -Fq 'release --skip=publish --clean' .github/workflows/install-smoke.yml; then
+  echo 'release must promote the exact archive and checksum that passed install smoke' >&2
   exit 1
 fi
 grep -Fq 'draft: true' "$workflow"
@@ -44,4 +48,4 @@ grep -Fq 'overwrite_files: true' "$workflow"
 grep -Fq 'gh release edit "$RELEASE_TAG" --draft=false' "$workflow"
 grep -Fq 'scripts/check-release-channel.sh' "$workflow"
 
-echo 'single-build draft release publication contract passed'
+echo 'install-tested single-build draft release publication contract passed'
