@@ -43,7 +43,7 @@ locally.
 
 Open stabilization PRs are [#191](https://github.com/cyberducttape/StePanel/pull/191)
 (Apache systemd-directed graceful signal and reload-transition handling; head
-`5d64fca4`),
+`41c31811`),
 [#190](https://github.com/cyberducttape/StePanel/pull/190) (crash-safe
 scheduled-task publication), and
 [#192](https://github.com/cyberducttape/StePanel/pull/192) (release-gate

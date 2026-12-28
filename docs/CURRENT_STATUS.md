@@ -23,7 +23,7 @@ coverage passes locally, with hosted checks and a rerun pending. See the
 PR #188's fenced scheduled-task reconciliation remains merged. Open
 stabilization PRs are #191 (Apache systemd-directed graceful signal), #190
 (crash-safe scheduled-task publication), and #192 (release-gate
-documentation). PR #191's latest head is `5d64fca4`; PR #190 and #191 checks
+documentation). PR #191's latest head is `41c31811`; PR #190 and #191 checks
 are queued and are not merge evidence.
 
 On `c732eea4`, main CI integration
