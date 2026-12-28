@@ -425,7 +425,7 @@ func requestRequiresFencing(req *Request) bool {
 	case "git":
 		return req.Git != nil && req.Git.Action != "verify-key"
 	case "task":
-		return req.Task != nil && req.Task.Action != "history"
+		return req.Task != nil && req.Task.Action != "history" && req.Task.Action != "pending-list"
 	case "resource":
 		return req.Resource != nil && req.Resource.Action != "status"
 	case "wordpress":
@@ -564,11 +564,27 @@ func (b *Broker) handleTaskRequest(ctx context.Context, req *TaskRequest) (*Resp
 		return &Response{OK: false, Error: "invalid task operation"}, nil
 	}
 	var args []string
-	if req.Action == "reconcile-pending" {
+	if req.Action == "pending-list" {
 		if req.Site != "" || req.Name != "" {
-			return &Response{OK: false, Error: "global task reconciliation must not include a site or task name"}, nil
+			return &Response{OK: false, Error: "pending task inventory must not include a site or task name"}, nil
 		}
-		args = []string{"task-reconcile-pending"}
+		args = []string{"task-pending-list"}
+		cmd := stepanelhelper.NewCommand(ctx, b.appctlPath, args...)
+		output, err := stepanelhelper.RunCapped(ctx, cmd, maxBrokerCommandOutput)
+		if err != nil {
+			return &Response{OK: false, Error: fmt.Sprintf("task pending inventory failed: %v: %s", err, strings.TrimSpace(string(output)))}, nil
+		}
+		details, err := json.Marshal(TaskResponse{Output: string(output)})
+		if err != nil {
+			return nil, err
+		}
+		return &Response{OK: true, Details: details}, nil
+	}
+	if req.Action == "reconcile-pending" {
+		if req.Site == "" || req.Name == "" {
+			return &Response{OK: false, Error: "pending task reconciliation requires a site and task name"}, nil
+		}
+		args = []string{"task-reconcile-pending", req.Site, req.Name}
 		cmd := stepanelhelper.NewCommand(ctx, b.appctlPath, args...)
 		output, err := stepanelhelper.RunCapped(ctx, cmd, maxBrokerCommandOutput)
 		if err != nil {

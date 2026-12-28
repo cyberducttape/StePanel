@@ -64,7 +64,7 @@ chmod 0700 "$TEST_ROOT/fake-dbctl"
 cat > "$TEST_ROOT/fake-appctl" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ ${1:-} == task-reconcile-pending && $# == 1 ]] || {
+[[ ${1:-} == task-pending-list && $# == 1 ]] || {
   echo "unexpected appctl action in mixed-load fixture: $*" >&2
   exit 64
 }

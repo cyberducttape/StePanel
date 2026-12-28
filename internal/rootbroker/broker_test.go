@@ -14,6 +14,7 @@ import (
 
 	"github.com/cyberducttape/StePanel/internal/operations"
 	"github.com/cyberducttape/StePanel/internal/siteidentity"
+	"github.com/cyberducttape/StePanel/internal/sitelayout"
 	"golang.org/x/crypto/ssh"
 	_ "modernc.org/sqlite"
 )
@@ -24,6 +25,9 @@ func TestBrokerRejectsMissingAndStaleFencingTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if _, err := db.Exec(sitelayout.Schema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`CREATE TABLE resource_locks (resource_key TEXT PRIMARY KEY, owner_id TEXT NOT NULL, lease_until INTEGER NOT NULL, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +46,29 @@ func TestBrokerRejectsMissingAndStaleFencingTokens(t *testing.T) {
 	request.Fencing = []operations.FencingToken{{ResourceKey: "site:demo", OwnerID: "actor-a", Generation: 1}}
 	if response, err := broker.Execute(context.Background(), request); err != nil || response.OK || !strings.Contains(response.Error, "fencing token rejected") {
 		t.Fatalf("stale token response = %#v, error = %v", response, err)
+	}
+	reconcile := &Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending", Site: "demo", Name: "nightly"}}
+	if response, err := broker.Execute(context.Background(), reconcile); err != nil || response.OK || !strings.Contains(response.Error, "fencing token required") {
+		t.Fatalf("unfenced scoped task reconciliation response = %#v, error = %v", response, err)
+	}
+	fakeAppctl := filepath.Join(t.TempDir(), "appctl")
+	if err := os.WriteFile(fakeAppctl, []byte("#!/bin/sh\n[ \"$#\" -eq 3 ] && [ \"$1\" = task-reconcile-pending ] && [ \"$2\" = demo ] && [ \"$3\" = nightly ] || exit 9\nprintf recovered\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	broker.appctlPath = fakeAppctl
+	if _, err := db.Exec(`UPDATE resource_locks SET owner_id = ?, generation = ? WHERE resource_key = ?`, "actor-a", 3, "site:demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_locks(resource_key, owner_id, lease_until, generation, acquired_at) VALUES (?, ?, ?, ?, ?)`, "demo", "actor-a", time.Now().Add(time.Minute).UnixNano(), 1, time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	reconcile.Fencing = []operations.FencingToken{{ResourceKey: "demo", OwnerID: "actor-a", Generation: 1}}
+	if response, err := broker.Execute(context.Background(), reconcile); err != nil || !response.OK {
+		t.Fatalf("fenced scoped task reconciliation response = %#v, error = %v", response, err)
+	}
+	inventory := &Request{RequestType: "task", Task: &TaskRequest{Action: "pending-list"}}
+	if requestRequiresFencing(inventory) {
+		t.Fatal("read-only pending inventory unexpectedly requires a lease")
 	}
 }
 
@@ -254,23 +281,30 @@ func TestBrokerTaskApplyUsesFixedHelperAndTypedArguments(t *testing.T) {
 	}
 }
 
-func TestBrokerTaskReconcilePendingUsesGlobalHelperAction(t *testing.T) {
+func TestBrokerTaskPendingInventoryAndScopedReconciliation(t *testing.T) {
 	broker, err := newTestBroker(t, t.TempDir(), log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	fakeAppctl := filepath.Join(t.TempDir(), "appctl")
-	if err := os.WriteFile(fakeAppctl, []byte("#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = task-reconcile-pending ] || exit 9\nprintf recovered\n"), 0700); err != nil {
+	if err := os.WriteFile(fakeAppctl, []byte("#!/bin/sh\nif [ \"$#\" -eq 1 ] && [ \"$1\" = task-pending-list ]; then printf 'demo\\tnightly\\n'; exit 0; fi\n[ \"$#\" -eq 3 ] && [ \"$1\" = task-reconcile-pending ] && [ \"$2\" = demo ] && [ \"$3\" = nightly ] || exit 9\nprintf recovered\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	broker.appctlPath = fakeAppctl
-	response, err := broker.Execute(context.Background(), &Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending"}})
+	response, err := broker.Execute(context.Background(), &Request{RequestType: "task", Task: &TaskRequest{Action: "pending-list"}})
 	if err != nil || !response.OK {
-		t.Fatalf("task reconciliation response = %#v, error = %v", response, err)
+		t.Fatalf("task pending inventory response = %#v, error = %v", response, err)
 	}
 	var details TaskResponse
+	if err := json.Unmarshal(response.Details, &details); err != nil || details.Output != "demo\tnightly\n" {
+		t.Fatalf("task pending inventory details = %#v, error = %v", details, err)
+	}
+	response, err = broker.Execute(context.Background(), &Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending", Site: "demo", Name: "nightly"}})
+	if err != nil || !response.OK {
+		t.Fatalf("scoped task reconciliation response = %#v, error = %v", response, err)
+	}
 	if err := json.Unmarshal(response.Details, &details); err != nil || details.Output != "recovered" {
-		t.Fatalf("task reconciliation details = %#v, error = %v", details, err)
+		t.Fatalf("scoped task reconciliation details = %#v, error = %v", details, err)
 	}
 }
 

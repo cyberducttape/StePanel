@@ -174,7 +174,7 @@ func requestLockKeys(req *Request) []string {
 	case "runner":
 		add("site", req.Runner.Site)
 	case "task":
-		if req.Task.Action != "reconcile-pending" {
+		if req.Task.Action != "pending-list" {
 			add("site", req.Task.Site)
 		}
 	case "environment":
