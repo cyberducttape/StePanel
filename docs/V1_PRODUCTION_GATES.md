@@ -14,35 +14,55 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted stabilization update (2026-12-28):** live `main` is
-`fc90cd12` (PR #187). PR #188 fixes a scheduled-task
-reconciliation regression found by N-1 run
-[52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390):
-startup sent a host-wide mutating task-reconciliation request without a site
-fencing lease, so the broker rejected it and readiness remained degraded. All
-eight jobs failed with this error, including the v0.6.0 QEMU guest-loss/
-filesystem-migration case. That QEMU log also records a worker startup exit after
-SQLite `SQLITE_BUSY`; the later explicit readiness failure is the missing
-fencing token, and the SQLite event needs separate confirmation. The fix
-enumerates pending markers read-only, then reconciles each under its site's
-mutation lock and fencing lease, with a 32-marker per-pass bound. Current-head
-N-1 workflow [52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
-is queued, as are the required PR checks. The N-1 run was dispatched before
-this status-documentation update. Main CI run
-[52279280418](https://github.com/cyberducttape/StePanel/actions/runs/52279280418)
-also failed ShellCheck `SC2034` for the Apache liveness test's service fixture,
-which is consumed by a sourced lifecycle script. PR #188 exports the fixture
-variable; the Apache regression test passed locally after that change. PR #188
-has auto-merge enabled but is blocked until required checks pass.
+**Current hosted stabilization update (2026-12-28 15:59 UTC):** live `main` is
+`c732eea4` (PR #188). PR #188 fixes the scheduled-task reconciliation fencing
+failure found by N-1 run
+[52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390).
+It enumerates pending markers read-only, then reconciles each under that site's
+mutation lock and fencing lease, with a 32-marker per-pass bound. PR #188
+merged after required test, CodeQL, documentation, race, and UI checks passed.
+The attempted replacement N-1 workflow
+[52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
+was cancelled before its matrix jobs started; N-1 is therefore still open.
+The prior `SC2034` failure in the Apache liveness test fixture was fixed by
+exporting the sourced variable in PR #188; the focused Apache test passed
+locally.
 
-The repository production gate passed locally on the PR's product code: full
-Go tests, `go vet`, package coverage floors, all race shards, interruption and
-recovery drills, benchmarks, documentation checks, and Apache lifecycle
-regressions. The 200-site mixed-load run had 180 HTTP requests and 20 backup
-jobs, with p95 31.9 ms and maximum 152.8 ms. Control-plane microbenchmarks
-recorded 0.72–0.81 ms per operation across 10–500 benchmark sites and 36.1 ms
-for a batch of 50 backup/restore jobs. These local tests do not replace
-installed-host capacity evidence.
+Open stabilization PRs are [#191](https://github.com/cyberducttape/StePanel/pull/191)
+(Apache systemd-directed graceful signal),
+[#190](https://github.com/cyberducttape/StePanel/pull/190) (crash-safe
+scheduled-task publication), and
+[#189](https://github.com/cyberducttape/StePanel/pull/189) (route phase
+measurements). Auto-merge is enabled, but required checks remain queued or
+pending. Main-head CodeQL
+[52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614)
+and Documentation
+[52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
+passed. Main CI integration
+[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669),
+the six-host install matrix
+[52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969),
+the quota run
+[52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641),
+and exact-source release evidence have not completed. Passing results from
+older product-equivalent commits do not close current-head gates.
+
+The XFS workflow failure
+[52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
+was not a failed quota assertion. Its scheduled-task smoke failed because
+`systemctl daemon-reload` reported that the message-bus recipient disconnected;
+the guest journal shows systemd reexecution during `apt-daily-upgrade` shortly
+beforehand. The filesystem had project quota enforcement enabled and substantial
+free space. This is evidence of a transient systemd/D-Bus interruption, not an
+XFS quota product defect. PR #190 adds durable task-publication recovery, but
+its hosted checks and installation smoke remain pending.
+
+The repository production gate and 200-site mixed-load evidence cited below
+were run on earlier product-equivalent code, not `c732eea4`; they do not replace
+current-head hosted CI or installed-host release evidence. The current main
+head's CI integration is still running, and full install, quota, N-1, and
+exact-source release evidence are incomplete. Local results on a PR branch are
+reported with that PR and must not be treated as merged-main validation.
 
 The six-host install matrix
 [52254259908](https://github.com/cyberducttape/StePanel/actions/runs/52254259908)

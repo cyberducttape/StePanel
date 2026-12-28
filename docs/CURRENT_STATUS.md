@@ -8,22 +8,38 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-28, `main` is `fc90cd12` (PR #187). PR #188 fixes scheduled-task
-startup reconciliation that the broker
-rejected because the host-wide mutation request had no site fencing lease.
-All eight v0.6.0/v0.7.0 container and QEMU cases in N-1 run 52271275390 failed
-with that readiness error. The fix enumerates pending markers read-only and
-reconciles them per site under a mutation lock and fencing lease. N-1 run
-[52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
-was dispatched on the current product code before this status-only
-documentation update and is queued. Required test, race, UI, docs, and CodeQL
-checks are queued as well. Auto-merge is enabled but remains blocked until
-those checks pass.
+As of 2026-12-28 15:59 UTC, `main` is `c732eea4` (PR #188). PR #188 fixes
+scheduled-task startup reconciliation that the broker rejected because the
+host-wide mutation request had no site fencing lease. It enumerates pending
+markers read-only and reconciles each site under its mutation lock and fencing
+lease. PR #188 merged after its required test, analysis, race, UI, docs, and
+CodeQL checks passed. The prior eight-case N-1 failure is fixed in source, but
+its replacement run [52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
+was cancelled before matrix jobs started; it is not passing evidence.
 
-Main CI run 52279280418 also failed ShellCheck `SC2034` in the Apache liveness
-test's sourced service fixture. PR #188 exports that fixture variable, and
-the Apache regression test passes locally. Hosted verification for the
-latest PR head is still pending.
+Open stabilization PRs are #191 (Apache systemd-directed graceful signal),
+#190 (crash-safe scheduled-task publication), and #189 (route provisioning
+phase measurements). All have auto-merge enabled. Their required checks are
+still queued or pending; none is merged. Main-head CodeQL
+[52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614)
+and Documentation
+[52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
+passed. Main CI integration
+[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669),
+the six-host install matrix
+[52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969),
+the quota run
+[52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641),
+and exact-source release evidence remain in progress or queued.
+
+The XFS failure [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
+was a scheduled-task smoke failure, not a quota rejection. Its output records
+`systemctl daemon-reload` failing because the message-bus recipient disconnected;
+the guest journal records systemd reexecution during `apt-daily-upgrade`
+shortly beforehand. XFS project quota enforcement was enabled and `/var/www`
+had substantial free space. Treat this as a transient systemd/D-Bus interruption
+with durable task recovery under validation in PR #190, not as an XFS quota
+product defect or a passing quota run.
 
 The 500-site Caddy capacity run 52254230204 completed on product-equivalent
 source `3c0ec4c7`. All 2,002 routes activated, but provisioning took 7,021.6
@@ -36,14 +52,14 @@ restart window; none occurred outside it. This is one older-source Caddy run,
 not current-head certification or Apache evidence. See the
 [reviewed report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
-The repository production gate passed locally on the candidate product code,
-including all Go tests, vet, coverage floors, race shards, recovery drills,
-benchmarks, mixed load, and Apache lifecycle regressions. This does not replace
-installed-host capacity, exact-head N-1, external connectivity, or release
-evidence. The six-host install and ext4/XFS quota runs passed on older
-product-equivalent revisions and are not exact-head certification. See the
-[authoritative gate tracker](./V1_PRODUCTION_GATES.md) for details. Production
-remains **NO-GO**.
+The repository production gate passed locally on earlier candidate product
+code, including Go tests, vet, coverage floors, race shards, recovery drills,
+benchmarks, mixed load, and Apache lifecycle regressions. That result does not
+replace installed-host capacity, exact-head N-1, external connectivity, or
+release evidence. Existing six-host, quota, and capacity passes are on older
+product-equivalent revisions and are not exact-head certification. Production
+remains **NO-GO**. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
+for the current run-by-run status.
 
 ## Where to find what
 
