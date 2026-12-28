@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Version tag to build and install-test (for example v0.9.0)
+        description: Version tag to build and install-test (for example v0.9.0-beta.1)
         required: true
         type: string
 
@@ -41,15 +41,17 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
-          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo 'release_tag must be a stable vMAJOR.MINOR.PATCH tag' >&2
+          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || {
+            echo 'release_tag must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N' >&2
             exit 1
           }
           source_version=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' version.go)
-          test "${RELEASE_TAG#v}" = "$source_version" || {
+          tag_version=${RELEASE_TAG#v}
+          test "${tag_version%%-*}" = "$source_version" || {
             echo "candidate $RELEASE_TAG does not match version.go ($source_version)" >&2
             exit 1
           }
+          bash scripts/check-release-channel.sh "$RELEASE_TAG"
           git fetch --quiet --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
             echo 'candidate source must already be reachable from main' >&2

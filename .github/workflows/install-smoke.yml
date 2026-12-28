@@ -206,8 +206,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
-          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo 'release_tag must be a stable vMAJOR.MINOR.PATCH tag' >&2
+          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || {
+            echo 'release_tag must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N' >&2
             exit 1
           }
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then

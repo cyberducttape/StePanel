@@ -134,7 +134,7 @@ known conflicting panels, required command availability, filesystem types,
 quota verification and resource notes. Review it for infrastructure details
 before attaching it to a public issue.
 
-This selects the latest main commit that passed CI and has published binaries. The installer pins the checkout to that exact commit, so a new untested push cannot silently change what this command installs. This Operator Beta channel is not production-certified. The default stable channel stops before host changes because no supported stable fresh-install release is published. `--nightly --staging-only` selects the newest development snapshot; `--source --staging-only` explicitly compiles that snapshot on the host.
+This selects the latest main commit that passed CI and has published binaries. The installer pins the checkout to that exact commit, so a new untested push cannot silently change what this command installs. This Operator Beta channel is not production-certified. The default stable channel stops before host changes because no supported stable fresh-install release is published. Versioned beta and stable release rules are documented in [Release channels](docs/RELEASE_CHANNELS.md). `--nightly --staging-only` selects the newest development snapshot; `--source --staging-only` explicitly compiles that snapshot on the host.
 
 Before it changes the host, the bootstrap displays and asks you to confirm its own plan. That plan lists packages, any root-only sudo account creation, and the checkout. Quota setup has a separate confirmation; the guided installer then shows its host change plan.
 

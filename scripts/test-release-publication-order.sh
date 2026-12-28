@@ -3,46 +3,45 @@ set -euo pipefail
 
 workflow=.github/workflows/release.yml
 line_of() {
-  local needle=$1
   local line
-  line=$(grep -nF "$needle" "$workflow" | head -n 1 | cut -d: -f1 || true)
-  if [[ -z $line ]]; then
-    echo "release workflow is missing: $needle" >&2
-    return 1
-  fi
+  line=$(grep -nF "$1" "$workflow" | head -n 1 | cut -d: -f1 || true)
+  [[ -n $line ]] || { echo "release workflow is missing: $1" >&2; return 1; }
   printf '%s\n' "$line"
 }
-line_of_exact() {
-  local value=$1
+step_line() {
   local line
-  line=$(grep -nFx "      - name: $value" "$workflow" | cut -d: -f1 || true)
-  if [[ -z $line ]]; then
-    echo "release workflow is missing exact step: $value" >&2
-    return 1
-  fi
+  line=$(grep -nFx "      - name: $1" "$workflow" | cut -d: -f1 || true)
+  [[ -n $line ]] || { echo "release workflow is missing step: $1" >&2; return 1; }
   printf '%s\n' "$line"
 }
 
-preflight=$(line_of 'name: Build and verify release artifacts before publishing')
-preflight_build_args=$(line_of 'args: release --skip=publish --clean')
-preflight_evidence=$(line_of 'name: Generate exact-source release evidence for preflight')
-preflight_sbom=$(line_of 'name: Generate preflight SBOM')
-preflight_verify=$(line_of 'name: Verify release artifacts before publishing')
-publish=$(line_of 'name: Build and publish release artifacts with GoReleaser')
-publish_args=$(line_of 'args: release --clean')
-published_verify=$(line_of_exact 'Verify release artifacts')
-attest=$(line_of 'name: Attest release provenance')
+build=$(step_line 'Build the release artifacts once')
+evidence=$(step_line 'Generate exact-source release evidence')
+sbom=$(step_line 'Generate SBOM')
+verify=$(step_line 'Verify the exact artifacts to be uploaded')
+attest=$(step_line 'Attest exact release artifacts')
+draft=$(step_line 'Upload verified artifacts to a draft release')
+remote_verify=$(step_line 'Verify the draft release contains byte-identical verified assets')
+container=$(step_line 'Build and publish the versioned multi-architecture container')
+promote=$(step_line 'Promote the verified draft release')
 
-if (( preflight >= preflight_build_args ||
-      preflight_build_args >= preflight_evidence ||
-      preflight_evidence >= preflight_sbom ||
-      preflight_sbom >= preflight_verify ||
-      preflight_verify >= publish ||
-      publish >= publish_args ||
-      publish_args >= published_verify ||
-      published_verify >= attest )); then
-  echo 'release artifacts must be built and verified before any publication or attestation' >&2
+if ! (( build < evidence && evidence < sbom && sbom < verify &&
+        verify < attest && attest < draft && draft < remote_verify &&
+        remote_verify < container && container < promote )); then
+  echo 'release build, verification, draft upload, remote verification, and promotion are out of order' >&2
   exit 1
 fi
+[[ $(grep -Fc 'args: release --skip=publish --clean' "$workflow") == 1 ]] || {
+  echo 'release artifacts must be built exactly once before publication' >&2
+  exit 1
+}
+if grep -Eq 'args: release --clean' "$workflow"; then
+  echo 'release workflow must not rebuild artifacts while publishing' >&2
+  exit 1
+fi
+grep -Fq 'draft: true' "$workflow"
+grep -Fq 'overwrite_files: true' "$workflow"
+grep -Fq 'gh release edit "$RELEASE_TAG" --draft=false' "$workflow"
+grep -Fq 'scripts/check-release-channel.sh' "$workflow"
 
-echo 'release publication ordering contract passed'
+echo 'single-build draft release publication contract passed'
