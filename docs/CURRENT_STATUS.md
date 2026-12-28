@@ -25,8 +25,8 @@ still queued or pending; none is merged. Main-head CodeQL
 and Documentation
 [52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
 passed. Main CI integration
-[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669),
-the six-host install matrix
+[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669)
+passed, including Go tests, sharded race tests, and UI E2E. The six-host install matrix
 [52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969),
 the quota run
 [52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641),
