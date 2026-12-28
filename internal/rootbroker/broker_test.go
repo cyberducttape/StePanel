@@ -14,6 +14,7 @@ import (
 
 	"github.com/cyberducttape/StePanel/internal/operations"
 	"github.com/cyberducttape/StePanel/internal/siteidentity"
+	"github.com/cyberducttape/StePanel/internal/sitelayout"
 	"golang.org/x/crypto/ssh"
 	_ "modernc.org/sqlite"
 )
@@ -24,6 +25,9 @@ func TestBrokerRejectsMissingAndStaleFencingTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if _, err := db.Exec(sitelayout.Schema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`CREATE TABLE resource_locks (resource_key TEXT PRIMARY KEY, owner_id TEXT NOT NULL, lease_until INTEGER NOT NULL, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +50,21 @@ func TestBrokerRejectsMissingAndStaleFencingTokens(t *testing.T) {
 	reconcile := &Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending", Site: "demo", Name: "nightly"}}
 	if response, err := broker.Execute(context.Background(), reconcile); err != nil || response.OK || !strings.Contains(response.Error, "fencing token required") {
 		t.Fatalf("unfenced scoped task reconciliation response = %#v, error = %v", response, err)
+	}
+	fakeAppctl := filepath.Join(t.TempDir(), "appctl")
+	if err := os.WriteFile(fakeAppctl, []byte("#!/bin/sh\n[ \"$#\" -eq 3 ] && [ \"$1\" = task-reconcile-pending ] && [ \"$2\" = demo ] && [ \"$3\" = nightly ] || exit 9\nprintf recovered\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	broker.appctlPath = fakeAppctl
+	if _, err := db.Exec(`UPDATE resource_locks SET owner_id = ?, generation = ? WHERE resource_key = ?`, "actor-a", 3, "site:demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO resource_locks(resource_key, owner_id, lease_until, generation, acquired_at) VALUES (?, ?, ?, ?, ?)`, "demo", "actor-a", time.Now().Add(time.Minute).UnixNano(), 1, time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	reconcile.Fencing = []operations.FencingToken{{ResourceKey: "demo", OwnerID: "actor-a", Generation: 1}}
+	if response, err := broker.Execute(context.Background(), reconcile); err != nil || !response.OK {
+		t.Fatalf("fenced scoped task reconciliation response = %#v, error = %v", response, err)
 	}
 	inventory := &Request{RequestType: "task", Task: &TaskRequest{Action: "pending-list"}}
 	if requestRequiresFencing(inventory) {
