@@ -1794,28 +1794,27 @@ EOF
       echo 'could not make staged scheduled task units durable; existing units were left unchanged' >&2
       exit 1
     fi
-    # Publish the immutable generation artifacts first. Existing loaded units
-    # still reference their prior generation; an interruption before timer
-    # disable can leave only unused generation files, never a changed script
-    # behind a live timer. After disable, the durable publication marker and
-    # control-plane pending task drive recovery until activation is verified.
+    # Validate the staged units before recording publication intent. The
+    # durable journal must exist before either immutable generation artifact
+    # reaches its final name, so recovery can remove a partial pair after any
+    # crash between the two renames.
     [[ ! -e $script && ! -L $script && ! -e $notify_env && ! -L $notify_env ]] || {
       echo 'scheduled task generation path already exists; existing artifacts were preserved' >&2
       exit 1
     }
-    if ! sync -- "$staged" "$notify_staged" ||
-       ! mv -f -- "$staged" "$script" ||
-       ! mv -f -- "$notify_staged" "$notify_env" ||
-       ! sync -- "$task_root"; then
-      echo 'could not durably publish scheduled task generation artifacts; existing units were left unchanged' >&2
-      exit 1
-    fi
     if ! systemd-analyze verify "$staged_unit" "$staged_timer"; then
       echo 'staged scheduled task units failed systemd validation; existing units were left unchanged' >&2
       exit 1
     fi
     if ! task_publication_pending "$task_root" "$name" "$task_generation"; then
       echo 'could not persist scheduled task generation journal; existing units were left unchanged' >&2
+      exit 1
+    fi
+    if ! sync -- "$staged" "$notify_staged" ||
+       ! mv -f -- "$staged" "$script" ||
+       ! mv -f -- "$notify_staged" "$notify_env" ||
+       ! sync -- "$task_root"; then
+      echo 'could not durably publish scheduled task generation artifacts; existing units were left unchanged' >&2
       exit 1
     fi
     # A host crash between the service and timer renames must not pair the new

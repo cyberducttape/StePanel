@@ -15,6 +15,8 @@ line_of() {
 
 validate=$(line_of 'systemd-analyze verify "$staged_unit" "$staged_timer"')
 journal=$(line_of 'task_publication_pending "$task_root" "$name" "$task_generation"')
+script_generation=$(line_of 'mv -f -- "$staged" "$script"')
+notify_generation=$(line_of 'mv -f -- "$notify_staged" "$notify_env"')
 disable=$(line_of 'if ! disable_task_timer "$site" "$name"; then')
 disable_journal=$(line_of 'if ! task_disable_pending "$task_root" "$name"; then')
 service=$(line_of 'mv -f "$staged_unit" "/etc/systemd/system/$unit"')
@@ -23,9 +25,10 @@ durable=$(line_of 'sync -- "$task_systemd_unit_dir"')
 reload=$(line_of 'systemctl daemon-reload')
 activate=$(line_of 'if [[ $enabled == 1 ]]; then')
 
-if ! (( validate < journal && journal < disable && disable < disable_journal && disable_journal < service &&
+if ! (( validate < journal && journal < script_generation && script_generation < notify_generation &&
+        notify_generation < disable && disable < disable_journal && disable_journal < service &&
         service < timer && timer < durable && durable < reload && reload < activate )); then
-  echo 'task-apply must validate staged units, journal generation cleanup, disable and journal the timer, publish both files durably, reload systemd, then activate desired state' >&2
+  echo 'task-apply must validate staged units, journal before publishing either generation artifact, disable and journal the timer, publish both unit files durably, reload systemd, then activate desired state' >&2
   exit 1
 fi
 
