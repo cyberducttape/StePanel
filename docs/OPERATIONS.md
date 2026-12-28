@@ -332,6 +332,14 @@ handles at most 32 pending disables. If more remain, readiness stays degraded
 and the next reconciliation pass continues the backlog; check `/readyz` for the
 affected task and systemd diagnostics before intervening manually.
 
+Scheduled-task updates stage and validate replacement systemd units before
+publication. A root-only generation journal records the exact script and
+notification files involved in an interrupted update. Recovery removes only
+those unreferenced generation files; if the published service unit references
+the generation, recovery preserves it and reconciles the timer from the saved
+task definition. A foreign or malformed journal is retained for operator
+review rather than treated as disposable temporary state.
+
 Dead-letter jobs intentionally keep readiness failed until reviewed. After
 ordinary job cleanup does not prune unresolved dead-letter records, even after
 the normal completed-job retention period; the record survives a panel restart

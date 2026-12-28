@@ -102,10 +102,57 @@ task_state_dir() { printf '%s/%s' "$task_state_root" "$1"; }
 task_systemd_unit_dir=/etc/systemd/system
 task_unit_name() { printf 'stepanel-task-%s-%s.service' "$1" "$2"; }
 cleanup_task_publication_staging() {
-  local site=$1 name=$2 task_root=$3 candidate owner
+  local site=$1 name=$2 task_root=$3 candidate owner mode generation marker service_file
   local service="stepanel-task-${site}-${name}.service"
   local timer="stepanel-task-${site}-${name}.timer"
-  local candidates=("$task_root"/.stepanel-task.* "$task_root"/.stepanel-task-env.*)
+  marker="$task_root/$name.publish-pending"
+  if [[ -e $marker || -L $marker ]]; then
+    [[ -f $marker && ! -L $marker ]] || {
+      echo "unsafe scheduled-task publication journal; preserved: $marker" >&2
+      return 1
+    }
+    owner=$(stat -c '%u' -- "$marker") || return 1
+    mode=$(stat -c '%a' -- "$marker") || return 1
+    [[ $owner == 0 && $mode =~ ^[0-7]{3,4}$ && $(( 8#$mode & 077 )) == 0 ]] || {
+      echo "scheduled-task publication journal has unsafe ownership or permissions; preserved: $marker" >&2
+      return 1
+    }
+    generation=$(<"$marker") || return 1
+    [[ $generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || {
+      echo "scheduled-task publication journal is malformed; preserved: $marker" >&2
+      return 1
+    }
+    service_file="$task_systemd_unit_dir/$service"
+    if [[ -e $service_file || -L $service_file ]]; then
+      [[ -f $service_file && ! -L $service_file ]] &&
+        unit_owned "$service_file" "StePanel scheduled task $site/$name" || {
+          echo "scheduled-task service ownership is unclear; preserving publication journal $marker" >&2
+          return 1
+        }
+    fi
+    if [[ ! -f $service_file || -L $service_file ]] ||
+       ! grep -Fq -- "$task_root/$name.$generation.sh" "$service_file"; then
+      for candidate in "$task_root/$name.$generation.sh" "$task_root/$name.$generation.env"; do
+        [[ -e $candidate || -L $candidate ]] || continue
+        [[ -f $candidate && ! -L $candidate ]] || {
+          echo "unsafe scheduled-task generation remnant; preserved: $candidate" >&2
+          return 1
+        }
+        owner=$(stat -c '%u' -- "$candidate") || return 1
+        [[ $owner == 0 ]] || {
+          echo "scheduled-task generation remnant is not root-owned; preserved: $candidate" >&2
+          return 1
+        }
+        rm -f -- "$candidate" || return 1
+      done
+    fi
+    rm -f -- "$marker" && sync -- "$task_root" || {
+      echo "could not clear scheduled-task publication journal: $marker" >&2
+      return 1
+    }
+  fi
+  local candidates=("$task_root"/.stepanel-task.* "$task_root"/.stepanel-task-env.*
+    "$task_root/.$name.publish-pending."*)
   for candidate in "${candidates[@]}"; do
     [[ -e $candidate || -L $candidate ]] || continue
     [[ -f $candidate && ! -L $candidate ]] || {
@@ -141,6 +188,26 @@ cleanup_task_publication_staging() {
     [[ $owner == 0 ]] || { echo "scheduled-task timer staging remnant is not root-owned; preserved: $candidate" >&2; return 1; }
     rm -f -- "$candidate" || return 1
   done
+}
+task_publication_pending() {
+  local task_root=$1 name=$2 generation=$3 staged marker="$1/$2.publish-pending"
+  [[ $generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || return 1
+  staged=$(mktemp "$task_root/.$name.publish-pending.XXXXXX") || return 1
+  if ! printf '%s\n' "$generation" > "$staged" ||
+     ! chmod 0600 "$staged" || ! chown root:root "$staged" ||
+     ! sync -- "$staged" || ! mv -f -- "$staged" "$marker" ||
+     ! sync -- "$task_root"; then
+    rm -f -- "$staged"
+    return 1
+  fi
+}
+task_publication_complete() {
+  local task_root=$1 name=$2 marker="$1/$2.publish-pending"
+  [[ ! -e $marker && ! -L $marker ]] && return 0
+  rm -f -- "$marker" && sync -- "$task_root" || {
+    echo "scheduled task is active, but its publication journal could not be cleared: $marker" >&2
+    return 1
+  }
 }
 task_disable_pending() {
   local task_root=$1 name=$2 staged
@@ -1639,7 +1706,11 @@ EOF
       echo 'task calendar is invalid or runs more frequently than its minimum interval' >&2
       exit 1
     fi
-    root=$public_root; task_root="/var/lib/stepanel/tasks/$site"; install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root"
+    root=$public_root; task_root="/var/lib/stepanel/tasks/$site"
+    install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root" || {
+      echo "could not prepare scheduled-task state directory $task_root" >&2
+      exit 1
+    }
     cleanup_task_publication_staging "$site" "$name" "$task_root" || {
       echo 'could not safely clean verified scheduled-task publication remnants' >&2
       exit 1
@@ -1648,28 +1719,44 @@ EOF
     trap '[[ -z $staged ]] || rm -f -- "$staged"; [[ -z $notify_staged ]] || rm -f -- "$notify_staged"; [[ -z $staged_unit ]] || rm -f -- "$staged_unit"; [[ -z $staged_timer ]] || rm -f -- "$staged_timer"' EXIT
     task_generation="$(date +%s%N)-$RANDOM"
     [[ $task_generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || { echo 'could not create a safe scheduled task generation' >&2; exit 1; }
-    script="$task_root/$name.$task_generation.sh"; staged=$(mktemp "$task_root/.stepanel-task.XXXXXX")
-    notify_env="$task_root/$name.$task_generation.env"; notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX")
+    script="$task_root/$name.$task_generation.sh"
+    staged=$(mktemp "$task_root/.stepanel-task.XXXXXX") || { echo 'could not stage scheduled task script' >&2; exit 1; }
+    notify_env="$task_root/$name.$task_generation.env"
+    notify_staged=$(mktemp "$task_root/.stepanel-task-env.XXXXXX") || { echo 'could not stage scheduled task notification configuration' >&2; exit 1; }
     unit="stepanel-task-${site}-${name}.service"; timer="stepanel-task-${site}-${name}.timer"
-    staged_unit=$(mktemp "/etc/systemd/system/${unit%.service}.XXXXXX.service")
-    staged_timer=$(mktemp "/etc/systemd/system/${timer%.timer}.XXXXXX.timer")
-    if [[ -n $webhook ]]; then printf 'STEPANEL_TASK_WEBHOOK_URL=%s\n' "$webhook" > "$notify_staged"; fi
-    chmod 0600 "$notify_staged"; chown root:root "$notify_staged"
+    staged_unit=$(mktemp "/etc/systemd/system/${unit%.service}.XXXXXX.service") || { echo 'could not stage scheduled-task service unit' >&2; exit 1; }
+    staged_timer=$(mktemp "/etc/systemd/system/${timer%.timer}.XXXXXX.timer") || { echo 'could not stage scheduled-task timer unit' >&2; exit 1; }
+    if [[ -n $webhook ]] && ! printf 'STEPANEL_TASK_WEBHOOK_URL=%s\n' "$webhook" > "$notify_staged"; then
+      echo 'could not stage scheduled-task notification configuration' >&2
+      exit 1
+    fi
+    if ! chmod 0600 "$notify_staged" || ! chown root:root "$notify_staged"; then
+      echo 'could not secure scheduled-task notification configuration' >&2
+      exit 1
+    fi
     # Decode base64 command (supports both padded and unpadded variants)
     decoded_command=$(printf '%s' "$command_b64" | base64 -d)
     # %q quotes the whole decoded command as a single shell word, so
     # `bash -lc` receives it as ONE argument (its command string) rather than
     # splitting on whitespace into $0/$1/... positional parameters.
-    { printf '#!/usr/bin/env bash\nset -Eeuo pipefail\ncd %q\n' "$root"; printf 'exec /bin/bash -lc %q\n' "$decoded_command"; } > "$staged"
-    chown root:root "$staged"; chmod 0755 "$staged"
+    if ! { printf '#!/usr/bin/env bash\nset -Eeuo pipefail\ncd %q\n' "$root"; printf 'exec /bin/bash -lc %q\n' "$decoded_command"; } > "$staged"; then
+      echo 'could not write scheduled-task script staging file' >&2
+      exit 1
+    fi
+    if ! chown root:root "$staged" || ! chmod 0755 "$staged"; then
+      echo 'could not secure scheduled-task script staging file' >&2
+      exit 1
+    fi
     claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
-    # Checked again under the systemd lock: two sites whose names collide
-    # could both have passed the check above before either published.
+    # Check under the systemd lock: two sites whose names collide could both
+    # have passed the early check above before either published. Release the
+    # global lock while rendering and validating the staged unit files.
     systemd_lock
     if ! claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || ! claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; then
       systemd_unlock; exit 1
     fi
+    systemd_unlock
     tenant_egress=$(tenant_egress_policy)
     cat > "$staged_unit" <<EOF
 [Unit]
@@ -1720,37 +1807,88 @@ Unit=$unit
 [Install]
 WantedBy=timers.target
 EOF
-    chmod 0644 "$staged_unit" "$staged_timer"; chown root:root "$staged_unit" "$staged_timer"
-    # Publish the immutable generation artifacts first. Existing loaded units
-    # still reference their prior generation; an interrupted publication can
-    # leave only an unused generation, never a changed script behind a live
-    # timer. The durable desired task remains pending until this command and
-    # the control-plane save complete.
+    if ! chmod 0644 "$staged_unit" "$staged_timer" || ! chown root:root "$staged_unit" "$staged_timer"; then
+      echo 'could not secure staged scheduled-task unit files' >&2
+      exit 1
+    fi
+    if ! sync -- "$staged_unit" "$staged_timer"; then
+      echo 'could not make staged scheduled task units durable; existing units were left unchanged' >&2
+      exit 1
+    fi
+    # Validate the staged units before recording publication intent. The
+    # durable journal must exist before either immutable generation artifact
+    # reaches its final name, so recovery can remove a partial pair after any
+    # crash between the two renames.
     [[ ! -e $script && ! -L $script && ! -e $notify_env && ! -L $notify_env ]] || {
-      systemd_unlock
       echo 'scheduled task generation path already exists; existing artifacts were preserved' >&2
       exit 1
     }
-    mv -f -- "$staged" "$script"
-    mv -f -- "$notify_staged" "$notify_env"
     if ! systemd-analyze verify "$staged_unit" "$staged_timer"; then
-      systemd_unlock
       echo 'staged scheduled task units failed systemd validation; existing units were left unchanged' >&2
+      exit 1
+    fi
+    if ! task_publication_pending "$task_root" "$name" "$task_generation"; then
+      echo 'could not persist scheduled task generation journal; existing units were left unchanged' >&2
+      exit 1
+    fi
+    if ! sync -- "$staged" "$notify_staged" ||
+       ! mv -f -- "$staged" "$script" ||
+       ! mv -f -- "$notify_staged" "$notify_env" ||
+       ! sync -- "$task_root"; then
+      echo 'could not durably publish scheduled task generation artifacts; existing units were left unchanged' >&2
+      exit 1
+    fi
+    # A host crash between the service and timer renames must not pair the new
+    # service with an old calendar. Stop and disable the existing timer first;
+    # persist a disable journal before either stable unit path is replaced.
+    # The control-plane task definition was saved as pending before this helper
+    # was called, so startup reconciliation will publish and enable the new
+    # generation after an interruption.
+    if ! disable_task_timer "$site" "$name"; then
+      echo 'could not safely pause the scheduled task timer before publication; its unit files were left unchanged' >&2
+      exit 1
+    fi
+    if ! task_disable_pending "$task_root" "$name"; then
+      echo 'could not persist scheduled task publication intent; its unit files were left unchanged' >&2
+      exit 1
+    fi
+    systemd_lock
+    if ! claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || ! claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; then
+      systemd_unlock
+      echo 'scheduled task unit ownership changed before publication; timer remains disabled for reconciliation' >&2
       exit 1
     fi
     # Each published file is complete and validated before it becomes visible
     # at its final systemd path. A killed writer can therefore leave an old
     # unit or a complete new unit, never a truncated unit that looks foreign.
-    mv -f "$staged_unit" "/etc/systemd/system/$unit"
-    mv -f "$staged_timer" "/etc/systemd/system/$timer"
+    if ! mv -f -- "$staged_unit" "/etc/systemd/system/$unit"; then
+      systemd_unlock
+      echo 'could not publish scheduled-task service unit; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
+    if ! mv -f -- "$staged_timer" "/etc/systemd/system/$timer"; then
+      systemd_unlock
+      echo 'could not publish scheduled-task timer unit; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
+    if ! sync -- "$task_systemd_unit_dir"; then
+      systemd_unlock
+      echo 'scheduled task units were published, but directory durability is unconfirmed; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
     trap - EXIT
-    systemctl daemon-reload
+    if ! systemctl daemon-reload; then
+      systemd_unlock
+      echo 'systemd could not reload the published scheduled-task units; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
     systemd_unlock
     if [[ $enabled == 1 ]]; then
       enable_task_timer "$site" "$name"
     else
       disable_task_timer "$site" "$name"
-    fi ;;
+    fi
+    task_publication_complete "$task_root" "$name" ;;
   task-validate)
     (( $# == 4 )) || { echo 'usage: stepanel-appctl task-validate SITE ON_CALENDAR MIN_INTERVAL' >&2; exit 64; }
     minimum=$4
@@ -1892,6 +2030,7 @@ EOF
       "/var/lib/stepanel/tasks/$site/$name.sh" "/var/lib/stepanel/tasks/$site/$name.env"
       "/var/lib/stepanel/tasks/$site/$name.history.tsv" "/var/lib/stepanel/tasks/$site/$name.started"
       "/var/lib/stepanel/tasks/$site/$name.auto-disabled" "/var/lib/stepanel/tasks/$site/.$name.history.lock"
+      "/var/lib/stepanel/tasks/$site/$name.publish-pending"
       "$site_private/.stepanel-tasks/$name.sh"
     )
     for task_generation_artifact in "$task_root/$name".*.sh "$task_root/$name".*.env; do
