@@ -113,6 +113,7 @@ for required_binary in stepanel stepanel-root stepanelctl; do
 done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
+. "$ROOT_DIR/deploy/lib/install-apache-selinux.sh"
 # shellcheck source=deploy/lib/install-apt.sh
 . "$ROOT_DIR/deploy/lib/install-apt.sh"
 . "$ROOT_DIR/deploy/lib/install-setup-user.sh"
@@ -1931,6 +1932,9 @@ if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     SELINUX_CONFIGURATION_STARTED=1
   fi
   command -v semanage >/dev/null 2>&1 || { echo 'semanage is required to configure SELinux labels for placed-site document roots' >&2; exit 1; }
+  if [[ "$WEB_SERVER" == "apache" && "$PKG" != "apt" ]]; then
+    install_apache_config_selinux_labels || exit 1
+  fi
   if command -v restorecon >/dev/null 2>&1; then
     restorecon_paths=(/opt/stepanel /var/lib/ste-panel /var/lib/stepanel /var/lib/stepanel/recovery /var/lib/stepanel-privileged /var/backups/stepanel /var/www/sites "$PROXY_ROOT" "$VHOST_ROOT")
     [[ "$WEB_SERVER" == "apache" ]] && restorecon_paths+=(/etc/httpd/conf.d/stepanel.conf)

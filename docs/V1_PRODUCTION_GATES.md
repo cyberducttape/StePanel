@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-27
+**Last Updated:** 2026-12-28
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -14,20 +14,21 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Hosted stabilization update (2026-12-28 03:51 UTC):** `main` is
-`308aac68`. Its latest CI, CodeQL, and Ubuntu 24.04/Caddy installation smoke
-passed. Apache stabilization PR #178 now includes an explicit SELinux relabel
-and path-permission diagnostic change at `79250bdb`; its required checks and
-replacement KVM run are queued. The preceding Rocky Linux 9 / Apache 500-site
-run [52216277126](https://github.com/cyberducttape/StePanel/actions/runs/52216277126)
-failed during installation, before capacity measurement. Apache remained
-active, but repeated reloads failed because it could not open a newly
-published file under `stepanel-sites` (`Permission denied`). SELinux was
-enforcing and the captured AVC query had no matches, so a bad SELinux label is
-the leading hypothesis, not a confirmed cause. The replacement run is
+**Hosted stabilization update (2026-12-28):** `main` is
+`71f9f228` after scheduled-task publication PR #177 merged. The latest run of
+Apache stabilization PR #178, source `79250bdb`, is
 [52219860658](https://github.com/cyberducttape/StePanel/actions/runs/52219860658).
-The 500-site Apache gate remains open until a same-source installed-host run
-completes successfully and records workload measurements.
+It failed during Rocky Linux 9 installation before capacity measurement.
+Unlike the earlier run, the archived audit evidence now confirms the cause:
+Apache's SELinux AVC records deny reads of generated route files labeled
+`tmp_t`, including both existing `/etc/httpd/conf.d/stepanel-sites/*.conf`
+files. The PR's `restorecon` calls do not correct those files because there is
+no persistent `semanage fcontext` mapping for StePanel's custom Apache config
+directories. The PR now registers `httpd_config_t` mappings for the site and
+proxy directories and relabels them with a fail-closed contract test. A fresh
+enforcing-mode KVM install is still required before the Apache gate can close.
+The failed run did not reach the 500-site workload. The capacity and delayed
+Apache-exit gates remain open.
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
 `26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
