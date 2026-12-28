@@ -268,7 +268,7 @@ jobs:
           apt_idle=0
           for _ in $(seq 1 120); do
             if timeout --foreground 20s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
-              'sudo systemctl is-active --quiet apt-daily.service; daily=$?; sudo systemctl is-active --quiet apt-daily-upgrade.service; upgrade=$?; ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && (( daily != 0 && upgrade != 0 ))'; then
+              'sudo systemctl is-active --quiet apt-daily.service; daily=$?; sudo systemctl is-active --quiet apt-daily-upgrade.service; upgrade=$?; ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && ! pgrep -af "^/usr/bin/python3 /usr/bin/unattended-upgrade($| )" >/dev/null && (( daily != 0 && upgrade != 0 ))'; then
               apt_idle=1
               break
             fi
