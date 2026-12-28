@@ -61,8 +61,8 @@ Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
 Open auto-merge PRs are #192 (this gate snapshot) and #195 (runtime application
 activation reconciliation). PRs #193 and #194 are merged. PR #195 was rebased
-onto `835454cc` and its required checks are running. PR #192 is behind main and
-needs an update before it can merge. Production remains **NO-GO** pending the exact-source
+onto `835454cc` and its required checks are queued or running. PR #192 is
+up-to-date with main; its required checks are queued or running. Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS workflow failure
