@@ -102,9 +102,55 @@ task_state_dir() { printf '%s/%s' "$task_state_root" "$1"; }
 task_systemd_unit_dir=/etc/systemd/system
 task_unit_name() { printf 'stepanel-task-%s-%s.service' "$1" "$2"; }
 cleanup_task_publication_staging() {
-  local site=$1 name=$2 task_root=$3 candidate owner
+  local site=$1 name=$2 task_root=$3 candidate owner mode generation marker service_file
   local service="stepanel-task-${site}-${name}.service"
   local timer="stepanel-task-${site}-${name}.timer"
+  marker="$task_root/$name.publish-pending"
+  if [[ -e $marker || -L $marker ]]; then
+    [[ -f $marker && ! -L $marker ]] || {
+      echo "unsafe scheduled-task publication journal; preserved: $marker" >&2
+      return 1
+    }
+    owner=$(stat -c '%u' -- "$marker") || return 1
+    mode=$(stat -c '%a' -- "$marker") || return 1
+    [[ $owner == 0 && $mode =~ ^[0-7]{3,4}$ && $(( 8#$mode & 077 )) == 0 ]] || {
+      echo "scheduled-task publication journal has unsafe ownership or permissions; preserved: $marker" >&2
+      return 1
+    }
+    generation=$(<"$marker") || return 1
+    [[ $generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || {
+      echo "scheduled-task publication journal is malformed; preserved: $marker" >&2
+      return 1
+    }
+    service_file="$task_systemd_unit_dir/$service"
+    if [[ -e $service_file || -L $service_file ]]; then
+      [[ -f $service_file && ! -L $service_file ]] &&
+        unit_owned "$service_file" "StePanel scheduled task $site/$name" || {
+          echo "scheduled-task service ownership is unclear; preserving publication journal $marker" >&2
+          return 1
+        }
+    fi
+    if [[ ! -f $service_file || -L $service_file ]] ||
+       ! grep -Fq -- "$task_root/$name.$generation.sh" "$service_file"; then
+      for candidate in "$task_root/$name.$generation.sh" "$task_root/$name.$generation.env"; do
+        [[ -e $candidate || -L $candidate ]] || continue
+        [[ -f $candidate && ! -L $candidate ]] || {
+          echo "unsafe scheduled-task generation remnant; preserved: $candidate" >&2
+          return 1
+        }
+        owner=$(stat -c '%u' -- "$candidate") || return 1
+        [[ $owner == 0 ]] || {
+          echo "scheduled-task generation remnant is not root-owned; preserved: $candidate" >&2
+          return 1
+        }
+        rm -f -- "$candidate" || return 1
+      done
+    fi
+    rm -f -- "$marker" && sync -- "$task_root" || {
+      echo "could not clear scheduled-task publication journal: $marker" >&2
+      return 1
+    }
+  fi
   local candidates=("$task_root"/.stepanel-task.* "$task_root"/.stepanel-task-env.*)
   for candidate in "${candidates[@]}"; do
     [[ -e $candidate || -L $candidate ]] || continue
@@ -141,6 +187,26 @@ cleanup_task_publication_staging() {
     [[ $owner == 0 ]] || { echo "scheduled-task timer staging remnant is not root-owned; preserved: $candidate" >&2; return 1; }
     rm -f -- "$candidate" || return 1
   done
+}
+task_publication_pending() {
+  local task_root=$1 name=$2 generation=$3 staged marker="$1/$2.publish-pending"
+  [[ $generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || return 1
+  staged=$(mktemp "$task_root/.$name.publish-pending.XXXXXX") || return 1
+  if ! printf '%s\n' "$generation" > "$staged" ||
+     ! chmod 0600 "$staged" || ! chown root:root "$staged" ||
+     ! sync -- "$staged" || ! mv -f -- "$staged" "$marker" ||
+     ! sync -- "$task_root"; then
+    rm -f -- "$staged"
+    return 1
+  fi
+}
+task_publication_complete() {
+  local task_root=$1 name=$2 marker="$1/$2.publish-pending"
+  [[ ! -e $marker && ! -L $marker ]] && return 0
+  rm -f -- "$marker" && sync -- "$task_root" || {
+    echo "scheduled task is active, but its publication journal could not be cleared: $marker" >&2
+    return 1
+  }
 }
 task_disable_pending() {
   local task_root=$1 name=$2 staged
@@ -1747,6 +1813,10 @@ EOF
       echo 'staged scheduled task units failed systemd validation; existing units were left unchanged' >&2
       exit 1
     fi
+    if ! task_publication_pending "$task_root" "$name" "$task_generation"; then
+      echo 'could not persist scheduled task generation journal; existing units were left unchanged' >&2
+      exit 1
+    fi
     # A host crash between the service and timer renames must not pair the new
     # service with an old calendar. Stop and disable the existing timer first;
     # persist a disable journal before either stable unit path is replaced.
@@ -1784,7 +1854,8 @@ EOF
       enable_task_timer "$site" "$name"
     else
       disable_task_timer "$site" "$name"
-    fi ;;
+    fi
+    task_publication_complete "$task_root" "$name" ;;
   task-validate)
     (( $# == 4 )) || { echo 'usage: stepanel-appctl task-validate SITE ON_CALENDAR MIN_INTERVAL' >&2; exit 64; }
     minimum=$4
@@ -1926,6 +1997,7 @@ EOF
       "/var/lib/stepanel/tasks/$site/$name.sh" "/var/lib/stepanel/tasks/$site/$name.env"
       "/var/lib/stepanel/tasks/$site/$name.history.tsv" "/var/lib/stepanel/tasks/$site/$name.started"
       "/var/lib/stepanel/tasks/$site/$name.auto-disabled" "/var/lib/stepanel/tasks/$site/.$name.history.lock"
+      "/var/lib/stepanel/tasks/$site/$name.publish-pending"
       "$site_private/.stepanel-tasks/$name.sh"
     )
     for task_generation_artifact in "$task_root/$name".*.sh "$task_root/$name".*.env; do

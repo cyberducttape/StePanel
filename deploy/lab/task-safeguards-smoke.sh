@@ -49,6 +49,9 @@ case $phase in
       if [[ $phase == disable-intent && $count == 1 ]] || [[ $phase == journal && $count == 2 ]]; then matched=1; fi
     fi
     ;;
+  publication-intent)
+    [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".publish-pending ]] && matched=1
+    ;;
   service) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_UNIT" ]]; then matched=1; fi ;;
   timer) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_TIMER" ]]; then matched=1; fi ;;
 esac
@@ -69,6 +72,9 @@ for path in "$@"; do
     generation-sync)
       [[ $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/.stepanel-task.* ||
          $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/.stepanel-task-env.* ]] && matched=1
+      ;;
+    publication-intent-sync)
+      [[ $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/."$STEPANEL_TEST_NAME".publish-pending.* ]] && matched=1
       ;;
     task-root-sync)
       [[ $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE" ]] && matched=1
@@ -132,13 +138,14 @@ notify_generation=$(sed -n "s#^ExecStopPost=.*task-notify $site $task_site_user 
 [[ $notify_generation =~ ^[0-9]{1,20}-[0-9]+$ && -f "/var/lib/stepanel/tasks/$site/$name.$notify_generation.env" ]]
 apply_task dHJ1ZQ==
 
-for phase in units-stage-sync generation-sync script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
+for phase in units-stage-sync generation-sync publication-intent-sync publication-intent script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
   # Start each attempt from a live enabled timer. Before disable is durable,
   # interruption must preserve its old unit pair; after disable starts, the
   # journal must survive until the desired task has been reapplied.
   apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
   old_service_sha=$(sha256sum "/etc/systemd/system/$unit")
   old_timer_sha=$(sha256sum "/etc/systemd/system/$timer")
+  old_generation=''
   if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
     echo "scheduled task publication interruption at $phase was not observed" >&2
     exit 1
@@ -149,6 +156,9 @@ for phase in units-stage-sync generation-sync script task-root-sync notify disab
     echo "scheduled task publication at $phase failed with status $kill_status instead of being SIGKILLed" >&2
     exit 1
   }
+  if [[ -f "/var/lib/stepanel/tasks/$site/$name.publish-pending" ]]; then
+    old_generation=$(<"/var/lib/stepanel/tasks/$site/$name.publish-pending")
+  fi
   [[ ! -e "$STEPANEL_TEST_STATE_DIR/daemon-reloads" ]] || rm -f -- "$STEPANEL_TEST_STATE_DIR/daemon-reloads"
   [[ ! -e "$STEPANEL_TEST_STATE_DIR/journals" ]] || rm -f -- "$STEPANEL_TEST_STATE_DIR/journals"
   if [[ $phase == units-stage-sync || $phase == generation-sync || $phase == script ||
@@ -187,6 +197,14 @@ for phase in units-stage-sync generation-sync script task-root-sync notify disab
     }
   fi
   apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
+  if [[ -n $old_generation && $phase != service && $phase != timer && $phase != unit-dir-sync &&
+        $phase != publication-reload && $phase != enable-link && $phase != enable-reload && $phase != enable-start ]]; then
+    [[ ! -e "/var/lib/stepanel/tasks/$site/$name.$old_generation.sh" &&
+       ! -e "/var/lib/stepanel/tasks/$site/$name.$old_generation.env" ]] || {
+      echo "unreferenced scheduled-task generation survived recovery at $phase" >&2
+      exit 1
+    }
+  fi
   active_script=$(sed -n 's#^ExecStart=.* /bin/bash \(/var/lib/stepanel/tasks/[^ ]*\.sh\)$#\1#p' "/etc/systemd/system/$unit" | head -n 1)
   [[ -f $active_script && ! -L $active_script ]] || {
     echo "scheduled task recovery at $phase did not leave a complete referenced script" >&2

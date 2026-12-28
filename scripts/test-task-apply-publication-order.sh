@@ -14,17 +14,18 @@ line_of() {
 }
 
 validate=$(line_of 'systemd-analyze verify "$staged_unit" "$staged_timer"')
+journal=$(line_of 'task_publication_pending "$task_root" "$name" "$task_generation"')
 disable=$(line_of 'if ! disable_task_timer "$site" "$name"; then')
-journal=$(line_of 'if ! task_disable_pending "$task_root" "$name"; then')
+disable_journal=$(line_of 'if ! task_disable_pending "$task_root" "$name"; then')
 service=$(line_of 'mv -f "$staged_unit" "/etc/systemd/system/$unit"')
 timer=$(line_of 'mv -f "$staged_timer" "/etc/systemd/system/$timer"')
 durable=$(line_of 'sync -- "$task_systemd_unit_dir"')
 reload=$(line_of 'systemctl daemon-reload')
 activate=$(line_of 'if [[ $enabled == 1 ]]; then')
 
-if ! (( validate < disable && disable < journal && journal < service &&
+if ! (( validate < journal && journal < disable && disable < disable_journal && disable_journal < service &&
         service < timer && timer < durable && durable < reload && reload < activate )); then
-  echo 'task-apply must validate staged units, disable and journal the timer, publish both files durably, reload systemd, then activate desired state' >&2
+  echo 'task-apply must validate staged units, journal generation cleanup, disable and journal the timer, publish both files durably, reload systemd, then activate desired state' >&2
   exit 1
 fi
 
@@ -37,7 +38,7 @@ grep -Fq '[[ $kill_status == 137 ]]' "$smoke" || {
   echo 'installed-host task smoke accepts ordinary helper failures as SIGKILL interruptions' >&2
   exit 1
 }
-for phase in units-stage-sync generation-sync script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
+for phase in units-stage-sync generation-sync publication-intent-sync publication-intent script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
   grep -Fq "$phase" "$smoke" || {
     echo "installed-host task smoke is missing the $phase interruption boundary" >&2
     exit 1
@@ -49,6 +50,14 @@ grep -Fq 'timer remained active during interrupted publication at $phase' "$smok
 }
 grep -Fq 'publication interruption at $phase lost its durable reconciliation marker' "$smoke" || {
   echo 'installed-host task smoke does not verify durable recovery after publication interruption' >&2
+  exit 1
+}
+grep -Fq 'task_publication_complete "$task_root" "$name"' "$helper" || {
+  echo 'successful task activation does not clear its durable publication journal' >&2
+  exit 1
+}
+grep -Fq '"/var/lib/stepanel/tasks/$site/$name.publish-pending"' "$helper" || {
+  echo 'task deletion does not include an interrupted publication journal' >&2
   exit 1
 }
 
