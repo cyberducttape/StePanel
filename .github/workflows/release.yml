@@ -21,7 +21,7 @@ jobs:
   release:
     needs: installer-smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,69 +29,33 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
-      - name: Verify tag matches source version
+      - name: Verify tag, source version, and release channel
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           source_version=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' version.go)
           tag_version=${RELEASE_TAG#v}
+          tag_base=${tag_version%%-*}
           test -n "$source_version" || { echo 'version.go does not declare Version' >&2; exit 1; }
-          test "$source_version" = "$tag_version" || {
+          test "$tag_base" = "$source_version" || {
             echo "release tag $RELEASE_TAG does not match version.go ($source_version)" >&2
             exit 1
           }
-          git merge-base --is-ancestor "$GITHUB_SHA" "origin/main" || {
-            echo "release tag must point to a commit already reachable from main" >&2
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo 'release tag must point to a commit already reachable from main' >&2
             exit 1
           }
+          bash scripts/check-release-channel.sh "$RELEASE_TAG"
           make release-check
-      - name: Verify immutable release toolchain pins
-        run: |
-          grep -Eq 'goreleaser/goreleaser-action@[0-9a-f]{40} +# v[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/release.yml
-          ! grep -Eq 'goreleaser/goreleaser-action@(v|main|master)' .github/workflows/release.yml
-          grep -Eq "version: '[v]?[0-9]+\.[0-9]+\.[0-9]+'" .github/workflows/release.yml
-          ! grep -Eq "version: '[^']*~>" .github/workflows/release.yml
-      - name: Build and verify release artifacts before publishing
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      - name: Download the exact artifact set install-tested by the prerequisite job
+        uses: actions/download-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          distribution: goreleaser
-          version: 'v2.17.1'
-          args: release --skip=publish --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Generate exact-source release evidence for preflight
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p dist
-          go run ./cmd/stepanel-evidence --commit "$GITHUB_SHA" > dist/RELEASE_EVIDENCE.md
-          grep -Fq "Source commit: [\`$GITHUB_SHA\`]" dist/RELEASE_EVIDENCE.md || {
-            echo 'release evidence does not match the tagged source commit' >&2
-            exit 1
-          }
-      - name: Generate preflight SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          path: .
-          format: spdx-json
-          output-file: dist/SBOM.spdx.json
-      - name: Verify release artifacts before publishing
-        env:
-          EXPECTED_RELEASE_SHA: ${{ github.sha }}
-        run: bash scripts/verify-release-artifacts.sh dist/
-      - name: Build and publish release artifacts with GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser
-          version: 'v2.17.1'
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: stepanel-release-input-${{ github.sha }}
+          path: dist/
       - name: Generate exact-source release evidence
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p dist
           go run ./cmd/stepanel-evidence --commit "$GITHUB_SHA" > dist/RELEASE_EVIDENCE.md
           grep -Fq "Source commit: [\`$GITHUB_SHA\`]" dist/RELEASE_EVIDENCE.md || {
             echo 'release evidence does not match the tagged source commit' >&2
@@ -103,23 +67,32 @@ jobs:
           path: .
           format: spdx-json
           output-file: dist/SBOM.spdx.json
-      - name: Verify release artifacts
+      - name: Verify the exact artifacts to be uploaded
         env:
           EXPECTED_RELEASE_SHA: ${{ github.sha }}
         run: bash scripts/verify-release-artifacts.sh dist/
-      - name: Attest release provenance
+      - name: Attest exact release artifacts
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: 'dist/*'
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - name: Upload verified artifacts to a draft release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-architecture container
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/SBOM.spdx.json
+            dist/RELEASE_EVIDENCE.md
+      - name: Verify the draft release contains byte-identical verified assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/verify-draft-release-assets.sh dist/ "$RELEASE_TAG"
+      - name: Build and publish the versioned multi-architecture container
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -127,11 +100,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: mode=max
           sbom: true
-          tags: |
-            ghcr.io/cyberducttape/stepanel:${{ github.ref_name }}
-      - name: Attach SBOM to GitHub release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
-        with:
-          files: |
-            dist/SBOM.spdx.json
-            dist/RELEASE_EVIDENCE.md
+          tags: ghcr.io/cyberducttape/stepanel:${{ github.ref_name }}
+      - name: Promote the verified draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release edit "$RELEASE_TAG" --draft=false

@@ -3,6 +3,8 @@ set -eu
 
 bash scripts/test-release-publication-order.sh
 bash scripts/test-release-preflight-workflow.sh
+bash scripts/test-release-channel.sh
+bash scripts/test-verify-draft-release-assets.sh
 
 version=$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' version.go)
 if [ -z "$version" ]; then

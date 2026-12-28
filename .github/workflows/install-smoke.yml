@@ -206,8 +206,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
-          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo 'release_tag must be a stable vMAJOR.MINOR.PATCH tag' >&2
+          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || {
+            echo 'release_tag must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N' >&2
             exit 1
           }
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
@@ -450,6 +450,16 @@ jobs:
       - name: Remove disposable systemd host
         if: always()
         run: timeout --foreground 15s docker rm -f stepanel-install >/dev/null 2>&1 || true
+      - name: Retain the exact install-tested release artifacts
+        if: ${{ inputs.release_tag != '' && success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stepanel-release-input-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
       - name: Upload install diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
