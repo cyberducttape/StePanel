@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 
-sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
+sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
   "$root/deploy/integrations/stepanel-appctl" > "$tmp/functions.sh"
 # shellcheck disable=SC1091
 source "$tmp/functions.sh"
@@ -40,9 +40,11 @@ disable_rc=0
 reload_rc=0
 mock_enabled_state=disabled
 enabled_rc=1
+start_rc=0
 systemctl() {
   case "$1" in
     stop) return "$stop_rc" ;;
+    start) return "$start_rc" ;;
     show) printf '%s\n' "$mock_active_state"; return "$show_rc" ;;
     --no-reload) return "$disable_rc" ;;
     daemon-reload) return "$reload_rc" ;;
@@ -125,6 +127,23 @@ reconcile_pending_task_disables || fail 'pending timer disable did not recover a
 [[ ! -e "$task_state_root/ci/job.disable-pending" ]] || fail 'recovered disable marker was not cleared'
 [[ -f "$task_site_lock_root/ci.lock" ]] || fail 'pending disable recovery did not take the per-site mutation lock'
 pass 'pending timer disable recovers and clears its journal'
+
+enable_units() { [[ $1 == stepanel-task-ci-job.timer ]]; }
+touch "$task_state_root/ci/job.disable-pending"
+unit_owned_result=true
+start_rc=1
+mock_active_state=inactive
+mock_enabled_state=enabled
+enabled_rc=0
+if enable_task_timer ci job; then fail 'failed timer start cleared the old disable journal'; fi
+[[ -f "$task_state_root/ci/job.disable-pending" ]] || fail 'failed timer start lost the old disable journal'
+pass 'failed task enable preserves the prior disable journal'
+
+start_rc=0
+mock_active_state=active
+enable_task_timer ci job || fail 'verified task enable did not clear the stale disable journal'
+[[ ! -e "$task_state_root/ci/job.disable-pending" ]] || fail 'verified task enable retained the stale disable journal'
+pass 'verified task enable supersedes stale disable intent'
 
 touch "$task_state_root/ci/job.disable-pending"
 unit_owned_result=false

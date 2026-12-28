@@ -208,6 +208,46 @@ disable_task_timer() {
     return 1
   }
 }
+enable_task_timer() {
+  local site=$1 name=$2 timer task_root active_state enabled_state rc
+  timer="stepanel-task-$site-$name.timer"
+  task_root=$(task_state_dir "$site")
+  [[ -f "$task_systemd_unit_dir/$timer" && ! -L "$task_systemd_unit_dir/$timer" ]] || {
+    echo "scheduled task timer is missing or unsafe: $task_systemd_unit_dir/$timer" >&2
+    return 1
+  }
+  unit_owned "$task_systemd_unit_dir/$timer" "StePanel scheduled task timer $site/$name" || {
+    echo "scheduled task timer ownership could not be verified; preserving $task_systemd_unit_dir/$timer" >&2
+    return 1
+  }
+  enable_units "$timer" || {
+    echo "could not enable scheduled task timer $timer" >&2
+    return 1
+  }
+  systemctl start "$timer" || {
+    echo "could not start scheduled task timer $timer" >&2
+    return 1
+  }
+  active_state=$(systemctl show "$timer" --property=ActiveState --value) || {
+    echo "could not verify scheduled task timer $timer is active" >&2
+    return 1
+  }
+  [[ $active_state == active ]] || {
+    echo "scheduled task timer $timer remains $active_state after start" >&2
+    return 1
+  }
+  enabled_state=$(systemctl is-enabled "$timer" 2>&1) && rc=0 || rc=$?
+  if (( rc != 0 )) || [[ $enabled_state != enabled ]]; then
+    printf 'scheduled task timer %s did not reach enabled state (state: %s, status: %s)\n' "$timer" "$enabled_state" "$rc" >&2
+    return 1
+  fi
+  # A successful enable is newer desired state than an interrupted disable.
+  # Clear that journal only after systemd confirms both enabled and active.
+  rm -f -- "$task_root/$name.disable-pending" && sync -- "$task_root" || {
+    echo "timer $timer is enabled, but its old disable journal could not be cleared" >&2
+    return 1
+  }
+}
 reconcile_pending_task_disables() {
   local marker owner mode site name site_dir dir_mode root_mode processed=0 failed=0 lock_fd
   if [[ ! -e $task_state_root && ! -L $task_state_root ]]; then return 0; fi
@@ -1670,8 +1710,7 @@ EOF
     systemctl daemon-reload
     systemd_unlock
     if [[ $enabled == 1 ]]; then
-      enable_units "$timer"
-      systemctl start "$timer"
+      enable_task_timer "$site" "$name"
     else
       disable_task_timer "$site" "$name"
     fi ;;
