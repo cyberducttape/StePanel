@@ -254,12 +254,16 @@ func TestApacheReloadChecksAndRestoresServiceLiveness(t *testing.T) {
 	lifecycle := string(mustReadTestFile(t, "deploy/integrations/stepanel-apache-lifecycle.sh"))
 	for _, contract := range []string{
 		"--property=MainPID", "--property=NRestarts", "--property=ActiveState",
-		"systemctl reload \"$apache_service\"", "systemctl start \"$apache_service\"",
+		"systemctl kill --kill-whom=main --signal=SIGUSR1 \"$apache_service\"",
+		"systemctl start \"$apache_service\"",
 		"--max-time 2", "Apache did not return to an active state after reload",
 	} {
 		if !strings.Contains(lifecycle, contract) {
 			t.Errorf("shared Apache lifecycle contract is missing %q", contract)
 		}
+	}
+	if strings.Contains(lifecycle, "systemctl reload \"$apache_service\"") {
+		t.Error("Apache graceful reload must signal the systemd-tracked main process instead of invoking ExecReload")
 	}
 	for _, path := range []string{
 		"deploy/integrations/stepanel-vhostctl",
