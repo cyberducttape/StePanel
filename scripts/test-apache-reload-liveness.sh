@@ -78,6 +78,13 @@ curl() {
   fi
 }
 
+selinuxenabled() { return 0; }
+restorecon() {
+  [[ $1 == -F && $2 == -- && -e $3 && ! -L $3 ]] || return 2
+  restorecon_called=$((restorecon_called + 1))
+}
+restorecon_called=0
+
 sleep() {
   # Keep polling tests deterministic and fast while letting bounded deadlines
   # advance through the same number of observations as a slow real service.
@@ -106,6 +113,11 @@ live_http_status=200
 live_tls_status=200
 EOF
 }
+
+reset_case
+apache_lifecycle_relabel "$state_file" || fail 'SELinux configuration relabel was rejected'
+[[ $restorecon_called == 1 ]] || fail 'new configuration did not receive an explicit restorecon'
+pass 'SELinux-managed Apache configurations are explicitly relabeled after publication'
 
 reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'

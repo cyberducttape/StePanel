@@ -44,9 +44,7 @@ exec 9>/run/lock/stepanel-apache.lock
 flock -x 9
 
 apache_test() {
-  if command -v apachectl >/dev/null 2>&1; then apachectl -t
-  else httpd -t
-  fi
+  apache_lifecycle_config_test
 }
 apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
 [[ -f $apache_lifecycle_file && ! -L $apache_lifecycle_file &&
@@ -140,6 +138,11 @@ case "$action" in
       chmod 0640 "$auth_staged"
       chown "root:$web_group" "$auth_staged"
       mv -f "$auth_staged" "$auth_file"
+      if ! apache_lifecycle_relabel "$auth_file"; then
+        if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi
+        apache_lifecycle_diagnostics 'could not safely label the new Apache authentication file'
+        exit 1
+      fi
     fi
     existed=0
     [[ ! -f $path ]] || { cp -p "$path" "$backup"; existed=1; }
@@ -188,6 +191,14 @@ EOF
     chmod 0644 "$staged"
     chown root:root "$staged"
     mv -f "$staged" "$path"
+    if ! apache_lifecycle_relabel "$path"; then
+      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
+      if [[ $action == apply-auth ]]; then
+        if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi
+      fi
+      apache_lifecycle_diagnostics 'could not safely label the new Apache virtual host configuration'
+      exit 1
+    fi
     if ! apache_test; then
       if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
       if [[ $action == apply-auth ]]; then if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi; fi
@@ -314,6 +325,11 @@ EOF
       chmod 0644 "$staged"
       chown root:root "$staged"
       mv -f "$staged" "$suspended_file"
+      apache_lifecycle_relabel "$suspended_file" || {
+        if (( existed )); then mv -f "$backup" "$suspended_file"; else rm -f "$suspended_file"; fi
+        apache_lifecycle_diagnostics 'could not safely label the Apache suspension configuration'
+        exit 1
+      }
     else
       rm -f "$suspended_file"
     fi

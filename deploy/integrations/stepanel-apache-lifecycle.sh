@@ -14,15 +14,64 @@ apache_lifecycle_value() {
 }
 
 apache_lifecycle_diagnostics() {
-  local reason=${1:-Apache lifecycle operation failed}
+  local reason=${1:-Apache lifecycle operation failed} output denied_path
   printf '%s\n' "$reason" >&2
+  if command -v apachectl >/dev/null 2>&1; then
+    output=$(apachectl -t 2>&1) || {
+      printf 'Apache configuration validation output:\n%s\n' "$output" >&2
+      denied_path=$(sed -n 's/.*Could not open configuration file \(.*\): Permission denied.*/\1/p' <<< "$output" | head -n 1)
+      if [[ -n $denied_path ]]; then
+        if command -v namei >/dev/null 2>&1; then namei -lZ -- "$denied_path" >&2 || true; fi
+        ls -lZ -- "$denied_path" >&2 || true
+        if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
+      fi
+    }
+  elif command -v httpd >/dev/null 2>&1; then
+    output=$(httpd -t 2>&1) || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
+  fi
   systemctl status "$apache_service" --no-pager >&2 || true
   journalctl -u "$apache_service" --no-pager -n 80 >&2 || true
+  if command -v ausearch >/dev/null 2>&1; then
+    ausearch -m AVC,USER_AVC -ts recent -c httpd 2>&1 | tail -n 80 >&2 || true
+  fi
   if command -v dmesg >/dev/null 2>&1; then
     dmesg --ctime 2>&1 | tail -n 80 >&2 || true
   fi
   df -h / /run >&2 || true
   free -h >&2 || true
+}
+
+apache_lifecycle_relabel() {
+  local path=$1
+  [[ -e $path && ! -L $path ]] || { echo "refusing to relabel missing or linked Apache configuration: $path" >&2; return 1; }
+  if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+    command -v restorecon >/dev/null 2>&1 || { echo 'restorecon is required to label Apache configuration on an enforcing SELinux host' >&2; return 1; }
+    restorecon -F -- "$path" || {
+      echo "could not restore the expected SELinux label on Apache configuration: $path" >&2
+      return 1
+    }
+  fi
+}
+
+apache_lifecycle_config_test() {
+  local output
+  if command -v apachectl >/dev/null 2>&1; then
+    if output=$(apachectl -t 2>&1); then printf '%s\n' "$output"; return 0; fi
+  elif command -v httpd >/dev/null 2>&1; then
+    if output=$(httpd -t 2>&1); then printf '%s\n' "$output"; return 0; fi
+  else
+    echo 'neither apachectl nor httpd is available' >&2
+    return 1
+  fi
+  printf '%s\n' "$output" >&2
+  local denied_path
+  denied_path=$(sed -n 's/.*Could not open configuration file \(.*\): Permission denied.*/\1/p' <<< "$output" | head -n 1)
+  if [[ -n $denied_path ]]; then
+    if command -v namei >/dev/null 2>&1; then namei -lZ -- "$denied_path" >&2 || true; fi
+    ls -lZ -- "$denied_path" >&2 || true
+    if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
+  fi
+  return 1
 }
 
 apache_lifecycle_active() {
