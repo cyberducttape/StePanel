@@ -194,6 +194,41 @@ func TestRuntimeReconcilerRecoversPendingAppActivationWithoutRestart(t *testing.
 	}
 }
 
+func TestAppActivationRecoveryContinuesPastDamagedJournal(t *testing.T) {
+	root := t.TempDir()
+	cfg := Config{AppRoot: filepath.Join(root, "apps"), AppCtl: filepath.Join(root, "appctl")}
+	if err := os.MkdirAll(cfg.AppRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.AppCtl, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.AppRoot, ".activation-damaged.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	valid, err := newAppActivationJournalWithBackup(cfg, "demo", filepath.Join(cfg.AppRoot, "demo.json"), nil, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := valid.setState("runtime_applied"); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := recoverAppActivationJournals(cfg, nil, 0)
+	if err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("recovery error = %v, want damaged journal retained as an error", err)
+	}
+	if len(recovered) != 1 || recovered[0] != valid.ID {
+		t.Fatalf("recovered = %v, want valid journal %s despite separate corruption", recovered, valid.ID)
+	}
+	if _, err := os.Stat(valid.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("valid activation journal remains after recovery: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.AppRoot, ".activation-damaged.json")); err != nil {
+		t.Fatalf("damaged journal should remain for operator review: %v", err)
+	}
+}
+
 func TestRecoverAppActivationJournalReconcilesCommittedGeneration(t *testing.T) {
 	root := t.TempDir()
 	cfg := Config{WebRoot: filepath.Join(root, "web"), AppRoot: filepath.Join(root, "apps"), AppCtl: filepath.Join(root, "appctl")}

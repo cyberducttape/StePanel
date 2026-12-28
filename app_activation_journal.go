@@ -112,9 +112,11 @@ func recoverAppActivationJournalsContext(parent context.Context, cfg Config, loc
 		return nil, fmt.Errorf("read application activation journals: %w", err)
 	}
 	var recovered []string
+	var recoveryErrors []error
 	for _, entry := range entries {
 		if err := parent.Err(); err != nil {
-			return recovered, err
+			recoveryErrors = append(recoveryErrors, err)
+			break
 		}
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), ".activation-") || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -122,43 +124,55 @@ func recoverAppActivationJournalsContext(parent context.Context, cfg Config, loc
 		path := filepath.Join(cfg.AppRoot, entry.Name())
 		data, err := readStateFile(path, maxAppActivationJournalBytes)
 		if err != nil {
-			return recovered, err
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("read application activation journal %s: %w", entry.Name(), err))
+			continue
 		}
 		var journal appActivationJournal
-		if err := json.Unmarshal(data, &journal); err != nil || journal.Version < 1 || journal.Version > appActivationJournalVersion || safeUser(journal.Site) == "" || filepath.Clean(journal.ManifestPath) != filepath.Clean(filepath.Join(cfg.AppRoot, journal.Site+".json")) {
-			return recovered, fmt.Errorf("invalid application activation journal %s", entry.Name())
+		if err := json.Unmarshal(data, &journal); err != nil {
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("invalid application activation journal %s: %w", entry.Name(), err))
+			continue
+		}
+		if journal.Version < 1 || journal.Version > appActivationJournalVersion || safeUser(journal.Site) == "" || filepath.Clean(journal.ManifestPath) != filepath.Clean(filepath.Join(cfg.AppRoot, journal.Site+".json")) {
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("invalid application activation journal %s", entry.Name()))
+			continue
 		}
 		if !validAppActivationState(journal.State) {
-			return recovered, fmt.Errorf("application activation journal %s has unknown state %q", entry.Name(), journal.State)
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has unknown state %q", entry.Name(), journal.State))
+			continue
 		}
 		if journal.HadPrevious {
 			var recorded AppManifest
 			if journal.RestoreManifest == nil || json.Unmarshal(journal.Previous, &recorded) != nil || !validAppManifest(cfg, recorded, journal.Site) || recorded != *journal.RestoreManifest {
-				return recovered, fmt.Errorf("application activation journal %s has invalid previous generation", entry.Name())
+				recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has invalid previous generation", entry.Name()))
+				continue
 			}
 		} else if journal.RestoreManifest != nil || len(journal.Previous) != 0 {
-			return recovered, fmt.Errorf("application activation journal %s has inconsistent previous generation", entry.Name())
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has inconsistent previous generation", entry.Name()))
+			continue
 		}
 		if journal.ProxyRollback {
 			var target AppManifest
 			if journal.Version < 4 || journal.RestoreManifest == nil ||
 				json.Unmarshal(journal.TargetManifest, &target) != nil || !validAppManifest(cfg, target, journal.Site) {
-				return recovered, fmt.Errorf("application activation journal %s has an invalid proxy rollback target", entry.Name())
+				recoveryErrors = append(recoveryErrors, fmt.Errorf("application activation journal %s has an invalid proxy rollback target", entry.Name()))
+				continue
 			}
 		}
 		journal.path = path
 		siteCtx, unlock, err := lockAppRecoverySite(parent, lockSite, lockWait, journal.Site)
 		if err != nil {
-			return recovered, fmt.Errorf("lock application %s for activation recovery: %w", journal.Site, err)
+			recoveryErrors = append(recoveryErrors, fmt.Errorf("lock application %s for activation recovery: %w", journal.Site, err))
+			continue
 		}
 		id, err := recoverAppActivationJournal(siteCtx, cfg, &journal)
 		unlock()
 		if err != nil {
-			return recovered, err
+			recoveryErrors = append(recoveryErrors, err)
+			continue
 		}
 		recovered = append(recovered, id)
 	}
-	return recovered, nil
+	return recovered, errors.Join(recoveryErrors...)
 }
 
 // reconcileAppActivations makes durable application activation recovery part
