@@ -8,11 +8,12 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-28 21:06 UTC, `main` is `0b5b0d5b` (PR #193). PR #190 merged
+As of 2026-12-28 21:37 UTC, `main` is `835454cc` (PR #194). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
-deployment/restart overlap coverage. Apache's earlier clean MainPID exit
-under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+deployment/restart overlap coverage; PR #194 fixed recovery of a partially
+normalized site-placement stage after broker interruption. Apache's earlier
+clean MainPID exit under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
 Current-main CI [52378833043](https://github.com/cyberducttape/StePanel/actions/runs/52378833043),
@@ -25,12 +26,14 @@ direct rerun and in the subsequent shell-contract run.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
-has a confirmed Ubuntu/Caddy failure: broker interruption left a valid,
+had a confirmed Ubuntu/Caddy failure: broker interruption left a valid,
 root-owned staged placement record at mode 0660; account recovery rejected
-that safe intermediate mode. PR #194 adds narrowly scoped recovery acceptance
-and a deterministic regression fixture; it is open and required checks are
-running. A fresh install workflow [52384432682](https://github.com/cyberducttape/StePanel/actions/runs/52384432682)
-on `0b5b0d5b` is queued.
+that safe intermediate mode. PR #194 merged after all required test, race,
+UI, analysis, and CodeQL checks passed. The main push smoke
+[52389424497](https://github.com/cyberducttape/StePanel/actions/runs/52389424497)
+on `835454cc` is running Ubuntu/Caddy; the previous six-host run has
+four other hosts passed and two still running, but those do not validate the
+merged fix.
 
 The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
 finished with all eight cases failed. Their logs show post-upgrade reconciliation returning
@@ -50,11 +53,10 @@ remain in progress on `1d068d2e`. These results are not certification of
 
 Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
-Open auto-merge PRs are #192 (this gate snapshot), #194 (partial placement
-recovery), and #195 (runtime application activation reconciliation). PR #193
-is merged. PR #194's test, analysis, UI, and CodeQL checks passed; its race
-check is still running. PR #195's checks are queued or running. PR #192's CI,
-documentation, and CodeQL checks are running. Production remains **NO-GO** pending the exact-source
+Open auto-merge PRs are #192 (this gate snapshot) and #195 (runtime application
+activation reconciliation). PRs #193 and #194 are merged. PR #195 was rebased
+onto `835454cc` and its required checks are running. PR #192 is behind main and
+needs an update before it can merge. Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS failure [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
