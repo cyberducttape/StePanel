@@ -14,20 +14,19 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted stabilization update (2026-12-28 17:07 UTC):** live `main` is
-`b0fb3dd9` (PR #189). PR #189 added separate route preview and apply
+**Current hosted stabilization update (2026-12-28 19:52 UTC):** live `main` is
+`62cc9c85` (PR #191). PR #189 added separate route preview and apply
 measurements and merged after required tests. Its 500-site Rocky/Apache run
 [52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
 failed during route 176. The route helper aborted because systemd reported
 `ActiveState=reloading` during live verification, although Apache remained
 active with the same MainPID, zero restarts, valid configuration, and routes
 through 175 in place. PR #191 adds bounded observation of this normal
-transition and resets the stability window; its focused tests pass locally,
-and the full local `make check`, `make test-race`, and repository
-`production-gate.sh` passed on PR head `41c31811`. Hosted CodeQL passed; CI and
-documentation checks remain pending. The full 500-site Rocky/Apache rerun
-[52350597095](https://github.com/cyberducttape/StePanel/actions/runs/52350597095)
-is queued. The detailed
+transition and resets the stability window. PR #191 merged after its hosted
+test, UI, docs, CodeQL, and race checks passed. Its exact-head 500-site
+Rocky/Apache rerun
+[52363165381](https://github.com/cyberducttape/StePanel/actions/runs/52363165381)
+is running; no 500-site Apache workload result is available yet. The detailed
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 supersedes the prior wording that the current Apache profile was still
 running. No 500-site Apache workload measurement was produced.
@@ -59,32 +58,38 @@ The prior `SC2034` failure in the Apache liveness test fixture was fixed by
 exporting the sourced variable in PR #188; the focused Apache test passed
 locally.
 
-Open stabilization PRs are [#191](https://github.com/cyberducttape/StePanel/pull/191)
-(Apache systemd-directed graceful signal and reload-transition handling; head
-`41c31811`),
-[#190](https://github.com/cyberducttape/StePanel/pull/190) (crash-safe
-scheduled-task publication), and
+PR #191 (Apache systemd-directed graceful signal; head `d60b4c97`) is merged.
+Open stabilization PRs are [#190](https://github.com/cyberducttape/StePanel/pull/190)
+(crash-safe scheduled-task publication; head `95b46c90`),
 [#192](https://github.com/cyberducttape/StePanel/pull/192) (release-gate
-documentation). Auto-merge is enabled, but required checks remain queued or
-pending. Main-head CodeQL
+documentation; head `899ced03`), and
+[#193](https://github.com/cyberducttape/StePanel/pull/193) (Python deployment
+and restart overlap coverage; head `5615e0ba`). Auto-merge is enabled. PR #190
+CodeQL/docs and UI pass; test and race are running. PR #192 test, UI, docs, and
+CodeQL pass and race is running; this update triggers new checks. PR #193
+CodeQL passes, CI is running, and the exact-head six-host install is queued.
+The exact-head KVM capacity run for merged PR #191 is running. Current main
+`62cc9c85` CI, CodeQL, documentation, six-host install, and release-evidence
+workflows are queued.
+Main-head CodeQL
 [52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614)
 and Documentation
 [52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
 passed on the preceding `c732eea4` main head. Its CI integration
 [52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669)
 also passed, including Go tests, sharded race tests, and UI E2E. On current
-main `b0fb3dd9`, CodeQL
-[52336705858](https://github.com/cyberducttape/StePanel/actions/runs/52336705858),
+main `62cc9c85`, CodeQL
+[52372813402](https://github.com/cyberducttape/StePanel/actions/runs/52372813402),
 Documentation
-[52336705795](https://github.com/cyberducttape/StePanel/actions/runs/52336705795),
+[52372813418](https://github.com/cyberducttape/StePanel/actions/runs/52372813418),
 and CI integration
-[52336705825](https://github.com/cyberducttape/StePanel/actions/runs/52336705825)
-are queued. The six-host install matrix
-[52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969),
-the quota run
-[52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641),
-and exact-source release evidence have not completed. Passing results from
-older product-equivalent commits do not close current-head gates.
+[52372813346](https://github.com/cyberducttape/StePanel/actions/runs/52372813346)
+are queued, as are six-host install
+[52372813532](https://github.com/cyberducttape/StePanel/actions/runs/52372813532)
+and exact-source release evidence
+[52372876587](https://github.com/cyberducttape/StePanel/actions/runs/52372876587).
+Passing results from older product-equivalent commits do not close current-head
+gates.
 
 The XFS workflow failure
 [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
@@ -97,12 +102,11 @@ XFS quota product defect. PR #190 adds durable task-publication recovery, but
 its hosted checks and installation smoke remain pending.
 
 The repository production gate and 200-site mixed-load evidence cited below
-were run on earlier product-equivalent code, not `b0fb3dd9`; they do not replace
-current-head hosted CI or installed-host release evidence. Main-head CI
-integration `52312713669`, CodeQL `52312713614`, and Documentation
-`52312713635` passed. Full install, quota, N-1, and exact-source release
-evidence remain incomplete. Local results on a PR branch are reported with
-that PR and must not be treated as merged-main validation.
+were run on earlier product-equivalent code, not `62cc9c85`; they do not replace
+current-head hosted CI or installed-host release evidence. Full install, quota,
+N-1, capacity, external connectivity, and exact-source release evidence remain
+incomplete. Local results on a PR branch are reported with that PR and must not
+be treated as merged-main validation.
 
 The six-host install matrix
 [52254259908](https://github.com/cyberducttape/StePanel/actions/runs/52254259908)
@@ -125,9 +129,9 @@ head evidence and not Apache capacity evidence. The new Apache run
 `52313906070` identified a separate false failure: systemd's transient
 `reloading` state is treated as fatal during route verification. It did not
 show an Apache process exit; the unit stayed active at the same MainPID with
-zero restarts. PR #191 now waits through that state, but hosted regression
-checks and a full scale rerun are pending. The earlier clean exit during a
-graceful reload is still unexplained. Production remains
+zero restarts. PR #191 merged with the reload-state fix after hosted required
+checks passed; its exact-head full scale rerun is now in progress. The earlier
+clean exit during a graceful reload remains unexplained. Production remains
 **NO-GO**. See the [run report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
@@ -449,10 +453,9 @@ open.
   probe treated systemd's transient `reloading` state as an immediate service
   failure. Apache remained active and the prior route set was still present;
   this is a confirmed false-negative in route activation, not evidence of an
-  Apache outage. PR #191 addresses the state handling, with deterministic
-  local coverage; hosted checks and a rerun remain required. Repeat evidence
-  and a complete Apache scale workload are still required before closing this
-  gate.
+  Apache outage. PR #191 is merged with deterministic state-transition
+  coverage. Its exact-head KVM capacity rerun is active; repeat evidence and a
+  complete Apache scale workload are still required before closing this gate.
 - **SP-004, conditional file replacement — mitigated and bounded.** PR #149
   added a final inode/metadata recheck; PR #154 injects an external write at
   that boundary and proves it is rejected. The API documentation explicitly

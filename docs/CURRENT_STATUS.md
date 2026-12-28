@@ -8,7 +8,7 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-28 17:03 UTC, `main` is `b0fb3dd9` (PR #189). PR #189 adds
+As of 2026-12-28 19:52 UTC, `main` is `62cc9c85` (PR #191). PR #189 adds
 separate route preview and apply measurements and merged after its Go, UI,
 docs, CodeQL, and sharded race checks passed. Its 500-site Rocky/Apache
 capacity run
@@ -16,12 +16,12 @@ capacity run
 failed while applying route 176. The panel returned HTTP 503 because the
 Apache probe treated systemd's transient `ActiveState=reloading` as a service
 failure. Apache remained active with the same MainPID, no restart, a valid
-configuration, and prior routes in place. PR #191 now waits through that
-bounded transition and resets route stability observations; local `make
-check`, `make test-race`, and `production-gate.sh` pass on its exact head.
-Hosted CI and documentation checks are pending. The full 500-site Rocky/Apache
-rerun is queued as
-[52350597095](https://github.com/cyberducttape/StePanel/actions/runs/52350597095).
+configuration, and prior routes in place. PR #191 merged after its hosted
+test, UI, docs, CodeQL, and race checks passed. It waits through the bounded
+transition and resets route stability observations. Its exact-head 500-site
+Rocky/Apache rerun is running as
+[52363165381](https://github.com/cyberducttape/StePanel/actions/runs/52363165381);
+no capacity result is available yet.
 See the
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md).
 An earlier candidate run, [52321442394](https://github.com/cyberducttape/StePanel/actions/runs/52321442394),
@@ -36,13 +36,17 @@ and the unit stayed inactive. The reason the original MainPID exited cleanly
 is still unknown. PR #191 avoids that ExecReload path and fails closed if the
 tracked process is gone; see the
 [failure report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
-PR #188's fenced scheduled-task reconciliation remains merged. Open
-stabilization PRs are #191 (Apache systemd-directed graceful signal), #190
-(crash-safe scheduled-task publication), and #192 (release-gate
-documentation). PR #191's latest head is `41c31811`; hosted CodeQL passed,
-while its CI and documentation checks remain pending. PR #190's CodeQL and
-Go analysis passed; its CI and documentation checks remain pending. Neither
-PR has complete required-check evidence yet.
+PR #188's fenced scheduled-task reconciliation and PR #191's Apache
+systemd-directed graceful signal are merged. PR #191 passed test, UI, docs,
+CodeQL, and race checks. The exact-head KVM capacity run
+[52363165381](https://github.com/cyberducttape/StePanel/actions/runs/52363165381)
+is running. PR #190's CodeQL and docs passed; test and race are running, while
+UI passed. PR #192's test, UI, docs, and CodeQL passed and race is running; this
+documentation update triggers a new PR check run. PR #193 adds a Python
+deployment/restart overlap regression; CodeQL passed, CI is running, and the
+exact-head six-host install run
+[52367522297](https://github.com/cyberducttape/StePanel/actions/runs/52367522297)
+is queued. Auto-merge is enabled on the open PRs.
 
 On `c732eea4`, main CI integration
 [52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669),
@@ -62,14 +66,23 @@ are pending. The quota run
 is pending with no jobs. Full install, quota, N-1, capacity, and release gates
 remain open.
 
-For current main `b0fb3dd9`, CI integration
+For prior main `b0fb3dd9`, CI integration
 [52336705825](https://github.com/cyberducttape/StePanel/actions/runs/52336705825),
 CodeQL
 [52336705858](https://github.com/cyberducttape/StePanel/actions/runs/52336705858),
 and Documentation
 [52336705795](https://github.com/cyberducttape/StePanel/actions/runs/52336705795)
-are queued; exact-source release evidence and the six-host install are
-pending. Local `make check` and four-shard `make test-race` passed on
+were queued before PR #191 merged. On current main `62cc9c85`, CI integration
+[52372813346](https://github.com/cyberducttape/StePanel/actions/runs/52372813346),
+CodeQL
+[52372813402](https://github.com/cyberducttape/StePanel/actions/runs/52372813402),
+documentation
+[52372813418](https://github.com/cyberducttape/StePanel/actions/runs/52372813418),
+six-host installation
+[52372813532](https://github.com/cyberducttape/StePanel/actions/runs/52372813532),
+and exact-source release evidence
+[52372876587](https://github.com/cyberducttape/StePanel/actions/runs/52372876587)
+are queued. Local `make check` and four-shard `make test-race` passed on
 `b0fb3dd9` with the pinned Go 1.26.12 toolchain. `make release-check` also
 passes, including the single-build draft publication, artifact byte-check,
 and stable-channel gate contracts. These local checks do not replace hosted
@@ -93,7 +106,7 @@ ms baseline and 147.8 ms during two backups), 3,485 database writes were
 confirmed, and all nine PHP-FPM idle-boundary probes passed. An intentional
 panel and worker restart caused 33 admin/customer probe failures inside its
 restart window; none occurred outside it. This is one older-source Caddy run,
-not current-head certification or Apache evidence. See the
+not current-main certification or Apache evidence. See the
 [reviewed report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
 The repository production gate passed locally on earlier candidate product
