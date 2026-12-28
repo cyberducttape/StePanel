@@ -58,6 +58,18 @@ done
 # Writers back up files only; the database helper reports no databases.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_ROOT/fake-dbctl"
 chmod 0700 "$TEST_ROOT/fake-dbctl"
+# This process runs in a disposable, uninstalled development environment. It
+# has no host systemd units to reconcile, so provide the narrow appctl contract
+# used by startup instead of inheriting LoadConfig's installed-host path.
+cat > "$TEST_ROOT/fake-appctl" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ ${1:-} == task-reconcile-pending && $# == 1 ]] || {
+  echo "unexpected appctl action in mixed-load fixture: $*" >&2
+  exit 64
+}
+EOF
+chmod 0700 "$TEST_ROOT/fake-appctl"
 if curl --fail --silent --max-time 1 "$BASE_URL/livez" >/dev/null 2>&1; then
   echo "refusing to run mixed HTTP load: $BASE_URL is already serving a control plane" >&2
   exit 1
@@ -86,6 +98,7 @@ STEPANEL_SESSION_STATE="$TEST_ROOT/sessions.json" \
 STEPANEL_CONTROL_PLANE_DB="$TEST_ROOT/control-plane.db" \
 STEPANEL_RECOVERY_ROOT="$TEST_ROOT/recovery" \
 STEPANEL_DBCTL="$TEST_ROOT/fake-dbctl" \
+STEPANEL_APPCTL="$TEST_ROOT/fake-appctl" \
 STEPANEL_MIN_FREE_BYTES="$MIN_FREE_BYTES" \
 "$STEPANEL_BIN" >"$TEST_ROOT/service.log" 2>&1 &
 STEPANEL_PID=$!
