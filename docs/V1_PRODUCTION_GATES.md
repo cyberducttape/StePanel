@@ -39,11 +39,13 @@ on `835454cc` failed in the Python deployment/restart overlap fixture because
 it omitted the persisted site account argument; `stepanel-appctl` correctly
 rejected the request. In six-host run
 [52391069291](https://github.com/cyberducttape/StePanel/actions/runs/52391069291),
-both Ubuntu jobs are marked failed at the installed-host step; AlmaLinux
-Apache passed and the other three jobs remain in progress. GitHub has not made
-the failed job logs available before the matrix finishes, so those failures
-are not yet attributed. PR #197 fixes the confirmed fixture defect and adds a
-shell-contract assertion, but it is not yet merged-main host evidence.
+both Ubuntu jobs failed at the installed-host step; both AlmaLinux jobs and
+both Rocky Linux jobs passed. The Ubuntu logs show the same test-harness
+failure: the Python overlap smoke invoked `python-restart` without the
+required `site_user`, and the helper correctly rejected it with
+`site belongs to account ci-app-smoke, not`. PR #197 fixes that invocation
+and adds a shell-contract assertion. A post-merge six-host rerun is still
+required before the installation matrix is green.
 
 The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
 finished with all eight cases failed. Their logs show post-upgrade reconciliation returning
