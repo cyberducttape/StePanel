@@ -15,19 +15,20 @@ Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
 **Hosted stabilization update (2026-12-28):** `main` is
-`71f9f228` after scheduled-task publication PR #177 merged. The latest run of
-Apache stabilization PR #178, source `79250bdb`, is
-[52219860658](https://github.com/cyberducttape/StePanel/actions/runs/52219860658).
-It failed during Rocky Linux 9 installation before capacity measurement.
-Unlike the earlier run, the archived audit evidence now confirms the cause:
-Apache's SELinux AVC records deny reads of generated route files labeled
-`tmp_t`, including both existing `/etc/httpd/conf.d/stepanel-sites/*.conf`
-files. The PR's `restorecon` calls do not correct those files because there is
-no persistent `semanage fcontext` mapping for StePanel's custom Apache config
-directories. The PR now registers `httpd_config_t` mappings for the site and
-proxy directories and relabels them with a fail-closed contract test. A fresh
-enforcing-mode KVM install is still required before the Apache gate can close.
-The failed run did not reach the 500-site workload. A separate prior 500-site
+`816268b4` after scheduled-task publication PR #177 and exact scheduled-backup
+occurrence PR #181 merged. Apache stabilization PR #178, source
+`89f0097c`, was exercised by
+[52223427985](https://github.com/cyberducttape/StePanel/actions/runs/52223427985).
+That Rocky Linux 9 enforcing-mode install failed before capacity measurement.
+The archived AVCs again show Apache denied reads of generated route files
+labeled `tmp_t`, even though this source had already added persistent
+`httpd_config_t` mappings and `restorecon` calls. The previous diagnosis was
+therefore incomplete: the configuration change did not ensure that the
+effective label on each atomically published route matched policy. PR #178 now
+verifies the actual label after `restorecon` both during install and before a
+route activation; a mismatch stops publication and emits expected/actual label
+diagnostics. The source needs another enforcing-mode KVM run before this gate
+can close. The failed run did not reach the 500-site workload. A separate prior 500-site
 run, [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990),
 did complete installation, then failed a route update with HTTP 503 after
 `httpd.service` exited successfully two seconds after a successful graceful

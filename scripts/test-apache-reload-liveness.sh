@@ -83,6 +83,11 @@ restorecon() {
   [[ $1 == -F && $2 == -- && -e $3 && ! -L $3 ]] || return 2
   restorecon_called=$((restorecon_called + 1))
 }
+matchpathcon_rc=0
+matchpathcon() {
+  [[ $1 == -V && -e $2 && ! -L $2 ]] || return 2
+  return "$matchpathcon_rc"
+}
 restorecon_called=0
 
 sleep() {
@@ -118,6 +123,12 @@ reset_case
 apache_lifecycle_relabel "$state_file" || fail 'SELinux configuration relabel was rejected'
 [[ $restorecon_called == 1 ]] || fail 'new configuration did not receive an explicit restorecon'
 pass 'SELinux-managed Apache configurations are explicitly relabeled after publication'
+
+reset_case
+matchpathcon_rc=1
+if apache_lifecycle_relabel "$state_file"; then fail 'SELinux label mismatch was accepted'; fi
+[[ $restorecon_called == 2 ]] || fail 'mismatched SELinux label was not rechecked after restorecon'
+pass 'Apache activation stops before reload when the effective SELinux label is wrong'
 
 reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'

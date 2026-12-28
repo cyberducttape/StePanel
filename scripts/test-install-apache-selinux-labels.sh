@@ -7,7 +7,7 @@ source "$root/deploy/lib/install-apache-selinux.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 log="$tmp/calls"
-add_rc=0 modify_rc=0 restorecon_rc=0
+add_rc=0 modify_rc=0 restorecon_rc=0 matchpathcon_rc=0
 semanage() {
   printf 'semanage %s\n' "$*" >> "$log"
   case "$2" in
@@ -17,6 +17,7 @@ semanage() {
   esac
 }
 restorecon() { printf 'restorecon %s\n' "$*" >> "$log"; return "$restorecon_rc"; }
+matchpathcon() { printf 'matchpathcon %s\n' "$*" >> "$log"; return "$matchpathcon_rc"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
@@ -25,6 +26,8 @@ grep -Fxq 'semanage fcontext -a -t httpd_config_t /etc/httpd/conf.d/stepanel-sit
 grep -Fxq 'semanage fcontext -a -t httpd_config_t /etc/httpd/conf.d/stepanel-proxy(/.*)?' "$log" || fail 'proxy-config policy mapping was not registered'
 grep -Fxq 'restorecon -RF -- /etc/httpd/conf.d/stepanel-sites' "$log" || fail 'site configurations were not relabeled'
 grep -Fxq 'restorecon -RF -- /etc/httpd/conf.d/stepanel-proxy' "$log" || fail 'proxy configurations were not relabeled'
+grep -Fxq 'matchpathcon -V /etc/httpd/conf.d/stepanel-sites' "$log" || fail 'site-config policy labels were not verified'
+grep -Fxq 'matchpathcon -V /etc/httpd/conf.d/stepanel-proxy' "$log" || fail 'proxy-config policy labels were not verified'
 pass 'persistent policy mappings precede relabeling for Apache site and proxy configurations'
 
 : > "$log"
@@ -43,3 +46,8 @@ pass 'relabeling fails closed when the persistent policy mapping cannot be insta
 add_rc=0 modify_rc=0 restorecon_rc=1
 if install_apache_config_selinux_labels; then fail 'restorecon failure was accepted'; fi
 pass 'restorecon failures stop Apache SELinux setup'
+
+: > "$log"
+add_rc=0 modify_rc=0 restorecon_rc=0 matchpathcon_rc=1
+if install_apache_config_selinux_labels; then fail 'SELinux label mismatch was accepted'; fi
+pass 'SELinux label mismatches stop Apache configuration publication'

@@ -46,10 +46,17 @@ apache_lifecycle_relabel() {
   [[ -e $path && ! -L $path ]] || { echo "refusing to relabel missing or linked Apache configuration: $path" >&2; return 1; }
   if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     command -v restorecon >/dev/null 2>&1 || { echo 'restorecon is required to label Apache configuration on an enforcing SELinux host' >&2; return 1; }
+    command -v matchpathcon >/dev/null 2>&1 || { echo 'matchpathcon is required to verify Apache configuration labels on an enforcing SELinux host' >&2; return 1; }
     restorecon -F -- "$path" || {
       echo "could not restore the expected SELinux label on Apache configuration: $path" >&2
       return 1
     }
+    if ! matchpathcon -V "$path" >/dev/null 2>&1; then
+      echo "Apache configuration label does not match SELinux policy: $path" >&2
+      matchpathcon "$path" >&2 || true
+      ls -ldZ -- "$path" >&2 || true
+      return 1
+    fi
   fi
 }
 
