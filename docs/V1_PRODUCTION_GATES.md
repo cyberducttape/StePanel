@@ -59,10 +59,11 @@ its hosted checks and installation smoke remain pending.
 
 The repository production gate and 200-site mixed-load evidence cited below
 were run on earlier product-equivalent code, not `c732eea4`; they do not replace
-current-head hosted CI or installed-host release evidence. The current main
-head's CI integration is still running, and full install, quota, N-1, and
-exact-source release evidence are incomplete. Local results on a PR branch are
-reported with that PR and must not be treated as merged-main validation.
+current-head hosted CI or installed-host release evidence. Main-head CI
+integration `52312713669`, CodeQL `52312713614`, and Documentation
+`52312713635` passed. Full install, quota, N-1, and exact-source release
+evidence remain incomplete. Local results on a PR branch are reported with
+that PR and must not be treated as merged-main validation.
 
 The six-host install matrix
 [52254259908](https://github.com/cyberducttape/StePanel/actions/runs/52254259908)
@@ -254,10 +255,16 @@ failed before measurement on `13fac8c6`. The repeat 500-site Caddy run
 [52009968394](https://github.com/cyberducttape/StePanel/actions/runs/52009968394)
 is active on `6076deb0`; and the 500-site Apache run
 [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
-failed before measurement on documentation branch `docs/dec26-capacity-runs`
-at `1484a5ff` (product code `de5f7015`). Both Apache logs show `httpd.service`
-becoming inactive during a graceful reload that systemd reported successful;
-the next route failed with HTTP 503. The 500-site Caddy repeat is still active.
+created all 500 sites but failed before workload measurement on documentation
+branch `docs/dec26-capacity-runs` at `1484a5ff` (product code `de5f7015`). Its
+host state shows `httpd.service` inactive after a clean MainPID exit, with
+`NRestarts=0`; the old unit had no StePanel clean-exit restart policy. This
+artifact predates PR #170, which added `Restart=on-success` and an installed-
+host policy check. The collected journal starts too late to establish why the
+master exited. The old graceful reload then reported success despite the
+inactive service, and the next route failed with HTTP 503. PR #191 separately
+removes the `ExecReload` fallback that could spawn an untracked daemon after
+such an exit. Its current-source hosted capacity rerun remains pending.
 
 PR [#170](https://github.com/cyberducttape/StePanel/pull/170) adds an
 `httpd.service` clean-exit restart policy with installer transaction support,
@@ -391,9 +398,13 @@ open.
   metric overcounts shared mappings and is not unique memory use. This is one
   run on source `4079019e`, not repeated evidence or a current-head run. The
   100-site Apache profile `52006258895` passed with zero site errors; 250-site
-  Apache `52009590239` and repeat 500-site Caddy `52009968394` are active.
-  500-site Apache `52013737607` is active. Repeat evidence and the full Apache
-  scale profile are still required before closing this gate.
+  Apache `52009590239` and repeat 500-site Caddy `52009968394` are historical
+  completed runs described above. Apache 500-site run `52013737607` created
+  the sites but failed before workload measurement as described above. A new
+  route-phase capacity run `52313906070` is currently running on PR #189, but
+  its result cannot establish Apache lifecycle or current-main capacity until
+  it completes and its web-server profile is confirmed. Repeat evidence and
+  the full Apache scale profile are still required before closing this gate.
 - **SP-004, conditional file replacement — mitigated and bounded.** PR #149
   added a final inode/metadata recheck; PR #154 injects an external write at
   that boundary and proves it is rejected. The API documentation explicitly

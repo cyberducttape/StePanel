@@ -8,29 +8,34 @@
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-28 15:59 UTC, `main` is `c732eea4` (PR #188). PR #188 fixes
-scheduled-task startup reconciliation that the broker rejected because the
-host-wide mutation request had no site fencing lease. It enumerates pending
-markers read-only and reconciles each site under its mutation lock and fencing
-lease. PR #188 merged after its required test, analysis, race, UI, docs, and
-CodeQL checks passed. The prior eight-case N-1 failure is fixed in source, but
-its replacement run [52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
-was cancelled before matrix jobs started; it is not passing evidence.
+As of 2026-12-28 16:27 UTC, `main` is `b0fb3dd9` (PR #189). PR #189 adds
+separate route preview and apply measurements and merged after its Go, UI,
+docs, and CodeQL checks passed; its sharded race check was still running at
+merge. Its 500-site capacity run
+[52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
+is still running and is not yet a performance result. PR #188's fenced
+scheduled-task reconciliation remains merged. Open stabilization PRs are #191
+(Apache systemd-directed graceful signal), #190 (crash-safe scheduled-task
+publication), and #192 (release-gate documentation). PR #190 and #191 are
+behind the new main commit, so their queued checks are not merge evidence.
 
-Open stabilization PRs are #191 (Apache systemd-directed graceful signal),
-#190 (crash-safe scheduled-task publication), and #189 (route provisioning
-phase measurements). All have auto-merge enabled. Their required checks are
-still queued or pending; none is merged. Main-head CodeQL
-[52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614)
+On `c732eea4`, main CI integration
+[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669),
+CodeQL
+[52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614),
 and Documentation
 [52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
-passed. Main CI integration
-[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669)
-passed, including Go tests, sharded race tests, and UI E2E. The six-host install matrix
-[52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969),
-the quota run
-[52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641),
-and exact-source release evidence remain in progress or queued.
+passed. The single-host install run
+[52312713969](https://github.com/cyberducttape/StePanel/actions/runs/52312713969)
+was cancelled when the new main push started another install run; it is not a
+pass. The replacement install run
+[52336705896](https://github.com/cyberducttape/StePanel/actions/runs/52336705896)
+and exact-source release evidence
+[52336715742](https://github.com/cyberducttape/StePanel/actions/runs/52336715742)
+are pending. The quota run
+[52312713641](https://github.com/cyberducttape/StePanel/actions/runs/52312713641)
+is pending with no jobs. Full install, quota, N-1, capacity, and release gates
+remain open.
 
 The XFS failure [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
 was a scheduled-task smoke failure, not a quota rejection. Its output records
