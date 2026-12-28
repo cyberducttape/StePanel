@@ -254,6 +254,8 @@ jobs:
         run: bash scripts/test-apache-reload-liveness.sh
       - name: Test scheduled task disable failure handling
         run: bash scripts/test-task-disable-failures.sh
+      - name: Test scheduled task crash-safe publication ordering
+        run: bash scripts/test-task-apply-publication-order.sh
       - name: Test managed PHP-FPM settings migration
         run: |
           bash scripts/test-php-pool-boolean-migration.sh
@@ -279,6 +281,7 @@ jobs:
       - run: shellcheck -S warning scripts/test-php-pool-idle-timeout.sh
       - run: shellcheck -S warning scripts/test-apache-reload-liveness.sh
       - run: shellcheck -S warning scripts/test-task-disable-failures.sh
+      - run: shellcheck -S warning scripts/test-task-apply-publication-order.sh
       - name: Lint installed-host smoke
         run: shellcheck -S warning -x -P SCRIPTDIR deploy/lab/install-smoke.sh
       - name: Lint KVM source archive scripts

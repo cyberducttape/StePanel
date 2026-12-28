@@ -1664,12 +1664,14 @@ EOF
     chown root:root "$staged"; chmod 0755 "$staged"
     claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
     claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name" || { rm -f "$staged" "$notify_staged"; exit 1; }
-    # Checked again under the systemd lock: two sites whose names collide
-    # could both have passed the check above before either published.
+    # Check under the systemd lock: two sites whose names collide could both
+    # have passed the early check above before either published. Release the
+    # global lock while rendering and validating the staged unit files.
     systemd_lock
     if ! claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || ! claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; then
       systemd_unlock; exit 1
     fi
+    systemd_unlock
     tenant_egress=$(tenant_egress_policy)
     cat > "$staged_unit" <<EOF
 [Unit]
@@ -1721,21 +1723,48 @@ Unit=$unit
 WantedBy=timers.target
 EOF
     chmod 0644 "$staged_unit" "$staged_timer"; chown root:root "$staged_unit" "$staged_timer"
+    if ! sync -- "$staged_unit" "$staged_timer"; then
+      echo 'could not make staged scheduled task units durable; existing units were left unchanged' >&2
+      exit 1
+    fi
     # Publish the immutable generation artifacts first. Existing loaded units
-    # still reference their prior generation; an interrupted publication can
-    # leave only an unused generation, never a changed script behind a live
-    # timer. The durable desired task remains pending until this command and
-    # the control-plane save complete.
+    # still reference their prior generation; an interruption before timer
+    # disable can leave only unused generation files, never a changed script
+    # behind a live timer. After disable, the durable publication marker and
+    # control-plane pending task drive recovery until activation is verified.
     [[ ! -e $script && ! -L $script && ! -e $notify_env && ! -L $notify_env ]] || {
-      systemd_unlock
       echo 'scheduled task generation path already exists; existing artifacts were preserved' >&2
       exit 1
     }
-    mv -f -- "$staged" "$script"
-    mv -f -- "$notify_staged" "$notify_env"
+    if ! sync -- "$staged" "$notify_staged" ||
+       ! mv -f -- "$staged" "$script" ||
+       ! mv -f -- "$notify_staged" "$notify_env" ||
+       ! sync -- "$task_root"; then
+      echo 'could not durably publish scheduled task generation artifacts; existing units were left unchanged' >&2
+      exit 1
+    fi
     if ! systemd-analyze verify "$staged_unit" "$staged_timer"; then
-      systemd_unlock
       echo 'staged scheduled task units failed systemd validation; existing units were left unchanged' >&2
+      exit 1
+    fi
+    # A host crash between the service and timer renames must not pair the new
+    # service with an old calendar. Stop and disable the existing timer first;
+    # persist a disable journal before either stable unit path is replaced.
+    # The control-plane task definition was saved as pending before this helper
+    # was called, so startup reconciliation will publish and enable the new
+    # generation after an interruption.
+    if ! disable_task_timer "$site" "$name"; then
+      echo 'could not safely pause the scheduled task timer before publication; its unit files were left unchanged' >&2
+      exit 1
+    fi
+    if ! task_disable_pending "$task_root" "$name"; then
+      echo 'could not persist scheduled task publication intent; its unit files were left unchanged' >&2
+      exit 1
+    fi
+    systemd_lock
+    if ! claim_unit "/etc/systemd/system/$unit" "StePanel scheduled task $site/$name" || ! claim_unit "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; then
+      systemd_unlock
+      echo 'scheduled task unit ownership changed before publication; timer remains disabled for reconciliation' >&2
       exit 1
     fi
     # Each published file is complete and validated before it becomes visible
@@ -1743,6 +1772,11 @@ EOF
     # unit or a complete new unit, never a truncated unit that looks foreign.
     mv -f "$staged_unit" "/etc/systemd/system/$unit"
     mv -f "$staged_timer" "/etc/systemd/system/$timer"
+    if ! sync -- "$task_systemd_unit_dir"; then
+      systemd_unlock
+      echo 'scheduled task units were published, but directory durability is unconfirmed; timer remains disabled for reconciliation' >&2
+      exit 1
+    fi
     trap - EXIT
     systemctl daemon-reload
     systemd_unlock

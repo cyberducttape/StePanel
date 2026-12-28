@@ -25,7 +25,7 @@ trap cleanup EXIT
 trap diagnose ERR
 
 apply_task() {
-  "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' 0 30 "$1" 60 "${2:-run_once}" 100 128 64 "${3:-}"
+  "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' "${4:-0}" 30 "$1" 60 "${2:-run_once}" 100 128 64 "${3:-}"
 }
 
 kill_bin=$(mktemp -d)
@@ -54,11 +54,29 @@ notify_generation=$(sed -n "s#^ExecStopPost=.*task-notify $site $task_site_user 
 apply_task dHJ1ZQ==
 
 for phase in script notify service timer; do
-  if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ==; then
+  # Keep the existing timer enabled while replacing its desired definition.
+  # The service/timer publication interruption below must leave it disabled
+  # until the control plane reapplies the durable pending definition.
+  apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
+  if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
     echo "scheduled task publication interruption at $phase was not observed" >&2
     exit 1
   fi
-  apply_task dHJ1ZQ==
+  if [[ $phase == service || $phase == timer ]]; then
+    if systemctl is-enabled --quiet "$timer"; then
+      echo "timer remained enabled after interruption at $phase publication" >&2
+      exit 1
+    fi
+    [[ $(systemctl show "$timer" --property=ActiveState --value) == inactive ]] || {
+      echo "timer remained active after interruption at $phase publication" >&2
+      exit 1
+    }
+    [[ -f "/var/lib/stepanel/tasks/$site/$name.disable-pending" ]] || {
+      echo "publication interruption at $phase lost its durable reconciliation marker" >&2
+      exit 1
+    }
+  fi
+  apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
   active_script=$(sed -n 's#^ExecStart=.* /bin/bash \(/var/lib/stepanel/tasks/[^ ]*\.sh\)$#\1#p' "/etc/systemd/system/$unit" | head -n 1)
   [[ -f $active_script && ! -L $active_script ]] || {
     echo "scheduled task recovery at $phase did not leave a complete referenced script" >&2

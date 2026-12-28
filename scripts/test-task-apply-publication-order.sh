@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+helper="$root/deploy/integrations/stepanel-appctl"
+section=$(sed -n '/^  task-apply)/,/^  task-validate)/p' "$helper")
+[[ -n $section ]] || { echo 'could not read task-apply implementation' >&2; exit 1; }
+
+line_of() {
+  local needle=$1 line
+  line=$(grep -nF -- "$needle" <<<"$section" | head -n 1 | cut -d: -f1)
+  [[ $line =~ ^[0-9]+$ ]] || { echo "task-apply is missing publication boundary: $needle" >&2; exit 1; }
+  printf '%s\n' "$line"
+}
+
+validate=$(line_of 'systemd-analyze verify "$staged_unit" "$staged_timer"')
+disable=$(line_of 'if ! disable_task_timer "$site" "$name"; then')
+journal=$(line_of 'if ! task_disable_pending "$task_root" "$name"; then')
+service=$(line_of 'mv -f "$staged_unit" "/etc/systemd/system/$unit"')
+timer=$(line_of 'mv -f "$staged_timer" "/etc/systemd/system/$timer"')
+durable=$(line_of 'sync -- "$task_systemd_unit_dir"')
+reload=$(line_of 'systemctl daemon-reload')
+activate=$(line_of 'if [[ $enabled == 1 ]]; then')
+
+if ! (( validate < disable && disable < journal && journal < service &&
+        service < timer && timer < durable && durable < reload && reload < activate )); then
+  echo 'task-apply must validate staged units, disable and journal the timer, publish both files durably, reload systemd, then activate desired state' >&2
+  exit 1
+fi
+
+smoke="$root/deploy/lab/task-safeguards-smoke.sh"
+grep -Fq 'STEPANEL_TASK_TEST_KILL_PHASE="$phase"' "$smoke" || {
+  echo 'installed-host task smoke no longer interrupts scheduled-task publication' >&2
+  exit 1
+}
+grep -Fq 'timer remained enabled after interruption at $phase publication' "$smoke" || {
+  echo 'installed-host task smoke does not verify the timer stays disabled after publication interruption' >&2
+  exit 1
+}
+
+echo 'scheduled-task publication ordering and interruption assertions passed'
