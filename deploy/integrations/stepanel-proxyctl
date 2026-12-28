@@ -101,16 +101,16 @@ case "$action" in
     chmod 0644 "$staged"
     mv -f "$staged" "$path"
     if ! apache_lifecycle_relabel "$path"; then
-      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
+      apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'proxy rollback could not restore the prior configuration'; exit 1; }
       apache_lifecycle_diagnostics 'could not safely label the new Apache application proxy configuration'
       exit 1
     fi
     if ! apache_test; then
-      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
+      apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'proxy rollback could not restore the prior configuration'; exit 1; }
       exit 1
     fi
     if ! apache_lifecycle_reload || ! apache_lifecycle_probe "$domain" "$route_revision"; then
-      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
+      apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'proxy rollback could not restore the prior configuration'; exit 1; }
       if apache_test; then
         if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
           apache_lifecycle_diagnostics 'proxy rollback restored the previous file but Apache did not recover'
@@ -141,9 +141,9 @@ case "$action" in
     cp -p "$path" "$backup"
     previous_revision=$(apache_lifecycle_read_revision "$backup") || { echo 'managed proxy revision marker is malformed' >&2; exit 1; }
     rm -f "$path"
-    if ! apache_test; then mv -f "$backup" "$path"; exit 1; fi
+    if ! apache_test; then apache_lifecycle_restore_file "$backup" "$path" 1 || apache_lifecycle_diagnostics 'proxy deletion rollback could not restore the prior configuration'; exit 1; fi
     if ! apache_lifecycle_reload || ! apache_lifecycle_probe "$domain" absent; then
-      mv -f "$backup" "$path"
+      apache_lifecycle_restore_file "$backup" "$path" 1 || { apache_lifecycle_diagnostics 'proxy deletion rollback could not restore the prior configuration'; exit 1; }
       if apache_test; then
         if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
           apache_lifecycle_diagnostics 'proxy deletion rollback restored the file but Apache did not recover'

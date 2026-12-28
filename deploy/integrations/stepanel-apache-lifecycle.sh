@@ -60,6 +60,28 @@ apache_lifecycle_relabel() {
   fi
 }
 
+# Restore a configuration snapshot and reapply the label expected at its
+# destination. Snapshots live in /tmp; moving one back preserves its temporary
+# SELinux type unless the destination is explicitly relabeled.
+apache_lifecycle_restore_file() {
+  local backup=$1 path=$2 existed=$3
+  if (( existed )); then
+    mv -f -- "$backup" "$path" || {
+      echo "could not restore Apache configuration snapshot to $path" >&2
+      return 1
+    }
+    apache_lifecycle_relabel "$path" || {
+      echo "restored Apache configuration could not be safely labeled: $path" >&2
+      return 1
+    }
+  else
+    rm -f -- "$path" || {
+      echo "could not remove newly published Apache configuration $path" >&2
+      return 1
+    }
+  fi
+}
+
 apache_lifecycle_config_test() {
   local output
   if command -v apachectl >/dev/null 2>&1; then

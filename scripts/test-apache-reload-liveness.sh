@@ -125,9 +125,20 @@ apache_lifecycle_relabel "$state_file" || fail 'SELinux configuration relabel wa
 pass 'SELinux-managed Apache configurations are explicitly relabeled after publication'
 
 reset_case
+restore_target=$(mktemp)
+restore_backup=$(mktemp)
+restore_calls_before=$restorecon_called
+printf 'previous Apache configuration\n' > "$restore_backup"
+apache_lifecycle_restore_file "$restore_backup" "$restore_target" 1 || fail 'configuration rollback did not restore and label its snapshot'
+[[ $(cat "$restore_target") == 'previous Apache configuration' && $restorecon_called == $((restore_calls_before + 1)) ]] || fail 'configuration rollback did not restore the old bytes and destination label'
+rm -f -- "$restore_target"
+pass 'rollback snapshots are relabeled for the Apache destination'
+
+reset_case
+restorecon_called=0
 matchpathcon_rc=1
 if apache_lifecycle_relabel "$state_file"; then fail 'SELinux label mismatch was accepted'; fi
-[[ $restorecon_called == 2 ]] || fail 'mismatched SELinux label was not rechecked after restorecon'
+[[ $restorecon_called == 1 ]] || fail 'mismatched SELinux label was not rechecked after restorecon'
 pass 'Apache activation stops before reload when the effective SELinux label is wrong'
 
 reset_case

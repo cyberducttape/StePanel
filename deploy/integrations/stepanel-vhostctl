@@ -139,7 +139,7 @@ case "$action" in
       chown "root:$web_group" "$auth_staged"
       mv -f "$auth_staged" "$auth_file"
       if ! apache_lifecycle_relabel "$auth_file"; then
-        if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi
+        apache_lifecycle_restore_file "$auth_backup" "$auth_file" "$auth_existed" || { apache_lifecycle_diagnostics 'authentication rollback could not restore the previous file'; exit 1; }
         apache_lifecycle_diagnostics 'could not safely label the new Apache authentication file'
         exit 1
       fi
@@ -192,21 +192,21 @@ EOF
     chown root:root "$staged"
     mv -f "$staged" "$path"
     if ! apache_lifecycle_relabel "$path"; then
-      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
+      apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior configuration'; exit 1; }
       if [[ $action == apply-auth ]]; then
-        if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi
+        apache_lifecycle_restore_file "$auth_backup" "$auth_file" "$auth_existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior authentication file'; exit 1; }
       fi
       apache_lifecycle_diagnostics 'could not safely label the new Apache virtual host configuration'
       exit 1
     fi
     if ! apache_test; then
-      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
-      if [[ $action == apply-auth ]]; then if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi; fi
+      apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior configuration'; exit 1; }
+      if [[ $action == apply-auth ]]; then apache_lifecycle_restore_file "$auth_backup" "$auth_file" "$auth_existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior authentication file'; exit 1; }; fi
       exit 1
     fi
     if ! apache_lifecycle_reload || ! apache_lifecycle_probe "$domain" "$route_revision"; then
-      if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
-      if [[ $action == apply-auth ]]; then if (( auth_existed )); then mv -f "$auth_backup" "$auth_file"; else rm -f "$auth_file"; fi; fi
+      apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior configuration'; exit 1; }
+      if [[ $action == apply-auth ]]; then apache_lifecycle_restore_file "$auth_backup" "$auth_file" "$auth_existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior authentication file'; exit 1; }; fi
       if apache_test; then
         if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
           apache_lifecycle_diagnostics 'route rollback restored the previous file but Apache did not recover'
@@ -250,9 +250,9 @@ EOF
     trap 'rm -f "$backup"' EXIT
     cp -p "$path" "$backup"
     rm -f "$path"
-    if ! apache_test; then mv -f "$backup" "$path"; exit 1; fi
+    if ! apache_test; then apache_lifecycle_restore_file "$backup" "$path" 1 || apache_lifecycle_diagnostics 'route deletion rollback could not restore the prior configuration'; exit 1; fi
     if ! apache_lifecycle_reload || ! apache_lifecycle_probe "$domain" absent; then
-      mv -f "$backup" "$path"
+      apache_lifecycle_restore_file "$backup" "$path" 1 || { apache_lifecycle_diagnostics 'route deletion rollback could not restore the prior configuration'; exit 1; }
       if apache_test; then
         if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
           apache_lifecycle_diagnostics 'route deletion rollback restored the route file but Apache did not recover'
@@ -288,7 +288,10 @@ EOF
     [[ ! -f $suspended_file ]] || { cp -p "$suspended_file" "$backup"; existed=1; }
     trap 'rm -f "$backup" "${staged:-}"' EXIT
     rollback() {
-      if (( existed )); then mv -f "$backup" "$suspended_file"; else rm -f "$suspended_file"; fi
+      apache_lifecycle_restore_file "$backup" "$suspended_file" "$existed" || {
+        apache_lifecycle_diagnostics 'suspension rollback could not restore the prior state file'
+        return 1
+      }
       if ! apache_test; then
         apache_lifecycle_diagnostics 'suspension rollback restored the previous state file but Apache configuration validation failed'
         return 1
@@ -326,7 +329,7 @@ EOF
       chown root:root "$staged"
       mv -f "$staged" "$suspended_file"
       apache_lifecycle_relabel "$suspended_file" || {
-        if (( existed )); then mv -f "$backup" "$suspended_file"; else rm -f "$suspended_file"; fi
+        apache_lifecycle_restore_file "$backup" "$suspended_file" "$existed" || { apache_lifecycle_diagnostics 'suspension rollback could not restore the prior state file'; exit 1; }
         apache_lifecycle_diagnostics 'could not safely label the Apache suspension configuration'
         exit 1
       }
