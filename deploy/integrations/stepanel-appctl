@@ -151,7 +151,8 @@ cleanup_task_publication_staging() {
       return 1
     }
   fi
-  local candidates=("$task_root"/.stepanel-task.* "$task_root"/.stepanel-task-env.*)
+  local candidates=("$task_root"/.stepanel-task.* "$task_root"/.stepanel-task-env.*
+    "$task_root/.$name.publish-pending."*)
   for candidate in "${candidates[@]}"; do
     [[ -e $candidate || -L $candidate ]] || continue
     [[ -f $candidate && ! -L $candidate ]] || {

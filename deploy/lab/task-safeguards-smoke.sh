@@ -212,7 +212,7 @@ for phase in units-stage-sync generation-sync publication-intent-sync publicatio
   }
 done
 rm -rf -- "${STEPANEL_TEST_STATE_DIR:?}"
-[[ -z $(find "/var/lib/stepanel/tasks/$site" -maxdepth 1 -type f \( -name '.stepanel-task.*' -o -name '.stepanel-task-env.*' \) -print -quit) ]] || {
+[[ -z $(find "/var/lib/stepanel/tasks/$site" -maxdepth 1 -type f \( -name '.stepanel-task.*' -o -name '.stepanel-task-env.*' -o -name ".$name.publish-pending.*" \) -print -quit) ]] || {
   echo 'scheduled task recovery left a verified staging remnant' >&2
   exit 1
 }
