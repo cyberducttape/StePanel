@@ -25,7 +25,9 @@ through 175 in place. PR #191 adds bounded observation of this normal
 transition and resets the stability window; its focused tests pass locally,
 and the full local `make check`, `make test-race`, and repository
 `production-gate.sh` passed on PR head `41c31811`. Hosted CodeQL passed; CI and
-documentation checks and a full capacity rerun remain pending. The detailed
+documentation checks remain pending. The full 500-site Rocky/Apache rerun
+[52350597095](https://github.com/cyberducttape/StePanel/actions/runs/52350597095)
+is queued. The detailed
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 supersedes the prior wording that the current Apache profile was still
 running. No 500-site Apache workload measurement was produced.

@@ -17,8 +17,12 @@ failed while applying route 176. The panel returned HTTP 503 because the
 Apache probe treated systemd's transient `ActiveState=reloading` as a service
 failure. Apache remained active with the same MainPID, no restart, a valid
 configuration, and prior routes in place. PR #191 now waits through that
-bounded transition and resets route stability observations; deterministic
-coverage passes locally, with hosted checks and a rerun pending. See the
+bounded transition and resets route stability observations; local `make
+check`, `make test-race`, and `production-gate.sh` pass on its exact head.
+Hosted CI and documentation checks are pending. The full 500-site Rocky/Apache
+rerun is queued as
+[52350597095](https://github.com/cyberducttape/StePanel/actions/runs/52350597095).
+See the
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md).
 PR #188's fenced scheduled-task reconciliation remains merged. Open
 stabilization PRs are #191 (Apache systemd-directed graceful signal), #190
