@@ -649,16 +649,30 @@ def site_runtime_evidence(status, seconds, domain, metrics_body, metrics_sampled
     return evidence
 
 
-def add_route(panel, name, domain):
-    status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
-    if status != 200:
-        raise SystemExit(f"route preview {name} {domain}: HTTP {status} {preview!r}")
-    status, applied = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain, "preview_token": preview["preview_token"]})
-    if status != 202:
-        raise SystemExit(f"route apply {name} {domain}: HTTP {status} {applied!r}")
+def new_route_provision_metrics():
+    return {"attempted": 0, "completed": 0, "failed": 0, "elapsed_s": 0.0}
 
 
-def create_site(panel, name, domain):
+def add_route(panel, name, domain, metrics=None):
+    started = time.monotonic()
+    succeeded = False
+    try:
+        status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
+        if status != 200:
+            raise SystemExit(f"route preview {name} {domain}: HTTP {status} {preview!r}")
+        status, applied = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain, "preview_token": preview["preview_token"]})
+        if status != 202:
+            raise SystemExit(f"route apply {name} {domain}: HTTP {status} {applied!r}")
+        succeeded = True
+    finally:
+        if metrics is not None:
+            metrics["attempted"] += 1
+            metrics["completed"] += int(succeeded)
+            metrics["failed"] += int(not succeeded)
+            metrics["elapsed_s"] += time.monotonic() - started
+
+
+def create_site(panel, name, domain, route_metrics=None):
     status, created = panel.call("POST", "/api/sites", {"site": name, "template": "php"})
     if status != 202:
         raise SystemExit(f"create {name}: HTTP {status} {created!r}")
@@ -670,12 +684,7 @@ def create_site(panel, name, domain):
         raise SystemExit(f"create {name}: API did not return an absolute document_root: {created!r}")
     if not os.path.isdir(document_root) or os.path.islink(document_root):
         raise SystemExit(f"create {name}: returned document_root is missing or unsafe: {document_root!r}")
-    status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
-    if status != 200:
-        raise SystemExit(f"route preview {name}: HTTP {status} {preview!r}")
-    status, applied = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain, "preview_token": preview["preview_token"]})
-    if status != 202:
-        raise SystemExit(f"route apply {name}: HTTP {status} {applied!r}")
+    add_route(panel, name, domain, route_metrics)
     return document_root
 
 
@@ -1130,8 +1139,9 @@ def main():
     log(f"profile {PROFILE}: {SITES} sites, {DOMAINS} domains, {ACCOUNTS} accounts, {DURATION}s measurement, {CLIENTS} site clients, {CUSTOMER_PROBES} customer probes, two {HEAVY_MIB} MiB heavy backups")
 
     setup_started = time.time()
+    route_metrics = new_route_provision_metrics()
     domains = ["cap-000.localhost"]
-    static_docroot = create_site(panel, "cap-000", domains[0])
+    static_docroot = create_site(panel, "cap-000", domains[0], route_metrics)
     log(f"representative site document root: {static_docroot}")
     status, _, detail, _ = site_get(domains[0])
     if not 200 <= status < 400:
@@ -1185,7 +1195,7 @@ def main():
     for index in range(1, SITES):
         name = f"cap-{index:03d}"
         domain = f"{name}.localhost"
-        document_root = create_site(panel, name, domain)
+        document_root = create_site(panel, name, domain, route_metrics)
         if name == boundary_site:
             boundary_docroot = document_root
         domains.append(domain)
@@ -1194,7 +1204,7 @@ def main():
     heavy = []
     for index in range(2):
         name = f"cap-heavy-{index}"
-        docroot = create_site(panel, name, f"{name}.localhost")
+        docroot = create_site(panel, name, f"{name}.localhost", route_metrics)
         if not docroot:
             raise SystemExit("site creation did not report the document root")
         owner = os.stat(docroot)
@@ -1206,7 +1216,7 @@ def main():
     site_names = [f"cap-{index:03d}" for index in range(SITES)]
     aliases = alias_domains(site_names, DOMAINS)
     for count, (name, domain) in enumerate(aliases, 1):
-        add_route(panel, name, domain)
+        add_route(panel, name, domain, route_metrics)
         domains.append(domain)
         if count % 100 == 0:
             log(f"added {count}/{len(aliases)} alias domains")
@@ -1278,6 +1288,7 @@ def main():
         if count % 25 == 0:
             log(f"created {count}/{len(account_plan)} customer accounts")
     setup_seconds = round(time.time() - setup_started)
+    route_elapsed = round(route_metrics["elapsed_s"], 3)
     log(f"setup finished in {setup_seconds}s: {len(domains)} domains, {len(account_plan)} accounts")
 
     # Start measuring from a ready host. Setup can leave a transient readiness
@@ -1684,6 +1695,11 @@ def main():
         "domains": len(domains), "accounts": len(account_plan),
         "customer_probes": len(customer_sessions), "duration_s": DURATION, "site_clients": CLIENTS,
         "heavy_mib": HEAVY_MIB, "started_utc": started_at, "setup_s": setup_seconds,
+        "route_provisioning": {
+            **route_metrics,
+            "elapsed_s": route_elapsed,
+            "routes_per_second": round(route_metrics["completed"] / route_elapsed, 2) if route_elapsed > 0 else None,
+        },
         "host": {"kernel": platform.release(), "machine": platform.machine(),
                  "logical_cpus": os.cpu_count()},
         "site_requests": {
@@ -1803,6 +1819,7 @@ def main():
 
     print(f"# Capacity profile `{PROFILE}` on `{WEB_SERVER}` over `{SITE_SCHEME.upper()}`: {SITES} sites, {len(domains)} domains, {len(account_plan)} customer accounts\n")
     print(f"Started {started_at} UTC; setup {setup_seconds}s; {DURATION}s measured with {CLIENTS} site clients; two {HEAVY_MIB} MiB backups started at {DURATION // 4}s.\n")
+    print(f"Route provisioning: {route_metrics['completed']}/{route_metrics['attempted']} routes in {route_elapsed}s ({report['route_provisioning']['routes_per_second']} routes/s; preview and apply API time).\n")
     print("| Traffic | Window | Requests | p50 ms | p95 ms | p99 ms | max ms | Errors |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     rows = ([("site pages", report["site_requests"], site_results)]
