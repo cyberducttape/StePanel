@@ -29,6 +29,13 @@ reproduced the same false-negative at site 26: systemd reported `reloading`
 while Apache retained its PID, listener, and valid configuration. This is
 corroborating evidence for PR #191's fix, not a second capacity measurement;
 see its [run report](./lab-results/2026-12-28-capacity-large-apache-52321442394.md).
+The older clean-exit failure in [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
+is now traced to the distribution `ExecReload` racing with an already-exited
+Apache MainPID: the helper attempted to start a daemon, systemd killed it,
+and the unit stayed inactive. The reason the original MainPID exited cleanly
+is still unknown. PR #191 avoids that ExecReload path and fails closed if the
+tracked process is gone; see the
+[failure report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 PR #188's fenced scheduled-task reconciliation remains merged. Open
 stabilization PRs are #191 (Apache systemd-directed graceful signal), #190
 (crash-safe scheduled-task publication), and #192 (release-gate

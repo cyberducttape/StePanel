@@ -36,6 +36,15 @@ reproduced the same `ActiveState=reloading` false-negative during site 26;
 Apache kept its PID, listener, and valid configuration. This corroborates the
 PR #191 fix but is not exact-head capacity evidence. See the
 [separate run report](./lab-results/2026-12-28-capacity-large-apache-52321442394.md).
+The prior clean-exit case [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
+has a distinct confirmed mechanism: Apache's MainPID was already gone when
+the distribution `ExecReload` ran; its helper attempted to start a process
+that systemd then killed, and the service remained inactive. Why the original
+MainPID exited cleanly is unresolved. PR #191 avoids that helper race by
+signalling only the tracked main process and verifying the route and process
+state. The detailed
+[run report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md)
+records the evidence and limits. Exact-head capacity validation remains open.
 
 PR #188 fixes the scheduled-task reconciliation fencing
 failure found by N-1 run
