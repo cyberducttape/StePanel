@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=deploy/lib/install-apache-selinux.sh
 source "$root/deploy/lib/install-apache-selinux.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
