@@ -33,13 +33,14 @@ running. A fresh install workflow [52384432682](https://github.com/cyberducttape
 on `0b5b0d5b` is queued.
 
 The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
-has seven failed cases so far, with the last QEMU guest-loss case still
-running. Failures show post-upgrade reconciliation returning
+finished with all eight cases failed. Their logs show post-upgrade reconciliation returning
 `task pending inventory failed: exit status 1: invalid site`, holding
 `/readyz` at 503 and triggering rollback. The current helper source exempts
 `task-pending-list` from site-argument validation, so this points to an
 unresolved helper/version handoff during upgrade; it is not yet root-caused.
-Do not treat this as the same defect as PR #194.
+Do not treat this as the same defect as PR #194. PR #195 adds automatic
+runtime recovery for durable application activation journals; it is separate
+from this task-inventory failure and remains under required CI.
 
 XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366)
 and 500-site Caddy/Apache capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138),
@@ -49,9 +50,11 @@ remain in progress on `1d068d2e`. These results are not certification of
 
 Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
-Open auto-merge PRs are #192 (this gate snapshot) and #194 (partial placement
-recovery). PR #193 is merged. PR #194's CI is running and CodeQL is queued;
-PR #192's CI, documentation, and CodeQL checks are running. Production remains **NO-GO** pending the exact-source
+Open auto-merge PRs are #192 (this gate snapshot), #194 (partial placement
+recovery), and #195 (runtime application activation reconciliation). PR #193
+is merged. PR #194's test, analysis, UI, and CodeQL checks passed; its race
+check is still running. PR #195's checks are queued or running. PR #192's CI,
+documentation, and CodeQL checks are running. Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS failure [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
