@@ -644,6 +644,57 @@ PY
     exit 1
   }
   wait_python_serving || { echo 'concurrent Python deployments did not leave one complete release serving' >&2; exit 1; }
+
+  # Overlap a replacement deployment with an operator restart on the same
+  # site. Both operations must serialize across the unit publication and
+  # service transition, leaving the requested replacement active and serving.
+  restart_overlap_port=$(python3 - <<'PY'
+import socket
+listener = socket.socket()
+listener.bind(("127.0.0.1", 0))
+print(listener.getsockname()[1])
+listener.close()
+PY
+  )
+  [[ $restart_overlap_port =~ ^[0-9]+$ &&
+     $restart_overlap_port != "$python_port" &&
+     $restart_overlap_port != "$collision_port" ]] || {
+    echo "deployment/restart overlap selected an invalid port: $restart_overlap_port" >&2
+    exit 1
+  }
+  overlap_deploy_log="$work/python-overlap-deploy.log"
+  overlap_restart_log="$work/python-overlap-restart.log"
+  "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$restart_overlap_port" 1 >"$overlap_deploy_log" 2>&1 &
+  overlap_deploy_pid=$!
+  "$appctl" python-restart "$site" >"$overlap_restart_log" 2>&1 &
+  overlap_restart_pid=$!
+  overlap_deploy_status=0
+  overlap_restart_status=0
+  wait "$overlap_deploy_pid" || overlap_deploy_status=$?
+  wait "$overlap_restart_pid" || overlap_restart_status=$?
+  if (( overlap_deploy_status != 0 || overlap_restart_status != 0 )); then
+    printf 'deployment/restart overlap deployment (status %s):\n' "$overlap_deploy_status" >&2
+    cat "$overlap_deploy_log" >&2
+    printf 'deployment/restart overlap restart (status %s):\n' "$overlap_restart_status" >&2
+    cat "$overlap_restart_log" >&2
+    exit 1
+  fi
+  unit_port=$(sed -n 's/^ExecStart=.*--bind 127\.0\.0\.1:\([0-9][0-9]*\) .*/\1/p' "$unit_path" | head -n 1)
+  [[ $unit_port == "$restart_overlap_port" ]] || {
+    echo "deployment/restart overlap left unexpected unit port: $unit_port" >&2
+    exit 1
+  }
+  python_port=$unit_port
+  [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || {
+    echo 'overlapping Python deployment and restart left the service inactive' >&2
+    exit 1
+  }
+  wait_python_serving || {
+    echo 'overlapping Python deployment and restart did not leave the replacement serving' >&2
+    exit 1
+  }
+  echo 'concurrent Python deployment and restart serialized with the replacement serving'
+
   kill "$collision_listener_pid" 2>/dev/null || true
   wait "$collision_listener_pid" 2>/dev/null || true
   collision_listener_pid=
