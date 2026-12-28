@@ -551,7 +551,16 @@ func (v *Validator) validateWorkerRequest(req *WorkerRequest) error {
 }
 
 func (v *Validator) validateTaskRequest(req *TaskRequest) error {
-	if req == nil || (req.Action != "kill" && req.Action != "apply" && req.Action != "delete" && req.Action != "history") {
+	if req == nil {
+		return errors.New("task request must specify a supported action")
+	}
+	if req.Action == "reconcile-pending" {
+		if req.Site != "" || req.Name != "" {
+			return errors.New("global task reconciliation must not include a site or task name")
+		}
+		return nil
+	}
+	if req.Action != "kill" && req.Action != "apply" && req.Action != "delete" && req.Action != "history" {
 		return errors.New("task request must specify a supported action")
 	}
 	if err := v.ValidateSiteName(req.Site); err != nil {

@@ -286,6 +286,7 @@ func TestRequestLockKeys(t *testing.T) {
 	}{
 		{"site", &Request{RequestType: "site", Site: &SiteRequest{Action: "create", Site: "alpha"}}, []string{"site:alpha"}},
 		{"task", &Request{RequestType: "task", Task: &TaskRequest{Action: "apply", Site: "alpha"}}, []string{"site:alpha"}},
+		{"task reconciliation is global", &Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending"}}, nil},
 		{"vhost", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply", Site: "alpha"}}, []string{"site:alpha"}},
 		{"db with site", &Request{RequestType: "db", DB: &DBRequest{Action: "provision", Site: "alpha", Database: "alpha_db"}}, []string{"site:alpha", "database:alpha_db"}},
 		{"db inventory", &Request{RequestType: "db", DB: &DBRequest{Action: "inventory"}}, []string{"dbctl:engine"}},

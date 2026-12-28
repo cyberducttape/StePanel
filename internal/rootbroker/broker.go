@@ -564,6 +564,22 @@ func (b *Broker) handleTaskRequest(ctx context.Context, req *TaskRequest) (*Resp
 		return &Response{OK: false, Error: "invalid task operation"}, nil
 	}
 	var args []string
+	if req.Action == "reconcile-pending" {
+		if req.Site != "" || req.Name != "" {
+			return &Response{OK: false, Error: "global task reconciliation must not include a site or task name"}, nil
+		}
+		args = []string{"task-reconcile-pending"}
+		cmd := stepanelhelper.NewCommand(ctx, b.appctlPath, args...)
+		output, err := stepanelhelper.RunCapped(ctx, cmd, maxBrokerCommandOutput)
+		if err != nil {
+			return &Response{OK: false, Error: fmt.Sprintf("task reconciliation failed: %v: %s", err, strings.TrimSpace(string(output)))}, nil
+		}
+		details, err := json.Marshal(TaskResponse{Output: string(output)})
+		if err != nil {
+			return nil, err
+		}
+		return &Response{OK: true, Details: details}, nil
+	}
 	siteUser, err := b.resolveSiteUser(&SiteRequest{Site: req.Site}, false)
 	if err != nil {
 		return &Response{OK: false, Error: err.Error()}, nil
