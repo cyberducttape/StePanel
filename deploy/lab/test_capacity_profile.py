@@ -80,22 +80,66 @@ class CapacityProbeTest(unittest.TestCase):
 
         metrics = capacity_profile.new_route_provision_metrics()
         panel = RoutePanel([(200, {"preview_token": "preview"}), (202, {})])
-        with patch.object(capacity_profile.time, "monotonic", side_effect=[10.0, 10.25]):
+        with patch.object(
+            capacity_profile.time, "monotonic",
+            side_effect=[10.0, 10.0, 10.1, 10.1, 10.25, 10.4],
+        ):
             capacity_profile.add_route(panel, "shop", "shop.example.test", metrics)
-        self.assertEqual(metrics, {
-            "attempted": 1, "completed": 1, "failed": 0, "elapsed_s": 0.25,
-        })
+        self.assertEqual(
+            {
+                key: value
+                for key, value in metrics.items()
+                if key not in {"elapsed_s", "preview_elapsed_s", "apply_elapsed_s"}
+            },
+            {
+                "attempted": 1,
+                "completed": 1,
+                "failed": 0,
+                "preview_failed": 0,
+                "apply_failed": 0,
+            },
+        )
+        self.assertAlmostEqual(metrics["elapsed_s"], 0.4)
+        self.assertAlmostEqual(metrics["preview_elapsed_s"], 0.1)
+        self.assertAlmostEqual(metrics["apply_elapsed_s"], 0.15)
         self.assertEqual(len(panel.calls), 2)
 
         failed_metrics = capacity_profile.new_route_provision_metrics()
         failed_panel = RoutePanel([(503, {"error": "reload failed"})])
-        with patch.object(capacity_profile.time, "monotonic", side_effect=[20.0, 21.5]):
+        with patch.object(
+            capacity_profile.time, "monotonic",
+            side_effect=[20.0, 20.0, 21.5, 21.5],
+        ):
             with self.assertRaisesRegex(SystemExit, "route preview shop"):
                 capacity_profile.add_route(
                     failed_panel, "shop", "shop.example.test", failed_metrics)
         self.assertEqual(failed_metrics, {
-            "attempted": 1, "completed": 0, "failed": 1, "elapsed_s": 1.5,
+            "attempted": 1,
+            "completed": 0,
+            "failed": 1,
+            "elapsed_s": 1.5,
+            "preview_elapsed_s": 1.5,
+            "apply_elapsed_s": 0.0,
+            "preview_failed": 1,
+            "apply_failed": 0,
         })
+
+        apply_metrics = capacity_profile.new_route_provision_metrics()
+        apply_panel = RoutePanel([
+            (200, {"preview_token": "preview"}),
+            (503, {"error": "activation failed"}),
+        ])
+        with patch.object(
+            capacity_profile.time, "monotonic",
+            side_effect=[30.0, 30.0, 30.2, 30.2, 31.2, 31.5],
+        ):
+            with self.assertRaisesRegex(SystemExit, "route apply shop"):
+                capacity_profile.add_route(
+                    apply_panel, "shop", "shop.example.test", apply_metrics)
+        self.assertAlmostEqual(apply_metrics["preview_elapsed_s"], 0.2)
+        self.assertAlmostEqual(apply_metrics["apply_elapsed_s"], 1.0)
+        self.assertEqual(apply_metrics["preview_failed"], 0)
+        self.assertEqual(apply_metrics["apply_failed"], 1)
 
     def test_short_measurement_fails_before_panel_setup(self):
         with patch.object(capacity_profile, "DURATION", 60), patch.object(
