@@ -5,6 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 command awk '/^python_listener_owned\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" > "$work/functions"
 command awk '/^reset_failed_python_unit\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" >> "$work/functions"
+command awk '/^restart_restored_python_unit\(\) \{/,/^\}/' "$root/deploy/integrations/stepanel-appctl" >> "$work/functions"
 . "$work/functions"
 # A normal test runner may use the root cgroup; emulate a named unit by
 # rewriting only the proc-cgroup read. The socket PID and group must match.
@@ -55,6 +56,83 @@ run_reset() { # expected-result states... ; prints the call sequence
   calls=$(paste -sd, "$work/systemctl.calls")
 }
 reset_fails=0
+
+# An active service restored after a failed candidate must clear the
+# systemd failed/start-limit state before the rollback restart. If reset
+# cannot be verified, do not claim the restored service was restarted.
+printf 'failed\n' >"$states_file"
+: >"$work/systemctl.calls"
+systemctl() {
+  case $1 in
+    show)
+      printf 'show\n' >>"$work/systemctl.calls"
+      cat "$states_file"
+      ;;
+    reset-failed)
+      printf 'reset-failed\n' >>"$work/systemctl.calls"
+      : >"$states_file"
+      ;;
+    restart)
+      printf 'restart\n' >>"$work/systemctl.calls"
+      ;;
+    *) return 1 ;;
+  esac
+}
+restart_restored_python_unit test-python.service
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed,restart ]] || {
+  echo "restored failed Python unit was not reset before restart: $calls" >&2
+  exit 1
+}
+
+reset_fails=1
+printf 'failed\n' >"$states_file"
+: >"$work/systemctl.calls"
+systemctl() {
+  case $1 in
+    show)
+      printf 'show\n' >>"$work/systemctl.calls"
+      cat "$states_file"
+      ;;
+    reset-failed)
+      printf 'reset-failed\n' >>"$work/systemctl.calls"
+      printf 'Failed to reset failed state: Unit remains failed.\n'
+      return 1
+      ;;
+    restart)
+      printf 'restart\n' >>"$work/systemctl.calls"
+      ;;
+    *) return 1 ;;
+  esac
+}
+if restart_restored_python_unit test-python.service 2>"$work/rollback.err"; then
+  echo 'rollback restarted the restored Python unit despite an uncleared failed state' >&2
+  exit 1
+fi
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed,show ]] || {
+  echo "rollback did not stop after failed-state reset failure: $calls" >&2
+  exit 1
+}
+reset_fails=0
+systemctl() {
+  case $1 in
+    show)
+      printf 'show\n' >>"$work/systemctl.calls"
+      local state
+      state=$(head -n 1 "$states_file")
+      sed -i 1d "$states_file"
+      [[ $state == ERROR ]] && return 1
+      printf '%s\n' "$state"
+      ;;
+    reset-failed)
+      printf 'reset-failed\n' >>"$work/systemctl.calls"
+      if [[ ${reset_fails:-0} == 1 ]]; then printf 'Failed to reset failed state: Unit not loaded.\n' >&2; return 1; fi
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 run_reset ok failed
 [[ $calls == show,reset-failed ]] || { echo "failed unit was not reset: $calls" >&2; exit 1; }
 # A stopped, disabled unit (the occupied-port rollback) is never reset, so
