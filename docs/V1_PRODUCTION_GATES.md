@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted stabilization update (2026-12-28 17:03 UTC):** live `main` is
+**Current hosted stabilization update (2026-12-28 17:07 UTC):** live `main` is
 `b0fb3dd9` (PR #189). PR #189 added separate route preview and apply
 measurements and merged after required tests. Its 500-site Rocky/Apache run
 [52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
@@ -43,7 +43,7 @@ locally.
 
 Open stabilization PRs are [#191](https://github.com/cyberducttape/StePanel/pull/191)
 (Apache systemd-directed graceful signal and reload-transition handling; head
-`c63fcb7d`),
+`5d64fca4`),
 [#190](https://github.com/cyberducttape/StePanel/pull/190) (crash-safe
 scheduled-task publication), and
 [#192](https://github.com/cyberducttape/StePanel/pull/192) (release-gate
