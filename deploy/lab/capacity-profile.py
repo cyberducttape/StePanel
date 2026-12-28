@@ -650,17 +650,38 @@ def site_runtime_evidence(status, seconds, domain, metrics_body, metrics_sampled
 
 
 def new_route_provision_metrics():
-    return {"attempted": 0, "completed": 0, "failed": 0, "elapsed_s": 0.0}
+    return {
+        "attempted": 0,
+        "completed": 0,
+        "failed": 0,
+        "elapsed_s": 0.0,
+        "preview_elapsed_s": 0.0,
+        "apply_elapsed_s": 0.0,
+        "preview_failed": 0,
+        "apply_failed": 0,
+    }
 
 
 def add_route(panel, name, domain, metrics=None):
     started = time.monotonic()
+    preview_elapsed = 0.0
+    apply_elapsed = 0.0
+    phase = "preview"
     succeeded = False
     try:
-        status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
+        phase_started = time.monotonic()
+        try:
+            status, preview = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain})
+        finally:
+            preview_elapsed = time.monotonic() - phase_started
         if status != 200:
             raise SystemExit(f"route preview {name} {domain}: HTTP {status} {preview!r}")
-        status, applied = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain, "preview_token": preview["preview_token"]})
+        phase = "apply"
+        phase_started = time.monotonic()
+        try:
+            status, applied = panel.call("POST", "/api/sites/deploy", {"site": name, "domain": domain, "preview_token": preview["preview_token"]})
+        finally:
+            apply_elapsed = time.monotonic() - phase_started
         if status != 202:
             raise SystemExit(f"route apply {name} {domain}: HTTP {status} {applied!r}")
         succeeded = True
@@ -670,6 +691,10 @@ def add_route(panel, name, domain, metrics=None):
             metrics["completed"] += int(succeeded)
             metrics["failed"] += int(not succeeded)
             metrics["elapsed_s"] += time.monotonic() - started
+            metrics["preview_elapsed_s"] += preview_elapsed
+            metrics["apply_elapsed_s"] += apply_elapsed
+            if not succeeded:
+                metrics[f"{phase}_failed"] += 1
 
 
 def create_site(panel, name, domain, route_metrics=None):
@@ -1819,7 +1844,15 @@ def main():
 
     print(f"# Capacity profile `{PROFILE}` on `{WEB_SERVER}` over `{SITE_SCHEME.upper()}`: {SITES} sites, {len(domains)} domains, {len(account_plan)} customer accounts\n")
     print(f"Started {started_at} UTC; setup {setup_seconds}s; {DURATION}s measured with {CLIENTS} site clients; two {HEAVY_MIB} MiB backups started at {DURATION // 4}s.\n")
-    print(f"Route provisioning: {route_metrics['completed']}/{route_metrics['attempted']} routes in {route_elapsed}s ({report['route_provisioning']['routes_per_second']} routes/s; preview and apply API time).\n")
+    preview_elapsed = round(route_metrics["preview_elapsed_s"], 3)
+    apply_elapsed = round(route_metrics["apply_elapsed_s"], 3)
+    print(
+        f"Route provisioning: {route_metrics['completed']}/{route_metrics['attempted']} routes "
+        f"in {route_elapsed}s ({report['route_provisioning']['routes_per_second']} routes/s; "
+        f"preview {preview_elapsed}s, apply {apply_elapsed}s; "
+        f"phase failures preview={route_metrics['preview_failed']} "
+        f"apply={route_metrics['apply_failed']}).\n"
+    )
     print("| Traffic | Window | Requests | p50 ms | p95 ms | p99 ms | max ms | Errors |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     rows = ([("site pages", report["site_requests"], site_results)]
