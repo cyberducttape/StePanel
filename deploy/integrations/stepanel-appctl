@@ -1548,8 +1548,8 @@ EOF
       echo 'could not safely clean verified scheduled-task publication remnants' >&2
       exit 1
     }
-    staged= notify_staged= staged_unit= staged_timer=
-    trap 'for staged_file in "$staged" "$notify_staged" "$staged_unit" "$staged_timer"; do [[ -z $staged_file ]] || rm -f -- "$staged_file"; done' EXIT
+    staged='' notify_staged='' staged_unit='' staged_timer=''
+    trap '[[ -z $staged ]] || rm -f -- "$staged"; [[ -z $notify_staged ]] || rm -f -- "$notify_staged"; [[ -z $staged_unit ]] || rm -f -- "$staged_unit"; [[ -z $staged_timer ]] || rm -f -- "$staged_timer"' EXIT
     task_generation="$(date +%s%N)-$RANDOM"
     [[ $task_generation =~ ^[0-9]{1,20}-[0-9]+$ ]] || { echo 'could not create a safe scheduled task generation' >&2; exit 1; }
     script="$task_root/$name.$task_generation.sh"; staged=$(mktemp "$task_root/.stepanel-task.XXXXXX")
