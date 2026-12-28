@@ -52,8 +52,11 @@ and Documentation
 [52336705795](https://github.com/cyberducttape/StePanel/actions/runs/52336705795)
 are queued; exact-source release evidence and the six-host install are
 pending. Local `make check` and four-shard `make test-race` passed on
-`b0fb3dd9` with the pinned Go 1.26.12 toolchain. Those local checks do not
-replace hosted or installed-host evidence.
+`b0fb3dd9` with the pinned Go 1.26.12 toolchain. `make release-check` also
+passes, including the single-build draft publication, artifact byte-check,
+and stable-channel gate contracts. These local checks do not replace hosted
+or installed-host evidence; stable release remains blocked by the recorded
+production NO-GO decision.
 
 The XFS failure [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
 was a scheduled-task smoke failure, not a quota rejection. Its output records
