@@ -605,6 +605,16 @@ func (a *App) reconcileSiteSuspensions(ctx context.Context) (reconciled []string
 			failed[record.Site] = err.Error()
 			continue
 		}
+		current, exists, stateErr := a.Suspensions.get(record.Site)
+		if stateErr != nil {
+			failed[record.Site] = stateErr.Error()
+			release()
+			continue
+		}
+		if !exists || current.State != siteSuspended {
+			release()
+			continue
+		}
 		if err := a.suspendSiteHost(operationCtx, record.Site); err != nil {
 			a.Suspensions.recordError(record.Site, err)
 			failed[record.Site] = err.Error()

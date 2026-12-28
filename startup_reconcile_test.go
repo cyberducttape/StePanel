@@ -105,6 +105,77 @@ func TestHostReconcileFailureDegradesReadinessUntilRetrySucceeds(t *testing.T) {
 	}
 }
 
+func TestRuntimeHostReconcilerRetriesDurableFailureWithoutRestart(t *testing.T) {
+	previousFirst, previousMax, previousHealthy := hostReconcileRetryFirst, hostReconcileRetryMax, hostReconcileHealthyPeriod
+	hostReconcileRetryFirst, hostReconcileRetryMax, hostReconcileHealthyPeriod = time.Millisecond, 2*time.Millisecond, time.Second
+	t.Cleanup(func() {
+		hostReconcileRetryFirst, hostReconcileRetryMax, hostReconcileHealthyPeriod = previousFirst, previousMax, previousHealthy
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var attempts atomic.Int32
+	var published atomic.Int32
+	setHostState := func(err error, _ int) {
+		if err == nil {
+			published.Store(2)
+		} else {
+			published.Store(1)
+		}
+	}
+	domain := hostReconciler{name: "routes", run: func(context.Context) ([]string, map[string]string) {
+		if attempts.Add(1) == 1 {
+			return nil, map[string]string{"site-a": "transient broker failure"}
+		}
+		return []string{"site-a"}, nil
+	}}
+	done := make(chan struct{})
+	go func() {
+		monitorHostReconcilerLoop(ctx, nil, time.Second, func() []hostReconciler { return []hostReconciler{domain} }, setHostState)
+		close(done)
+	}()
+
+	deadline := time.After(5 * time.Second)
+	for published.Load() != 2 {
+		select {
+		case <-deadline:
+			t.Fatalf("runtime reconciliation did not recover: attempts=%d published=%d", attempts.Load(), published.Load())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("reconcile attempts=%d, want one failed pass and one retry", attempts.Load())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("runtime reconciliation loop did not stop with its service context")
+	}
+}
+
+func TestHostReconcileRetryWindowIsBoundedAndJittered(t *testing.T) {
+	previousFirst, previousMax, previousLimit := hostReconcileRetryFirst, hostReconcileRetryMax, hostReconcileRetryLimit
+	hostReconcileRetryFirst, hostReconcileRetryMax, hostReconcileRetryLimit = time.Nanosecond, time.Nanosecond, 3
+	t.Cleanup(func() {
+		hostReconcileRetryFirst, hostReconcileRetryMax, hostReconcileRetryLimit = previousFirst, previousMax, previousLimit
+	})
+	for i := 0; i < 100; i++ {
+		if got := jitteredHostReconcileDelay(10 * time.Second); got < 8*time.Second || got > 12*time.Second {
+			t.Fatalf("jittered delay=%s outside 8-12s", got)
+		}
+	}
+	app := readinessTestApp(t)
+	var attempts atomic.Int32
+	app.retryHostReconcilers(context.Background(), []hostReconciler{{name: "routes", run: func(context.Context) ([]string, map[string]string) {
+		attempts.Add(1)
+		return nil, map[string]string{"site-a": "permanent failure"}
+	}}}, time.Second)
+	if got := attempts.Load(); got != int32(hostReconcileRetryLimit) {
+		t.Fatalf("retry attempts=%d, want bounded limit %d", got, hostReconcileRetryLimit)
+	}
+}
+
 func TestHostReconcileRetryKeepsOtherStartupFailures(t *testing.T) {
 	app := readinessTestApp(t)
 	app.startup.begin()

@@ -151,6 +151,13 @@ func (s *RouteStore) list() []RouteDesired {
 	return result
 }
 
+func (s *RouteStore) get(name string) (RouteDesired, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	route, ok := s.values[name]
+	return route, ok
+}
+
 // routeState builds the record for a route that does not exist yet. A
 // lifecycle transition of an existing route goes through
 // RouteStore.transition, which keeps the customer's network settings.
@@ -266,6 +273,19 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 			route.LastError = lockErr.Error()
 			failed[route.Name] = recordFailure(route, lockErr)
 			continue
+		}
+		current, exists := a.Routes.get(route.Name)
+		if !exists || current.Site != route.Site {
+			release()
+			continue
+		}
+		route = current
+		if route.State == "applied" {
+			if _, err := os.Lstat(path); err == nil {
+				release()
+				continue
+			}
+			route.State = "pending"
 		}
 		var err error
 		if route.State == "delete-pending" {

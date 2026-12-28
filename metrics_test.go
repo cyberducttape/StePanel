@@ -43,6 +43,23 @@ func TestMetricsWrite(t *testing.T) {
 	}
 }
 
+func TestMetricsExposeHostReconciliation(t *testing.T) {
+	m := NewMetrics()
+	m.ObserveHostReconcile(2, assertionError{})
+	m.ObserveHostReconcile(0, nil)
+	var output strings.Builder
+	m.Write(&output)
+	for _, want := range []string{
+		"stepanel_host_reconciliation_passes_total 2",
+		"stepanel_host_reconciliation_failures_total 1",
+		"stepanel_host_reconciliation_pending_domains 0",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("metrics output missing %q:\n%s", want, output.String())
+		}
+	}
+}
+
 func TestMetricsDurationHistogramIsCumulativeAndNonNegative(t *testing.T) {
 	m := NewMetrics()
 	m.ObserveHTTP(200, 20*time.Millisecond)
