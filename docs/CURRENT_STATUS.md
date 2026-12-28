@@ -14,10 +14,11 @@ rejected because the host-wide mutation request had no site fencing lease.
 All eight v0.6.0/v0.7.0 container and QEMU cases in N-1 run 52271275390 failed
 with that readiness error. The fix enumerates pending markers read-only and
 reconciles them per site under a mutation lock and fencing lease. N-1 run
-52292370748, dispatched on product code at `747d62ce` before this status-only
-documentation update, is queued. The required test, race, UI, docs, and CodeQL
-checks for the latest PR head are also queued. Auto-merge is enabled but
-remains blocked until those checks pass.
+[52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
+was dispatched on the current product code before this status-only
+documentation update and is queued. Required test, race, UI, docs, and CodeQL
+checks are queued as well. Auto-merge is enabled but remains blocked until
+those checks pass.
 
 Main CI run 52279280418 also failed ShellCheck `SC2034` in the Apache liveness
 test's sourced service fixture. PR #188 exports that fixture variable, and

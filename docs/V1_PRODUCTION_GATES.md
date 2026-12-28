@@ -25,9 +25,10 @@ filesystem-migration case. That QEMU log also records a worker startup exit afte
 SQLite `SQLITE_BUSY`; the later explicit readiness failure is the missing
 fencing token, and the SQLite event needs separate confirmation. The fix
 enumerates pending markers read-only, then reconciles each under its site's
-mutation lock and fencing lease, with a 32-marker per-pass bound. The fix-branch
-N-1 workflow [52285036340](https://github.com/cyberducttape/StePanel/actions/runs/52285036340)
-is queued on the fix branch, as are the required PR checks. Main CI run
+mutation lock and fencing lease, with a 32-marker per-pass bound. Current-head
+N-1 workflow [52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
+is queued, as are the required PR checks. The N-1 run was dispatched before
+this status-documentation update. Main CI run
 [52279280418](https://github.com/cyberducttape/StePanel/actions/runs/52279280418)
 also failed ShellCheck `SC2034` for the Apache liveness test's service fixture,
 which is consumed by a sourced lifecycle script. PR #188 exports the fixture
