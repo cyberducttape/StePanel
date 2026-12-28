@@ -36,8 +36,19 @@ systemctl() {
         "$(state_get unit_state)" "$([[ $(state_get unit_state) == active ]] && printf running || printf dead)" \
         "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
       ;;
-    reload)
+    kill)
+      [[ $2 == --kill-whom=main && $3 == --signal=SIGUSR1 && $4 == "$apache_service" ]] || {
+        echo "unexpected Apache lifecycle signal: $*" >&2
+        return 99
+      }
       state_set reload_calls "$(($(state_get reload_calls) + 1))"
+      if (( $(state_get signal_fails) )); then
+        # Model Apache exiting after the pre-signal snapshot but before
+        # systemd can deliver SIGUSR1 to the unit's main process.
+        state_set unit_state inactive
+        state_set unit_pid 0
+        return 1
+      fi
       if (( $(state_get reload_stops) )); then state_set unit_state inactive; state_set unit_pid 0; fi
       ;;
     start)
@@ -108,6 +119,7 @@ reload_calls=0
 start_calls=0
 start_fails=0
 reload_stops=0
+signal_fails=0
 recover_at_snapshot=0
 snapshot_calls=0
 probe_calls=0
@@ -179,7 +191,7 @@ pass 'service failure after a correct route response is reported to the rollback
 reset_case
 state_set unit_state inactive
 if apache_lifecycle_reload; then fail 'intentionally stopped Apache was accepted'; fi
-[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'intentionally stopped Apache was started or reloaded'
+[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'intentionally stopped Apache was started or signaled'
 pass 'intentionally stopped Apache is left untouched'
 
 reset_case
@@ -188,6 +200,13 @@ state_set recover_at_snapshot 4
 apache_lifecycle_reload || fail 'successful systemd restart transition was not observed'
 [[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 && $(state_get unit_pid) == 200 ]] || fail 'systemd restart transition was not verified by process identity'
 pass 'successful systemd process replacement is observed'
+
+reset_case
+state_set signal_fails 1
+if apache_lifecycle_reload; then fail 'failed graceful signal was accepted'; fi
+[[ $(state_get unit_state) == inactive && $(state_get unit_pid) == 0 &&
+   $(state_get start_calls) == 0 ]] || fail 'failed graceful signal launched an unmanaged or replacement Apache process'
+pass 'Apache exit between state check and graceful signal fails without launching an unmanaged process'
 
 reset_case
 state_set reload_stops 1

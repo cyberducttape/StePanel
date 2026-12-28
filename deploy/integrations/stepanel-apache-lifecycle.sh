@@ -155,8 +155,14 @@ apache_lifecycle_reload() {
     return 1
   }
 
-  if ! systemctl reload "$apache_service"; then
-    apache_lifecycle_diagnostics 'systemd rejected the Apache reload'
+  # `systemctl reload` invokes the distribution unit's ExecReload. On EL that
+  # is `httpd -k graceful`, which can spawn an unmanaged daemon if Apache's
+  # main process exits between our state check and ExecReload's PID-file
+  # lookup. Signal the unit's tracked main process through systemd instead:
+  # a stop/restart race then fails closed without starting Apache outside its
+  # service cgroup. SIGUSR1 is Apache's documented graceful-restart signal.
+  if ! systemctl kill --kill-whom=main --signal=SIGUSR1 "$apache_service"; then
+    apache_lifecycle_diagnostics 'systemd could not deliver Apache graceful-reload signal to the tracked main process'
     return 1
   fi
 
