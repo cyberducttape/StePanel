@@ -134,6 +134,14 @@ apache_lifecycle_restore_file "$restore_backup" "$restore_target" 1 || fail 'con
 rm -f -- "$restore_target"
 pass 'rollback snapshots are relabeled for the Apache destination'
 
+namei() { printf 'namei fixture inspected %s\n' "${*: -1}"; }
+ls() { printf 'ls fixture inspected %s\n' "${*: -1}"; }
+access_diagnostics=$(apache_lifecycle_report_config_access \
+  'httpd: Could not open configuration file /etc/httpd/conf.d/stepanel-sites/example.conf: Permission denied' 2>&1)
+[[ $access_diagnostics == *'namei fixture inspected /etc/httpd/conf.d/stepanel-sites/example.conf'* &&
+   $access_diagnostics == *'ls fixture inspected /etc/httpd/conf.d/stepanel-sites/example.conf'* ]] || fail 'httpd permission diagnostics omitted component ownership and label inspection'
+pass 'httpd permission errors include actionable path and SELinux diagnostics'
+
 reset_case
 restorecon_called=0
 matchpathcon_rc=1

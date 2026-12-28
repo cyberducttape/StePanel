@@ -13,22 +13,28 @@ apache_lifecycle_value() {
   awk -F= -v property="$property" '$1 == property { print substr($0, index($0, "=") + 1); exit }' <<< "$snapshot"
 }
 
+apache_lifecycle_report_config_access() {
+  local output=$1 denied_path
+  denied_path=$(sed -n 's/.*Could not open configuration file \(.*\): Permission denied.*/\1/p' <<< "$output" | head -n 1)
+  [[ -n $denied_path ]] || return 0
+  printf 'Apache could not read configuration path; inspecting every path component: %s\n' "$denied_path" >&2
+  if command -v namei >/dev/null 2>&1; then namei -lZ -- "$denied_path" >&2 || true; fi
+  ls -ldZ -- "$denied_path" >&2 || true
+  if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
+}
+
 apache_lifecycle_diagnostics() {
-  local reason=${1:-Apache lifecycle operation failed} output denied_path
+  local reason=${1:-Apache lifecycle operation failed} output
   printf '%s\n' "$reason" >&2
   if command -v apachectl >/dev/null 2>&1; then
-    output=$(apachectl -t 2>&1) || {
-      printf 'Apache configuration validation output:\n%s\n' "$output" >&2
-      denied_path=$(sed -n 's/.*Could not open configuration file \(.*\): Permission denied.*/\1/p' <<< "$output" | head -n 1)
-      if [[ -n $denied_path ]]; then
-        if command -v namei >/dev/null 2>&1; then namei -lZ -- "$denied_path" >&2 || true; fi
-        ls -lZ -- "$denied_path" >&2 || true
-        if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
-      fi
-    }
+    output=$(apachectl -t 2>&1) || true
   elif command -v httpd >/dev/null 2>&1; then
-    output=$(httpd -t 2>&1) || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
+    output=$(httpd -t 2>&1) || true
+  else
+    output='neither apachectl nor httpd is available'
   fi
+  [[ -z $output ]] || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
+  apache_lifecycle_report_config_access "$output"
   systemctl status "$apache_service" --no-pager >&2 || true
   journalctl -u "$apache_service" --no-pager -n 80 >&2 || true
   if command -v ausearch >/dev/null 2>&1; then
@@ -93,13 +99,7 @@ apache_lifecycle_config_test() {
     return 1
   fi
   printf '%s\n' "$output" >&2
-  local denied_path
-  denied_path=$(sed -n 's/.*Could not open configuration file \(.*\): Permission denied.*/\1/p' <<< "$output" | head -n 1)
-  if [[ -n $denied_path ]]; then
-    if command -v namei >/dev/null 2>&1; then namei -lZ -- "$denied_path" >&2 || true; fi
-    ls -lZ -- "$denied_path" >&2 || true
-    if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
-  fi
+  apache_lifecycle_report_config_access "$output"
   return 1
 }
 
