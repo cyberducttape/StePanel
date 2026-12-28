@@ -10,7 +10,10 @@ appctl=/usr/local/sbin/stepanel-appctl
 name=smoke-task
 unit="stepanel-task-$site-$name.service"
 timer="stepanel-task-$site-$name.timer"
-cleanup() { "$appctl" task-delete "$site" "$name" >/dev/null 2>&1 || true; }
+cleanup() {
+  "$appctl" task-delete "$site" "$name" >/dev/null 2>&1 || true
+  [[ -z ${kill_bin:-} ]] || rm -rf -- "${kill_bin:?}"
+}
 diagnose() {
   local status=$?
   echo "scheduled task smoke failed (exit $status)" >&2
@@ -23,6 +26,40 @@ trap diagnose ERR
 
 apply_task() {
   "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' 0 30 "$1" 60 "${2:-run_once}" 100 128 64 ''
+}
+
+kill_bin=$(mktemp -d)
+cat > "$kill_bin/mv" <<'MOCK_MV'
+#!/usr/bin/env bash
+set -euo pipefail
+destination=${!#}
+matched=0
+case ${STEPANEL_TASK_TEST_KILL_PHASE:-} in
+  script) if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".*.sh ]]; then matched=1; fi ;;
+  notify) if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".*.env ]]; then matched=1; fi ;;
+  service) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_UNIT" ]]; then matched=1; fi ;;
+  timer) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_TIMER" ]]; then matched=1; fi ;;
+esac
+/usr/bin/mv "$@"
+if (( matched )); then kill -KILL "$PPID"; fi
+MOCK_MV
+chmod 0755 "$kill_bin/mv"
+
+for phase in script notify service timer; do
+  if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ==; then
+    echo "scheduled task publication interruption at $phase was not observed" >&2
+    exit 1
+  fi
+  apply_task dHJ1ZQ==
+  active_script=$(sed -n 's#^ExecStart=.* /bin/bash \(/var/lib/stepanel/tasks/[^ ]*\.sh\)$#\1#p' "/etc/systemd/system/$unit" | head -n 1)
+  [[ -f $active_script && ! -L $active_script ]] || {
+    echo "scheduled task recovery at $phase did not leave a complete referenced script" >&2
+    exit 1
+  }
+done
+[[ -z $(find "/var/lib/stepanel/tasks/$site" -maxdepth 1 -type f \( -name '.stepanel-task.*' -o -name '.stepanel-task-env.*' \) -print -quit) ]] || {
+  echo 'scheduled task recovery left a verified staging remnant' >&2
+  exit 1
 }
 
 apply_task dHJ1ZQ==

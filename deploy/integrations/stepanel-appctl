@@ -99,6 +99,47 @@ valid_task_webhook() {
 task_state_dir() { printf '/var/lib/stepanel/tasks/%s' "$1"; }
 task_systemd_unit_dir=/etc/systemd/system
 task_unit_name() { printf 'stepanel-task-%s-%s.service' "$1" "$2"; }
+cleanup_task_publication_staging() {
+  local site=$1 name=$2 task_root=$3 candidate owner
+  local service="stepanel-task-${site}-${name}.service"
+  local timer="stepanel-task-${site}-${name}.timer"
+  local candidates=("$task_root"/.stepanel-task.* "$task_root"/.stepanel-task-env.*)
+  for candidate in "${candidates[@]}"; do
+    [[ -e $candidate || -L $candidate ]] || continue
+    [[ -f $candidate && ! -L $candidate ]] || {
+      echo "unsafe scheduled-task staging remnant; preserved: $candidate" >&2
+      return 1
+    }
+    owner=$(stat -c '%u' -- "$candidate") || return 1
+    [[ $owner == 0 ]] || {
+      echo "scheduled-task staging remnant is not root-owned; preserved: $candidate" >&2
+      return 1
+    }
+    rm -f -- "$candidate" || return 1
+  done
+  for candidate in "/etc/systemd/system/${service%.service}."*.service; do
+    [[ -e $candidate || -L $candidate ]] || continue
+    [[ -f $candidate && ! -L $candidate ]] &&
+      unit_owned "$candidate" "StePanel scheduled task $site/$name" || {
+        echo "unverified scheduled-task service staging remnant; preserved: $candidate" >&2
+        return 1
+      }
+    owner=$(stat -c '%u' -- "$candidate") || return 1
+    [[ $owner == 0 ]] || { echo "scheduled-task service staging remnant is not root-owned; preserved: $candidate" >&2; return 1; }
+    rm -f -- "$candidate" || return 1
+  done
+  for candidate in "/etc/systemd/system/${timer%.timer}."*.timer; do
+    [[ -e $candidate || -L $candidate ]] || continue
+    [[ -f $candidate && ! -L $candidate ]] &&
+      unit_owned "$candidate" "StePanel scheduled task timer $site/$name" || {
+        echo "unverified scheduled-task timer staging remnant; preserved: $candidate" >&2
+        return 1
+      }
+    owner=$(stat -c '%u' -- "$candidate") || return 1
+    [[ $owner == 0 ]] || { echo "scheduled-task timer staging remnant is not root-owned; preserved: $candidate" >&2; return 1; }
+    rm -f -- "$candidate" || return 1
+  done
+}
 task_disable_pending() {
   local task_root=$1 name=$2 staged
   install -d -m 0755 -o root -g root "$task_root" || return 1
@@ -1440,6 +1481,10 @@ EOF
       exit 1
     fi
     root=$public_root; task_root="/var/lib/stepanel/tasks/$site"; install -d -m 0755 -o root -g root /var/lib/stepanel/tasks "$task_root"
+    cleanup_task_publication_staging "$site" "$name" "$task_root" || {
+      echo 'could not safely clean verified scheduled-task publication remnants' >&2
+      exit 1
+    }
     staged= notify_staged= staged_unit= staged_timer=
     trap 'for staged_file in "$staged" "$notify_staged" "$staged_unit" "$staged_timer"; do [[ -z $staged_file ]] || rm -f -- "$staged_file"; done' EXIT
     task_generation="$(date +%s%N)-$RANDOM"
