@@ -14,11 +14,11 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 20:48 UTC, `main` is `1d068d2e` (PR #190). PR #190 merged
-crash-safe scheduled-task publication and verified timer disable/recovery.
-PR #191's Apache fix is also merged; its changed signal path and transient
-reload-state handling pass deterministic liveness tests. The earlier clean
-MainPID exit remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+As of 2026-12-28 21:06 UTC, `main` is `0b5b0d5b` (PR #193). PR #190 merged
+crash-safe scheduled-task publication and verified timer disable/recovery;
+PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
+deployment/restart overlap coverage. Apache's earlier clean MainPID exit
+under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
 Current-main CI [52378833043](https://github.com/cyberducttape/StePanel/actions/runs/52378833043),
@@ -29,26 +29,35 @@ the shell-contract target on this source. One full `make check` attempt had a
 non-reproducible `test-evaluation-bootstrap.sh` failure; that test passed on
 direct rerun and in the subsequent shell-contract run.
 
-Exact-source installed-host evidence is still running on `1d068d2e`: the
-six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054),
-N-1 upgrade/rollback [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328),
-XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366),
+Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
+six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
+has a confirmed Ubuntu/Caddy failure: broker interruption left a valid,
+root-owned staged placement record at mode 0660; account recovery rejected
+that safe intermediate mode. PR #194 adds narrowly scoped recovery acceptance
+and a deterministic regression fixture; it is open and required checks are
+running. A fresh install workflow [52384432682](https://github.com/cyberducttape/StePanel/actions/runs/52384432682)
+on `0b5b0d5b` is queued.
+
+The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
+has seven failed cases so far, with the last QEMU guest-loss case still
+running. Failures show post-upgrade reconciliation returning
+`task pending inventory failed: exit status 1: invalid site`, holding
+`/readyz` at 503 and triggering rollback. The current helper source exempts
+`task-pending-list` from site-argument validation, so this points to an
+unresolved helper/version handoff during upgrade; it is not yet root-caused.
+Do not treat this as the same defect as PR #194.
+
+XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366)
 and 500-site Caddy/Apache capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138),
-[52379712460](https://github.com/cyberducttape/StePanel/actions/runs/52379712460).
-The N-1 run has confirmed failures in two v0.6.0 container cases and a v0.7.0
-QEMU case. Their logs show post-upgrade startup reconciliation reporting
-`task pending inventory failed: exit status 1: invalid site`, leaving `/readyz`
-at 503 and causing rollback. Current source explicitly exempts
-`task-pending-list` from site-argument validation, so why the installed helper
-returns the older `invalid site` error is unresolved. This is a release blocker;
-the remaining matrix jobs are not evidence of a pass.
+[52379712460](https://github.com/cyberducttape/StePanel/actions/runs/52379712460)
+remain in progress on `1d068d2e`. These results are not certification of
+`0b5b0d5b`.
 
 Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
-Open auto-merge PRs are #192 (this gate snapshot) and #193 (Python deployment/
-restart overlap). PR #193's test and CodeQL checks passed; race and UI checks
-are still running. PR #192's docs and CodeQL checks passed; CI and UI checks
-are queued or running. Production remains **NO-GO** pending the exact-source
+Open auto-merge PRs are #192 (this gate snapshot) and #194 (partial placement
+recovery). PR #193 is merged. PR #194's CI is running and CodeQL is queued;
+PR #192's CI, documentation, and CodeQL checks are running. Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS workflow failure
