@@ -124,6 +124,10 @@ can run intermediate sizes such as 100 or 250 sites. Choose the profile for
 the guest memory allocation (`large` allocates 10 GiB) and use the override
 for the measured site count. A successful individual run is evidence for that
 guest and workload only; it does not certify a production capacity limit.
+The large profile report separates route preview API time from route apply API
+time and counts failures in each phase. Apply time includes privileged
+web-server configuration activation and route verification, which helps
+identify where a future bounded route batch can safely reduce repeated work.
 
 ## Lab and test settings
 
