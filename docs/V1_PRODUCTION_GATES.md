@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-27
+**Last Updated:** 2026-12-28
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -14,7 +14,32 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted status (2026-12-27 02:21 UTC):** `main` is
+**Hosted stabilization update (2026-12-28):** `main` is
+`816268b4` after scheduled-task publication PR #177 and exact scheduled-backup
+occurrence PR #181 merged. Apache stabilization PR #178, source
+`89f0097c`, was exercised by
+[52223427985](https://github.com/cyberducttape/StePanel/actions/runs/52223427985).
+That Rocky Linux 9 enforcing-mode install failed before capacity measurement.
+The archived AVCs again show Apache denied reads of generated route files
+labeled `tmp_t`, even though this source had already added persistent
+`httpd_config_t` mappings and `restorecon` calls. The previous diagnosis was
+therefore incomplete: the configuration change did not ensure that the
+effective label on each atomically published route matched policy. PR #178 now
+verifies the actual label after `restorecon` both during install and before a
+route activation; a mismatch stops publication and emits expected/actual label
+diagnostics. The source needs another enforcing-mode KVM run before this gate
+can close. The failed run did not reach the 500-site workload. A separate prior 500-site
+run, [52022757990](https://github.com/cyberducttape/StePanel/actions/runs/52022757990),
+did complete installation, then failed a route update with HTTP 503 after
+`httpd.service` exited successfully two seconds after a successful graceful
+reload. Its final systemd state was `Result=success`, `MainPID=0`, and
+`NRestarts=0`; the captured diagnostics did not show an OOM kill. This
+confirms that systemd did not recover Apache after the delayed clean exit. PR
+#178 adds an `on-success` restart policy and process/route verification, but
+the exact-source 500-site recovery result is still pending. The capacity and
+delayed Apache-exit gates remain open.
+
+**Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
 `26b3bc54` after PR #170 merged at 02:16 UTC. Its required test, analysis,
 race, UI, and CodeQL checks passed. There is not yet exact-source release-gate
 evidence for this commit. Production remains **NO-GO**.

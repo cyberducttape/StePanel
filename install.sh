@@ -113,6 +113,7 @@ for required_binary in stepanel stepanel-root stepanelctl; do
 done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
+. "$ROOT_DIR/deploy/lib/install-apache-selinux.sh"
 # shellcheck source=deploy/lib/install-apt.sh
 . "$ROOT_DIR/deploy/lib/install-apt.sh"
 . "$ROOT_DIR/deploy/lib/install-setup-user.sh"
@@ -1218,6 +1219,7 @@ managed_targets=(
   /usr/local/sbin/stepanel-userctl
   /usr/local/sbin/stepanel-filectl
   /usr/local/lib/stepanel/site-location.sh
+  /usr/local/lib/stepanel/apache-lifecycle.sh
   /usr/local/lib/stepanel/caddy-legacy-permissions.sh
   /usr/local/lib/stepanel/quota-state.sh
   /etc/stepanel/tenant-egress.units
@@ -1505,6 +1507,7 @@ install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-filectl" /usr/local/sbin
 # Root-owned and not writable: every privileged helper sources it.
 install -d -m 0755 -o root -g root /usr/local/lib/stepanel
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-site-location.sh" /usr/local/lib/stepanel/site-location.sh
+install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-apache-lifecycle.sh" /usr/local/lib/stepanel/apache-lifecycle.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/lib/caddy-legacy-permissions.sh" /usr/local/lib/stepanel/caddy-legacy-permissions.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh" /usr/local/lib/stepanel/quota-state.sh
 # The tenant egress policy that app and task units include (stepanel-appctl).
@@ -1929,6 +1932,9 @@ if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     SELINUX_CONFIGURATION_STARTED=1
   fi
   command -v semanage >/dev/null 2>&1 || { echo 'semanage is required to configure SELinux labels for placed-site document roots' >&2; exit 1; }
+  if [[ "$WEB_SERVER" == "apache" && "$PKG" != "apt" ]]; then
+    install_apache_config_selinux_labels || exit 1
+  fi
   if command -v restorecon >/dev/null 2>&1; then
     restorecon_paths=(/opt/stepanel /var/lib/ste-panel /var/lib/stepanel /var/lib/stepanel/recovery /var/lib/stepanel-privileged /var/backups/stepanel /var/www/sites "$PROXY_ROOT" "$VHOST_ROOT")
     [[ "$WEB_SERVER" == "apache" ]] && restorecon_paths+=(/etc/httpd/conf.d/stepanel.conf)
@@ -2082,7 +2088,10 @@ if (( FPM_DROPIN_CHANGED || PHP_POOL_MIGRATION_CHANGED )); then
   systemctl restart "${FPM_UNITS[@]}"
 fi
 if [[ "$WEB_SERVER" == "apache" ]]; then
-  systemctl reload "$APACHE_SERVICE"
+  apache_service=$APACHE_SERVICE
+  # shellcheck source=deploy/integrations/stepanel-apache-lifecycle.sh
+  . /usr/local/lib/stepanel/apache-lifecycle.sh
+  apache_lifecycle_reload
 elif [[ "$WEB_SERVER" == "openlitespeed" ]]; then
   "$LSWSCTRL" restart
 else
