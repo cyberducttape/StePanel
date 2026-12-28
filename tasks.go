@@ -618,6 +618,15 @@ func (a *App) recordTaskError(key string, applyErr error) {
 
 func (a *App) reconcileTasks(ctx context.Context) (reconciled []string, failed map[string]string) {
 	failed = map[string]string{}
+	if a.Config.Production || a.Config.AppCtl != "" {
+		_, err, handled := runTaskBroker(ctx, a.Config, rootbroker.TaskRequest{Action: "reconcile-pending"})
+		if !handled {
+			err = runHelperCommandWithTimeout(ctx, a.Config, helperServiceLifecycleTimeout, a.Config.AppCtl, "task-reconcile-pending")
+		}
+		if err != nil {
+			failed["pending-disables"] = err.Error()
+		}
+	}
 	a.Tasks.mu.RLock()
 	pending := make([]ScheduledTask, 0)
 	for _, task := range a.Tasks.values {
