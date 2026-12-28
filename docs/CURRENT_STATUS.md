@@ -10,8 +10,7 @@ repeat details kept elsewhere. Production remains **NO-GO**.
 
 As of 2026-12-28 16:27 UTC, `main` is `b0fb3dd9` (PR #189). PR #189 adds
 separate route preview and apply measurements and merged after its Go, UI,
-docs, and CodeQL checks passed; its sharded race check was still running at
-merge. Its 500-site capacity run
+docs, CodeQL, and sharded race checks passed. Its 500-site capacity run
 [52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
 is still running and is not yet a performance result. PR #188's fenced
 scheduled-task reconciliation remains merged. Open stabilization PRs are #191
