@@ -15,7 +15,7 @@ Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
 **Current hosted stabilization update (2026-12-28):** live `main` is
-`fc90cd12` (PR #187). PR #188, head `fd210c87`, fixes a scheduled-task
+`fc90cd12` (PR #187). PR #188 fixes a scheduled-task
 reconciliation regression found by N-1 run
 [52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390):
 startup sent a host-wide mutating task-reconciliation request without a site

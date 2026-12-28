@@ -3,48 +3,36 @@
 **Released version:** v0.7.0 (Operator Beta)
 **Branch:** `main` carries unreleased work on top of v0.7.0
 **Production decision:** **NO-GO** for v1.0
-**Last reviewed:** 2026-12-27
+**Last reviewed:** 2026-12-28
 
 This page is a short summary. It does not approve releases and does not
 repeat details kept elsewhere. Production remains **NO-GO**.
 
-As of 2026-12-27 02:21 UTC, `main` is `26b3bc54`. PR #170 merged after its
-required test, analysis, race, UI, and CodeQL checks passed. It adds guarded
-Apache recovery after a clean daemon exit and rejects an undersized
-PHP-FPM-boundary profile before guest setup. No exact-source release evidence
-has been generated for `26b3bc54`; production remains **NO-GO**.
+As of 2026-12-28, `main` is `fc90cd12` (PR #187). PR #188 fixes scheduled-task
+startup reconciliation that the broker
+rejected because the host-wide mutation request had no site fencing lease.
+All eight v0.6.0/v0.7.0 container and QEMU cases in N-1 run 52271275390 failed
+with that readiness error. The fix enumerates pending markers read-only and
+reconciles them per site under a mutation lock and fencing lease. N-1 run
+52292370748, dispatched on product code at `747d62ce` before this status-only
+documentation update, is queued. The required test, race, UI, docs, and CodeQL
+checks for the latest PR head are also queued. Auto-merge is enabled but
+remains blocked until those checks pass.
 
-Current-source installed-host checks are underway. The push-triggered install
-smoke (52043181621) covers Ubuntu 24.04/Caddy only. The full six-host
-installation matrix (52044086936) is queued on `26b3bc54`. The N-1 upgrade
-matrix (52043584427) has started on the same commit. It covers v0.6.0 and
-v0.7.0 container and QEMU cases, including interrupted migration. None of
-these matrix runs has a result yet.
+Main CI run 52279280418 also failed ShellCheck `SC2034` in the Apache liveness
+test's sourced service fixture. PR #188 exports that fixture variable, and
+the Apache regression test passes locally. Hosted verification for the
+latest PR head is still pending.
 
-The small Apache capacity run (52041169580) is still active on the merged PR
-#170 tree with a 180-second window. The 500-site Apache capacity run
-(52043042606) is pending behind it, configured for 600 seconds. The small run
-is not 500-site certification. A previous 500-site Apache run failed after
-`httpd.service` became inactive during a graceful reload; the cause of that
-exit remains unestablished. PR #170 adds service recovery, but the capacity
-gate stays open until the large run passes.
-
-The ext4 quota run (52034673178) remains active on product-equivalent source
-`78e0feb7`; an exact-current-main ext4 run (52043181631) is pending. The XFS
-quota run (52027130030) passed on `31e04283`, including concurrent project
-quota enforcement and account operations, but is not exact-current-source
-evidence. The Ubuntu 24.04/Caddy installed-host smoke (52034673262) passed on
-`78e0feb7`, including account interruption and concurrency, application
-lifecycle, and one WordPress HTTPS/database recovery proof (6,222 ms). That
-single disposable-container run does not close repeated recovery or quota
-gates. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md) for
-scope and limits.
-
-The repository production gate record from 2026-12-21 is on source
-`7f8ea47f`; it is historical. Current hosted results and remaining release
-gates are tracked in the
-[authoritative gate tracker](./V1_PRODUCTION_GATES.md). Production remains
-**NO-GO**.
+The 500-site capacity run 52254230204 is still in progress; it has not
+produced capacity results. The repository production gate passed locally on
+the candidate product code, including all Go tests, vet, coverage floors,
+race shards, recovery drills, benchmarks, mixed load, and Apache lifecycle
+regressions. This does not replace installed-host capacity, exact-head N-1,
+external connectivity, or release evidence. The six-host install and ext4/XFS
+quota runs passed on older product-equivalent revisions and are not exact-head
+certification. See the [authoritative gate tracker](./V1_PRODUCTION_GATES.md)
+for details. Production remains **NO-GO**.
 
 ## Where to find what
 
