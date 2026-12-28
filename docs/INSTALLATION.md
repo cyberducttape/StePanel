@@ -331,7 +331,12 @@ validate/reload the complete Caddyfile after each change. Caddy manages HTTPS
 certificates automatically. Apache route and proxy helpers share one lifecycle
 lock. They validate the complete Apache configuration, reload only a service
 that was already active, and verify the requested route revision through a
-loopback request before reporting success. A failed activation restores the
+loopback request before reporting success. Apache graceful activation sends
+`SIGUSR1` through systemd to the tracked main process instead of invoking the
+unit's `ExecReload` command, which could start Apache outside its service if
+the original process exited during a reload race. If systemd cannot deliver
+the signal, the operation fails and its rollback path verifies service and
+route recovery. A failed activation restores the
 previous file from a same-filesystem snapshot, reapplies its SELinux label,
 validates again, and checks the old route revision when the previous file has
 one. For a legacy route without a marker, the helper says that it cannot

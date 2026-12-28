@@ -23,6 +23,7 @@ apache_lifecycle_diagnostics() { printf 'diagnostic: %s\n' "$*" >&2; }
 systemctl() {
   case "$1" in
     show)
+      local shown_state shown_substate reloading_from reloading_through stop_at_snapshot
       snapshot_calls=$(($(state_get snapshot_calls) + 1))
       state_set snapshot_calls "$snapshot_calls"
       recover_at_snapshot=$(state_get recover_at_snapshot)
@@ -32,12 +33,37 @@ systemctl() {
         state_set unit_restarts "$(($(state_get unit_restarts) + 1))"
         state_set recover_at_snapshot 0
       fi
+      shown_state=$(state_get unit_state)
+      reloading_from=$(state_get reloading_from_snapshot)
+      reloading_through=$(state_get reloading_through_snapshot)
+      stop_at_snapshot=$(state_get stop_at_snapshot)
+      if (( stop_at_snapshot > 0 && snapshot_calls == stop_at_snapshot )); then
+        shown_state=deactivating
+      fi
+      if (( reloading_from > 0 && snapshot_calls >= reloading_from &&
+            snapshot_calls <= reloading_through )); then
+        shown_state=reloading
+      fi
+      shown_substate=$shown_state
+      [[ $shown_state == active ]] && shown_substate=running
+      [[ $shown_state == inactive ]] && shown_substate=dead
       printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nResult=%s\n' \
-        "$(state_get unit_state)" "$([[ $(state_get unit_state) == active ]] && printf running || printf dead)" \
+        "$shown_state" "$shown_substate" \
         "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
       ;;
-    reload)
+    kill)
+      [[ $2 == --kill-whom=main && $3 == --signal=SIGUSR1 && $4 == "$apache_service" ]] || {
+        echo "unexpected Apache lifecycle signal: $*" >&2
+        return 99
+      }
       state_set reload_calls "$(($(state_get reload_calls) + 1))"
+      if (( $(state_get signal_fails) )); then
+        # Model Apache exiting after the pre-signal snapshot but before
+        # systemd can deliver SIGUSR1 to the unit's main process.
+        state_set unit_state inactive
+        state_set unit_pid 0
+        return 1
+      fi
       if (( $(state_get reload_stops) )); then state_set unit_state inactive; state_set unit_pid 0; fi
       ;;
     start)
@@ -99,6 +125,7 @@ sleep() {
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 reset_case() {
+  unset apache_lifecycle_recovery_allowed
   cat > "$state_file" <<'EOF'
 unit_state=active
 unit_pid=100
@@ -108,8 +135,12 @@ reload_calls=0
 start_calls=0
 start_fails=0
 reload_stops=0
+signal_fails=0
 recover_at_snapshot=0
 snapshot_calls=0
+reloading_from_snapshot=0
+reloading_through_snapshot=0
+stop_at_snapshot=0
 probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
@@ -158,6 +189,21 @@ apache_lifecycle_probe example.test new || fail 'new live route revision was not
 pass 'same-process reload requires seven route and systemd identity observations'
 
 reset_case
+state_set reloading_from_snapshot 2
+state_set reloading_through_snapshot 4
+apache_lifecycle_probe example.test old || fail 'a transient systemd reload state rejected a route that recovered successfully'
+[[ $(state_get probe_calls) -eq 8 ]] || fail 'route stability samples included responses from the reloading transition'
+pass 'transient systemd reloading state is observed until active and stable route responses resume'
+
+reset_case
+state_set reloading_from_snapshot 1
+state_set reloading_through_snapshot 100
+if apache_lifecycle_probe example.test old; then fail 'a unit stuck reloading was accepted as a stable route'; fi
+[[ $(state_get probe_calls) == 0 && $(state_get snapshot_calls) -ge 19 &&
+   $(state_get snapshot_calls) -le 20 ]] || fail 'stuck reload did not fail at the bounded observation deadline'
+pass 'a unit stuck reloading fails closed with bounded diagnostics and no route probe'
+
+reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'
 state_set live_revision new
 state_set delayed_probe_stop 6
@@ -179,8 +225,18 @@ pass 'service failure after a correct route response is reported to the rollback
 reset_case
 state_set unit_state inactive
 if apache_lifecycle_reload; then fail 'intentionally stopped Apache was accepted'; fi
-[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'intentionally stopped Apache was started or reloaded'
+[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'intentionally stopped Apache was started or signaled'
+apache_lifecycle_recover || fail 'rollback rejected the previously stopped service state'
+if apache_lifecycle_reload; then fail 'rollback reload accepted an intentionally stopped service'; fi
+[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted an Apache service that was stopped before the operation'
 pass 'intentionally stopped Apache is left untouched'
+
+reset_case
+state_set stop_at_snapshot 2
+if apache_lifecycle_reload; then fail 'an intentional stop transition during the operation was accepted'; fi
+apache_lifecycle_recover || fail 'rollback rejected the intentional stop transition'
+[[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted Apache after observing an intentional stop transition'
+pass 'an observed intentional stop transition stays stopped through rollback'
 
 reset_case
 state_set reload_stops 1
@@ -188,6 +244,13 @@ state_set recover_at_snapshot 4
 apache_lifecycle_reload || fail 'successful systemd restart transition was not observed'
 [[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 && $(state_get unit_pid) == 200 ]] || fail 'systemd restart transition was not verified by process identity'
 pass 'successful systemd process replacement is observed'
+
+reset_case
+state_set signal_fails 1
+if apache_lifecycle_reload; then fail 'failed graceful signal was accepted'; fi
+[[ $(state_get unit_state) == inactive && $(state_get unit_pid) == 0 &&
+   $(state_get start_calls) == 0 ]] || fail 'failed graceful signal launched an unmanaged or replacement Apache process'
+pass 'Apache exit between state check and graceful signal fails without launching an unmanaged process'
 
 reset_case
 state_set reload_stops 1

@@ -114,6 +114,10 @@ apache_lifecycle_active() {
 
 apache_lifecycle_recover() {
   local snapshot state pid deadline
+  if [[ ${apache_lifecycle_recovery_allowed:-1} == 0 ]]; then
+    echo 'Apache was stopped before this StePanel operation; leaving it stopped during rollback' >&2
+    return 0
+  fi
   snapshot=$(apache_lifecycle_snapshot) || {
     apache_lifecycle_diagnostics 'could not read Apache systemd state during recovery'
     return 1
@@ -144,7 +148,15 @@ apache_lifecycle_reload() {
     apache_lifecycle_diagnostics 'could not read Apache systemd state before reload'
     return 1
   }
-  [[ $(apache_lifecycle_value "$before" ActiveState) == active ]] || {
+  state=$(apache_lifecycle_value "$before" ActiveState)
+  if [[ -z ${apache_lifecycle_recovery_allowed+x} ]]; then
+    if [[ $state == active ]]; then
+      apache_lifecycle_recovery_allowed=1
+    else
+      apache_lifecycle_recovery_allowed=0
+    fi
+  fi
+  [[ $state == active ]] || {
     apache_lifecycle_diagnostics "Apache was not active before StePanel change (state: $(apache_lifecycle_value "$before" ActiveState))"
     return 1
   }
@@ -155,8 +167,14 @@ apache_lifecycle_reload() {
     return 1
   }
 
-  if ! systemctl reload "$apache_service"; then
-    apache_lifecycle_diagnostics 'systemd rejected the Apache reload'
+  # `systemctl reload` invokes the distribution unit's ExecReload. On EL that
+  # is `httpd -k graceful`, which can spawn an unmanaged daemon if Apache's
+  # main process exits between our state check and ExecReload's PID-file
+  # lookup. Signal the unit's tracked main process through systemd instead:
+  # a stop/restart race then fails closed without starting Apache outside its
+  # service cgroup. SIGUSR1 is Apache's documented graceful-restart signal.
+  if ! systemctl kill --kill-whom=main --signal=SIGUSR1 "$apache_service"; then
+    apache_lifecycle_diagnostics 'systemd could not deliver Apache graceful-reload signal to the tracked main process'
     return 1
   fi
 
@@ -172,6 +190,11 @@ apache_lifecycle_reload() {
     state=$(apache_lifecycle_value "$after" ActiveState)
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
+    if [[ $state == deactivating ]]; then
+      apache_lifecycle_recovery_allowed=0
+      echo 'Apache entered a stop transition during the StePanel operation; preserving the stopped state' >&2
+      return 1
+    fi
     if [[ $state == active && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
       if [[ $pid != "$before_pid" || $restarts != "$before_restarts" ]]; then
         printf 'Apache process transition verified (MainPID %s -> %s, NRestarts %s -> %s)\n' "$before_pid" "$pid" "$before_restarts" "$restarts" >&2
@@ -183,7 +206,7 @@ apache_lifecycle_reload() {
     fi
     sleep 0.2
   done
-  if [[ $state == inactive || $state == failed ]]; then
+  if [[ ( $state == inactive || $state == failed ) && ${apache_lifecycle_recovery_allowed:-1} != 0 ]]; then
     echo 'Apache stopped during a StePanel reload; attempting service recovery' >&2
     if systemctl start "$apache_service"; then
       deadline=$((SECONDS + 12))
@@ -239,6 +262,21 @@ apache_lifecycle_probe() {
     before_state=$(apache_lifecycle_value "$before" ActiveState)
     before_pid=$(apache_lifecycle_value "$before" MainPID)
     before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    state=$before_state
+    pid=$before_pid
+    restarts=$before_restarts
+    if [[ $before_state == reloading && $before_pid =~ ^[1-9][0-9]*$ && $before_restarts =~ ^[0-9]+$ ]]; then
+      # systemd reports ActiveState=reloading while ExecReload or Apache's
+      # graceful restart is still settling. This is not proof of failure, but
+      # it is also not a sample that can establish route availability. Keep
+      # observing within the existing deadline and only probe once the unit
+      # returns to active.
+      stable_samples=0
+      stable_pid=''
+      stable_restarts=''
+      sleep 0.2
+      continue
+    fi
     if [[ $before_state != active || ! $before_pid =~ ^[1-9][0-9]*$ || ! $before_restarts =~ ^[0-9]+$ ]]; then
       apache_lifecycle_diagnostics "Apache left its active process state during live route verification (state: $before_state, MainPID: $before_pid, NRestarts: $before_restarts)"
       return 1
@@ -289,6 +327,16 @@ apache_lifecycle_probe() {
     state=$(apache_lifecycle_value "$after" ActiveState)
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
+    if [[ $state == reloading && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
+      # The request may have completed just as systemd began a reload. Do not
+      # count that response toward the stable window; the next active sample
+      # must prove the route and process identity after the transition.
+      stable_samples=0
+      stable_pid=''
+      stable_restarts=''
+      sleep 0.2
+      continue
+    fi
     if [[ $state != active || ! $pid =~ ^[1-9][0-9]*$ || ! $restarts =~ ^[0-9]+$ ]]; then
       apache_lifecycle_diagnostics "Apache stopped during live route verification (state: $state, MainPID: $pid, NRestarts: $restarts)"
       return 1

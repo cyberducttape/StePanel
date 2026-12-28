@@ -370,6 +370,29 @@ def site_get(domain, path="/", scheme=SITE_SCHEME):
     return status, timings["total_s"], detail, {**timings, "failed_phase": phase if status == 0 else ""}
 
 
+def route_continuity_probe(domain, path, expected_marker):
+    """Verify that an established route still serves its own content."""
+    status, elapsed, detail, timings = site_get(domain, path)
+    body = detail.split("\r\n\r\n", 1)[-1]
+    marker_present = expected_marker in body
+    return {
+        "sampled_at": time.time(),
+        "status": status,
+        "elapsed_s": round(elapsed, 4),
+        "marker_present": marker_present,
+        "failed_phase": timings.get("failed_phase"),
+        "detail": "" if status == 200 and marker_present else detail[:300],
+    }
+
+
+def route_continuity_worker(domain, path, expected_marker, stop, results,
+                            interval_s=0.5):
+    """Probe one live site while unrelated routes are being provisioned."""
+    while not stop.is_set():
+        results.append(route_continuity_probe(domain, path, expected_marker))
+        stop.wait(interval_s)
+
+
 def percentile(values, p):
     if not values:
         return None
@@ -1172,6 +1195,28 @@ def main():
     if not 200 <= status < 400:
         raise SystemExit(f"representative PHP site failed before scale-out: HTTP {status} {detail[:300]}")
     log("representative PHP site answered before scale-out")
+    continuity_marker = "stepanel-capacity-route-identity"
+    continuity_path = os.path.join(static_docroot, "stepanel-capacity-route.txt")
+    with open(continuity_path, "x", encoding="utf-8") as marker_file:
+        marker_file.write(continuity_marker + "\n")
+    continuity_owner = os.stat(static_docroot)
+    os.chown(continuity_path, continuity_owner.st_uid, continuity_owner.st_gid)
+    restore_selinux_context(continuity_path)
+    continuity_probe_path = "/stepanel-capacity-route.txt"
+    initial_continuity = route_continuity_probe(
+        domains[0], continuity_probe_path, continuity_marker)
+    if initial_continuity["status"] != 200 or not initial_continuity["marker_present"]:
+        raise SystemExit(
+            "representative route identity check failed before scale-out: "
+            f"{initial_continuity!r}")
+    continuity_stop = threading.Event()
+    continuity_results = []
+    continuity_thread = threading.Thread(
+        target=route_continuity_worker,
+        args=(domains[0], continuity_probe_path, continuity_marker,
+              continuity_stop, continuity_results),
+        name="capacity-route-continuity", daemon=True)
+    continuity_thread.start()
 
     # Validate a real least-privilege PHP-to-database write/read on cap-000
     # before creating the remaining sites. A broken base installation stops
@@ -1245,6 +1290,21 @@ def main():
         domains.append(domain)
         if count % 100 == 0:
             log(f"added {count}/{len(aliases)} alias domains")
+    continuity_stop.set()
+    continuity_thread.join(timeout=17)
+    if continuity_thread.is_alive():
+        raise SystemExit("route continuity probe did not stop within its 17-second deadline")
+    continuity_failures = [
+        result for result in continuity_results
+        if result["status"] != 200 or not result["marker_present"]
+    ]
+    log(
+        f"route continuity during provisioning: {len(continuity_results)} "
+        f"identity-checked requests, {len(continuity_failures)} failures")
+    if continuity_failures:
+        raise SystemExit(
+            "established cap-000 route was unavailable or served the wrong site "
+            f"during provisioning: {continuity_failures[:5]!r}")
     # Every route must actually be served before it carries measured traffic.
     unserved = []
     for domain in domains:
@@ -1724,6 +1784,16 @@ def main():
             **route_metrics,
             "elapsed_s": route_elapsed,
             "routes_per_second": round(route_metrics["completed"] / route_elapsed, 2) if route_elapsed > 0 else None,
+            "continuity_probe": {
+                "domain": domains[0],
+                "path": continuity_probe_path,
+                "requests": len(continuity_results),
+                "failures": len(continuity_failures),
+                "max_elapsed_s": round(max(
+                    (result["elapsed_s"] for result in continuity_results),
+                    default=0), 4),
+                "failure_samples": continuity_failures[:20],
+            },
         },
         "host": {"kernel": platform.release(), "machine": platform.machine(),
                  "logical_cpus": os.cpu_count()},
