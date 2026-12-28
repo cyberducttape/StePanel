@@ -890,8 +890,8 @@ func Main() {
 		if err := removePruneTombstones(cfg.BackupRoot); err != nil && !errors.Is(err, os.ErrNotExist) {
 			app.observeStateError(state.NewCleanupError("backup_prune_cleanup", err, "backup retention cleanup during startup"))
 		}
-		if len(hostFailed) > 0 {
-			go app.retryHostReconcilers(ctx, hostFailed, helperServiceLifecycleTimeout)
+		if os.Getenv("STEPANEL_SKIP_STARTUP_HOST_RECONCILE") != "1" {
+			go app.monitorHostReconcilers(ctx, hostFailed, helperServiceLifecycleTimeout)
 		}
 		if startupError != nil {
 			log.Printf("startup recovery completed with degraded readiness: %v", startupError)

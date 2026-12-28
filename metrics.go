@@ -53,6 +53,21 @@ type Metrics struct {
 	// first held (Unix seconds), 0 when none is pending.
 	visitorWithdrawalOldestUnix  atomic.Int64
 	visitorWithdrawalSpoolErrors atomic.Uint64
+	hostReconcilePasses          atomic.Uint64
+	hostReconcileFailures        atomic.Uint64
+	hostReconcilePending         atomic.Int64
+}
+
+// ObserveHostReconcile records the latest durable host reconciliation state.
+func (m *Metrics) ObserveHostReconcile(pending int, err error) {
+	if m == nil {
+		return
+	}
+	m.hostReconcilePasses.Add(1)
+	m.hostReconcilePending.Store(int64(pending))
+	if err != nil {
+		m.hostReconcileFailures.Add(1)
+	}
 }
 
 // ObserveVisitorConfirmationSweep records one sweep: how many live
@@ -307,6 +322,9 @@ func (m *Metrics) Write(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawals_pending Contradicted visitor confirmations treated as withdrawn while the withdrawal is not yet saved\n# TYPE stepanel_visitor_confirmation_withdrawals_pending gauge\nstepanel_visitor_confirmation_withdrawals_pending %d\n", m.visitorWithdrawalsPending.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds When the oldest pending visitor-confirmation withdrawal was first held (Unix time), 0 when none is pending\n# TYPE stepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds gauge\nstepanel_visitor_confirmation_withdrawal_oldest_pending_timestamp_seconds %d\n", m.visitorWithdrawalOldestUnix.Load())
 	_, _ = fmt.Fprintf(w, "# HELP stepanel_visitor_confirmation_withdrawal_spool_failures_total Pending visitor-confirmation withdrawals that could not be written to the recovery spool and were held in memory only\n# TYPE stepanel_visitor_confirmation_withdrawal_spool_failures_total counter\nstepanel_visitor_confirmation_withdrawal_spool_failures_total %d\n", m.visitorWithdrawalSpoolErrors.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_host_reconciliation_passes_total Durable host reconciliation passes\n# TYPE stepanel_host_reconciliation_passes_total counter\nstepanel_host_reconciliation_passes_total %d\n", m.hostReconcilePasses.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_host_reconciliation_failures_total Host reconciliation passes that left durable desired state unapplied\n# TYPE stepanel_host_reconciliation_failures_total counter\nstepanel_host_reconciliation_failures_total %d\n", m.hostReconcileFailures.Load())
+	_, _ = fmt.Fprintf(w, "# HELP stepanel_host_reconciliation_pending_domains Current host reconciliation domains with unapplied desired state\n# TYPE stepanel_host_reconciliation_pending_domains gauge\nstepanel_host_reconciliation_pending_domains %d\n", m.hostReconcilePending.Load())
 }
 
 func writeReadinessMetrics(w io.Writer, checks map[string]ReadinessCheck) {
