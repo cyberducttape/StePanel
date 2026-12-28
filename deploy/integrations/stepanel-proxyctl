@@ -16,13 +16,23 @@ else
   exit 1
 fi
 
+apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
+[[ -f $apache_lifecycle_file && ! -L $apache_lifecycle_file &&
+   $(stat -c '%u' -- "$apache_lifecycle_file") == 0 &&
+   $(( 8#$(stat -c '%a' -- "$apache_lifecycle_file") & 022 )) == 0 ]] || {
+  echo 'trusted Apache lifecycle library is missing or unsafe' >&2
+  exit 1
+}
+# shellcheck source=stepanel-apache-lifecycle.sh
+. "$apache_lifecycle_file"
+
 apache_test() {
   if command -v apachectl >/dev/null 2>&1; then apachectl -t
   else httpd -t
   fi
 }
 
-apache_reload() { systemctl reload "$APACHE_SERVICE"; }
+apache_service=$APACHE_SERVICE
 
 domain_in_use() {
   local domain=$1 own=$2 candidate
@@ -53,6 +63,14 @@ command -v flock >/dev/null 2>&1 || { echo 'flock is required for Apache configu
 exec 9>/run/lock/stepanel-apache.lock
 flock -x 9
 case "$action" in
+  apply|delete)
+    apache_lifecycle_active || {
+      apache_lifecycle_diagnostics 'Apache was not active before the requested StePanel proxy operation; no service was started'
+      exit 1
+    }
+    ;;
+esac
+case "$action" in
   apply)
     (( $# == 4 )) || { echo 'usage: stepanel-proxyctl apply SITE DOMAIN BACKEND' >&2; exit 64; }
     site=${2:-}; domain=${3,,}; backend=${4:-}
@@ -71,19 +89,36 @@ case "$action" in
     domain_in_use "$domain" "$path" && { echo 'domain is already assigned to another managed route' >&2; exit 1; }
     backup=$(mktemp)
     existed=0
-    if [[ -f $path ]]; then cp -p "$path" "$backup"; existed=1; fi
+    previous_revision=absent
+    if [[ -f $path ]]; then
+      cp -p "$path" "$backup"
+      existed=1
+      previous_revision=$(apache_lifecycle_read_revision "$backup") || { echo 'existing proxy revision marker is malformed' >&2; exit 1; }
+      [[ -n $previous_revision ]] || previous_revision=legacy
+    fi
+    route_revision=$(apache_lifecycle_new_revision "$site" "$domain") || { echo 'could not create proxy revision marker' >&2; exit 1; }
     staged=$(mktemp "$CONFIG_ROOT/.stepanel-proxy.XXXXXX")
     trap 'rm -f "$backup" "$staged"' EXIT
-    printf '<VirtualHost *:80>\n    ServerName %s\n    ProxyPreserveHost On\n    ProxyPass / http://%s/\n    ProxyPassReverse / http://%s/\n    RequestHeader set X-Forwarded-Proto "http"\n</VirtualHost>\n' "$domain" "$backend" "$backend" > "$staged"
+    printf '<VirtualHost *:80>\n    ServerName %s\n    SetEnvIf Remote_Addr "^127\\.0\\.0\\.1$" STEPANEL_ROUTE_PROBE=1\n    Header always set X-StePanel-Route-Revision "%s" env=STEPANEL_ROUTE_PROBE\n    ProxyPreserveHost On\n    ProxyPass / http://%s/\n    ProxyPassReverse / http://%s/\n    RequestHeader set X-Forwarded-Proto "http"\n</VirtualHost>\n' "$domain" "$route_revision" "$backend" "$backend" > "$staged"
     chmod 0644 "$staged"
     mv -f "$staged" "$path"
     if ! apache_test; then
       if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
       exit 1
     fi
-    if ! apache_reload; then
+    if ! apache_lifecycle_reload || ! apache_lifecycle_probe "$domain" "$route_revision"; then
       if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
-      if apache_test; then apache_reload || true; fi
+      if apache_test; then
+        if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
+          apache_lifecycle_diagnostics 'proxy rollback restored the previous file but Apache did not recover'
+        elif [[ $previous_revision == legacy ]]; then
+          echo 'previous legacy proxy file was restored; its pre-marker response cannot be distinguished from the fallback vhost' >&2
+        elif ! apache_lifecycle_probe "$domain" "$previous_revision"; then
+          apache_lifecycle_diagnostics 'proxy rollback restored the previous file but its live response was not verified'
+        fi
+      else
+        apache_lifecycle_diagnostics 'proxy rollback restored the previous file but Apache configuration validation failed'
+      fi
       exit 1
     fi
     ;;
@@ -101,9 +136,24 @@ case "$action" in
     backup=$(mktemp)
     trap 'rm -f "$backup"' EXIT
     cp -p "$path" "$backup"
+    previous_revision=$(apache_lifecycle_read_revision "$backup") || { echo 'managed proxy revision marker is malformed' >&2; exit 1; }
     rm -f "$path"
     if ! apache_test; then mv -f "$backup" "$path"; exit 1; fi
-    if ! apache_reload; then mv -f "$backup" "$path"; if apache_test; then apache_reload || true; fi; exit 1; fi
+    if ! apache_lifecycle_reload || ! apache_lifecycle_probe "$domain" absent; then
+      mv -f "$backup" "$path"
+      if apache_test; then
+        if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
+          apache_lifecycle_diagnostics 'proxy deletion rollback restored the file but Apache did not recover'
+        elif [[ -n $previous_revision ]] && ! apache_lifecycle_probe "$domain" "$previous_revision"; then
+          apache_lifecycle_diagnostics 'proxy deletion rollback restored the file but its live response was not verified'
+        elif [[ -z $previous_revision ]]; then
+          echo 'previous legacy proxy file was restored; its pre-marker response cannot be distinguished from the fallback vhost' >&2
+        fi
+      else
+        apache_lifecycle_diagnostics 'proxy deletion rollback restored the file but Apache configuration validation failed'
+      fi
+      exit 1
+    fi
     ;;
   *) echo 'usage: stepanel-proxyctl apply SITE DOMAIN BACKEND | delete NAME [DOMAIN]' >&2; exit 64 ;;
 esac

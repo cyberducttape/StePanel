@@ -71,6 +71,7 @@ shell-contract-check:
 	python3 deploy/lab/test_project_quota_report.py
 	bash scripts/test-install-journal.sh
 	bash scripts/test-apache-reload-liveness.sh
+	bash -n deploy/integrations/stepanel-apache-lifecycle.sh deploy/integrations/stepanel-vhostctl deploy/integrations/stepanel-proxyctl deploy/integrations/stepanel-certbot
 	bash scripts/test-upgrade-scheduled-backup.sh
 	bash scripts/test-task-disable-failures.sh
 	bash scripts/test-upgrade-login-diagnostics.sh

@@ -2,126 +2,166 @@
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-helper="$root/deploy/integrations/stepanel-vhostctl"
-source_file=$(mktemp)
-trap 'rm -f -- "$source_file"' EXIT
-sed -n '/^apache_wait_active() {$/,/^}$/p; /^apache_wait_reload_settled() {$/,/^}$/p; /^apache_reload() {$/,/^}$/p' "$helper" > "$source_file"
-[[ -s $source_file ]] || { echo 'could not extract apache_reload from stepanel-vhostctl' >&2; exit 1; }
-# shellcheck disable=SC1090
-source "$source_file"
+# shellcheck source=deploy/integrations/stepanel-apache-lifecycle.sh
+source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
 
-export apache_service=httpd
-service_state=active
-drop_during_reload=0
-reload_fails=0
-start_fails=0
-reload_calls=0
-start_calls=0
-recover_after_checks=0
-delayed_stop_after_sleeps=0
-sleep_calls=0
-
-sleep() {
-  sleep_calls=$((sleep_calls + 1))
-  if (( delayed_stop_after_sleeps > 0 )); then
-    delayed_stop_after_sleeps=$((delayed_stop_after_sleeps - 1))
-    if (( delayed_stop_after_sleeps == 0 )); then service_state=inactive; fi
+apache_service=httpd
+state_file=$(mktemp)
+trap 'rm -f -- "$state_file"' EXIT
+state_get() { awk -F= -v key="$1" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$state_file"; }
+state_set() {
+  local key=$1 value=$2
+  if grep -q "^$key=" "$state_file"; then
+    sed -i "s/^$key=.*/$key=$value/" "$state_file"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$state_file"
   fi
 }
 
+apache_lifecycle_diagnostics() { printf 'diagnostic: %s\n' "$*" >&2; }
+
 systemctl() {
-  case $1 in
-    is-active)
-      if [[ $service_state == inactive && $recover_after_checks -gt 0 ]]; then
-        recover_after_checks=$((recover_after_checks - 1))
-        if (( recover_after_checks == 0 )); then service_state=active; fi
+  case "$1" in
+    show)
+      snapshot_calls=$(($(state_get snapshot_calls) + 1))
+      state_set snapshot_calls "$snapshot_calls"
+      recover_at_snapshot=$(state_get recover_at_snapshot)
+      if (( recover_at_snapshot > 0 && snapshot_calls >= recover_at_snapshot )); then
+        state_set unit_state active
+        state_set unit_pid 200
+        state_set unit_restarts "$(($(state_get unit_restarts) + 1))"
+        state_set recover_at_snapshot 0
       fi
-      [[ $service_state == active ]]
+      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nResult=%s\n' \
+        "$(state_get unit_state)" "$([[ $(state_get unit_state) == active ]] && printf running || printf dead)" \
+        "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
       ;;
     reload)
-      reload_calls=$((reload_calls + 1))
-      (( reload_fails == 0 )) || return 1
-      if (( drop_during_reload )); then service_state=inactive; fi
-      return 0
+      state_set reload_calls "$(($(state_get reload_calls) + 1))"
+      if (( $(state_get reload_stops) )); then state_set unit_state inactive; state_set unit_pid 0; fi
       ;;
     start)
-      start_calls=$((start_calls + 1))
-      (( start_fails == 0 )) || return 1
-      service_state=active
+      state_set start_calls "$(($(state_get start_calls) + 1))"
+      (( $(state_get start_fails) == 0 )) || return 1
+      state_set unit_state active
+      state_set unit_pid 300
+      state_set unit_restarts "$(($(state_get unit_restarts) + 1))"
       ;;
-    *)
-      echo "unexpected systemctl command: $*" >&2
-      return 99
-      ;;
+    *) echo "unexpected systemctl command: $*" >&2; return 99 ;;
   esac
+}
+
+curl() {
+  local probe_calls delayed_probe_stop recover_at_probe
+  probe_calls=$(($(state_get probe_calls) + 1))
+  state_set probe_calls "$probe_calls"
+  delayed_probe_stop=$(state_get delayed_probe_stop)
+  if (( delayed_probe_stop > 0 && probe_calls == delayed_probe_stop )); then
+    state_set unit_state inactive
+    state_set unit_pid 0
+    return 7
+  fi
+  recover_at_probe=$(state_get recover_at_probe)
+  if (( recover_at_probe > 0 && probe_calls >= recover_at_probe )); then
+    state_set unit_state active
+    state_set unit_pid 400
+    state_set unit_restarts "$(($(state_get unit_restarts) + 1))"
+    state_set live_revision new
+    state_set recover_at_probe 0
+  fi
+  [[ $(state_get unit_state) == active ]] || return 7
+  if [[ $* == *https://* ]]; then
+    printf 'HTTP/1.1 %s Mock\r\n\r\n\nSTEPANEL_STATUS=%s' "$(state_get live_tls_status)" "$(state_get live_tls_status)"
+  else
+    printf 'HTTP/1.1 %s Mock\r\nX-StePanel-Route-Revision: %s\r\n\r\n\nSTEPANEL_STATUS=%s' \
+      "$(state_get live_http_status)" "$(state_get live_revision)" "$(state_get live_http_status)"
+  fi
+}
+
+sleep() {
+  # Keep polling tests deterministic and fast while letting bounded deadlines
+  # advance through the same number of observations as a slow real service.
+  SECONDS=$((SECONDS + 1))
 }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
-
-if apache_reload; then :; else fail 'active Apache reload failed'; fi
-[[ $service_state == active && $reload_calls == 1 && $start_calls == 0 ]] ||
-  fail 'active Apache reload changed unexpected service state or called start'
-pass 'active reload remains active without restart'
-
-service_state=inactive
-recover_after_checks=3
-drop_during_reload=0
+reset_case() {
+  cat > "$state_file" <<'EOF'
+unit_state=active
+unit_pid=100
+unit_restarts=0
+unit_result=success
 reload_calls=0
 start_calls=0
-if apache_reload; then :; else fail 'Apache did not wait for a pending systemd-managed restart'; fi
-[[ $service_state == active && $reload_calls == 1 && $start_calls == 0 ]] ||
-  fail 'pending systemd recovery was not allowed to finish before reload'
-pass 'pending systemd restart completes before route reload'
-
-service_state=active
-recover_after_checks=3
-delayed_stop_after_sleeps=3
-sleep_calls=0
-reload_calls=0
-start_calls=0
-if apache_reload; then :; else fail 'Apache did not wait for a delayed systemd restart'; fi
-[[ $service_state == active && $reload_calls == 1 && $start_calls == 0 && $sleep_calls -ge 3 ]] ||
-  fail 'delayed systemd recovery was missed after reload'
-pass 'reload does not report success before delayed systemd recovery settles'
-
-service_state=active
-drop_during_reload=1
-recover_after_checks=0
-reload_calls=0
-start_calls=0
-if apache_reload; then :; else fail 'Apache did not recover when it stopped during reload'; fi
-[[ $service_state == active && $reload_calls == 1 && $start_calls == 1 ]] ||
-  fail 'Apache reload recovery did not start and verify the service'
-pass 'service that stops during reload is started and verified'
-
-service_state=inactive
-recover_after_checks=0
-drop_during_reload=0
-reload_calls=0
-start_calls=0
-if apache_reload; then fail 'pre-stopped Apache was accepted'; fi
-[[ $reload_calls == 0 && $start_calls == 0 && $service_state == inactive ]] ||
-  fail 'pre-stopped Apache was started or reloaded'
-pass 'pre-stopped Apache is left untouched and rejected'
-
-service_state=active
-drop_during_reload=1
-start_fails=1
-reload_calls=0
-start_calls=0
-if apache_reload; then fail 'failed Apache restart was accepted'; fi
-[[ $reload_calls == 1 && $start_calls == 1 && $service_state == inactive ]] ||
-  fail 'failed Apache restart changed unexpected state or call count'
-pass 'failed recovery is reported'
-
-service_state=active
-drop_during_reload=0
 start_fails=0
-reload_fails=1
-reload_calls=0
-start_calls=0
-if apache_reload; then fail 'failed Apache reload was accepted'; fi
-[[ $reload_calls == 1 && $start_calls == 0 && $service_state == active ]] ||
-  fail 'failed reload unexpectedly tried to start Apache'
-pass 'failed reload is propagated without an unrequested start'
+reload_stops=0
+recover_at_snapshot=0
+snapshot_calls=0
+probe_calls=0
+delayed_probe_stop=0
+recover_at_probe=0
+live_revision=old
+live_http_status=200
+live_tls_status=200
+EOF
+}
+
+reset_case
+apache_lifecycle_reload || fail 'active same-process reload was rejected'
+state_set live_revision new
+apache_lifecycle_probe example.test new || fail 'new live route revision was not accepted'
+pass 'same-process reload requires and accepts the new live route revision'
+
+reset_case
+apache_lifecycle_reload || fail 'active route reload was rejected'
+state_set delayed_probe_stop 6
+state_set recover_at_probe 8
+if apache_lifecycle_probe example.test new; then :; else fail 'route check did not wait through the delayed Apache exit and restart'; fi
+[[ $(state_get probe_calls) -ge 8 && $(state_get unit_state) == active && $(state_get unit_pid) == 400 ]] || fail 'delayed exit was accepted before recovery'
+pass 'six-observation delayed exit is not a false-success route activation'
+
+reset_case
+apache_lifecycle_reload || fail 'reload before route failure test was rejected'
+state_set delayed_probe_stop 6
+if apache_lifecycle_probe example.test new; then fail 'failed restart was reported as a live route'; fi
+[[ $(state_get unit_state) == inactive ]] || fail 'failed restart unexpectedly changed service state'
+pass 'unsuccessful service recovery reports route verification failure'
+
+reset_case
+state_set unit_state inactive
+if apache_lifecycle_reload; then fail 'intentionally stopped Apache was accepted'; fi
+[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'intentionally stopped Apache was started or reloaded'
+pass 'intentionally stopped Apache is left untouched'
+
+reset_case
+state_set reload_stops 1
+state_set recover_at_snapshot 4
+apache_lifecycle_reload || fail 'successful systemd restart transition was not observed'
+[[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 && $(state_get unit_pid) == 200 ]] || fail 'systemd restart transition was not verified by process identity'
+pass 'successful systemd process replacement is observed'
+
+reset_case
+state_set reload_stops 1
+state_set start_fails 1
+if apache_lifecycle_reload; then fail 'failed systemd recovery was accepted'; fi
+[[ $(state_get start_calls) == 1 && $(state_get unit_state) == inactive ]] || fail 'failed recovery did not preserve the failed state for diagnostics'
+pass 'failed restart is attempted and reported'
+
+reset_case
+state_set live_revision new
+apache_lifecycle_probe example.test new || fail 'new revision was not live before rollback test'
+state_set live_revision old
+apache_lifecycle_probe example.test old || fail 'previous route revision did not recover during rollback'
+pass 'rollback is verified against the previous live route revision'
+
+reset_case
+state_set live_revision current
+state_set live_http_status 302
+state_set live_tls_status 503
+apache_lifecycle_probe example.test current 503 || fail 'HTTPS suspension behind an HTTP redirect was not verified'
+pass 'suspension follows only the explicitly local HTTPS route and verifies 503'
+
+state_set live_tls_status 200
+apache_lifecycle_probe example.test current non-503 || fail 'HTTPS resume behind an HTTP redirect was not verified'
+pass 'resume verifies the HTTPS route is no longer suspended'

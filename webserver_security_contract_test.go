@@ -158,6 +158,11 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 			t.Errorf("Caddy sensitive-directory matcher unexpectedly covers %q", path)
 		}
 	}
+	installer := string(mustReadTestFile(t, "install.sh"))
+	if !strings.Contains(installer, "/usr/local/lib/stepanel/apache-lifecycle.sh") ||
+		!strings.Contains(installer, `"$ROOT_DIR/deploy/integrations/stepanel-apache-lifecycle.sh"`) {
+		t.Fatal("installer must transactionally install the shared Apache lifecycle library")
+	}
 }
 
 func TestCaddyInstallSmokeAppliesRoutesThroughRootBroker(t *testing.T) {
@@ -246,24 +251,24 @@ func TestApacheVHostDeniesSensitiveFilesAndDirectories(t *testing.T) {
 }
 
 func TestApacheReloadChecksAndRestoresServiceLiveness(t *testing.T) {
-	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-vhostctl"))
-	start := strings.Index(source, "apache_reload() {")
-	if start < 0 {
-		t.Fatal("Apache reload helper is missing")
+	lifecycle := string(mustReadTestFile(t, "deploy/integrations/stepanel-apache-lifecycle.sh"))
+	for _, contract := range []string{
+		"--property=MainPID", "--property=NRestarts", "--property=ActiveState",
+		"systemctl reload \"$apache_service\"", "systemctl start \"$apache_service\"",
+		"X-StePanel-Route-Revision", "--max-time 2", "Apache did not return to an active state after reload",
+	} {
+		if !strings.Contains(lifecycle, contract) {
+			t.Errorf("shared Apache lifecycle contract is missing %q", contract)
+		}
 	}
-	end := strings.Index(source[start:], "\n}\n")
-	if end < 0 {
-		t.Fatal("Apache reload helper is unterminated")
-	}
-	helper := source[start : start+end]
-	precheck := strings.Index(helper, `apache_wait_active || {`)
-	reload := strings.Index(helper, `systemctl reload "$apache_service" || return 1`)
-	postcheck := strings.Index(helper, `apache_wait_reload_settled && return 0`)
-	recover := strings.Index(helper, `systemctl start "$apache_service"`)
-	verifyRecovery := strings.LastIndex(helper, `apache_wait_active || {`)
-	if precheck < 0 || reload < 0 || postcheck < 0 || recover < 0 || verifyRecovery < 0 ||
-		!(precheck < reload && reload < postcheck && postcheck < recover && recover < verifyRecovery) {
-		t.Fatal("Apache route reload must wait for pending systemd recovery, verify liveness after reload settles, and restart/verify only a service that stopped during reload")
+	for _, path := range []string{
+		"deploy/integrations/stepanel-vhostctl",
+		"deploy/integrations/stepanel-proxyctl",
+	} {
+		helper := string(mustReadTestFile(t, path))
+		if !strings.Contains(helper, ". \"$apache_lifecycle_file\"") || !strings.Contains(helper, "apache_lifecycle_probe") {
+			t.Errorf("%s must use shared Apache lifecycle and live-route verification", path)
+		}
 	}
 }
 

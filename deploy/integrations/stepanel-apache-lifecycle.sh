@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Shared privileged Apache lifecycle checks for StePanel route helpers.
+# The caller sets apache_service to apache2 or httpd before sourcing.
+
+apache_lifecycle_snapshot() {
+  systemctl show "$apache_service" \
+    --property=ActiveState --property=SubState --property=MainPID \
+    --property=NRestarts --property=Result --no-pager
+}
+
+apache_lifecycle_value() {
+  local snapshot=$1 property=$2
+  awk -F= -v property="$property" '$1 == property { print substr($0, index($0, "=") + 1); exit }' <<< "$snapshot"
+}
+
+apache_lifecycle_diagnostics() {
+  local reason=${1:-Apache lifecycle operation failed}
+  printf '%s\n' "$reason" >&2
+  systemctl status "$apache_service" --no-pager >&2 || true
+  journalctl -u "$apache_service" --no-pager -n 80 >&2 || true
+  if command -v dmesg >/dev/null 2>&1; then
+    dmesg --ctime 2>&1 | tail -n 80 >&2 || true
+  fi
+  df -h / /run >&2 || true
+  free -h >&2 || true
+}
+
+apache_lifecycle_active() {
+  local snapshot state pid
+  snapshot=$(apache_lifecycle_snapshot) || return 1
+  state=$(apache_lifecycle_value "$snapshot" ActiveState)
+  pid=$(apache_lifecycle_value "$snapshot" MainPID)
+  [[ $state == active && $pid =~ ^[1-9][0-9]*$ ]]
+}
+
+apache_lifecycle_recover() {
+  local snapshot state pid deadline
+  snapshot=$(apache_lifecycle_snapshot) || {
+    apache_lifecycle_diagnostics 'could not read Apache systemd state during recovery'
+    return 1
+  }
+  state=$(apache_lifecycle_value "$snapshot" ActiveState)
+  pid=$(apache_lifecycle_value "$snapshot" MainPID)
+  [[ $state == active && $pid =~ ^[1-9][0-9]*$ ]] && return 0
+  echo "Apache is $state during rollback; starting the previously active service" >&2
+  if ! systemctl start "$apache_service"; then
+    apache_lifecycle_diagnostics 'systemd could not start Apache during rollback'
+    return 1
+  fi
+  deadline=$((SECONDS + 12))
+  while (( SECONDS < deadline )); do
+    snapshot=$(apache_lifecycle_snapshot) || break
+    state=$(apache_lifecycle_value "$snapshot" ActiveState)
+    pid=$(apache_lifecycle_value "$snapshot" MainPID)
+    [[ $state == active && $pid =~ ^[1-9][0-9]*$ ]] && return 0
+    sleep 0.2
+  done
+  apache_lifecycle_diagnostics "Apache did not become active during rollback (state: $state, MainPID: $pid)"
+  return 1
+}
+
+apache_lifecycle_reload() {
+  local before after before_pid before_restarts state pid restarts deadline
+  before=$(apache_lifecycle_snapshot) || {
+    apache_lifecycle_diagnostics 'could not read Apache systemd state before reload'
+    return 1
+  }
+  [[ $(apache_lifecycle_value "$before" ActiveState) == active ]] || {
+    apache_lifecycle_diagnostics "Apache was not active before StePanel change (state: $(apache_lifecycle_value "$before" ActiveState))"
+    return 1
+  }
+  before_pid=$(apache_lifecycle_value "$before" MainPID)
+  before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+  [[ $before_pid =~ ^[1-9][0-9]*$ && $before_restarts =~ ^[0-9]+$ ]] || {
+    apache_lifecycle_diagnostics 'Apache systemd process identity was unavailable before reload'
+    return 1
+  }
+
+  if ! systemctl reload "$apache_service"; then
+    apache_lifecycle_diagnostics 'systemd rejected the Apache reload'
+    return 1
+  fi
+
+  # Observe unit transitions rather than assuming reload completion means the
+  # old daemon survived. A changed PID or restart counter proves systemd
+  # replaced the process; the caller then verifies the exact route response.
+  deadline=$((SECONDS + 12))
+  while (( SECONDS < deadline )); do
+    after=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache systemd state after reload'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$after" ActiveState)
+    pid=$(apache_lifecycle_value "$after" MainPID)
+    restarts=$(apache_lifecycle_value "$after" NRestarts)
+    if [[ $state == active && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
+      if [[ $pid != "$before_pid" || $restarts != "$before_restarts" ]]; then
+        printf 'Apache process transition verified (MainPID %s -> %s, NRestarts %s -> %s)\n' "$before_pid" "$pid" "$before_restarts" "$restarts" >&2
+        return 0
+      fi
+      # Same-process graceful reloads are verified by the caller's unique
+      # response marker, which proves the loaded route generation.
+      return 0
+    fi
+    sleep 0.2
+  done
+  if [[ $state == inactive || $state == failed ]]; then
+    echo 'Apache stopped during a StePanel reload; attempting service recovery' >&2
+    if systemctl start "$apache_service"; then
+      deadline=$((SECONDS + 12))
+      while (( SECONDS < deadline )); do
+        after=$(apache_lifecycle_snapshot) || break
+        state=$(apache_lifecycle_value "$after" ActiveState)
+        pid=$(apache_lifecycle_value "$after" MainPID)
+        restarts=$(apache_lifecycle_value "$after" NRestarts)
+        if [[ $state == active && $pid =~ ^[1-9][0-9]*$ ]]; then
+          printf 'Apache recovered after reload failure (MainPID: %s, NRestarts: %s)\n' "$pid" "$restarts" >&2
+          return 0
+        fi
+        sleep 0.2
+      done
+    fi
+  fi
+  apache_lifecycle_diagnostics "Apache did not return to an active state after reload (last state: $state, MainPID: $pid, NRestarts: $restarts)"
+  return 1
+}
+
+apache_lifecycle_new_revision() {
+  local site=$1 domain=$2 now
+  now=$(date +%s%N) || return 1
+  printf '%s:%s:%s:%s\n' "$site" "$domain" "$now" "$RANDOM" | sha256sum | cut -c1-32
+}
+
+apache_lifecycle_read_revision() {
+  local path=$1 revision
+  revision=$(awk '
+    tolower($1) == "header" && tolower($2) == "always" && tolower($3) == "set" && tolower($4) == "x-stepanel-route-revision" {
+      gsub(/^"/, "", $5)
+      gsub(/"$/, "", $5)
+      print $5
+      exit
+    }
+  ' "$path") || return 1
+  [[ -z $revision || $revision =~ ^[0-9a-f]{32}$ ]] || return 1
+  printf '%s' "$revision"
+}
+
+apache_lifecycle_probe() {
+  local domain=$1 expected_revision=$2 expected_status=${3:-any}
+  local deadline=$((SECONDS + 12)) response status headers revision tls_response tls_status
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the live Apache route' >&2; return 1; }
+  while (( SECONDS < deadline )); do
+    if response=$(curl --noproxy '*' --silent --show-error --connect-timeout 1 --max-time 2 \
+      --resolve "$domain:80:127.0.0.1" --dump-header - --output /dev/null \
+      --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" 2>/dev/null); then
+      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+      headers=$(sed '/^STEPANEL_STATUS=/d' <<< "$response")
+      revision=$(awk -F: 'tolower($1) == "x-stepanel-route-revision" { gsub(/[[:space:]]/, "", $2); print $2; exit }' <<< "$headers")
+      if [[ $expected_revision == absent ]]; then
+        [[ -n $revision ]] || return 0
+      elif [[ $expected_revision == legacy || $revision == "$expected_revision" ]]; then
+        case "$expected_status" in
+          any) [[ $status =~ ^[1-5][0-9][0-9]$ ]] && return 0 ;;
+          503|non-503)
+            if [[ $status == 503 && $expected_status == 503 ]] ||
+               [[ $status =~ ^[1-5][0-9][0-9]$ && $status != 503 && $expected_status == non-503 ]]; then
+              return 0
+            fi
+            if [[ $status =~ ^30[1278]$ ]] &&
+               tls_response=$(curl --noproxy '*' --silent --show-error --insecure --connect-timeout 1 --max-time 2 \
+                 --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
+                 --write-out $'\nSTEPANEL_STATUS=%{http_code}' "https://$domain/" 2>/dev/null); then
+              tls_status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$tls_response")
+              if [[ $tls_status == 503 && $expected_status == 503 ]] ||
+                 [[ $tls_status =~ ^[1-5][0-9][0-9]$ && $tls_status != 503 && $expected_status == non-503 ]]; then
+                return 0
+              fi
+            fi
+            ;;
+        esac
+      fi
+    fi
+    sleep 0.2
+  done
+  apache_lifecycle_diagnostics "live route verification timed out for $domain (expected revision: $expected_revision, status policy: $expected_status)"
+  return 1
+}
