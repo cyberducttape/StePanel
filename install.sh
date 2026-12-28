@@ -114,6 +114,8 @@ done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
 . "$ROOT_DIR/deploy/lib/install-apache-selinux.sh"
+# shellcheck source=deploy/lib/install-appctl-preflight.sh
+. "$ROOT_DIR/deploy/lib/install-appctl-preflight.sh"
 # shellcheck source=deploy/lib/install-apt.sh
 . "$ROOT_DIR/deploy/lib/install-apt.sh"
 . "$ROOT_DIR/deploy/lib/install-setup-user.sh"
@@ -1452,6 +1454,7 @@ printf '%s\n' "$AUDIT_KEY" > "$INSTALL_TXN/audit.key"
 install -m 0600 -o root -g root "$INSTALL_TXN/audit.key" /etc/stepanel-audit.key
 install -m 0755 "$ROOT_DIR/deploy/integrations/install-fail2ban.sh" "$APP_DIR/integrations/install-fail2ban.sh"
 install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-appctl" /usr/local/sbin/stepanel-appctl
+install_preflight_appctl_task_inventory /usr/local/sbin/stepanel-appctl
 install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-env-exec" /usr/local/sbin/stepanel-env-exec
 install -d -m 0755 -o root -g root /usr/local/share/stepanel/python
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/python/gunicorn-23.0.0.requirements.txt" /usr/local/share/stepanel/python/gunicorn-23.0.0.requirements.txt
@@ -2182,6 +2185,27 @@ print(" ".join(sorted(name for name, check in checks.items() if not check.get("r
       *) echo "What failed: readiness check $failing_check (details in the log lines below)." >&2 ;;
     esac
   done
+  # Capture only stderr from the site-less inventory call. The helper's
+  # stdout can contain customer site and task names, so do not print it.
+  echo 'Scheduled-task inventory helper diagnostics:' >&2
+  stat -c '  %n mode=%a uid=%u gid=%g inode=%i' /usr/local/sbin/stepanel-appctl >&2 || true
+  sha256sum -- "$ROOT_DIR/deploy/integrations/stepanel-appctl" \
+    /usr/local/sbin/stepanel-appctl >&2 || true
+  if task_inventory_diagnostic=$(/usr/local/sbin/stepanel-appctl task-pending-list 2>&1 >/dev/null); then
+    echo '  direct site-less helper invocation passed' >&2
+  else
+    task_inventory_status=$?
+    printf '  direct site-less helper invocation failed (exit %s): %s\n' \
+      "$task_inventory_status" "${task_inventory_diagnostic:-no diagnostic output}" >&2
+  fi
+  root_broker_pid=$(systemctl show stepanel-root-broker.service -p MainPID --value 2>/dev/null || true)
+  if [[ $root_broker_pid =~ ^[1-9][0-9]*$ && -e /proc/$root_broker_pid/exe ]]; then
+    printf '  root broker process executable: %s\n' \
+      "$(readlink "/proc/$root_broker_pid/exe" 2>/dev/null || echo unavailable)" >&2
+    sha256sum -- "/proc/$root_broker_pid/exe" /usr/local/sbin/stepanel-root >&2 || true
+  else
+    printf '  root broker MainPID is unavailable: %s\n' "${root_broker_pid:-unknown}" >&2
+  fi
   echo 'Last /readyz response:' >&2
   curl --noproxy '*' --silent --show-error --max-time 2 http://127.0.0.1:8090/readyz >&2 || true
   echo >&2

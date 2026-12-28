@@ -76,6 +76,7 @@ shell-contract-check:
 	bash scripts/test-upgrade-scheduled-backup.sh
 	bash scripts/test-task-apply-publication-order.sh
 	bash scripts/test-task-disable-failures.sh
+	bash scripts/test-install-appctl-preflight.sh
 	bash scripts/test-upgrade-login-diagnostics.sh
 	python3 scripts/test_install_state.py
 	bash scripts/test-lab-credentials.sh
