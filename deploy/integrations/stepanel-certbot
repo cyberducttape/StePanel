@@ -6,6 +6,43 @@ domain=${1:-}; email=${2:-}
 [[ $domain =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$ ]] || { echo 'invalid domain' >&2; exit 1; }
 [[ $email =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo 'invalid email' >&2; exit 1; }
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for Apache configuration locking' >&2; exit 1; }
+if [[ -d /etc/apache2 ]]; then apache_service=apache2
+elif [[ -d /etc/httpd ]]; then apache_service=httpd
+else echo 'Apache configuration directory was not found' >&2; exit 1
+fi
+apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
+[[ -f $apache_lifecycle_file && ! -L $apache_lifecycle_file &&
+   $(stat -c '%u' -- "$apache_lifecycle_file") == 0 &&
+   $(( 8#$(stat -c '%a' -- "$apache_lifecycle_file") & 022 )) == 0 ]] || {
+  echo 'trusted Apache lifecycle library is missing or unsafe' >&2
+  exit 1
+}
+# shellcheck source=stepanel-apache-lifecycle.sh
+. "$apache_lifecycle_file"
+apache_config_test() {
+  if command -v apachectl >/dev/null 2>&1; then apachectl -t
+  else httpd -t
+  fi
+}
 exec 9>/run/lock/stepanel-apache.lock
 flock -x 9
-certbot --apache --non-interactive --agree-tos --keep-until-expiring --redirect --email "$email" -d "$domain"
+apache_lifecycle_active || {
+  apache_lifecycle_diagnostics 'Apache was not active before certificate configuration; Certbot was not started'
+  exit 1
+}
+if ! certbot --apache --non-interactive --agree-tos --keep-until-expiring --redirect --email "$email" -d "$domain"; then
+  apache_lifecycle_diagnostics "Certbot failed while changing Apache configuration for $domain"
+  if apache_config_test && apache_lifecycle_recover; then
+    apache_lifecycle_reload || apache_lifecycle_diagnostics 'Apache could not reload its valid configuration after Certbot failed'
+  else
+    apache_lifecycle_diagnostics 'Apache configuration is invalid after Certbot failed; service recovery was not attempted'
+  fi
+  exit 1
+fi
+apache_lifecycle_active || {
+  apache_lifecycle_diagnostics "Certbot completed but Apache is not active for $domain"
+  if apache_config_test && apache_lifecycle_recover; then
+    apache_lifecycle_reload || apache_lifecycle_diagnostics 'Apache could not reload after recovery from the Certbot operation'
+  fi
+  exit 1
+}

@@ -328,7 +328,20 @@ customer traffic.
 Caddy installs import `/etc/caddy/stepanel.d/*.caddy`. Root-owned helpers write
 validated, rollback-safe PHP site and `reverse_proxy` definitions there and
 validate/reload the complete Caddyfile after each change. Caddy manages HTTPS
-certificates automatically. Apache `.htaccess` migrations are described in
+certificates automatically. Apache route and proxy helpers share one lifecycle
+lock. They validate the complete Apache configuration, reload only a service
+that was already active, and verify the requested route revision through a
+loopback request before reporting success. A failed activation restores the
+previous file from a same-filesystem snapshot, reapplies its SELinux label,
+validates again, and checks the old route revision when the previous file has
+one. For a legacy route without a marker, the helper says that it cannot
+distinguish the old response from Apache's fallback vhost. If Apache was
+already stopped, route changes fail without starting it. Operators can inspect the
+Apache unit journal, configuration validation output, path permissions, SELinux
+labels, recent kernel messages, and host disk/memory state from the reported
+failure diagnostics. These checks improve the mutation contract but do not
+replace the pending Rocky KVM and six-host installation runs listed above.
+Apache `.htaccess` migrations are described in
 [`HTACCESS_MIGRATION.md`](HTACCESS_MIGRATION.md).
 
 ## Guided install from current source
