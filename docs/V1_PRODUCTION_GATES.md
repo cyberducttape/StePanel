@@ -37,11 +37,13 @@ UI, analysis, and CodeQL checks passed. The main push smoke
 [52389424497](https://github.com/cyberducttape/StePanel/actions/runs/52389424497)
 on `835454cc` failed in the Python deployment/restart overlap fixture because
 it omitted the persisted site account argument; `stepanel-appctl` correctly
-rejected the request. The six-host run
-[52391069291](https://github.com/cyberducttape/StePanel/actions/runs/52391069291)
-is still running; both Ubuntu jobs hit the same fixture defect. PR #197 fixes
-the invocation and adds a shell-contract assertion, but it is not yet
-merged-main host evidence.
+rejected the request. In six-host run
+[52391069291](https://github.com/cyberducttape/StePanel/actions/runs/52391069291),
+both Ubuntu jobs are marked failed at the installed-host step while the other
+four jobs remain in progress. GitHub has not made the failed job logs
+available before the matrix finishes, so those failures are not yet
+attributed. PR #197 fixes the confirmed fixture defect and adds a
+shell-contract assertion, but it is not yet merged-main host evidence.
 
 The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
 finished with all eight cases failed. Their logs show post-upgrade reconciliation returning
