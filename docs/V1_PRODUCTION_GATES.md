@@ -14,53 +14,42 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 20:33 UTC, `main` is `1d068d2e` (PR #190). PR #190
-merged crash-safe scheduled-task publication and verified timer disable/recovery
-after test, UI, docs, CodeQL, and race checks passed. PR #191's Apache fix is
-also merged, but its 500-site run [52363165381](https://github.com/cyberducttape/StePanel/actions/runs/52363165381)
-was dispatched against the earlier `d60b4c97` source and remains in progress
-without a workload result. The older clean MainPID exit remains unexplained.
-See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+As of 2026-12-28 20:48 UTC, `main` is `1d068d2e` (PR #190). PR #190 merged
+crash-safe scheduled-task publication and verified timer disable/recovery.
+PR #191's Apache fix is also merged; its changed signal path and transient
+reload-state handling pass deterministic liveness tests. The earlier clean
+MainPID exit remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-On current main, Documentation
-[52378833079](https://github.com/cyberducttape/StePanel/actions/runs/52378833079)
-passed and CodeQL
-[52378833136](https://github.com/cyberducttape/StePanel/actions/runs/52378833136)
-is running. CI integration [52378833043](https://github.com/cyberducttape/StePanel/actions/runs/52378833043)
-is queued. Current-main single-host push smoke
-[52378833396](https://github.com/cyberducttape/StePanel/actions/runs/52378833396)
-and ext4 quota smoke
-[52378833666](https://github.com/cyberducttape/StePanel/actions/runs/52378833666)
-are pending. Exact-source release evidence
-[52379151535](https://github.com/cyberducttape/StePanel/actions/runs/52379151535)
-is queued. A prior `62cc9c85` push smoke (52372813532) covered only its default
-Ubuntu 24.04/Caddy host and was later cancelled; it did not run the six-host
-matrix.
+Current-main CI [52378833043](https://github.com/cyberducttape/StePanel/actions/runs/52378833043),
+CodeQL [52378833136](https://github.com/cyberducttape/StePanel/actions/runs/52378833136),
+and documentation [52378833079](https://github.com/cyberducttape/StePanel/actions/runs/52378833079)
+passed. Local pinned Go 1.26.12 unit tests and `go vet ./...` passed, as did
+the shell-contract target on this source. One full `make check` attempt had a
+non-reproducible `test-evaluation-bootstrap.sh` failure; that test passed on
+direct rerun and in the subsequent shell-contract run.
 
-The exact-current-source six-host install
-[52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054),
-N-1 upgrade/rollback matrix
-[52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328),
-XFS quota install [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366),
-and 500-site Caddy capacity
-[52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138)
-were dispatched on `1d068d2e`; they are queued or starting. A 500-site Apache
-capacity run on the same source is queued as
+Exact-source installed-host evidence is still running on `1d068d2e`: the
+six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054),
+N-1 upgrade/rollback [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328),
+XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366),
+and 500-site Caddy/Apache capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138),
 [52379712460](https://github.com/cyberducttape/StePanel/actions/runs/52379712460).
-No result is available for those matrices yet.
+The N-1 run has confirmed failures in two v0.6.0 container cases and a v0.7.0
+QEMU case. Their logs show post-upgrade startup reconciliation reporting
+`task pending inventory failed: exit status 1: invalid site`, leaving `/readyz`
+at 503 and causing rollback. Current source explicitly exempts
+`task-pending-list` from site-argument validation, so why the installed helper
+returns the older `invalid site` error is unresolved. This is a release blocker;
+the remaining matrix jobs are not evidence of a pass.
 
+Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
+and `CodeQL`, with strict up-to-date checks enforced for administrators too.
 Open auto-merge PRs are #192 (this gate snapshot) and #193 (Python deployment/
-restart overlap). PR #193 is updated to `bf9c08a4`; CodeQL passed and its new
-CI checks are pending. PR #192 is based on current main at `483ced7e`; its docs
-and CI checks are pending and CodeQL is running. The exact-head install run for
-its earlier PR #193 head is not current-source evidence.
-
-`make check` passed locally on `62cc9c85` with pinned Go 1.26.12, and that
-revision's hosted race shard passed. PR #190's hosted test and race checks
-passed before it merged. Current-main checks are being rerun after the merge.
-Installation, ext4/XFS quota, N-1/rollback, external connectivity, and 500-site
-capacity gates remain open; production is **NO-GO**.
+restart overlap). PR #193's test and CodeQL checks passed; race and UI checks
+are still running. PR #192's docs and CodeQL checks passed; CI and UI checks
+are queued or running. Production remains **NO-GO** pending the exact-source
+installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
 The XFS workflow failure
 [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
