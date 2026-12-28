@@ -245,6 +245,9 @@ apache_lifecycle_probe() {
     before_state=$(apache_lifecycle_value "$before" ActiveState)
     before_pid=$(apache_lifecycle_value "$before" MainPID)
     before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    state=$before_state
+    pid=$before_pid
+    restarts=$before_restarts
     if [[ $before_state == reloading && $before_pid =~ ^[1-9][0-9]*$ && $before_restarts =~ ^[0-9]+$ ]]; then
       # systemd reports ActiveState=reloading while ExecReload or Apache's
       # graceful restart is still settling. This is not proof of failure, but

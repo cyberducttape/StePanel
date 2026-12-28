@@ -190,6 +190,14 @@ apache_lifecycle_probe example.test old || fail 'a transient systemd reload stat
 pass 'transient systemd reloading state is observed until active and stable route responses resume'
 
 reset_case
+state_set reloading_from_snapshot 1
+state_set reloading_through_snapshot 100
+if apache_lifecycle_probe example.test old; then fail 'a unit stuck reloading was accepted as a stable route'; fi
+[[ $(state_get probe_calls) == 0 && $(state_get snapshot_calls) -ge 19 &&
+   $(state_get snapshot_calls) -le 20 ]] || fail 'stuck reload did not fail at the bounded observation deadline'
+pass 'a unit stuck reloading fails closed with bounded diagnostics and no route probe'
+
+reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'
 state_set live_revision new
 state_set delayed_probe_stop 6
