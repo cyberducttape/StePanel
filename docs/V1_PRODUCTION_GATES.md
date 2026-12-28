@@ -14,7 +14,7 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 22:51 UTC, `main` is `0912dced` (PR #196). PR #190 merged
+As of 2026-12-28 23:01 UTC, `main` is `0912dced` (PR #196). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
 deployment/restart overlap coverage; PR #194 fixed recovery of a partially
@@ -25,8 +25,13 @@ and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-520137376
 PR #195 runtime activation reconciliation and PR #196 task-inventory installer
 preflight are merged after required CI, race, UI, and CodeQL checks passed.
 PR #197's Python restart fixture correction and PR #192's gate-document update
-are rebased on `0912dced`; their required checks are running. A current-main
-Ubuntu/Caddy installation smoke is also running in [52402737199](https://github.com/cyberducttape/StePanel/actions/runs/52402737199).
+are rebased on `0912dced`; their required checks are running. The current-main
+Ubuntu/Caddy installation smoke [52402737199](https://github.com/cyberducttape/StePanel/actions/runs/52402737199)
+failed because the task-inventory preflight ran before its required
+`deploy/integrations/stepanel-site-location.sh` library was installed. PR #198 moves the check after that
+dependency is published and adds an ordering regression assertion. Its direct
+preflight test and full shell-contract suite pass locally; hosted checks are
+pending.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
@@ -80,9 +85,10 @@ certification.
 
 Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
 and `CodeQL`, with strict up-to-date checks enforced for administrators too.
-Open auto-merge PRs are #192 (this gate snapshot) and #197 (Python restart
-smoke fixture correction), both targeting `0912dced`. PRs #193, #194, #195,
-and #196 are merged. Required checks for #192 and #197 are queued or running.
+Open auto-merge PRs are #192 (this gate snapshot), #197 (Python restart smoke
+fixture correction), and #198 (task-inventory preflight dependency order),
+targeting `0912dced`. PRs #193, #194, #195, and #196 are merged. Required
+checks for #192, #197, and #198 are queued or running.
 Production remains **NO-GO** pending the exact-source
 installation, N-1, quota, capacity, external connectivity, and recovery gates.
 
