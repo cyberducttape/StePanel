@@ -127,7 +127,11 @@ site_registry_unpublished_dir() {
   [[ -z $children ]] && return 0
   [[ $children == location && -f $directory/location && ! -L $directory/location ]] || return 1
   metadata=$(stat -c '%u:%a' -- "$directory/location") || return 1
-  [[ $metadata == 0:600 || $metadata == 0:644 ]]
+  # The broker may be killed after opening the staged file but before it
+  # normalizes its mode. The service umask can leave a root-owned 0660 file;
+  # it remains unreachable through the root-owned 0700 staging directory and
+  # is safe to recognize as our own unpublished transaction residue.
+  [[ $metadata == 0:600 || $metadata == 0:640 || $metadata == 0:644 || $metadata == 0:660 ]]
 }
 
 site_registry_unpublished_legacy_dir() {

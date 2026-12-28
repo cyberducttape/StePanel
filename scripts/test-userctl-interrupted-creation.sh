@@ -198,6 +198,19 @@ chmod 0644 "$stepanel_site_registry/legacy/.location.A1b2C3"
 publish_site_record legacy "$legacy_content" || fail 'legacy interrupted placement did not recover'
 [[ $(<"$stepanel_site_registry/legacy/location") == "$legacy_content" ]] || fail 'legacy placement recovery changed its requested record'
 
+# A root broker can be killed after writing the location file but before its
+# explicit chmod. Under the broker's 0007 umask this leaves a root-owned 0660
+# file inside a private 0700 staging directory. It is safe to inventory and
+# remove on retry, just like the normalized 0644 form.
+staged_mode_dir="$stepanel_site_registry/.stepanel-place-crash-mode.A1b2C3"
+staged_mode_content=$'user=other\ndirectory=public_html'
+mkdir -m 0700 "$staged_mode_dir"
+printf '%s\n' "$staged_mode_content" > "$staged_mode_dir/location"
+chmod 0660 "$staged_mode_dir/location"
+[[ -z $(account_sites acct) ]] || fail 'an unpublished 0660 placement stage appeared in account inventory'
+publish_site_record crash-mode "$staged_mode_content" || fail 'placement did not recover after interruption before mode normalization'
+[[ $(<"$stepanel_site_registry/crash-mode/location") == "$staged_mode_content" ]] || fail 'mode-normalized placement recovery changed its request'
+
 killbin=$work/kill-mv-before
 mkdir -p "$killbin"
 cat > "$killbin/mv" <<'SH'
