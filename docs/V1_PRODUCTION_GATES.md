@@ -15,20 +15,20 @@ Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
 **Current hosted stabilization update (2026-12-28):** live `main` is
-`fc90cd12` (PR #187). PR #188, head `70a070e8`, fixes a scheduled-task
+`fc90cd12` (PR #187). PR #188, head `2faced52`, fixes a scheduled-task
 reconciliation regression found by N-1 run
 [52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390):
 startup sent a host-wide mutating task-reconciliation request without a site
-fencing lease, so the broker rejected it and readiness remained degraded. Seven
-jobs have failed with this error; one v0.6.0 QEMU guest-loss/filesystem-migration
-job remains in progress. Its log also records a worker startup exit after
+fencing lease, so the broker rejected it and readiness remained degraded. All
+eight jobs failed with this error, including the v0.6.0 QEMU guest-loss/
+filesystem-migration case. That QEMU log also records a worker startup exit after
 SQLite `SQLITE_BUSY`; the later explicit readiness failure is the missing
 fencing token, and the SQLite event needs separate confirmation. The fix
 enumerates pending markers read-only, then reconciles each under its site's
 mutation lock and fencing lease, with a 32-marker per-pass bound. The fix-branch
 N-1 workflow [52285036340](https://github.com/cyberducttape/StePanel/actions/runs/52285036340)
-and the required PR checks are queued. PR #188 has auto-merge enabled but is
-blocked until required checks pass.
+is queued on the fix branch, as are the required PR checks. PR #188 has
+auto-merge enabled but is blocked until required checks pass.
 
 The repository production gate passed locally on the PR's product code: full
 Go tests, `go vet`, package coverage floors, all race shards, interruption and
