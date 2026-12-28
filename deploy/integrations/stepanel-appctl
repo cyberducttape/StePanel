@@ -97,6 +97,7 @@ valid_task_webhook() {
   [[ $host == *.* && $host != .* && $host != *..* ]]
 }
 task_state_root=/var/lib/stepanel/tasks
+task_site_lock_root=/run/lock/stepanel/app
 task_state_dir() { printf '%s/%s' "$task_state_root" "$1"; }
 task_systemd_unit_dir=/etc/systemd/system
 task_unit_name() { printf 'stepanel-task-%s-%s.service' "$1" "$2"; }
@@ -208,8 +209,12 @@ disable_task_timer() {
   }
 }
 reconcile_pending_task_disables() {
-  local marker owner mode site name site_dir dir_mode root_mode processed=0 failed=0
-  [[ -d $task_state_root && ! -L $task_state_root ]] || return 0
+  local marker owner mode site name site_dir dir_mode root_mode processed=0 failed=0 lock_fd
+  if [[ ! -e $task_state_root && ! -L $task_state_root ]]; then return 0; fi
+  [[ -d $task_state_root && ! -L $task_state_root && -r $task_state_root && -x $task_state_root ]] || {
+    echo "task state root is unavailable or unsafe: $task_state_root" >&2
+    return 1
+  }
   owner=$(stat -c '%u' -- "$task_state_root") && root_mode=$(stat -c '%a' -- "$task_state_root") || return 1
   [[ $owner == 0 && $root_mode =~ ^[0-7]{3,4}$ && $(( 8#$root_mode & 022 )) == 0 ]] || {
     echo "task state root has unsafe ownership or permissions: $task_state_root" >&2
@@ -246,10 +251,24 @@ reconcile_pending_task_disables() {
     owner=$(stat -c '%u' -- "$marker") || { failed=1; continue; }
     [[ $owner == 0 ]] || { echo "pending scheduled-task marker is not root-owned; preserved: $marker" >&2; failed=1; continue; }
     processed=$((processed + 1))
+    # Serialize against task updates/deletions using the same per-site lock.
+    # Task ExecStopPost hooks deliberately do not take this lock, so stopping
+    # a timer while holding it cannot deadlock on the task-result callback.
+    exec {lock_fd}>"$task_site_lock_root/$site.lock" || {
+      echo "could not open scheduled-task lifecycle lock for $site" >&2
+      failed=1; continue
+    }
+    if ! flock -x "$lock_fd"; then
+      exec {lock_fd}>&-
+      echo "could not acquire scheduled-task lifecycle lock for $site" >&2
+      failed=1; continue
+    fi
     if ! disable_task_timer "$site" "$name"; then
       echo "scheduled-task disable remains pending for $site/$name" >&2
       failed=1
     fi
+    flock -u "$lock_fd" || failed=1
+    exec {lock_fd}>&-
   done
   (( failed == 0 ))
 }

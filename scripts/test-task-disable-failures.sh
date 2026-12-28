@@ -12,6 +12,8 @@ source "$tmp/functions.sh"
 
 task_state_root="$tmp/tasks"
 task_systemd_unit_dir="$tmp/units"
+task_site_lock_root="$tmp/site-locks"
+mkdir -p "$task_site_lock_root"
 mkdir -p "$task_systemd_unit_dir"
 mkdir -p "$task_state_root/ci"
 touch "$task_systemd_unit_dir/stepanel-task-ci-job.timer"
@@ -52,6 +54,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
 pending="$tmp/tasks/ci/job.disable-pending"
+
+mv "$task_state_root" "$tmp/tasks-real"
+ln -s "$tmp/tasks-real" "$task_state_root"
+if reconcile_pending_task_disables; then fail 'symlinked task state root was treated as empty'; fi
+rm "$task_state_root"
+mv "$tmp/tasks-real" "$task_state_root"
+pass 'unsafe task state root is rejected rather than treated as empty'
 
 stop_rc=1
 if disable_task_timer ci job; then fail 'stop failure was reported as success'; fi
@@ -114,6 +123,7 @@ mock_enabled_state=disabled
 enabled_rc=1
 reconcile_pending_task_disables || fail 'pending timer disable did not recover after systemd returned'
 [[ ! -e "$task_state_root/ci/job.disable-pending" ]] || fail 'recovered disable marker was not cleared'
+[[ -f "$task_site_lock_root/ci.lock" ]] || fail 'pending disable recovery did not take the per-site mutation lock'
 pass 'pending timer disable recovers and clears its journal'
 
 touch "$task_state_root/ci/job.disable-pending"
