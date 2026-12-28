@@ -24,6 +24,11 @@ rerun is queued as
 [52350597095](https://github.com/cyberducttape/StePanel/actions/runs/52350597095).
 See the
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md).
+An earlier candidate run, [52321442394](https://github.com/cyberducttape/StePanel/actions/runs/52321442394),
+reproduced the same false-negative at site 26: systemd reported `reloading`
+while Apache retained its PID, listener, and valid configuration. This is
+corroborating evidence for PR #191's fix, not a second capacity measurement;
+see its [run report](./lab-results/2026-12-28-capacity-large-apache-52321442394.md).
 PR #188's fenced scheduled-task reconciliation remains merged. Open
 stabilization PRs are #191 (Apache systemd-directed graceful signal), #190
 (crash-safe scheduled-task publication), and #192 (release-gate

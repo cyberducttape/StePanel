@@ -31,6 +31,11 @@ is queued. The detailed
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 supersedes the prior wording that the current Apache profile was still
 running. No 500-site Apache workload measurement was produced.
+An earlier candidate run [52321442394](https://github.com/cyberducttape/StePanel/actions/runs/52321442394)
+reproduced the same `ActiveState=reloading` false-negative during site 26;
+Apache kept its PID, listener, and valid configuration. This corroborates the
+PR #191 fix but is not exact-head capacity evidence. See the
+[separate run report](./lab-results/2026-12-28-capacity-large-apache-52321442394.md).
 
 PR #188 fixes the scheduled-task reconciliation fencing
 failure found by N-1 run
