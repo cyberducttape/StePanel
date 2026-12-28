@@ -68,6 +68,35 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_route_provision_metrics_measure_preview_and_apply_and_failures(self):
+        class RoutePanel:
+            def __init__(self, responses):
+                self.responses = iter(responses)
+                self.calls = []
+
+            def call(self, method, path, body):
+                self.calls.append((method, path, body))
+                return next(self.responses)
+
+        metrics = capacity_profile.new_route_provision_metrics()
+        panel = RoutePanel([(200, {"preview_token": "preview"}), (202, {})])
+        with patch.object(capacity_profile.time, "monotonic", side_effect=[10.0, 10.25]):
+            capacity_profile.add_route(panel, "shop", "shop.example.test", metrics)
+        self.assertEqual(metrics, {
+            "attempted": 1, "completed": 1, "failed": 0, "elapsed_s": 0.25,
+        })
+        self.assertEqual(len(panel.calls), 2)
+
+        failed_metrics = capacity_profile.new_route_provision_metrics()
+        failed_panel = RoutePanel([(503, {"error": "reload failed"})])
+        with patch.object(capacity_profile.time, "monotonic", side_effect=[20.0, 21.5]):
+            with self.assertRaisesRegex(SystemExit, "route preview shop"):
+                capacity_profile.add_route(
+                    failed_panel, "shop", "shop.example.test", failed_metrics)
+        self.assertEqual(failed_metrics, {
+            "attempted": 1, "completed": 0, "failed": 1, "elapsed_s": 1.5,
+        })
+
     def test_short_measurement_fails_before_panel_setup(self):
         with patch.object(capacity_profile, "DURATION", 60), patch.object(
             capacity_profile, "Panel"
@@ -434,7 +463,10 @@ class CapacityProbeTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "representative PHP site failed before scale-out"):
                 capacity_profile.main()
 
-        create_site.assert_called_once_with(panel, "cap-000", "cap-000.localhost")
+        create_site.assert_called_once()
+        self.assertEqual(create_site.call_args.args[:3],
+                         (panel, "cap-000", "cap-000.localhost"))
+        self.assertIsInstance(create_site.call_args.args[3], dict)
         site_get.assert_called_once_with("cap-000.localhost")
 
     def probe(self, response):
