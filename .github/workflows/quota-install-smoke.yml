@@ -258,6 +258,29 @@ jobs:
           done
           test "$guest_ready" = 1 || { echo 'quota-enabled Ubuntu guest did not finish cloud-init' >&2; exit 1; }
 
+          # Keep the disposable guest's package manager quiescent during the
+          # long installation and recovery drills. Ubuntu can start its
+          # randomized apt-daily-upgrade timer after cloud-init, and a systemd
+          # package upgrade re-execs PID 1. The resulting short D-Bus disconnect
+          # can interrupt unrelated systemctl daemon-reload calls in the smoke.
+          timeout --foreground 30s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
+            'sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer'
+          apt_idle=0
+          for _ in $(seq 1 120); do
+            if timeout --foreground 20s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
+              'sudo systemctl is-active --quiet apt-daily.service; daily=$?; sudo systemctl is-active --quiet apt-daily-upgrade.service; upgrade=$?; ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null && ! pgrep -af "^/usr/bin/python3 /usr/bin/unattended-upgrade($| )" >/dev/null && (( daily != 0 && upgrade != 0 ))'; then
+              apt_idle=1
+              break
+            fi
+            sleep 5
+          done
+          if (( ! apt_idle )); then
+            echo 'guest package manager did not become idle after cloud-init; refusing to start quota installation smoke' >&2
+            timeout --foreground 20s ssh "${ssh_args[@]}" vmtest@127.0.0.1 \
+              'pgrep -a -x apt-get || true; pgrep -a -x dpkg || true; pgrep -af "^/usr/bin/python3 /usr/bin/unattended-upgrade($| )" || true; sudo systemctl --no-pager status apt-daily.service apt-daily-upgrade.service || true' >&2 || true
+            exit 1
+          fi
+
           tar -czf "$vm_root/stepanel-source.tar.gz" --exclude=.git -C "$GITHUB_WORKSPACE" .
           timeout --foreground 30s scp -i "$vm_root/id_ed25519" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 \
             "$vm_root/stepanel-source.tar.gz" vmtest@127.0.0.1:/tmp/stepanel-source.tar.gz
