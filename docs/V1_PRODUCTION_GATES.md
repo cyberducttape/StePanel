@@ -14,82 +14,41 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted stabilization update (2026-12-28 19:52 UTC):** live `main` is
-`62cc9c85` (PR #191). PR #189 added separate route preview and apply
-measurements and merged after required tests. Its 500-site Rocky/Apache run
-[52313906070](https://github.com/cyberducttape/StePanel/actions/runs/52313906070)
-failed during route 176. The route helper aborted because systemd reported
-`ActiveState=reloading` during live verification, although Apache remained
-active with the same MainPID, zero restarts, valid configuration, and routes
-through 175 in place. PR #191 adds bounded observation of this normal
-transition and resets the stability window. PR #191 merged after its hosted
-test, UI, docs, CodeQL, and race checks passed. Its exact-head 500-site
-Rocky/Apache rerun
+**Current hosted stabilization update (2026-12-28 20:25 UTC):** live `main` is
+`62cc9c85` (PR #191). PR #191 fixes the Apache reload-state false negative and
+uses the systemd-tracked MainPID; its required test, UI, docs, CodeQL, and race
+checks passed. The exact-head 500-site KVM/Apache run
 [52363165381](https://github.com/cyberducttape/StePanel/actions/runs/52363165381)
-is running; no 500-site Apache workload result is available yet. The detailed
-[failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
-supersedes the prior wording that the current Apache profile was still
-running. No 500-site Apache workload measurement was produced.
-An earlier candidate run [52321442394](https://github.com/cyberducttape/StePanel/actions/runs/52321442394)
-reproduced the same `ActiveState=reloading` false-negative during site 26;
-Apache kept its PID, listener, and valid configuration. This corroborates the
-PR #191 fix but is not exact-head capacity evidence. See the
-[separate run report](./lab-results/2026-12-28-capacity-large-apache-52321442394.md).
-The prior clean-exit case [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
-has a distinct confirmed mechanism: Apache's MainPID was already gone when
-the distribution `ExecReload` ran; its helper attempted to start a process
-that systemd then killed, and the service remained inactive. Why the original
-MainPID exited cleanly is unresolved. PR #191 avoids that helper race by
-signalling only the tracked main process and verifying the route and process
-state. The detailed
-[run report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md)
-records the evidence and limits. Exact-head capacity validation remains open.
+is still running with no completed capacity result. The original clean MainPID
+exit remains unexplained. See the
+[route-reload failure report](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-PR #188 fixes the scheduled-task reconciliation fencing
-failure found by N-1 run
-[52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390).
-It enumerates pending markers read-only, then reconciles each under that site's
-mutation lock and fencing lease, with a 32-marker per-pass bound. PR #188
-merged after required test, CodeQL, documentation, race, and UI checks passed.
-The attempted replacement N-1 workflow
-[52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
-was cancelled before its matrix jobs started; N-1 is therefore still open.
-The prior `SC2034` failure in the Apache liveness test fixture was fixed by
-exporting the sourced variable in PR #188; the focused Apache test passed
-locally.
-
-PR #191 (Apache systemd-directed graceful signal; head `d60b4c97`) is merged.
-Open stabilization PRs are [#190](https://github.com/cyberducttape/StePanel/pull/190)
-(crash-safe scheduled-task publication; head `95b46c90`),
-[#192](https://github.com/cyberducttape/StePanel/pull/192) (release-gate
-documentation; head `899ced03`), and
-[#193](https://github.com/cyberducttape/StePanel/pull/193) (Python deployment
-and restart overlap coverage; head `5615e0ba`). Auto-merge is enabled. PR #190
-CodeQL/docs and UI pass; test and race are running. PR #192 test, UI, docs, and
-CodeQL pass and race is running; this update triggers new checks. PR #193
-CodeQL passes, CI is running, and the exact-head six-host install is queued.
-The exact-head KVM capacity run for merged PR #191 is running. Current main
-`62cc9c85` CI, CodeQL, documentation, six-host install, and release-evidence
-workflows are queued.
-Main-head CodeQL
-[52312713614](https://github.com/cyberducttape/StePanel/actions/runs/52312713614)
-and Documentation
-[52312713635](https://github.com/cyberducttape/StePanel/actions/runs/52312713635)
-passed on the preceding `c732eea4` main head. Its CI integration
-[52312713669](https://github.com/cyberducttape/StePanel/actions/runs/52312713669)
-also passed, including Go tests, sharded race tests, and UI E2E. On current
-main `62cc9c85`, CodeQL
-[52372813402](https://github.com/cyberducttape/StePanel/actions/runs/52372813402),
-Documentation
-[52372813418](https://github.com/cyberducttape/StePanel/actions/runs/52372813418),
-and CI integration
-[52372813346](https://github.com/cyberducttape/StePanel/actions/runs/52372813346)
-are queued, as are six-host install
+Current-main CodeQL [52372813402](https://github.com/cyberducttape/StePanel/actions/runs/52372813402)
+and Documentation [52372813418](https://github.com/cyberducttape/StePanel/actions/runs/52372813418)
+passed. CI integration [52372813346](https://github.com/cyberducttape/StePanel/actions/runs/52372813346)
+is still in progress: the sharded race and UI E2E jobs passed, and its main test
+job is running. Exact-source release evidence
+[52372876587](https://github.com/cyberducttape/StePanel/actions/runs/52372876587)
+passed. The six-host installation matrix
 [52372813532](https://github.com/cyberducttape/StePanel/actions/runs/52372813532)
-and exact-source release evidence
-[52372876587](https://github.com/cyberducttape/StePanel/actions/runs/52372876587).
-Passing results from older product-equivalent commits do not close current-head
-gates.
+is still executing its Ubuntu 24.04/Caddy host. It has not completed the
+matrix. No current-main N-1 result is available; run
+[52322671971](https://github.com/cyberducttape/StePanel/actions/runs/52322671971)
+is running on `c9a212e9`.
+
+Open auto-merge PRs are #190 (scheduled-task publication/disable recovery),
+#192 (this documentation update), and #193 (Python deployment/restart overlap).
+PR #190 test, UI, docs, and CodeQL passed; race is running. PR #193 test, UI,
+and CodeQL passed; race is running. PR #192 docs and CodeQL passed; test, UI,
+and race are running. Its exact-head six-host install for PR #193,
+[52367522297](https://github.com/cyberducttape/StePanel/actions/runs/52367522297),
+is queued. These pending gates prevent treating the PRs as merged-main evidence.
+
+Exact-main `make check` passed locally with pinned Go 1.26.12. Hosted current-main
+race tests passed in run 52372813346. Current-main exact-source release evidence
+passing does not close installed-host qualification. Installation, filesystem
+quota, N-1/rollback, external connectivity, and 500-site capacity remain open.
 
 The XFS workflow failure
 [52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
