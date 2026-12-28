@@ -258,12 +258,12 @@ func TestApacheReloadChecksAndRestoresServiceLiveness(t *testing.T) {
 	helper := source[start : start+end]
 	precheck := strings.Index(helper, `apache_wait_active || {`)
 	reload := strings.Index(helper, `systemctl reload "$apache_service" || return 1`)
-	postcheck := strings.Index(helper, `apache_wait_active && return 0`)
+	postcheck := strings.Index(helper, `apache_wait_reload_settled && return 0`)
 	recover := strings.Index(helper, `systemctl start "$apache_service"`)
 	verifyRecovery := strings.LastIndex(helper, `apache_wait_active || {`)
 	if precheck < 0 || reload < 0 || postcheck < 0 || recover < 0 || verifyRecovery < 0 ||
 		!(precheck < reload && reload < postcheck && postcheck < recover && recover < verifyRecovery) {
-		t.Fatal("Apache route reload must wait for pending systemd recovery, verify liveness after reload, and restart/verify only a service that stopped during reload")
+		t.Fatal("Apache route reload must wait for pending systemd recovery, verify liveness after reload settles, and restart/verify only a service that stopped during reload")
 	}
 }
 
