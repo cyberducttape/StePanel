@@ -23,7 +23,7 @@ apache_lifecycle_diagnostics() { printf 'diagnostic: %s\n' "$*" >&2; }
 systemctl() {
   case "$1" in
     show)
-      local shown_state shown_substate reloading_from reloading_through
+      local shown_state shown_substate reloading_from reloading_through stop_at_snapshot
       snapshot_calls=$(($(state_get snapshot_calls) + 1))
       state_set snapshot_calls "$snapshot_calls"
       recover_at_snapshot=$(state_get recover_at_snapshot)
@@ -36,6 +36,10 @@ systemctl() {
       shown_state=$(state_get unit_state)
       reloading_from=$(state_get reloading_from_snapshot)
       reloading_through=$(state_get reloading_through_snapshot)
+      stop_at_snapshot=$(state_get stop_at_snapshot)
+      if (( stop_at_snapshot > 0 && snapshot_calls == stop_at_snapshot )); then
+        shown_state=deactivating
+      fi
       if (( reloading_from > 0 && snapshot_calls >= reloading_from &&
             snapshot_calls <= reloading_through )); then
         shown_state=reloading
@@ -121,6 +125,7 @@ sleep() {
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 reset_case() {
+  unset apache_lifecycle_recovery_allowed
   cat > "$state_file" <<'EOF'
 unit_state=active
 unit_pid=100
@@ -135,6 +140,7 @@ recover_at_snapshot=0
 snapshot_calls=0
 reloading_from_snapshot=0
 reloading_through_snapshot=0
+stop_at_snapshot=0
 probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
@@ -220,7 +226,17 @@ reset_case
 state_set unit_state inactive
 if apache_lifecycle_reload; then fail 'intentionally stopped Apache was accepted'; fi
 [[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'intentionally stopped Apache was started or signaled'
+apache_lifecycle_recover || fail 'rollback rejected the previously stopped service state'
+if apache_lifecycle_reload; then fail 'rollback reload accepted an intentionally stopped service'; fi
+[[ $(state_get reload_calls) == 0 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted an Apache service that was stopped before the operation'
 pass 'intentionally stopped Apache is left untouched'
+
+reset_case
+state_set stop_at_snapshot 2
+if apache_lifecycle_reload; then fail 'an intentional stop transition during the operation was accepted'; fi
+apache_lifecycle_recover || fail 'rollback rejected the intentional stop transition'
+[[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted Apache after observing an intentional stop transition'
+pass 'an observed intentional stop transition stays stopped through rollback'
 
 reset_case
 state_set reload_stops 1
