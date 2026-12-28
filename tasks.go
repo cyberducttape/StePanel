@@ -63,6 +63,7 @@ type taskHistorySnapshot struct {
 	CurrentRunCount     int             `json:"current_run_count"`
 	ConsecutiveFailures int             `json:"consecutive_failures"`
 	AutoDisabledAt      int64           `json:"auto_disabled_at"`
+	DisablePending      bool            `json:"disable_pending"`
 	Enabled             bool            `json:"enabled"`
 }
 
@@ -411,6 +412,7 @@ func (a *App) tasks(w http.ResponseWriter, r *http.Request) {
 			"current_run_count":    history.CurrentRunCount,
 			"consecutive_failures": history.ConsecutiveFailures,
 			"auto_disabled_at":     history.AutoDisabledAt,
+			"disable_pending":      history.DisablePending,
 			"enabled":              history.Enabled,
 		}
 		writeJSON(w, 200, response)
