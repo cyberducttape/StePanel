@@ -666,7 +666,11 @@ PY
   overlap_restart_log="$work/python-overlap-restart.log"
   "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$restart_overlap_port" 1 >"$overlap_deploy_log" 2>&1 &
   overlap_deploy_pid=$!
-  "$appctl" python-restart "$site" >"$overlap_restart_log" 2>&1 &
+  # python-restart requires the account identity just like python-start. Keep
+  # the ownership precondition in this concurrent lifecycle test; omitting it
+  # only tests the helper's rejection path and makes the overlap result look
+  # like a restart race.
+  "$appctl" python-restart "$site" "$site_user" >"$overlap_restart_log" 2>&1 &
   overlap_restart_pid=$!
   overlap_deploy_status=0
   overlap_restart_status=0

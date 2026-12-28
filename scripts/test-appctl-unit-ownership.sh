@@ -137,6 +137,11 @@ python_actions=$(awk '/^  python-start\|python-stop\|python-restart\)/,/;;$/' "$
 grep -q 'disable_units "$python_unit"' <<< "$python_actions" || fail 'python-stop does not disable the unit'
 grep -q 'enable_units "$python_unit"' <<< "$python_actions" || fail 'python-start does not enable the unit'
 ! grep -nE 'try-restart .*\|\| true' "$helper" || fail 'a restart failure is discarded'
+# The installed-host concurrency smoke must supply the account identity
+# required by python-restart's tenant ownership check. Otherwise its overlap
+# assertion only covers the expected access-denied path.
+grep -Fq '"$appctl" python-restart "$site" "$site_user"' deploy/lab/app-lifecycle-smoke.sh || \
+  fail 'Python deployment/restart overlap omits the site account identity'
 echo 'appctl unit ownership contract passed'
 
 
