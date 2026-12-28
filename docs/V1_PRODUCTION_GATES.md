@@ -23,7 +23,9 @@ failed during route 176. The route helper aborted because systemd reported
 active with the same MainPID, zero restarts, valid configuration, and routes
 through 175 in place. PR #191 adds bounded observation of this normal
 transition and resets the stability window; its focused tests pass locally,
-but hosted checks and a full capacity rerun remain pending. The detailed
+and the full local `make check`, `make test-race`, and repository
+`production-gate.sh` passed on PR head `41c31811`. Hosted CodeQL passed; CI and
+documentation checks and a full capacity rerun remain pending. The detailed
 [failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 supersedes the prior wording that the current Apache profile was still
 running. No 500-site Apache workload measurement was produced.
