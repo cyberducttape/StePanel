@@ -480,6 +480,19 @@ minutes. Those changes do not close capacity evidence: maximum lock waits of
 The 500-site Apache clean-exit failure remains under investigation as
 described above.
 
+**XFS installed-host failure review (2026-12-27):** The XFS quota checks in
+[run 52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
+verified a 1 MiB project hard limit, rejected the aggregate write with the
+expected XFS `ENOSPC`, and reported about 24 GiB of free filesystem space. The
+full install smoke later failed in scheduled-task setup when
+`systemctl daemon-reload` returned “Message recipient disconnected from
+message bus without replying.” The run is not a successful full XFS smoke and
+does not establish a quota defect. Its diagnostics did not preserve enough
+PID 1, D-Bus, systemd-manager, kernel, or resource state to determine the
+disconnect cause. The [reviewed failure report](./lab-results/2026-12-27-xfs-task-dbus-disconnect-52061670121.md)
+records this limit. PR #190 adds those diagnostics for the next occurrence;
+an exact-source successful full XFS run remains required.
+
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
 entries list as queued or pending have finished:
