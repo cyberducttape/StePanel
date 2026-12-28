@@ -29,7 +29,7 @@ backup_managed_target() {
 # locals are visible to the functions it calls.
 # shellcheck disable=SC2034
 rollback_install() {
-  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped
+  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped apache_service apache_lifecycle_file apache_config_valid
   local -a HOST_SERVICE_RESTORE_FAILURES=()
   trap - ERR EXIT INT TERM
   if (( INSTALL_COMMITTED )); then exit "$status"; fi
@@ -180,8 +180,35 @@ rollback_install() {
     echo 'StePanel services were not deliberately restarted because the database restore is incomplete; verify their state and recover from the retained install transaction before accepting traffic.' >&2
   fi
   if [[ ${INSTALL_HOST_SERVICE_WAS_ACTIVE[$APACHE_SERVICE]:-0} == 1 ]]; then
-    if command -v apachectl >/dev/null 2>&1 && apachectl -t >/dev/null 2>&1; then systemctl reload "$APACHE_SERVICE" 2>/dev/null || true
-    elif command -v httpd >/dev/null 2>&1 && httpd -t >/dev/null 2>&1; then systemctl reload "$APACHE_SERVICE" 2>/dev/null || true
+    apache_service=$APACHE_SERVICE
+    apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
+    apache_config_valid=0
+    if command -v apachectl >/dev/null 2>&1; then
+      apachectl -t >/dev/null 2>&1 && apache_config_valid=1
+    elif command -v httpd >/dev/null 2>&1; then
+      httpd -t >/dev/null 2>&1 && apache_config_valid=1
+    fi
+    if (( apache_config_valid )); then
+      if [[ -f $apache_lifecycle_file && ! -L $apache_lifecycle_file &&
+            $(stat -c '%u' -- "$apache_lifecycle_file") == 0 &&
+            $(( 8#$(stat -c '%a' -- "$apache_lifecycle_file") & 022 )) == 0 ]]; then
+        # shellcheck source=../integrations/stepanel-apache-lifecycle.sh
+        . "$apache_lifecycle_file"
+        if ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
+          HOST_SERVICE_RESTORE_FAILURES+=(apache)
+          echo 'Apache configuration was restored, but its service did not recover; inspect the Apache journal and retained installer transaction.' >&2
+        fi
+      elif ! systemctl reload "$APACHE_SERVICE"; then
+        if ! systemctl start "$APACHE_SERVICE" || ! systemctl is-active --quiet "$APACHE_SERVICE"; then
+          HOST_SERVICE_RESTORE_FAILURES+=(apache)
+          echo 'Apache configuration was restored, but reload and recovery failed; inspect the Apache journal and retained installer transaction.' >&2
+        else
+          echo 'Apache was restarted after its rollback reload failed; verify managed sites before accepting traffic.' >&2
+        fi
+      fi
+    else
+      HOST_SERVICE_RESTORE_FAILURES+=(apache-configuration)
+      echo 'Apache configuration failed validation during rollback; the previous service may still be running, and the restored files need operator review.' >&2
     fi
   fi
   if ((${#EARLY_PHP_POOL_BACKUPS[@]})) && ! restore_early_php_pool_snapshots; then
