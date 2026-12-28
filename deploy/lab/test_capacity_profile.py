@@ -68,6 +68,55 @@ class FakeRaw:
 
 
 class CapacityProbeTest(unittest.TestCase):
+    def test_route_continuity_probe_requires_success_and_site_identity(self):
+        timings = {"failed_phase": ""}
+        with patch.object(
+            capacity_profile, "site_get",
+            return_value=(200, 0.01,
+                          "HTTP/1.1 200 OK\r\nContent-Length: 29\r\n\r\n"
+                          "stepanel-capacity-route-identity\n", timings),
+        ):
+            result = capacity_profile.route_continuity_probe(
+                "cap-000.localhost", "/identity.txt",
+                "stepanel-capacity-route-identity")
+        self.assertEqual(result["status"], 200)
+        self.assertTrue(result["marker_present"])
+        self.assertEqual(result["detail"], "")
+
+        with patch.object(
+            capacity_profile, "site_get",
+            return_value=(200, 0.01,
+                          "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nwrong-site", timings),
+        ):
+            wrong_site = capacity_profile.route_continuity_probe(
+                "cap-000.localhost", "/identity.txt",
+                "stepanel-capacity-route-identity")
+        self.assertFalse(wrong_site["marker_present"])
+        self.assertTrue(wrong_site["detail"])
+
+        with patch.object(
+            capacity_profile, "site_get",
+            return_value=(302, 0.01,
+                          "HTTP/1.1 302 Found\r\n\r\n"
+                          "stepanel-capacity-route-identity", timings),
+        ):
+            redirected = capacity_profile.route_continuity_probe(
+                "cap-000.localhost", "/identity.txt",
+                "stepanel-capacity-route-identity")
+        self.assertEqual(redirected["status"], 302)
+        self.assertTrue(redirected["detail"])
+
+        with patch.object(
+            capacity_profile, "site_get",
+            return_value=(0, 15.0, "TimeoutError: unavailable",
+                          {"failed_phase": "server_response"}),
+        ):
+            unavailable = capacity_profile.route_continuity_probe(
+                "cap-000.localhost", "/identity.txt",
+                "stepanel-capacity-route-identity")
+        self.assertEqual(unavailable["status"], 0)
+        self.assertEqual(unavailable["failed_phase"], "server_response")
+
     def test_route_provision_metrics_measure_preview_and_apply_and_failures(self):
         class RoutePanel:
             def __init__(self, responses):
