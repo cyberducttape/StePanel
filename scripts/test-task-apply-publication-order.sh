@@ -33,8 +33,18 @@ grep -Fq 'STEPANEL_TASK_TEST_KILL_PHASE="$phase"' "$smoke" || {
   echo 'installed-host task smoke no longer interrupts scheduled-task publication' >&2
   exit 1
 }
-grep -Fq 'timer remained enabled after interruption at $phase publication' "$smoke" || {
-  echo 'installed-host task smoke does not verify the timer stays disabled after publication interruption' >&2
+for phase in units-stage-sync generation-sync script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
+  grep -Fq "$phase" "$smoke" || {
+    echo "installed-host task smoke is missing the $phase interruption boundary" >&2
+    exit 1
+  }
+done
+grep -Fq 'timer remained active during interrupted publication at $phase' "$smoke" || {
+  echo 'installed-host task smoke does not verify timer inactivity after publication interruption' >&2
+  exit 1
+}
+grep -Fq 'publication interruption at $phase lost its durable reconciliation marker' "$smoke" || {
+  echo 'installed-host task smoke does not verify durable recovery after publication interruption' >&2
   exit 1
 }
 

@@ -13,6 +13,7 @@ timer="stepanel-task-$site-$name.timer"
 cleanup() {
   "$appctl" task-delete "$site" "$name" >/dev/null 2>&1 || true
   [[ -z ${kill_bin:-} ]] || rm -rf -- "${kill_bin:?}"
+  [[ -z ${STEPANEL_TEST_STATE_DIR:-} ]] || rm -rf -- "${STEPANEL_TEST_STATE_DIR:?}"
 }
 diagnose() {
   local status=$?
@@ -34,16 +35,94 @@ cat > "$kill_bin/mv" <<'MOCK_MV'
 set -euo pipefail
 destination=${!#}
 matched=0
-case ${STEPANEL_TASK_TEST_KILL_PHASE:-} in
+phase=${STEPANEL_TASK_TEST_KILL_PHASE:-}
+case $phase in
   script) if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".*.sh ]]; then matched=1; fi ;;
   notify) if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".*.env ]]; then matched=1; fi ;;
+  disable-intent|journal)
+    if [[ $destination == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/"$STEPANEL_TEST_NAME".disable-pending ]]; then
+      count_file="$STEPANEL_TEST_STATE_DIR/journals"
+      count=0
+      [[ ! -f $count_file ]] || read -r count < "$count_file"
+      count=$((count + 1))
+      printf '%s\n' "$count" > "$count_file"
+      if [[ $phase == disable-intent && $count == 1 ]] || [[ $phase == journal && $count == 2 ]]; then matched=1; fi
+    fi
+    ;;
   service) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_UNIT" ]]; then matched=1; fi ;;
   timer) if [[ $destination == /etc/systemd/system/"$STEPANEL_TEST_TIMER" ]]; then matched=1; fi ;;
 esac
 /usr/bin/mv "$@"
 if (( matched )); then kill -KILL "$PPID"; fi
 MOCK_MV
-chmod 0755 "$kill_bin/mv"
+cat > "$kill_bin/sync" <<'MOCK_SYNC'
+#!/usr/bin/env bash
+set -euo pipefail
+phase=${STEPANEL_TASK_TEST_KILL_PHASE:-}
+matched=0
+for path in "$@"; do
+  case $phase in
+    units-stage-sync)
+      [[ $path == /etc/systemd/system/stepanel-task-"$STEPANEL_TEST_SITE"-"$STEPANEL_TEST_NAME".*.service ||
+         $path == /etc/systemd/system/stepanel-task-"$STEPANEL_TEST_SITE"-"$STEPANEL_TEST_NAME".*.timer ]] && matched=1
+      ;;
+    generation-sync)
+      [[ $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/.stepanel-task.* ||
+         $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE"/.stepanel-task-env.* ]] && matched=1
+      ;;
+    task-root-sync)
+      [[ $path == /var/lib/stepanel/tasks/"$STEPANEL_TEST_SITE" ]] && matched=1
+      ;;
+    unit-dir-sync)
+      [[ $path == /etc/systemd/system ]] && matched=1
+      ;;
+  esac
+done
+/usr/bin/sync "$@"
+if (( matched )); then kill -KILL "$PPID"; fi
+MOCK_SYNC
+cat > "$kill_bin/systemctl" <<'MOCK_SYSTEMCTL'
+#!/usr/bin/env bash
+set -euo pipefail
+phase=${STEPANEL_TASK_TEST_KILL_PHASE:-}
+target="stepanel-task-$STEPANEL_TEST_SITE-$STEPANEL_TEST_NAME.timer"
+matched=0
+case "$phase:$*" in
+  "disable-stop:stop $target") matched=1 ;;
+  "disable-link:--no-reload disable $target") matched=1 ;;
+  "enable-link:--no-reload enable $target") matched=1 ;;
+  "enable-start:start $target") matched=1 ;;
+  disable-reload:daemon-reload)
+    count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+    count=0
+    [[ ! -f $count_file ]] || read -r count < "$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
+    (( count == 1 )) && matched=1
+    ;;
+  publication-reload:daemon-reload)
+    count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+    count=0
+    [[ ! -f $count_file ]] || read -r count < "$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
+    (( count == 2 )) && matched=1
+    ;;
+  enable-reload:daemon-reload)
+    count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+    count=0
+    [[ ! -f $count_file ]] || read -r count < "$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
+    (( count == 3 )) && matched=1
+    ;;
+esac
+/usr/bin/systemctl "$@"
+if (( matched )); then kill -KILL "$PPID"; fi
+MOCK_SYSTEMCTL
+chmod 0755 "$kill_bin/mv" "$kill_bin/sync" "$kill_bin/systemctl"
+STEPANEL_TEST_STATE_DIR=$(mktemp -d)
+export STEPANEL_TEST_STATE_DIR
 
 apply_task dHJ1ZQ== run_once https://example.test/task-notification
 task_site_user=$(sed -n 's/^User=//p' "/etc/systemd/system/$unit" | head -n 1)
@@ -53,26 +132,51 @@ notify_generation=$(sed -n "s#^ExecStopPost=.*task-notify $site $task_site_user 
 [[ $notify_generation =~ ^[0-9]{1,20}-[0-9]+$ && -f "/var/lib/stepanel/tasks/$site/$name.$notify_generation.env" ]]
 apply_task dHJ1ZQ==
 
-for phase in script notify service timer; do
-  # Keep the existing timer enabled while replacing its desired definition.
-  # The service/timer publication interruption below must leave it disabled
-  # until the control plane reapplies the durable pending definition.
+for phase in units-stage-sync generation-sync script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
+  # Start each attempt from a live enabled timer. Before disable is durable,
+  # interruption must preserve its old unit pair; after disable starts, the
+  # journal must survive until the desired task has been reapplied.
   apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
+  old_service_sha=$(sha256sum "/etc/systemd/system/$unit")
+  old_timer_sha=$(sha256sum "/etc/systemd/system/$timer")
   if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
     echo "scheduled task publication interruption at $phase was not observed" >&2
     exit 1
   fi
-  if [[ $phase == service || $phase == timer ]]; then
-    if systemctl is-enabled --quiet "$timer"; then
-      echo "timer remained enabled after interruption at $phase publication" >&2
+  [[ ! -e "$STEPANEL_TEST_STATE_DIR/daemon-reloads" ]] || rm -f -- "$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+  [[ ! -e "$STEPANEL_TEST_STATE_DIR/journals" ]] || rm -f -- "$STEPANEL_TEST_STATE_DIR/journals"
+  if [[ $phase == units-stage-sync || $phase == generation-sync || $phase == script ||
+        $phase == task-root-sync || $phase == notify || $phase == disable-intent ||
+        $phase == disable-stop || $phase == disable-link || $phase == disable-reload || $phase == journal ]]; then
+    [[ $(sha256sum "/etc/systemd/system/$unit") == "$old_service_sha" &&
+       $(sha256sum "/etc/systemd/system/$timer") == "$old_timer_sha" ]] || {
+      echo "interruption at $phase changed the stable units before publication" >&2
       exit 1
-    fi
-    [[ $(systemctl show "$timer" --property=ActiveState --value) == inactive ]] || {
-      echo "timer remained active after interruption at $phase publication" >&2
+    }
+  fi
+  if [[ $phase == disable-intent ]]; then
+    [[ $(systemctl show "$timer" --property=ActiveState --value) == active ]] && systemctl is-enabled --quiet "$timer" || {
+      echo 'disable intent interruption unexpectedly stopped or disabled the prior timer' >&2
+      exit 1
+    }
+  fi
+  if [[ $phase == disable-intent || $phase == disable-stop || $phase == disable-link || $phase == disable-reload ||
+        $phase == journal || $phase == service || $phase == timer || $phase == unit-dir-sync ||
+        $phase == publication-reload || $phase == enable-link || $phase == enable-reload ||
+        $phase == enable-start ]]; then
+    [[ $(systemctl show "$timer" --property=ActiveState --value) == inactive ||
+       $phase == enable-start || $phase == disable-intent ]] || {
+      echo "timer remained active during interrupted publication at $phase" >&2
       exit 1
     }
     [[ -f "/var/lib/stepanel/tasks/$site/$name.disable-pending" ]] || {
       echo "publication interruption at $phase lost its durable reconciliation marker" >&2
+      exit 1
+    }
+  fi
+  if [[ $phase == enable-start ]]; then
+    systemctl is-enabled --quiet "$timer" || {
+      echo 'timer did not remain enabled after an interruption at its activation boundary' >&2
       exit 1
     }
   fi
@@ -83,6 +187,7 @@ for phase in script notify service timer; do
     exit 1
   }
 done
+rm -rf -- "${STEPANEL_TEST_STATE_DIR:?}"
 [[ -z $(find "/var/lib/stepanel/tasks/$site" -maxdepth 1 -type f \( -name '.stepanel-task.*' -o -name '.stepanel-task-env.*' \) -print -quit) ]] || {
   echo 'scheduled task recovery left a verified staging remnant' >&2
   exit 1
