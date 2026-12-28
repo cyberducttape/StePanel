@@ -5,15 +5,27 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 
-sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p' \
+sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
   "$root/deploy/integrations/stepanel-appctl" > "$tmp/functions.sh"
 # shellcheck disable=SC1091
 source "$tmp/functions.sh"
 
+task_state_root="$tmp/tasks"
 task_systemd_unit_dir="$tmp/units"
+task_site_lock_root="$tmp/site-locks"
+mkdir -p "$task_site_lock_root"
 mkdir -p "$task_systemd_unit_dir"
+mkdir -p "$task_state_root/ci"
 touch "$task_systemd_unit_dir/stepanel-task-ci-job.timer"
-task_state_dir() { printf '%s/tasks/%s' "$tmp" "$1"; }
+task_state_dir() { printf '%s/%s' "$task_state_root" "$1"; }
+unit_owned() { [[ $unit_owned_result == true ]]; }
+unit_owned_result=true
+stat() {
+  case "$1" in
+    -c) [[ $2 == %u ]] && { printf '0\n'; return; }; [[ $2 == %a ]] && { printf '600\n'; return; } ;;
+  esac
+  command stat "$@"
+}
 task_disable_pending() {
   mkdir -p "$1"
   : > "$1/$2.disable-pending"
@@ -28,9 +40,11 @@ disable_rc=0
 reload_rc=0
 mock_enabled_state=disabled
 enabled_rc=1
+start_rc=0
 systemctl() {
   case "$1" in
     stop) return "$stop_rc" ;;
+    start) return "$start_rc" ;;
     show) printf '%s\n' "$mock_active_state"; return "$show_rc" ;;
     --no-reload) return "$disable_rc" ;;
     daemon-reload) return "$reload_rc" ;;
@@ -42,6 +56,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
 pending="$tmp/tasks/ci/job.disable-pending"
+
+mv "$task_state_root" "$tmp/tasks-real"
+ln -s "$tmp/tasks-real" "$task_state_root"
+if reconcile_pending_task_disables; then fail 'symlinked task state root was treated as empty'; fi
+rm "$task_state_root"
+mv "$tmp/tasks-real" "$task_state_root"
+pass 'unsafe task state root is rejected rather than treated as empty'
 
 stop_rc=1
 if disable_task_timer ci job; then fail 'stop failure was reported as success'; fi
@@ -88,3 +109,44 @@ pass 'verified disable clears pending state'
 rm -f -- "$task_systemd_unit_dir/stepanel-task-ci-job.timer"
 disable_task_timer ci job || fail 'already absent timer was rejected'
 pass 'absent timer is idempotently disabled'
+
+touch "$task_systemd_unit_dir/stepanel-task-ci-job.timer" "$task_state_root/ci/job.disable-pending"
+stop_rc=1
+if reconcile_pending_task_disables; then fail 'pending marker recovery hid a stop failure'; fi
+[[ -f "$task_state_root/ci/job.disable-pending" ]] || fail 'failed recovery removed pending marker'
+pass 'pending timer disable survives systemd failure'
+
+stop_rc=0
+show_rc=0
+mock_active_state=inactive
+disable_rc=0
+reload_rc=0
+mock_enabled_state=disabled
+enabled_rc=1
+reconcile_pending_task_disables || fail 'pending timer disable did not recover after systemd returned'
+[[ ! -e "$task_state_root/ci/job.disable-pending" ]] || fail 'recovered disable marker was not cleared'
+[[ -f "$task_site_lock_root/ci.lock" ]] || fail 'pending disable recovery did not take the per-site mutation lock'
+pass 'pending timer disable recovers and clears its journal'
+
+enable_units() { [[ $1 == stepanel-task-ci-job.timer ]]; }
+touch "$task_state_root/ci/job.disable-pending"
+unit_owned_result=true
+start_rc=1
+mock_active_state=inactive
+mock_enabled_state=enabled
+enabled_rc=0
+if enable_task_timer ci job; then fail 'failed timer start cleared the old disable journal'; fi
+[[ -f "$task_state_root/ci/job.disable-pending" ]] || fail 'failed timer start lost the old disable journal'
+pass 'failed task enable preserves the prior disable journal'
+
+start_rc=0
+mock_active_state=active
+enable_task_timer ci job || fail 'verified task enable did not clear the stale disable journal'
+[[ ! -e "$task_state_root/ci/job.disable-pending" ]] || fail 'verified task enable retained the stale disable journal'
+pass 'verified task enable supersedes stale disable intent'
+
+touch "$task_state_root/ci/job.disable-pending"
+unit_owned_result=false
+if reconcile_pending_task_disables; then fail 'foreign timer ownership was accepted'; fi
+[[ -f "$task_state_root/ci/job.disable-pending" ]] || fail 'ownership conflict removed pending marker'
+pass 'foreign timer ownership conflict is preserved for operator review'

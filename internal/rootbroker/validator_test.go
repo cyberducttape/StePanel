@@ -469,6 +469,21 @@ func TestValidateTypedTaskKillRequest(t *testing.T) {
 	}
 }
 
+func TestValidateGlobalTaskReconciliation(t *testing.T) {
+	v := NewValidator("/var/www")
+	if err := v.ValidateRequest(&Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending"}}); err != nil {
+		t.Fatalf("global task reconciliation rejected: %v", err)
+	}
+	for _, task := range []*TaskRequest{
+		{Action: "reconcile-pending", Site: "demo"},
+		{Action: "reconcile-pending", Name: "nightly"},
+	} {
+		if err := v.ValidateRequest(&Request{RequestType: "task", Task: task}); err == nil {
+			t.Errorf("global task reconciliation accepted tenant scope: %#v", task)
+		}
+	}
+}
+
 func TestValidateTypedTaskApplyRequest(t *testing.T) {
 	v := NewValidator("/var/www")
 	valid := &Request{RequestType: "task", Task: &TaskRequest{Action: "apply", Site: "demo", Name: "nightly", Runtime: "shell", Command: "echo ok", OnCalendar: "daily", TimeoutSec: 300, MinIntervalSeconds: 60, MissedRunPolicy: "run_once", CPUPercent: 100, MemoryMB: 1024, TasksMax: 256, NotifyWebhook: "https://example.com/hook"}}

@@ -51,6 +51,23 @@ func TestProductionTaskKillUsesTypedBrokerRequest(t *testing.T) {
 	}
 }
 
+func TestTaskReconciliationRetriesPendingDisableMarkers(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "args")
+	helper := filepath.Join(t.TempDir(), "appctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> '"+argsLog+"'\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{AppCtl: helper}, Tasks: &TaskStore{values: map[string]ScheduledTask{}}}
+	_, failed := app.reconcileTasks(context.Background())
+	if failed["pending-disables"] == "" {
+		t.Fatalf("failed reconciliation was not surfaced: %#v", failed)
+	}
+	got, err := os.ReadFile(argsLog)
+	if err != nil || string(got) != "task-reconcile-pending\n" {
+		t.Fatalf("global reconciliation helper call = %q, error = %v", got, err)
+	}
+}
+
 func TestProductionTaskApplyUsesTypedBrokerFields(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "root-broker.sock")
 	listener, err := net.Listen("unix", socketPath)

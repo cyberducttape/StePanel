@@ -254,6 +254,26 @@ func TestBrokerTaskApplyUsesFixedHelperAndTypedArguments(t *testing.T) {
 	}
 }
 
+func TestBrokerTaskReconcilePendingUsesGlobalHelperAction(t *testing.T) {
+	broker, err := newTestBroker(t, t.TempDir(), log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeAppctl := filepath.Join(t.TempDir(), "appctl")
+	if err := os.WriteFile(fakeAppctl, []byte("#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = task-reconcile-pending ] || exit 9\nprintf recovered\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	broker.appctlPath = fakeAppctl
+	response, err := broker.Execute(context.Background(), &Request{RequestType: "task", Task: &TaskRequest{Action: "reconcile-pending"}})
+	if err != nil || !response.OK {
+		t.Fatalf("task reconciliation response = %#v, error = %v", response, err)
+	}
+	var details TaskResponse
+	if err := json.Unmarshal(response.Details, &details); err != nil || details.Output != "recovered" {
+		t.Fatalf("task reconciliation details = %#v, error = %v", details, err)
+	}
+}
+
 func TestBrokerTaskDeleteAndHistoryUseFixedHelper(t *testing.T) {
 	for _, action := range []string{"delete", "history"} {
 		t.Run(action, func(t *testing.T) {
