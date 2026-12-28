@@ -208,10 +208,13 @@ disable_task_timer() {
   }
 }
 reconcile_pending_task_disables() {
-  local marker owner mode site name site_dir dir_mode processed=0 failed=0
+  local marker owner mode site name site_dir dir_mode root_mode processed=0 failed=0
   [[ -d $task_state_root && ! -L $task_state_root ]] || return 0
-  owner=$(stat -c '%u' -- "$task_state_root") || return 1
-  [[ $owner == 0 ]] || { echo "task state root is not root-owned: $task_state_root" >&2; return 1; }
+  owner=$(stat -c '%u' -- "$task_state_root") && root_mode=$(stat -c '%a' -- "$task_state_root") || return 1
+  [[ $owner == 0 && $root_mode =~ ^[0-7]{3,4}$ && $(( 8#$root_mode & 022 )) == 0 ]] || {
+    echo "task state root has unsafe ownership or permissions: $task_state_root" >&2
+    return 1
+  }
   shopt -s nullglob
   for marker in "$task_state_root"/*/*.disable-pending; do
     [[ -e $marker || -L $marker ]] || continue
