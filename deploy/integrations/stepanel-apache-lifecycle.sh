@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shared privileged Apache lifecycle checks for StePanel route helpers.
 # The caller sets apache_service to apache2 or httpd before sourcing.
+# shellcheck disable=SC2154
 
 apache_lifecycle_snapshot() {
   systemctl show "$apache_service" \
@@ -224,8 +225,8 @@ apache_lifecycle_read_revision() {
 }
 
 apache_lifecycle_probe() {
-  local domain=$1 expected_revision=$2 expected_status=${3:-any}
-  local deadline=$((SECONDS + 12)) response status headers revision tls_response tls_status
+  local domain=$1 expected_revision=$2 expected_status=${3:-any} absent_revision=${4:-}
+  local deadline=$((SECONDS + 12)) response status headers revision route_domain tls_response tls_status
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the live Apache route' >&2; return 1; }
   while (( SECONDS < deadline )); do
     if response=$(curl --noproxy '*' --silent --show-error --connect-timeout 1 --max-time 2 \
@@ -234,8 +235,12 @@ apache_lifecycle_probe() {
       status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
       headers=$(sed '/^STEPANEL_STATUS=/d' <<< "$response")
       revision=$(awk -F: 'tolower($1) == "x-stepanel-route-revision" { gsub(/[[:space:]]/, "", $2); print $2; exit }' <<< "$headers")
+      route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print tolower($2); exit }' <<< "$headers")
       if [[ $expected_revision == absent ]]; then
-        [[ -n $revision ]] || return 0
+        # An unmatched Host may reach Apache's first configured vhost. Its
+        # revision marker belongs to another site and must not block deletion.
+        [[ $route_domain == "${domain,,}" ||
+           ( -n $absent_revision && $revision == "$absent_revision" ) ]] || return 0
       elif [[ $expected_revision == legacy || $revision == "$expected_revision" ]]; then
         case "$expected_status" in
           any) [[ $status =~ ^[1-5][0-9][0-9]$ ]] && return 0 ;;

@@ -97,7 +97,7 @@ case "$action" in
     route_revision=$(apache_lifecycle_new_revision "$site" "$domain") || { echo 'could not create proxy revision marker' >&2; exit 1; }
     staged=$(mktemp "$CONFIG_ROOT/.stepanel-proxy.XXXXXX")
     trap 'rm -f "$backup" "$staged"' EXIT
-    printf '<VirtualHost *:80>\n    ServerName %s\n    SetEnvIf Remote_Addr "^127\\.0\\.0\\.1$" STEPANEL_ROUTE_PROBE=1\n    Header always set X-StePanel-Route-Revision "%s" env=STEPANEL_ROUTE_PROBE\n    ProxyPreserveHost On\n    ProxyPass / http://%s/\n    ProxyPassReverse / http://%s/\n    RequestHeader set X-Forwarded-Proto "http"\n</VirtualHost>\n' "$domain" "$route_revision" "$backend" "$backend" > "$staged"
+    printf '<VirtualHost *:80>\n    ServerName %s\n    SetEnvIf Remote_Addr "^127\\.0\\.0\\.1$" STEPANEL_ROUTE_PROBE=1\n    Header always set X-StePanel-Route-Revision "%s" env=STEPANEL_ROUTE_PROBE\n    Header always set X-StePanel-Route-Domain "%s" env=STEPANEL_ROUTE_PROBE\n    ProxyPreserveHost On\n    ProxyPass / http://%s/\n    ProxyPassReverse / http://%s/\n    RequestHeader set X-Forwarded-Proto "http"\n</VirtualHost>\n' "$domain" "$route_revision" "$domain" "$backend" "$backend" > "$staged"
     chmod 0644 "$staged"
     mv -f "$staged" "$path"
     if ! apache_lifecycle_relabel "$path"; then

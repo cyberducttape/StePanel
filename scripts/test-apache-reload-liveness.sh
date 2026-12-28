@@ -73,8 +73,8 @@ curl() {
   if [[ $* == *https://* ]]; then
     printf 'HTTP/1.1 %s Mock\r\n\r\n\nSTEPANEL_STATUS=%s' "$(state_get live_tls_status)" "$(state_get live_tls_status)"
   else
-    printf 'HTTP/1.1 %s Mock\r\nX-StePanel-Route-Revision: %s\r\n\r\n\nSTEPANEL_STATUS=%s' \
-      "$(state_get live_http_status)" "$(state_get live_revision)" "$(state_get live_http_status)"
+    printf 'HTTP/1.1 %s Mock\r\nX-StePanel-Route-Revision: %s\r\nX-StePanel-Route-Domain: %s\r\n\r\n\nSTEPANEL_STATUS=%s' \
+      "$(state_get live_http_status)" "$(state_get live_revision)" "$(state_get live_domain)" "$(state_get live_http_status)"
   fi
 }
 
@@ -114,6 +114,7 @@ probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
 live_revision=old
+live_domain=example.test
 live_http_status=200
 live_tls_status=200
 EOF
@@ -196,6 +197,30 @@ apache_lifecycle_probe example.test new || fail 'new revision was not live befor
 state_set live_revision old
 apache_lifecycle_probe example.test old || fail 'previous route revision did not recover during rollback'
 pass 'rollback is verified against the previous live route revision'
+
+reset_case
+state_set live_domain other.example.test
+state_set live_revision 0123456789abcdef0123456789abcdef
+apache_lifecycle_probe example.test absent || fail 'an unrelated default vhost marker was mistaken for the deleted route'
+pass 'deleted-route verification accepts an unrelated Apache fallback vhost'
+
+reset_case
+state_set live_domain example.test
+state_set live_revision 0123456789abcdef0123456789abcdef
+if apache_lifecycle_probe example.test absent any 0123456789abcdef0123456789abcdef; then fail 'a still-active route was accepted as deleted'; fi
+pass 'deleted-route verification rejects the exact still-active route'
+
+reset_case
+state_set live_domain other.example.test
+state_set live_revision 0123456789abcdef0123456789abcdef
+apache_lifecycle_probe example.test absent any fedcba9876543210fedcba9876543210 || fail 'a legacy fallback revision was mistaken for the deleted route'
+pass 'legacy route revisions remain distinguishable from unrelated fallback vhosts'
+
+reset_case
+state_set live_domain other.example.test
+state_set live_revision 0123456789abcdef0123456789abcdef
+if apache_lifecycle_probe example.test absent any 0123456789abcdef0123456789abcdef; then fail 'a legacy marker for the deleted route was accepted'; fi
+pass 'a still-active legacy route revision prevents false-success deletion'
 
 reset_case
 state_set live_revision current
