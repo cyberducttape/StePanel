@@ -769,17 +769,22 @@ fi
 # interrupt_candidate_install PHASE starts the candidate installer in its own
 # process group and kills the whole group once its journal records PHASE.
 interrupt_candidate_install() {
-  local phase=$1 marker journal='' pid pgid log=/tmp/stepanel-interrupted-install.log
+  local phase=$1 marker journal='' candidate pid pgid log=/tmp/stepanel-interrupted-install.log
   marker=$(mktemp)
   (cd "$candidate_root" && exec setsid ./install.sh --unsafe-lab) >"$log" 2>&1 &
   pid=$!
   # Package installation can take minutes; the phase itself may be short,
-  # so poll finely.
+  # so poll finely. Inspect every journal created or updated by this attempt:
+  # selecting the first newer journal once can pin the watcher to a stale run
+  # and miss the candidate's actual phase record.
   for _ in {1..12000}; do
-    [[ -n $journal ]] || journal=$(find /var/lib/stepanel/install-journal -maxdepth 1 -name '*.tsv' -newer "$marker" -print -quit 2>/dev/null || true)
-    if [[ -n $journal ]] && grep -q $'\t'"$phase"$'\tstarted\t' "$journal"; then
-      break
-    fi
+    for candidate in /var/lib/stepanel/install-journal/*.tsv; do
+      [[ -f $candidate && ! -L $candidate && $candidate -nt $marker ]] || continue
+      if grep -q $'\t'"$phase"$'\tstarted\t' "$candidate"; then
+        journal=$candidate
+        break 2
+      fi
+    done
     if ! kill -0 "$pid" 2>/dev/null; then
       echo "candidate installer exited before reaching phase $phase" >&2
       tail -n 40 "$log" >&2 || true
@@ -787,8 +792,16 @@ interrupt_candidate_install() {
     fi
     sleep 0.1
   done
-  if [[ -z $journal ]] || ! grep -q $'\t'"$phase"$'\tstarted\t' "$journal"; then
+  if [[ -z $journal ]]; then
     echo "candidate installer never reached phase $phase" >&2
+    tail -n 80 "$log" >&2 || true
+    for candidate in /var/lib/stepanel/install-journal/*.tsv; do
+      [[ -f $candidate && ! -L $candidate && $candidate -nt $marker ]] || continue
+      echo "--- latest installer journal: $candidate ---" >&2
+      tail -n 30 "$candidate" >&2 || true
+    done
+    namei -l -- /opt/stepanel/stepanel >&2 || true
+    stat -c '%n mode=%a uid=%u gid=%g' /opt/stepanel /opt/stepanel/stepanel >&2 || true
     return 1
   fi
   pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')

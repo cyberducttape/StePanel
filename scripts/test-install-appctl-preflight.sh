@@ -90,8 +90,9 @@ if diagnostic=$(install_preflight_appctl_task_inventory "$helper" 2>&1); then
 fi
 grep -Fq 'exit 1' <<< "$diagnostic" || fail 'legacy helper status was omitted'
 grep -Fq 'invalid site' <<< "$diagnostic" || fail 'legacy helper diagnostic was omitted'
+grep -Fq 'Helper argument-validation trace (exit 1):' <<< "$diagnostic" || fail 'legacy helper argument trace was omitted'
 ! grep -Fq 'customer-site' <<< "$diagnostic" || fail 'customer inventory output leaked into diagnostics'
-pass 'legacy helper mismatch is reported without exposing inventory output'
+pass 'legacy helper mismatch includes argument diagnostics without exposing inventory output'
 
 cat > "$helper" <<'SH'
 #!/usr/bin/env bash
