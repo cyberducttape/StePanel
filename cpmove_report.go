@@ -198,7 +198,7 @@ type MigrationRehearsal struct {
 // Components is the authoritative item-by-item disposition inventory.
 type MigrationEvidence struct {
 	Category         string               `json:"category"`
-	Status           string               `json:"status"` // completed, not_selected, not_inspected
+	Status           string               `json:"status"` // completed, partial, not_selected, not_inspected
 	Disposition      MigrationDisposition `json:"disposition,omitempty"`
 	SourceItems      []string             `json:"source_items,omitempty"`
 	ImportedItems    []string             `json:"imported_items,omitempty"`
@@ -666,13 +666,18 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 			if containsImportedDomain(result.Domains, domain.Domain) {
 				continue
 			}
-			reason := domain.Domain + ": domain site was not restored"
+			unchangedPlacement := false
 			for _, unchanged := range result.DomainsUnchanged {
 				if unchanged.Domain == domain.Domain {
-					reason = domain.Domain + ": already served by site " + unchanged.Site + "; left unchanged"
+					domainEvidence.ImportedItems = append(domainEvidence.ImportedItems, domain.Domain+" (already served by site "+unchanged.Site+"; left unchanged)")
+					unchangedPlacement = true
 					break
 				}
 			}
+			if unchangedPlacement {
+				continue
+			}
+			reason := domain.Domain + ": domain site was not restored"
 			for _, failure := range result.DomainErrors {
 				if strings.HasPrefix(failure, domain.Domain+":") {
 					reason = failure
@@ -681,6 +686,10 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 			}
 			domainEvidence.SkippedItems = append(domainEvidence.SkippedItems, reason)
 		}
+	}
+	if domainEvidence.Status == "completed" && (len(domainEvidence.SkippedItems) > 0 || result.DomainErrorCount > 0 || len(result.DomainErrors) > 0) {
+		domainEvidence.Status = "partial"
+		domainEvidence.Details = "Some source domains were not placed on the destination. Review each skipped item and resolve any site-name or document-root conflict before cutover."
 	}
 	domainEvidence = boundMigrationEvidence(domainEvidence)
 	evidence = append(evidence, boundMigrationEvidence(db), boundMigrationEvidence(mail), domainEvidence)
