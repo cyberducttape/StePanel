@@ -202,8 +202,6 @@ migrate_legacy_routes() {
     inspected=$((inspected + 1))
     [[ $(stat -c '%u' -- "$route") == 0 ]] || { echo "refusing non-root-owned managed Caddy route $route" >&2; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     route_root=$(awk '$1 == "root" && $2 == "*" { print $3; n++ } END { if (n != 1) exit 1 }' "$route") || {
-      # Current routes already point at the isolated view; leave them intact.
-      if grep -Eq '^[[:space:]]*root[[:space:]]+\*[[:space:]]+/var/www/\.stepanel-caddy-views/[a-z0-9_-]{1,32}/[a-z0-9._-]+[[:space:]]*$' "$route"; then continue; fi
       echo "managed Caddy route has an ambiguous root directive: $route" >&2
       rollback_legacy_routes; rm -rf -- "$work"; return 1
     }
@@ -216,6 +214,12 @@ migrate_legacy_routes() {
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
       ensure_legacy_caddy_read_access "$service" "$site_home" "$public_root" || {
+        rollback_legacy_routes; rm -rf -- "$work"; return 1
+      }
+      ensure_view "$site" "$site_home" || {
+        rollback_legacy_routes; rm -rf -- "$work"; return 1
+      }
+      verify_caddy_view_visible "$(view_path "$site")" "$site_home" || {
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
       continue
@@ -644,30 +648,16 @@ remove_mount_unit() {
   fi
 }
 
-start_managed_mount() {
-  local target=$1 source=$2 unit flags_unit
-  unit=$(mount_unit "$target")
+ensure_managed_mount_policy() {
+  local target=$1 flags_unit
   flags_unit=$(mount_flags_unit "$target")
-  write_mount_unit "$target" "$source" || return 1
   write_mount_flags_unit "$target" || return 1
-  reload_mount_units || return 1
-  systemctl enable "$unit" || {
-    echo "could not enable persistent Caddy view mount $unit" >&2
-    return 1
-  }
   systemctl enable "$flags_unit" || {
     echo "could not enable persistent no-symlink policy $flags_unit" >&2
     return 1
   }
   require_caddy_unit "$flags_unit" || return 1
   reload_mount_units || return 1
-  systemctl start "$unit" || {
-    echo "could not start isolated Caddy view mount $unit" >&2
-    return 1
-  }
-  # A systemd service with ProtectHome/ProtectSystem uses a slave mount
-  # namespace: host mount additions/removals propagate into the running Caddy
-  # process namespace. Re-run the policy unit when its bind mount changes.
   if systemctl is-active --quiet "$flags_unit"; then
     systemctl reload "$flags_unit" || {
       echo "could not reapply no-symlink policy $flags_unit" >&2
@@ -679,6 +669,22 @@ start_managed_mount() {
       return 1
     }
   fi
+}
+
+start_managed_mount() {
+  local target=$1 source=$2 unit flags_unit
+  unit=$(mount_unit "$target")
+  write_mount_unit "$target" "$source" || return 1
+  reload_mount_units || return 1
+  systemctl enable "$unit" || {
+    echo "could not enable persistent Caddy view mount $unit" >&2
+    return 1
+  }
+  systemctl start "$unit" || {
+    echo "could not start isolated Caddy view mount $unit" >&2
+    return 1
+  }
+  ensure_managed_mount_policy "$target" || return 1
   [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) == "$target" ]] || {
     echo "systemd did not expose the Caddy view mount $target to the helper" >&2
     return 1
@@ -733,6 +739,8 @@ ensure_view() {
     if [[ $mounted_identity != "$source_identity" ]]; then
       stop_managed_mount "$view"
       start_managed_mount "$view" "$site_home"
+    else
+      ensure_managed_mount_policy "$view" || return 1
     fi
   fi
   options=$(host_findmnt -no OPTIONS -T "$view" 2>/dev/null || true)

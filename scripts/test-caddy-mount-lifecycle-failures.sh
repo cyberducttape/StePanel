@@ -5,6 +5,7 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 sed -n -e '/^start_managed_mount() {/,/^}/p' \
+  -e '/^ensure_managed_mount_policy() {/,/^}/p' \
   -e '/^stop_managed_mount() {/,/^}/p' \
   "$repo_root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/start.sh"
 [[ -s $work/start.sh ]] || { echo 'could not extract Caddy mount activation' >&2; exit 1; }
