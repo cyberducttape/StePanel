@@ -30,6 +30,8 @@ cookies="$work/cookies.txt"
 stub_runtime=0
 site_created=0
 python_unit_created=0
+python_limit_override_created=0
+python_limit_override=
 site_user=
 placed_user=
 loopback_probe_pid=
@@ -48,6 +50,11 @@ cleanup() {
   if (( python_unit_created )); then
     systemctl disable --now "stepanel-app-$site-python.service" >/dev/null 2>&1 || true
     rm -f -- "/etc/systemd/system/stepanel-app-$site-python.service"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  if (( python_limit_override_created )); then
+    rm -f -- "$python_limit_override"
+    rmdir -- "${python_limit_dir:?}" 2>/dev/null || true
     systemctl daemon-reload >/dev/null 2>&1 || true
   fi
   if [[ -n $site_user ]]; then
@@ -514,6 +521,43 @@ PY
   "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$python_port" 1
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || { echo 'Python application did not start' >&2; exit 1; }
   wait_python_serving
+
+  # Successful starts count toward systemd's StartLimitBurst too. Seed a
+  # one-start window, then prove an explicit restart and deployment clear the
+  # stale counter before applying their intentional operation.
+  python_unit="stepanel-app-$site-python.service"
+  python_limit_dir="/etc/systemd/system/$python_unit.d"
+  python_limit_override="$python_limit_dir/99-stepanel-start-limit-smoke.conf"
+  [[ ! -e $python_limit_override && ! -L $python_limit_override ]] || {
+    echo "start-limit regression fixture already exists: $python_limit_override" >&2
+    exit 1
+  }
+  install -d -m 0755 -o root -g root -- "$python_limit_dir"
+  python_limit_override_created=1
+  cat > "$python_limit_override" <<'EOF'
+[Unit]
+StartLimitIntervalSec=60s
+StartLimitBurst=1
+EOF
+  chmod 0644 "$python_limit_override"
+  systemctl daemon-reload
+  systemctl stop "$python_unit"
+  systemctl reset-failed "$python_unit"
+  systemctl start "$python_unit"
+  systemctl stop "$python_unit"
+  "$appctl" python-start "$site" "$site_user"
+  "$appctl" python-restart "$site" "$site_user"
+  "$appctl" python-apply "$site" "$site_user" "$python_runtime" "$public" stepanel_smoke:app "$python_port" 1
+  [[ $(systemctl is-active "$python_unit") == active ]] || {
+    echo 'Python app start-limit recovery did not leave the unit active' >&2
+    exit 1
+  }
+  wait_python_serving || { echo 'Python app did not serve after start-limit recovery' >&2; exit 1; }
+  rm -f -- "$python_limit_override"
+  python_limit_override_created=0
+  rmdir -- "$python_limit_dir" 2>/dev/null || true
+  systemctl daemon-reload
+  echo 'Python explicit start, restart, and deployment clear exhausted start-limit counters'
 
   # Occupy a different requested port after the working Python release is
   # serving. The real helper must report the bind failure, restore the prior
