@@ -9,13 +9,38 @@ All release approval decisions must use this document. `PRODUCTION_READINESS.md`
 is a deployment-status summary; `archive/PRODUCTION_SCORECARD.md` (archived) and prior audits are
 historical and must not be treated as current approval.
 
+**Stabilization update (2026-12-29):** Main is `2d9003e4` (PR #204). PR #203
+adds quiescent installer service shutdown before the SQLite snapshot; PR #202
+keeps Caddy's process alive during route provisioning with per-site views under
+`/var/www/.stepanel-caddy-views/$site` and verifies process identity around
+namespace attachment. The
+first PR #203 N-1 and fresh-install runs exposed that `systemctl stop` fails
+when a unit has `LoadState=not-found` (including the historical v0.7.0 broker
+unit and services on a clean install). Review then identified that a missing
+unit file does not prove its runtime is stopped. The updated helper checks
+`ActiveState` and `MainPID`, stops a live orphaned service, and allows a
+snapshot only after it reaches inactive/failed with PID 0. Systemd inspection
+errors and ambiguous states fail closed. Focused tests pass locally. Exact-head
+CI, six-host installation, and N-1 runs at `5dac8699` are stale after this
+follow-up (runs
+[52510272881](https://github.com/cyberducttape/StePanel/actions/runs/52510272881),
+[52510281636](https://github.com/cyberducttape/StePanel/actions/runs/52510281636),
+and [52510276516](https://github.com/cyberducttape/StePanel/actions/runs/52510276516)).
+The prior Caddy-route CI failure was a stale source-contract assertion for the
+new process start-time argument; that assertion is updated on PR #202. The
+500-site Apache/Caddy runs and a fresh XFS quota run are active or queued.
+Production remains **NO-GO** until those exact-source installed-host and
+capacity checks finish and all other release gates are closed.
+
 ## Current release status
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 03:43 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
-crash-safe scheduled-task publication and verified timer disable/recovery;
+The historical 2026-12-29 03:43 UTC snapshot below recorded `main` at
+`2b9e3a87` (PR #201); it is superseded by the stabilization update above.
+PR #190 merged crash-safe scheduled-task publication and verified timer
+disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
 activation reconciliation; PR #198 fixed installer preflight ordering; and
 PR #199 fixed Python rollback recovery after systemd's start limit, passing

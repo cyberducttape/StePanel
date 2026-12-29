@@ -21,7 +21,7 @@ install_capture_service_state() {
 # still able to reopen its database. Treat transitional live states as running
 # when deciding whether to drain and stop StePanel before snapshotting SQLite.
 install_service_is_active_or_starting() {
-  local service=$1 load_state state
+  local service=$1 load_state state pid
   load_state=$(systemctl show "$service" --property=LoadState --value) || {
     printf 'Could not inspect systemd load state for %s before the installer transaction.\n' "$service" >&2
     return 2
@@ -30,7 +30,25 @@ install_service_is_active_or_starting() {
     printf 'Systemd returned an empty load state for %s before the installer transaction.\n' "$service" >&2
     return 2
   }
-  [[ $load_state != not-found ]] || return 1
+  if [[ $load_state == not-found ]]; then
+    state=$(systemctl show "$service" --property=ActiveState --value) || {
+      printf 'Could not inspect runtime state for absent systemd unit %s.\n' "$service" >&2
+      return 2
+    }
+    pid=$(systemctl show "$service" --property=MainPID --value) || {
+      printf 'Could not inspect MainPID for absent systemd unit %s.\n' "$service" >&2
+      return 2
+    }
+    case $state in
+      active|activating|deactivating|reloading|refreshing|maintenance) return 0 ;;
+      inactive|failed)
+        [[ $pid == 0 ]] && return 1
+        ;;
+    esac
+    printf 'Absent systemd unit %s has an unsafe runtime state (ActiveState=%s, MainPID=%s).\n' \
+      "$service" "${state:-empty}" "${pid:-unknown}" >&2
+    return 2
+  fi
   case $load_state in
     loaded|masked|stub|generated|transient|merged|dependency) ;;
     *)
@@ -79,10 +97,28 @@ install_stop_service_quiescent() {
     return 1
   }
   if [[ $load_state == not-found ]]; then
-    return 0
+    state=$(systemctl show "$service" --property=ActiveState --value) || {
+      printf 'Could not inspect runtime state for absent systemd unit %s before stopping it.\n' "$service" >&2
+      return 1
+    }
+    pid=$(systemctl show "$service" --property=MainPID --value) || {
+      printf 'Could not inspect MainPID for absent systemd unit %s before stopping it.\n' "$service" >&2
+      return 1
+    }
+    if [[ ( $state == inactive || $state == failed ) && $pid == 0 ]]; then
+      return 0
+    fi
+    case $state in
+      active|activating|deactivating|reloading|refreshing|maintenance) ;;
+      *)
+        printf 'Absent systemd unit %s is not proven quiescent (ActiveState=%s, MainPID=%s).\n' \
+          "$service" "${state:-empty}" "${pid:-unknown}" >&2
+        return 1
+        ;;
+    esac
   fi
   case $load_state in
-    loaded|stub|generated|transient|merged|dependency) ;;
+    loaded|stub|generated|transient|merged|dependency|not-found) ;;
     masked)
       state=$(systemctl show "$service" --property=ActiveState --value) || return 1
       pid=$(systemctl show "$service" --property=MainPID --value) || return 1
