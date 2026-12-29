@@ -83,6 +83,7 @@ systemctl() {
 
 apachectl() {
   [[ $1 == -t && $2 == -D && $3 == DUMP_RUN_CFG ]] || return 99
+  state_set apachectl_calls "$(($(state_get apachectl_calls) + 1))"
   if [[ $(state_get reload_ack_mode) == journal ]]; then
     printf 'Syntax OK\nMain ErrorLog: "syslog"\n'
   else
@@ -153,6 +154,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 reset_case() {
   unset apache_lifecycle_recovery_allowed
+  unset apache_lifecycle_config_dump_valid apache_lifecycle_main_error_log
   cat > "$state_file" <<'EOF'
 unit_state=active
 unit_pid=100
@@ -165,6 +167,7 @@ reload_stops=0
 signal_fails=0
 reload_ack_after_signal=1
 reload_ack_mode=file
+apachectl_calls=0
 recover_at_snapshot=0
 snapshot_calls=0
 reloading_from_snapshot=0
@@ -228,6 +231,13 @@ matchpathcon_rc=1
 if apache_lifecycle_relabel "$state_file"; then fail 'SELinux label mismatch was accepted'; fi
 [[ $restorecon_called == 1 ]] || fail 'mismatched SELinux label was not rechecked after restorecon'
 pass 'Apache activation stops before reload when the effective SELinux label is wrong'
+
+reset_case
+apache_lifecycle_config_test >/dev/null || fail 'Apache configuration dump validation failed'
+[[ $(state_get apachectl_calls) == 1 ]] || fail 'configuration validation did not use one Apache config dump'
+apache_lifecycle_reload || fail 'Apache reload after configuration validation was rejected'
+[[ $(state_get apachectl_calls) == 1 ]] || fail 'reload repeated the Apache configuration dump unnecessarily'
+pass 'configuration validation supplies the reload log cursor without a second full parse'
 
 reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'
