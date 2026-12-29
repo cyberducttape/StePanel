@@ -47,6 +47,7 @@ stop_changes_state=0
 stop_calls=0
 reset_failed_rc=0
 reset_failed_calls=0
+reset_failed_unloads=0
 systemctl() {
   case "$1" in
     stop)
@@ -57,6 +58,11 @@ systemctl() {
       reset_failed_calls=$((reset_failed_calls + 1))
       (( reset_failed_rc == 0 )) || return "$reset_failed_rc"
       mock_active_state=inactive
+      if (( reset_failed_unloads )); then
+        mock_load_state=not-found
+        mock_fragment_path=''
+        mock_description=''
+      fi
       return 0 ;;
     start) return "$start_rc" ;;
     show)
@@ -204,6 +210,18 @@ task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci
 [[ $reset_failed_calls == $((reset_failed_before + 1)) && $mock_active_state == inactive ]] ||
   fail 'failed task service was not reset and verified inactive'
 pass 'task deletion resets a failed but identity-verified loaded service before cleanup'
+
+mock_active_state=failed
+reset_failed_unloads=1
+task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job' ||
+  fail 'a failed but identity-verified unit that unloaded after reset was not accepted as stopped'
+[[ $mock_load_state == not-found && $mock_active_state == inactive ]] ||
+  fail 'post-reset unloaded unit did not remain not-found and inactive'
+pass 'task deletion accepts a verified failed unit unloaded by reset-failed'
+reset_failed_unloads=0
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.service"
+mock_description='StePanel scheduled task ci/job'
 
 mock_active_state=failed
 reset_failed_rc=1

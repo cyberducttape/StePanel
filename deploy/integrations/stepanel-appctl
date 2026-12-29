@@ -290,6 +290,10 @@ task_stop_verified_unit() {
     active_state=$(task_systemd_property "$snapshot" ActiveState)
     fragment_path=$(task_systemd_property "$snapshot" FragmentPath)
     unit_description=$(task_systemd_property "$snapshot" Description)
+    if [[ ! -e $path && ! -L $path &&
+          $load_state == not-found && $active_state == inactive ]]; then
+      return 0
+    fi
   fi
   [[ $load_state == loaded && $fragment_path == "$path" &&
      $unit_description == "$description" && $active_state == inactive ]] || {
