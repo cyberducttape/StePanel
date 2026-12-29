@@ -62,6 +62,8 @@ printf '%s\n' '# Managed by StePanel. Manual changes will be replaced.' \
 verify_calls=0
 verify_managed_views || fail 'post-start verification rejected a migrated site view'
 [[ $verify_calls == 1 ]] || fail 'post-start verification skipped a managed route view'
+[[ $site_directory == site-a && $site_home == "$work/source" ]] ||
+  fail 'post-start verification did not use the authoritative site location'
 pass 'post-start verification inspects every migrated managed view'
 
 printf '%s\n' '# Managed by StePanel. Manual changes will be replaced.' \
@@ -107,17 +109,16 @@ activate_migrated_routes || fail 'active Caddy migration did not reload its vali
 [[ $reload_calls == 1 ]] || fail 'active Caddy migration did not issue exactly one reload'
 pass 'active Caddy migration validates before reloading'
 
-site=site-a
-view=$(view_path "$site")
-remove_legacy_view "$site" || fail 'an already-absent legacy mountpoint blocked cleanup'
+view=$(view_path site-a)
+remove_legacy_view site-a || fail 'an already-absent legacy mountpoint blocked cleanup'
 pass 'an already-absent legacy mountpoint is treated as completed cleanup'
 
 mkdir -p "$view/public"
 touch "$view/public/retained"
-if remove_legacy_view "$site"; then fail 'nonempty legacy mountpoint cleanup was reported as success'; fi
+if remove_legacy_view site-a; then fail 'nonempty legacy mountpoint cleanup was reported as success'; fi
 pass 'nonempty legacy mountpoint cleanup remains a failure'
 
 mount_remove_fails=1
-if remove_view "$site"; then fail 'failed mount removal was reported as successful view cleanup'; fi
+if remove_view site-a; then fail 'failed mount removal was reported as successful view cleanup'; fi
 [[ $detach_calls == 1 ]] || fail 'view cleanup did not attempt verified namespace detachment first'
 pass 'view cleanup propagates mount-removal failures'
