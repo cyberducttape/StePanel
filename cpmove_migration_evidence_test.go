@@ -94,6 +94,50 @@ func TestCPMoveMigrationEvidenceReportsDomainPlacementFailure(t *testing.T) {
 	t.Fatal("domain placement evidence is missing")
 }
 
+func TestCPMoveMigrationEvidenceTreatsUnchangedPlacementAsComplete(t *testing.T) {
+	plan := cpmoveDomainPlan{
+		InventoryAvailable: true,
+		MainDomain:         "example.test",
+		Sites:              []cpmoveDomainSite{{Domain: "shop.example.test", Source: "present"}},
+	}
+	result := ImportResult{
+		User: "alice", Account: "alice", MainDomain: "example.test",
+		DomainsUnchanged: []ImportedDomain{{Domain: "shop.example.test", Site: "shop"}},
+	}
+	evidence := buildCPMoveMigrationEvidence(CPMoveInfo{User: "alice"}, result, true, plan, nil)
+	for _, item := range evidence {
+		if item.Category != "domains" {
+			continue
+		}
+		if item.Status != "completed" || len(item.SkippedItems) != 0 ||
+			!slices.Contains(item.ImportedItems, "shop.example.test (already served by site shop; left unchanged)") {
+			t.Fatalf("unchanged domain placement evidence = %#v", item)
+		}
+		return
+	}
+	t.Fatal("domain placement evidence is missing")
+}
+
+func TestCPMoveMigrationEvidenceReportsUnresolvedSkippedPlacement(t *testing.T) {
+	plan := cpmoveDomainPlan{
+		InventoryAvailable: true,
+		MainDomain:         "example.test",
+		Sites:              []cpmoveDomainSite{{Domain: "shop.example.test", Source: "present"}},
+	}
+	result := ImportResult{User: "alice", Account: "alice", MainDomain: "example.test"}
+	evidence := buildCPMoveMigrationEvidence(CPMoveInfo{User: "alice"}, result, true, plan, nil)
+	for _, item := range evidence {
+		if item.Category != "domains" {
+			continue
+		}
+		if item.Status != "partial" || !slices.Contains(item.SkippedItems, "shop.example.test: domain site was not restored") {
+			t.Fatalf("unresolved domain placement evidence = %#v", item)
+		}
+		return
+	}
+	t.Fatal("domain placement evidence is missing")
+}
+
 func TestCPMoveComponentReportUsesExplicitDispositionForEachItem(t *testing.T) {
 	info := CPMoveInfo{User: "source", HasHome: true, Databases: []string{"wpdb"}, Mailboxes: []string{"example.test/alice"}, DNSZones: []string{"example.test"}, CronSchedules: []string{"0 2 * * *"}}
 	result := ImportResult{User: "destination", FilesRestored: true, DatabasesRestored: []string{"destination_wpdb"}, MailStaged: true, Domains: []ImportedDomain{{Domain: "shop.example.test", Site: "shop"}}}

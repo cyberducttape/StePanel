@@ -666,13 +666,18 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 			if containsImportedDomain(result.Domains, domain.Domain) {
 				continue
 			}
-			reason := domain.Domain + ": domain site was not restored"
+			unchangedPlacement := false
 			for _, unchanged := range result.DomainsUnchanged {
 				if unchanged.Domain == domain.Domain {
-					reason = domain.Domain + ": already served by site " + unchanged.Site + "; left unchanged"
+					domainEvidence.ImportedItems = append(domainEvidence.ImportedItems, domain.Domain+" (already served by site "+unchanged.Site+"; left unchanged)")
+					unchangedPlacement = true
 					break
 				}
 			}
+			if unchangedPlacement {
+				continue
+			}
+			reason := domain.Domain + ": domain site was not restored"
 			for _, failure := range result.DomainErrors {
 				if strings.HasPrefix(failure, domain.Domain+":") {
 					reason = failure
