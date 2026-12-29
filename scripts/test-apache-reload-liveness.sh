@@ -7,7 +7,8 @@ source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
 
 export apache_service=httpd
 state_file=$(mktemp)
-trap 'rm -f -- "$state_file"' EXIT
+reload_error_log=$(mktemp)
+trap 'rm -f -- "$state_file" "$reload_error_log"' EXIT
 state_get() { awk -F= -v key="$1" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$state_file"; }
 state_set() {
   local key=$1 value=$2
@@ -57,6 +58,9 @@ systemctl() {
         return 99
       }
       state_set reload_calls "$(($(state_get reload_calls) + 1))"
+      if (( $(state_get reload_ack_after_signal) )) && [[ $(state_get reload_ack_mode) == file ]]; then
+        printf '[notice] [pid 100] AH00163: Apache configured -- resuming normal operations\n' >> "$reload_error_log"
+      fi
       if (( $(state_get signal_fails) )); then
         # Model Apache exiting after the pre-signal snapshot but before
         # systemd can deliver SIGUSR1 to the unit's main process.
@@ -75,6 +79,29 @@ systemctl() {
       ;;
     *) echo "unexpected systemctl command: $*" >&2; return 99 ;;
   esac
+}
+
+apachectl() {
+  [[ $1 == -t && $2 == -D && $3 == DUMP_RUN_CFG ]] || return 99
+  if [[ $(state_get reload_ack_mode) == journal ]]; then
+    printf 'Syntax OK\nMain ErrorLog: "syslog"\n'
+  else
+    printf 'Syntax OK\nMain ErrorLog: "%s"\n' "$reload_error_log"
+  fi
+}
+
+journalctl() {
+  if [[ " $* " == *' --show-cursor '* ]]; then
+    printf '%s\n' '-- cursor: apache-test-cursor'
+    return 0
+  fi
+  if [[ " $* " == *' --after-cursor=apache-test-cursor '* ]]; then
+    if (( $(state_get reload_ack_after_signal) )) && [[ $(state_get reload_ack_mode) == journal ]]; then
+      printf '%s\n' 'Server configured, listening on: port 80'
+    fi
+    return 0
+  fi
+  return 0
 }
 
 curl() {
@@ -136,6 +163,8 @@ start_calls=0
 start_fails=0
 reload_stops=0
 signal_fails=0
+reload_ack_after_signal=1
+reload_ack_mode=file
 recover_at_snapshot=0
 snapshot_calls=0
 reloading_from_snapshot=0
@@ -206,6 +235,16 @@ state_set live_revision new
 apache_lifecycle_probe example.test new || fail 'new live route revision was not accepted'
 [[ $(state_get probe_calls) == 7 ]] || fail 'route activation did not require seven stable live observations'
 pass 'same-process reload requires seven route and systemd identity observations'
+
+reset_case
+state_set reload_ack_mode journal
+state_set reload_ack_after_signal 0
+if apache_lifecycle_reload; then fail 'signal delivery was accepted without an Apache configuration-load acknowledgement'; fi
+[[ $(state_get reload_calls) == 1 && $(state_get snapshot_calls) -ge 2 ]] || fail 'reload acknowledgement timeout did not observe systemd state'
+state_set reload_ack_after_signal 1
+apache_lifecycle_recover || fail 'active Apache was not preserved after an unacknowledged reload'
+apache_lifecycle_reload || fail 'Apache reload did not recover after its acknowledgement became available'
+pass 'graceful reload waits for Apache configuration-load acknowledgement and can recover'
 
 reset_case
 state_set reloading_from_snapshot 2
