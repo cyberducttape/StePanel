@@ -14,15 +14,17 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 03:36 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
+As of 2026-12-29 03:43 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
 activation reconciliation; PR #198 fixed installer preflight ordering; and
 PR #199 fixed Python rollback recovery after systemd's start limit, passing
 required CI, sharded race, UI, analysis, and CodeQL checks. PR #201
 (`2168ffcc`) added per-route phase-latency reporting, passed required checks,
-and merged. PR #200 is open at `a46d5499` with auto-merge enabled; its required
-checks have been queued since 03:32 UTC and no job had started as of 03:36 UTC.
+and merged. PR #200 remains open with auto-merge enabled. Its current head
+contains the Apache `RestartUSec` normalization fix described below; required
+checks for the preceding head were cancelled when this fix was pushed, and
+checks for the current head must pass before merge.
 
 The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
 N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
@@ -30,12 +32,10 @@ ext4 quota [52441073723](https://github.com/cyberducttape/StePanel/actions/runs/
 XFS quota [52441076881](https://github.com/cyberducttape/StePanel/actions/runs/52441076881),
 small Caddy KVM [52441093992](https://github.com/cyberducttape/StePanel/actions/runs/52441093992),
 and 500-site Apache KVM [52441063874](https://github.com/cyberducttape/StePanel/actions/runs/52441063874)
-were dispatched at `bc15ca75`, which contains the appctl fix. Later PR head
-commits update the audit document only, so those guest runs exercise the same
-product code but do not contain the latest documentation bytes. PR required
-checks target `a46d5499`. As of 03:36 UTC, all six host runs and PR checks were
-still queued, with no active workflow jobs; they provide no new test results.
-The prior small Apache KVM run
+were dispatched at `bc15ca75`, which contains the appctl fix but predates the
+Apache restart-interval normalization fix. Those guest runs do not validate
+the current PR product code and were cancelled; fresh runs must target the
+current head. The prior small Apache KVM run
 [52433892357](https://github.com/cyberducttape/StePanel/actions/runs/52433892357)
 completed and reproduced the scheduled-task helper failure during install.
 Its VM log showed that the candidate and installed helper matched, then the
@@ -88,6 +88,16 @@ with manual Apache reload and requires installed-helper candidate identity
 before scheduled-task inventory. PR #200's hosted checks and exact-source
 Apache capacity run remain pending; this does not identify why Apache exits
 during repeated graceful reloads.
+
+The liveness guard initially treated `RestartUSec` as decimal microseconds.
+`systemctl show` actually emits a systemd timespan such as `1s`, so that guard
+would reject the installed restart policy on real hosts; the prior fixture's
+numeric mock missed the compatibility defect. PR #200 now normalizes the
+formatted value with `systemd-analyze timespan`, checks that it is finite and
+within the configured bound, and fails closed if it cannot be parsed. The
+regression covers `1s`, a composite `1s 250ms` value, and malformed input. The
+Apache lifecycle suite passes locally with the formatted value; hosted CI and
+installed-host confirmation are still pending.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)

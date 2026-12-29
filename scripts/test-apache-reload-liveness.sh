@@ -106,6 +106,16 @@ journalctl() {
   return 0
 }
 
+systemd-analyze() {
+  [[ $1 == timespan && $# == 2 ]] || return 99
+  case $2 in
+    1s) printf 'Original: 1s\n      us: 1000000\n   Human: 1s\n' ;;
+    250ms) printf 'Original: 250ms\n      us: 250000\n   Human: 250ms\n' ;;
+    '1s 250ms') printf 'Original: 1s 250ms\n      us: 1250000\n   Human: 1s 250ms\n' ;;
+    *) printf 'Failed to parse time span %s\n' "$2" >&2; return 1 ;;
+  esac
+}
+
 curl() {
   local probe_calls delayed_probe_stop recover_at_probe
   probe_calls=$(($(state_get probe_calls) + 1))
@@ -164,7 +174,7 @@ reset_case() {
 unit_state=active
 unit_pid=100
 unit_restarts=0
-restart_usec=1000000
+restart_usec=1s
 unit_restart=on-success
 fake_monotonic=0.000
 unit_result=success
@@ -190,6 +200,16 @@ live_http_status=200
 live_tls_status=200
 EOF
 }
+
+reset_case
+normalized=$(apache_lifecycle_timespan_usec '1s') || fail 'systemd RestartUSec=1s was rejected'
+[[ $normalized == 1000000 ]] || fail "RestartUSec=1s normalized to ${normalized:-empty} microseconds"
+normalized=$(apache_lifecycle_timespan_usec '1s 250ms') || fail 'composite systemd restart interval was rejected'
+[[ $normalized == 1250000 ]] || fail "composite RestartUSec normalized to ${normalized:-empty} microseconds"
+if apache_lifecycle_timespan_usec unparseable >/dev/null 2>&1; then
+  fail 'unparseable systemd restart interval was accepted'
+fi
+pass 'systemd RestartUSec time spans normalize to bounded microseconds and malformed values fail closed'
 
 reset_case
 apache_lifecycle_relabel "$state_file" || fail 'SELinux configuration relabel was rejected'
