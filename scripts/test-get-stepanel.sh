@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+unset GOTMPDIR
 
 # Exercises the one-command bootstrap (scripts/get-stepanel.sh) with stub
 # git, sudo, and package managers. It never touches the real host.
@@ -667,18 +668,30 @@ expect_source_refused memory 'source build needs 2097152 KiB of RAM plus swap' S
 # A tiny TMPDIR is rejected before package preparation even with a large HOME.
 printf '%s|%s|%s\n%s|%s|%s\n' \
   "$tmp/tmp" tmpfs "$((1024 * 1024))" "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-low-tmp"
-expect_source_refused temp-space 'temporary build files' \
+expect_source_refused temp-space 'temporary build' \
   STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
   STEPANEL_GET_DF_FIXTURE="$tmp/df-low-tmp" STEPANEL_GET_BUILD_HOME="$tmp/home" \
   STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" \
   STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
 
 mkdir -p "$tmp/go-tmp"
-printf '%s|%s|%s\n%s|%s|%s\n' \
-  "$tmp/go-tmp" gotmpfs "$((1024 * 1024))" "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-gotmp"
-expect_source_refused gotmp-space 'temporary build files' \
+printf '%s|%s|%s\n%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * 1024 * 1024))" \
+  "$tmp/go-tmp" gotmpfs "$((1024 * 1024))" \
+  "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-gotmp"
+expect_source_refused gotmp-space 'temporary Go build files' \
   STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
   STEPANEL_GET_DF_FIXTURE="$tmp/df-gotmp" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" GOTMPDIR="$tmp/go-tmp" \
+  STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
+
+printf '%s|%s|%s\n%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((1024 * 1024))" \
+  "$tmp/go-tmp" gotmpfs "$((3 * 1024 * 1024))" \
+  "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-tmp-staging"
+expect_source_refused tmp-staging-space 'temporary build staging (TMPDIR)' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-tmp-staging" STEPANEL_GET_BUILD_HOME="$tmp/home" \
   STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" GOTMPDIR="$tmp/go-tmp" \
   STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
 

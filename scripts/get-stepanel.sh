@@ -715,12 +715,13 @@ prebuilt_bundle_published() {
 # repeats the checks at the actual checkout immediately before compiler use.
 bootstrap_source_build_resource_issues() {
   local build_home=$1 checkout=$2 build_user=${3:-}
-  local tmp_root=${GOTMPDIR:-${TMPDIR:-/tmp}} cache_root=${XDG_CACHE_HOME:-$build_home/.cache}
-  local go_cache go_path module_cache go_path_first existing record filesystem available device_id index path label required
+  local tmp_root=${TMPDIR:-/tmp} go_tmp_root cache_root=${XDG_CACHE_HOME:-$build_home/.cache}
+  go_tmp_root=${GOTMPDIR:-$tmp_root}
+  local go_cache go_path module_cache go_path_first existing record filesystem available device_id index path label required is_temp
   local cgroup_path cgroup_dir cgroup_limit memory_path cgroup_v1_dir cgroup_root current_cgroup limit_file limit parent_cgroup cgroup_problem cgroup_file_name
   local index2 found meminfo=${STEPANEL_GET_MEMINFO:-/proc/meminfo} cgroup_file=${STEPANEL_GET_CGROUP_FILE:-/proc/self/cgroup}
   local mem_kib minimum_tmp minimum_repo minimum_cache minimum_memory
-  local -a missing=() paths=() labels=() required_kib=() devices=() filesystems=() disk_required=() disk_free=() disk_labels=()
+  local -a missing=() paths=() labels=() required_kib=() devices=() filesystems=() disk_required=() disk_free=() disk_labels=() disk_has_temp=()
   minimum_tmp=${STEPANEL_MIN_BUILD_TMP_KIB:-2097152}
   minimum_repo=${STEPANEL_MIN_BUILD_REPO_KIB:-524288}
   minimum_cache=${STEPANEL_MIN_BUILD_CACHE_KIB:-2097152}
@@ -759,9 +760,9 @@ bootstrap_source_build_resource_issues() {
   if [[ -z $go_cache || -z $go_path || -z $module_cache ]]; then
     missing+=("could not resolve effective Go build and module cache paths")
   fi
-  paths=("$tmp_root" "$checkout" "$go_cache" "$module_cache")
-  labels=('temporary build files' 'checkout' 'Go build cache' 'Go module cache')
-  required_kib=("$minimum_tmp" "$minimum_repo" "$((minimum_cache / 2))" "$((minimum_cache - minimum_cache / 2))")
+  paths=("$tmp_root" "$go_tmp_root" "$checkout" "$go_cache" "$module_cache")
+  labels=('temporary build staging (TMPDIR)' 'temporary Go build files (GOTMPDIR)' 'checkout' 'Go build cache' 'Go module cache')
+  required_kib=("$minimum_tmp" "$minimum_tmp" "$minimum_repo" "$((minimum_cache / 2))" "$((minimum_cache - minimum_cache / 2))")
 
   mem_kib=$(awk '$1 == "MemTotal:" { m = $2 } $1 == "SwapTotal:" { s = $2; have_swap = 1 } END { if (m && have_swap) print m + s }' "$meminfo" 2>/dev/null || true)
   if [[ ! $mem_kib =~ ^[0-9]+$ ]]; then
@@ -844,6 +845,8 @@ bootstrap_source_build_resource_issues() {
 
   for index in "${!paths[@]}"; do
     path=${paths[index]}
+    is_temp=0
+    [[ ${labels[index]} != temporary* ]] || is_temp=1
     existing=$path
     while [[ ! -e $existing && ! -L $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
     if ! record=$(df -Pk -- "$existing" 2>/dev/null | awk 'NR == 2 { print $1 "\t" $4 }'); then
@@ -862,7 +865,10 @@ bootstrap_source_build_resource_issues() {
     found=0
     for index2 in "${!filesystems[@]}"; do
       if [[ ${devices[index2]} == "$device_id" ]]; then
-        disk_required[index2]=$((disk_required[index2] + required_kib[index]))
+        if (( ! is_temp || ! disk_has_temp[index2] )); then
+          disk_required[index2]=$((disk_required[index2] + required_kib[index]))
+        fi
+        (( ! is_temp )) || disk_has_temp[index2]=1
         disk_labels[index2]+="; ${labels[index]} ($path)"
         if (( available < disk_free[index2] )); then disk_free[index2]=$available; fi
         found=1
@@ -875,11 +881,12 @@ bootstrap_source_build_resource_issues() {
       disk_required+=("${required_kib[index]}")
       disk_free+=("$available")
       disk_labels+=("${labels[index]} ($path)")
+      disk_has_temp+=("$is_temp")
     fi
   done
   for index in "${!filesystems[@]}"; do
     if (( disk_free[index] < disk_required[index] )); then
-      missing+=("combined build storage on ${filesystems[index]}: ${disk_free[index]} KiB free for ${disk_labels[index]}, ${disk_required[index]} KiB required. Move TMPDIR, checkout, GOCACHE, or GOMODCACHE to a filesystem with enough space, or free space there")
+      missing+=("combined build storage on ${filesystems[index]}: ${disk_free[index]} KiB free for ${disk_labels[index]}, ${disk_required[index]} KiB required. Move TMPDIR, GOTMPDIR, checkout, GOCACHE, or GOMODCACHE to a filesystem with enough space, or free space there")
     fi
   done
   printf '%s\n' "${missing[@]}"
@@ -964,7 +971,7 @@ check_host_compatibility() {
     elif [[ $build_checkout != /* ]]; then
       if [[ $EUID == 0 ]]; then build_checkout="$build_home/$build_checkout"; else build_checkout="$PWD/$build_checkout"; fi
     fi
-    note "Checking source-build storage for TMPDIR, checkout, Go build cache, and module cache before bootstrap changes."
+    note "Checking source-build storage for TMPDIR, GOTMPDIR, checkout, Go build cache, and module cache before bootstrap changes."
     while IFS= read -r resource_issue; do
       [[ -n $resource_issue ]] && prepare+=("$resource_issue")
     done < <(bootstrap_source_build_resource_issues "$build_home" "$build_checkout" "$admin_user")

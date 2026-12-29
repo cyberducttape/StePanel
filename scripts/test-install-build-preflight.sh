@@ -68,11 +68,11 @@ write_space_fixture() {
 run() {
   local script=$1 meminfo=$2 cgroup=$3
   local -a go_cache_env=("GOCACHE=$tmp/go-cache" "GOMODCACHE=$tmp/mod-cache")
-  local -a unset_go_env=()
+  local -a unset_go_env=(-u GOTMPDIR)
   shift 3
   if [[ ${STEPANEL_TEST_PERSISTED_GO:-0} == 1 ]]; then
     go_cache_env=()
-    unset_go_env=(-u GOTMPDIR -u GOCACHE -u GOMODCACHE -u GOPATH)
+    unset_go_env+=(-u GOCACHE -u GOMODCACHE -u GOPATH)
   fi
   env "${unset_go_env[@]}" PATH="$tmp/bin:$PATH" STEPANEL_DF_FIXTURE="$tmp/df-fixture" \
     STEPANEL_MIN_BUILD_TMP_KIB=2097152 STEPANEL_MIN_BUILD_REPO_KIB=524288 \
@@ -95,12 +95,13 @@ grep -Fq 'PASS: Git, Bash, Python 3, downloader, tar, SHA-256, flock, build memo
 # A tiny /tmp must fail even when home and all cache locations have room.
 write_space_fixture "$ROOT_DIR" tmpfs "$mib" repo "$gib" cache "$gib" modules "$gib"
 if out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-open"); then fail 'tiny TMPDIR accepted because home had space'; fi
-grep -Fq 'temporary build files' <<<"$out" || fail "tiny TMPDIR was not identified: $out"
+grep -Fq 'temporary build' <<<"$out" || fail "tiny TMPDIR was not identified: $out"
 
 # GOTMPDIR takes precedence over TMPDIR because it is where go build creates
 # temporary compilation files.
 mkdir -p "$tmp/go-tmp"
-printf '%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n' \
+printf '%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * gib))" tmp-device \
   "$tmp/go-tmp" tmpfs "$mib" go-tmp-device \
   "$ROOT_DIR" repo "$((4 * gib))" repo-device \
   "$tmp/go-cache" cache "$((4 * gib))" cache-device \
@@ -109,7 +110,31 @@ if out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-open" \
   STEPANEL_DF_FIXTURE="$tmp/df-gotmp" GOTMPDIR="$tmp/go-tmp"); then
   fail 'a small GOTMPDIR was ignored in favor of TMPDIR'
 fi
-grep -Fq 'temporary build files' <<<"$out" || fail "small GOTMPDIR was not identified: $out"
+grep -Fq 'temporary Go build files' <<<"$out" || fail "small GOTMPDIR was not identified: $out"
+
+# Compiler staging still uses TMPDIR even when GOTMPDIR has enough room.
+printf '%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$mib" tmp-device \
+  "$tmp/go-tmp" tmpfs "$((3 * gib))" go-tmp-device \
+  "$ROOT_DIR" repo "$((4 * gib))" repo-device \
+  "$tmp/go-cache" cache "$((4 * gib))" cache-device \
+  "$tmp/mod-cache" modules "$((4 * gib))" module-device >"$tmp/df-tmp-staging"
+if out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-open" \
+  STEPANEL_DF_FIXTURE="$tmp/df-tmp-staging" GOTMPDIR="$tmp/go-tmp"); then
+  fail 'small TMPDIR was ignored when GOTMPDIR had enough space'
+fi
+grep -Fq 'temporary build staging (TMPDIR)' <<<"$out" || fail "small bootstrap staging directory was not identified: $out"
+
+# Separate temporary paths on the same device share one 2 GiB budget.
+printf '%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n%s|%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * gib))" tmp-device \
+  "$tmp/go-tmp" tmpfs "$((3 * gib))" tmp-device \
+  "$ROOT_DIR" repo "$gib" repo-device \
+  "$tmp/go-cache" cache "$((4 * gib))" cache-device \
+  "$tmp/mod-cache" modules "$((4 * gib))" module-device >"$tmp/df-temp-shared-device"
+out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-open" \
+  STEPANEL_DF_FIXTURE="$tmp/df-temp-shared-device" GOTMPDIR="$tmp/go-tmp") ||
+  fail "shared temporary device was double-counted: $out"
 
 # A custom checkout and separate caches work even if HOME's filesystem is tiny.
 write_space_fixture "$tmp/custom-checkout" tmpfs "$((3 * gib))" custom-repo "$gib" cache-a "$gib" cache-b "$gib"

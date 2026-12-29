@@ -12,7 +12,8 @@ if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   missing+=('curl or wget')
 fi
 
-tmp_root=${GOTMPDIR:-${TMPDIR:-/tmp}}
+tmp_root=${TMPDIR:-/tmp}
+go_tmp_root=${GOTMPDIR:-$tmp_root}
 # Measured thresholds; see docs/INSTALLATION.md#build-resources. Account for
 # each actual build path and add requirements that share a filesystem.
 minimum_tmp_kib=${STEPANEL_MIN_BUILD_TMP_KIB:-2097152}
@@ -133,8 +134,10 @@ disk_filesystems=()
 disk_devices=()
 disk_free=()
 disk_locations=()
+disk_has_temp=()
 disk_requirement_for() {
-  local label=$1 path=$2 required_kib=$3 existing record filesystem available device_id index
+  local label=$1 path=$2 required_kib=$3 existing record filesystem available device_id index is_temp=0
+  [[ $label != temporary* ]] || is_temp=1
   existing=$(existing_path "$path")
   if ! record=$(df -Pk -- "$existing" 2>/dev/null | awk 'NR == 2 {print $1 "\t" $4}'); then
     missing+=("could not inspect free space for $label at $path")
@@ -151,7 +154,10 @@ disk_requirement_for() {
   }
   for index in "${!disk_filesystems[@]}"; do
     if [[ ${disk_devices[index]} == "$device_id" ]]; then
-      disk_requirements[index]=$(( disk_requirements[index] + required_kib ))
+      if (( ! is_temp || ! disk_has_temp[index] )); then
+        disk_requirements[index]=$(( disk_requirements[index] + required_kib ))
+      fi
+      (( ! is_temp )) || disk_has_temp[index]=1
       disk_locations[index]+="; $label ($path)"
       if (( available < disk_free[index] )); then disk_free[index]=$available; fi
       return
@@ -162,9 +168,11 @@ disk_requirement_for() {
   disk_requirements+=("$required_kib")
   disk_free+=("$available")
   disk_locations+=("$label ($path)")
+  disk_has_temp+=("$is_temp")
 }
 if command -v df >/dev/null 2>&1; then
-  disk_requirement_for 'temporary build files' "$tmp_root" "$minimum_tmp_kib"
+  disk_requirement_for 'temporary build staging (TMPDIR)' "$tmp_root" "$minimum_tmp_kib"
+  disk_requirement_for 'temporary Go build files (GOTMPDIR)' "$go_tmp_root" "$minimum_tmp_kib"
   disk_requirement_for 'checkout' "$repo_root" "$minimum_repo_kib"
   go_cache_kib=$(( minimum_cache_kib / 2 ))
   module_cache_kib=$(( minimum_cache_kib - go_cache_kib ))
@@ -172,7 +180,7 @@ if command -v df >/dev/null 2>&1; then
   disk_requirement_for 'Go module cache' "$gomodcache_root" "$module_cache_kib"
   for index in "${!disk_filesystems[@]}"; do
     if (( disk_free[index] < disk_requirements[index] )); then
-      missing+=("combined disk space on ${disk_filesystems[index]}: ${disk_free[index]} KiB free for ${disk_locations[index]}, ${disk_requirements[index]} KiB required. Move TMPDIR, the checkout, GOCACHE, or GOMODCACHE to filesystems with more space, or free space on this filesystem")
+  missing+=("combined disk space on ${disk_filesystems[index]}: ${disk_free[index]} KiB free for ${disk_locations[index]}, ${disk_requirements[index]} KiB required. Move TMPDIR, GOTMPDIR, the checkout, GOCACHE, or GOMODCACHE to filesystems with more space, or free space on this filesystem")
     fi
   done
 else
