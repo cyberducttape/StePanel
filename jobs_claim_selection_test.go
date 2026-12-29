@@ -14,7 +14,9 @@ import (
 // specification the owner-head selection must match exactly.
 const referenceClaimSelection = `SELECT candidate.id FROM jobs AS candidate WHERE candidate.state = 'queued' AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= ?) AND NOT EXISTS (SELECT 1 FROM jobs AS active WHERE active.owner = candidate.owner AND ((active.state = 'running' AND (active.lease_expires_at IS NULL OR active.lease_expires_at > ?)) OR (active.state = 'queued' AND (active.started_at < candidate.started_at OR (active.started_at = candidate.started_at AND active.id < candidate.id)))))`
 
-func referenceClaim(t *testing.T, db *sql.DB, now int64, kinds []string) string {
+func referenceClaim(t *testing.T, db interface {
+	QueryRow(string, ...any) *sql.Row
+}, now int64, kinds []string) string {
 	t.Helper()
 	query, args := referenceClaimSelection, []any{now, now}
 	if len(kinds) > 0 {
@@ -104,12 +106,9 @@ func TestClaimSelectionMatchesOrderedScanReference(t *testing.T) {
 			_ = tx.Rollback()
 			t.Fatal(err)
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
 		for _, kinds := range filters {
-			want := referenceClaim(t, db, now, kinds)
-			got, _, _, _, _, err := selectClaimCandidate(db, now, kinds)
+			want := referenceClaim(t, tx, now, kinds)
+			got, _, _, _, _, err := selectClaimCandidate(tx, now, kinds)
 			if errors.Is(err, sql.ErrNoRows) {
 				got, err = "", nil
 			}
@@ -119,6 +118,9 @@ func TestClaimSelectionMatchesOrderedScanReference(t *testing.T) {
 			if got != want {
 				t.Fatalf("round %d kinds %v: selected %q, reference %q", round, kinds, got, want)
 			}
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatalf("round %d: roll back comparison fixture: %v", round, err)
 		}
 	}
 }

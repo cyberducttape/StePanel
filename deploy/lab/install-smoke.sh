@@ -886,6 +886,7 @@ else
   symlink_target="/var/www/sites/$site/.stepanel-caddy-outside-secret"
   symlink_path="$public_root/stepanel-outside-secret"
   cache_isolation_site=ci-cache-isolation
+  isolation_sentinel="/home/.stepanel-caddy-isolation-${cache_isolation_site}"
   cache_isolation_asset="/var/www/sites/$cache_isolation_site/public/stepanel-cache-isolation.css"
   cache_isolation_route="site-${cache_isolation_site}-ci_cache_isolation_localhost.caddy"
   mkdir -p "$public_root/nested/.git" "$public_root/database" "$public_root/archives"
@@ -900,7 +901,7 @@ else
     /usr/local/sbin/stepanel-vhostctl delete "$cache_isolation_route" ci-cache-isolation.localhost >/dev/null 2>&1 || true
     /usr/local/sbin/stepanel-sitectl delete "$cache_isolation_site" >/dev/null 2>&1 || true
   }
-  trap 'rm -f "$sensitive_file" "$nested_env" "$nested_git_config" "$database_export" "$archived_backup" "$symlink_target" "$symlink_path" "$cache_asset" "$cache_headers" "$cache_isolation_asset"; cache_isolation_cleanup; if [[ -d "$activation_old_root" ]]; then rm -rf "$public_root"; mv "$activation_old_root" "$public_root"; fi; rm -f "$activation_marker"' EXIT
+  trap 'rm -f "$sensitive_file" "$nested_env" "$nested_git_config" "$database_export" "$archived_backup" "$symlink_target" "$symlink_path" "$cache_asset" "$cache_headers" "$cache_isolation_asset" "$isolation_sentinel"; cache_isolation_cleanup; if [[ -d "$activation_old_root" ]]; then rm -rf "$public_root"; mv "$activation_old_root" "$public_root"; fi; rm -f "$activation_marker"' EXIT
   caddy_https_status() {
     local request_path=$1 status=000
     for _ in {1..15}; do
@@ -1003,7 +1004,32 @@ else
   install -d -m 0755 -o "$(stat -c %U "/var/www/sites/$cache_isolation_site")" -g "$(stat -c %G "/var/www/sites/$cache_isolation_site")" "/var/www/sites/$cache_isolation_site/public"
   printf '%s' isolated-version-one > "$cache_isolation_asset"
   /usr/local/sbin/stepanel-sitectl seal "$cache_isolation_site"
+  caddy_identity_before_route=$(systemctl show caddy.service -p MainPID -p InvocationID --value)
   apply_smoke_vhost "$cache_isolation_site" ci-cache-isolation.localhost
+  caddy_identity_after_route=$(systemctl show caddy.service -p MainPID -p InvocationID --value)
+  [[ $caddy_identity_before_route == "$caddy_identity_after_route" ]] || {
+    echo 'Caddy process identity changed while provisioning an unrelated site route' >&2
+    systemctl show caddy.service -p MainPID -p InvocationID -p ActiveState -p SubState >&2 || true
+    journalctl -u caddy.service --no-pager -n 50 >&2 || true
+    exit 1
+  }
+  caddy_pid=${caddy_identity_after_route%%$'\n'*}
+  [[ $caddy_pid =~ ^[1-9][0-9]*$ ]] || { echo "invalid Caddy process identity: $caddy_identity_after_route" >&2; exit 1; }
+  install -d -m 0755 /home
+  : > "$isolation_sentinel"
+  [[ -f $isolation_sentinel ]] || { echo 'could not create Caddy isolation sentinel' >&2; exit 1; }
+  nsenter --target "$caddy_pid" --mount -- test ! -e "$isolation_sentinel" || {
+    echo 'Caddy can see a customer home path outside its isolated per-site view' >&2
+    exit 1
+  }
+  rm -f -- "$isolation_sentinel"
+  nsenter --target "$caddy_pid" --mount -- test -d "/var/www/.stepanel-caddy-views/$cache_isolation_site" || {
+    echo 'the new per-site bind mount did not propagate into the running Caddy namespace' >&2
+    systemctl show caddy.service -p MainPID -p InvocationID >&2 || true
+    findmnt -T "/var/www/.stepanel-caddy-views/$cache_isolation_site" -o TARGET,SOURCE,FSTYPE,OPTIONS >&2 || true
+    journalctl -u caddy.service --no-pager -n 50 >&2 || true
+    exit 1
+  }
   if ! other_cache_response=$(curl --insecure --silent --show-error --max-time 10 \
     --retry 3 --retry-delay 1 --retry-all-errors --write-out $'\n%{http_code}' \
     --resolve ci-cache-isolation.localhost:443:127.0.0.1 \

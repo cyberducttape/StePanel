@@ -109,7 +109,7 @@ rollback_install() {
   # returning Caddy to service. The document root may no longer be traversable
   # by Caddy after the candidate applied tenant-only permissions.
   if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
-    if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy; then
+    if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped; then
       HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback)
       echo 'Could not migrate restored historical Caddy routes to the isolated view; inspect Caddy routing before serving sites.' >&2
     fi
@@ -120,6 +120,12 @@ rollback_install() {
       echo "Could not restore pre-install active/enabled state for $host_service; inspect it manually." >&2
     fi
   done
+  if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
+    if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" verify-views; then
+      HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback-verification)
+      echo 'Caddy was restored, but one or more historical site views could not be verified; inspect Caddy routing before serving sites.' >&2
+    fi
+  fi
   if (( STEPANEL_SERVICES_STOPPED && ! INSTALL_TXN_PRESERVE )); then
     # Restore the broker, then the panel, then the worker. Starting the panel
     # also pulls in its Wants= worker dependency. A second `restart` of the

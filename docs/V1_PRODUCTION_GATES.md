@@ -1,63 +1,69 @@
-# StePanel v1.0.0 Production Readiness Gates
+# StePanel v0.9.0 Stable Release and Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
 **Last Updated:** 2026-12-29
-**Target:** Ready to run 100+ production WordPress/PHP customer sites  
+**Target:** Establish a stable v0.9.0 release; separately certify capacity toward 500 sites, 2,000 domains, and 100 hosting accounts.
 **Approach:** Complete existing architectural contracts, add robustness testing
 
 All release approval decisions must use this document. `PRODUCTION_READINESS.md`
 is a deployment-status summary; `archive/PRODUCTION_SCORECARD.md` (archived) and prior audits are
 historical and must not be treated as current approval.
 
-**Stabilization update (2026-12-29):** Main is `2d9003e4` (PR #204). PR #203
-adds quiescent installer service shutdown before the SQLite snapshot; PR #202
-keeps Caddy's process alive during route provisioning with per-site views under
-`/var/www/.stepanel-caddy-views/$site` and verifies process identity around
-namespace attachment. The
-first PR #203 N-1 and fresh-install runs exposed that `systemctl stop` fails
-when a unit has `LoadState=not-found` (including the historical v0.7.0 broker
-unit and services on a clean install). Review then identified that a missing
-unit file does not prove its runtime is stopped. The updated helper checks
-`ActiveState` and `MainPID`, stops a live orphaned service, and allows a
-snapshot only after it reaches inactive/failed with PID 0. Systemd inspection
-errors and ambiguous states fail closed. Focused tests pass locally. Exact-head
-CI, six-host installation, and N-1 runs at `5dac8699` are stale after this
-follow-up (runs
-[52510272881](https://github.com/cyberducttape/StePanel/actions/runs/52510272881),
-[52510281636](https://github.com/cyberducttape/StePanel/actions/runs/52510281636),
-and [52510276516](https://github.com/cyberducttape/StePanel/actions/runs/52510276516)).
-The prior Caddy-route CI failure was a stale source-contract assertion for the
-new process start-time argument; that assertion is updated on PR #202. The
-500-site Apache/Caddy runs and a fresh XFS quota run are active or queued.
-Production remains **NO-GO** until those exact-source installed-host and
-capacity checks finish and all other release gates are closed.
+**Stabilization update (2026-12-29 14:59 UTC):** Main is `28faa304` (PR #203).
+PR #203 merged after its normal CI, race, UI, CodeQL, documentation, and review
+checks passed, and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption
+scenarios passed in [run 52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
+PR #202 is open at `c2c02d58` (latest product changes are at `18513581`; the
+newer commit updates rollback security contract tests). It adds Caddy route isolation and rollback
+verification. Review found that route-delete rollback used a `/tmp` snapshot
+and removed that snapshot on exit even when restore failed. It now stages and
+syncs the snapshot beside the route, retains it after incomplete rollback, and
+does not reload Caddy until the restored route and view are verified. The
+focused rollback contract and full local shell-contract suite pass. The local
+Go tests, vet, and full race suite also pass. PR CI and docs checks are pending;
+CodeQL is queued. Exact-source six-host install (52537142598), N-1 upgrade
+(52537147034), and ext4 quota (52537151934) are pending/queued; XFS quota
+(52537156538) and 500-site Apache capacity (52537160849) are in progress;
+500-site Caddy capacity (52537165654) is queued. No new host result is
+available yet. Production remains **NO-GO** until those gates and the
+unexplained Apache exit under capacity are resolved.
 
 ## Current release status
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-The historical 2026-12-29 03:43 UTC snapshot below recorded `main` at
-`2b9e3a87` (PR #201); it is superseded by the stabilization update above.
-PR #190 merged crash-safe scheduled-task publication and verified timer
-disable/recovery. A follow-up review found that deleting a timer unit file
-could leave the timer loaded and active in systemd while the helper treated
-the missing file as proof that it was stopped. PR #205 now checks the loaded
-unit's fragment path, description, and active state, and preserves a durable
-pending marker when identity or systemd state cannot be confirmed. The local
-failure-injection and shell-contract suites pass; the real-systemd missing-file
-scenario is included in the exact-source Ubuntu Caddy install run
-[52550232641](https://github.com/cyberducttape/StePanel/actions/runs/52550232641),
-which is queued. Installed-host validation remains open;
-PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
-activation reconciliation; PR #198 fixed installer preflight ordering; and
-PR #199 fixed Python rollback recovery after systemd's start limit, passing
-required CI, sharded race, UI, analysis, and CodeQL checks. PR #201
-(`2168ffcc`) added per-route phase-latency reporting, passed required checks,
-and merged. PR #200 remains open with auto-merge enabled. Its current head
-contains the Apache `RestartUSec` normalization fix described below; required
-checks for the preceding head were cancelled when this fix was pushed, and
-checks for the current head must pass before merge.
+Task deletion follow-up for PR #205: the timer-removal smoke now explicitly
+re-enables the timer before its active-state assertion and recreates the task
+after deletion before later execution/history checks. The helper also resets
+an identity-verified loaded task unit from `failed` to `inactive` after stop,
+then re-reads and verifies its systemd identity and state before deleting
+artifacts. A failed reset preserves task files. Unit regressions cover both
+successful and failed reset paths. Installed-host task smoke remains required
+before this behavior is certified.
+
+As of 2026-12-29 14:59 UTC, main is `28faa304` (PR #203). PR #203 merged
+after its normal CI, race, UI, CodeQL, documentation, and review checks passed,
+and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption scenarios
+passed in [run 52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
+PR #202 is open at `c2c02d58` with the PR #203 installer changes included.
+Its CI and docs checks are pending and CodeQL is queued. Exact-source runs are
+queued or pending: six-host installation 52537142598; N-1 upgrade 52537147034;
+ext4 quota 52537151934; and 500-site Caddy capacity 52537165654. XFS quota
+52537156538 and 500-site Apache capacity 52537160849 are in progress. No
+finished result is available yet. Focused local Apache and Caddy regressions
+pass, including delayed Apache-exit recovery, Caddy mount-inspection failures,
+and Caddy apply/delete rollback failure injection. Production remains **NO-GO**
+until installed-host and capacity gates complete and the unexplained Apache
+exit is resolved.
+
+The latest 500-site Apache KVM failure
+[52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
+was on source `358114444040a42d00e1221256a2373b87fc3803`, before the measured
+workload. Apache exited cleanly two seconds after `SIGUSR1`; the API returned
+a retryable 503 and rollback restored the previous route and service. The
+collected evidence does not explain why Apache exited. See
+[`2026-12-29-apache-capacity-clean-exit-3581144440.md`](./lab-results/2026-12-29-apache-capacity-clean-exit-3581144440.md).
 
 The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
 N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
@@ -109,6 +115,40 @@ scope until the broker has equivalent multi-tenant fencing. Route batching and
 an exact-source 500-site result remain open; the historical 0.29 routes/s
 measurement is the only comparable baseline.
 
+**Caddy mount-policy failure (2026-12-29):** The exact-source Rocky 9 large
+capacity install on `2d8f44f1` failed the installed smoke when Caddy returned
+HTTP 200 with the contents of a symlink inside the document root. The host
+mount showed `nosymfollow`, but the running Caddy process has a private mount
+namespace and the smoke had not verified that mount attribute there. The
+2026-12-29 installed-host matrix then showed that newly created per-site bind
+mounts were not consistently visible in Caddy's already-running namespace.
+Route publication now checks the host mount against its authoritative site
+home, attaches a missing view in Caddy's live namespace without restarting the
+shared server, and verifies `nosymfollow` there before activating the route.
+Because Caddy's `ProtectHome` policy hides `/home` from its namespace, the
+root broker clones the already verified source mount, applies read-only and
+`nosymfollow` attributes, then moves the detached mount into Caddy's live
+namespace with the Linux mount API. It checks the mounted device/inode before
+publication. Unexpected existing mounts and inspection errors fail closed.
+Site cleanup detaches only a verified view. This requires kernel support for
+`open_tree` and `mount_setattr`; unsupported hosts receive an actionable error
+and do not publish the route. The source-level contract test passes;
+installed-host matrix validation is still required before this is considered
+fixed. The first exact-source run then exposed a Go-specific namespace issue:
+`setns` returned `EINVAL` because Go runtime threads share `CLONE_FS` state.
+The attachment thread now detaches its filesystem state before joining Caddy's
+mount namespace and restores the broker namespace before it is reused. The
+next run found that the broker's own `ProtectSystem` namespace also does not
+see mount units created by PID 1; identity checks now use `/proc/1/root` for
+the authoritative host mount and source. The shell regression deliberately
+gives the broker-local view a different inode so it catches this mistake.
+The recovery proof then exposed the matching teardown check still comparing a
+PID 1 mount with the broker-local source path. Detach now checks source
+identity through PID 1 as well, and the regression gives that local source a
+different inode too.
+The corrected exact-source six-host matrix is running; no host-level pass is
+claimed yet.
+
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
 found that a clean exit on route probe 8 could occur just after the prior
 seven-sample probe returned success. The follow-up now verifies the route and
@@ -136,6 +176,18 @@ within the configured bound, and fails closed if it cannot be parsed. The
 regression covers `1s`, a composite `1s 250ms` value, and malformed input. The
 Apache lifecycle suite passes locally with the formatted value; hosted CI and
 installed-host confirmation are still pending.
+
+A small Caddy capacity run on PR #200's earlier source (`723f5dcb`, not current
+`main`) provisioned 25 sites and 100 domains, but 16 of 250 identity-checked
+requests to the already-established site failed during provisioning. Source
+tracing found that each new per-site bind mount forced `systemctl restart
+caddy`, briefly removing the shared listener. The route helper now retains
+per-site views under `/var/www/.stepanel-caddy-views/$site`; it binds each
+site's home into the host view and attaches a missing view into Caddy's mount
+namespace without restarting the listener. The capacity profile also checks
+Caddy's MainPID throughout site and alias route provisioning. Exact-source KVM
+capacity validation is still required before this closes the availability
+gate.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)

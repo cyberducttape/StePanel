@@ -31,10 +31,226 @@ if [[ $action != plan-apache ]]; then
 fi
 
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
-view_mount_changed=0
+host_namespace_path() { printf '/proc/1/root%s\n' "$1"; }
+
+attach_caddy_view() {
+  /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3" "$4"
+}
+
+caddy_process_start_time() {
+  local pid=$1
+  awk '{
+    sub(/^.*\) /, "")
+    if (NF < 20 || $20 !~ /^[0-9]+$/ || $20 == 0) exit 1
+    print $20
+  }' "/proc/$pid/stat"
+}
+
+verify_caddy_view_visible() {
+  local view=$1 source=$2 pid current_pid start_time current_start_time namespace_path host_view host_source host_identity source_identity service_identity service_options service_mount mount_check_status
+  pid=$(systemctl show "$service" -p MainPID --value) || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
+    echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
+    return 1
+  }
+  start_time=$(caddy_process_start_time "$pid") || {
+    echo "could not capture Caddy process identity for PID $pid" >&2
+    return 1
+  }
+  namespace_path="/proc/$pid/root$view"
+  # Mount units are installed by PID 1. ProtectSystem gives this helper a
+  # private namespace that may not receive those mounts, so compare identities
+  # through PID 1's root instead of mistaking the broker's underlying
+  # directory for the host mount.
+  host_view=$(host_namespace_path "$view")
+  host_source=$(host_namespace_path "$source")
+  host_identity=$(stat -Lc '%d:%i' -- "$host_view") || return 1
+  source_identity=$(stat -Lc '%d:%i' -- "$host_source") || {
+    echo "Caddy view source is unavailable: $source" >&2
+    return 1
+  }
+  [[ $host_identity == "$source_identity" ]] || {
+    echo "host Caddy view $view does not reference its authoritative source $source" >&2
+    return 1
+  }
+  service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || {
+    echo "Caddy's mount namespace cannot access the isolated site view $view" >&2
+    return 1
+  }
+  if [[ $service_identity != "$source_identity" ]]; then
+    # Some systemd/container combinations do not propagate a mount created
+    # after Caddy started into its service namespace. Attach the already
+    # verified source there instead of restarting the shared web server.
+    # Never replace a mount that already exists in Caddy's namespace: it may
+    # represent an unexpected administrator or provider mount.
+    nsenter --target "$pid" --mount -- true || {
+      echo "could not inspect Caddy's mount namespace before attaching $view" >&2
+      return 1
+    }
+    if service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>&1); then
+      :
+    else
+      mount_check_status=$?
+      [[ $mount_check_status == 1 && -z $service_mount ]] || {
+        echo "could not verify whether Caddy already has a mount at $view" >&2
+        [[ -z $service_mount ]] || printf '%s\n' "$service_mount" >&2
+        return 1
+      }
+      service_mount=''
+    fi
+    [[ -z $service_mount ]] || {
+      echo "Caddy's namespace has an unexpected mount at $view; refusing to replace it" >&2
+      return 1
+    }
+    attach_caddy_view "$pid" "$start_time" "$source" "$view" || {
+      echo "could not attach authoritative Caddy view $source at $view in Caddy's namespace; check the root-broker journal for mount API or sandbox errors" >&2
+      return 1
+    }
+    service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1
+  fi
+  [[ $service_identity == "$source_identity" ]] || {
+    echo "Caddy's mount namespace does not expose the authoritative site source at $view" >&2
+    return 1
+  }
+  # Mount attributes can differ between the host and service namespaces.
+  # Apply and verify nosymfollow in the exact namespace serving requests.
+  service_options=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS) || {
+    echo "could not inspect Caddy's mount options for isolated view $view" >&2
+    return 1
+  }
+  if [[ ,$service_options, != *,nosymfollow,* ]]; then
+    nsenter --target "$pid" --mount -- mount -o remount,bind,nosymfollow "$view" || {
+      echo "could not apply nosymfollow to isolated view $view in Caddy's mount namespace" >&2
+      return 1
+    }
+    service_options=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS) || {
+      echo "could not recheck Caddy's mount options for isolated view $view" >&2
+      return 1
+    }
+  fi
+  [[ ,$service_options, == *,nosymfollow,* ]] || {
+    echo "Caddy's mount namespace does not enforce nosymfollow for isolated view $view (options: ${service_options:-unavailable})" >&2
+    return 1
+  }
+  current_pid=$(systemctl show "$service" -p MainPID --value) || return 1
+  current_start_time=$(caddy_process_start_time "$current_pid") || return 1
+  [[ $current_pid == "$pid" && $current_start_time == "$start_time" ]] || {
+    echo 'Caddy process identity changed while its isolated site view was being verified; retry the route operation' >&2
+    return 1
+  }
+}
+
+caddy_service_runtime_state() {
+  local snapshot load_state state pid
+  snapshot=$(systemctl show "$service" --property=LoadState --property=ActiveState --property=MainPID --no-pager) || {
+    echo 'could not inspect Caddy systemd state before view verification' >&2
+    return 1
+  }
+  load_state=$(awk -F= '$1 == "LoadState" { print $2; exit }' <<< "$snapshot")
+  state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<< "$snapshot")
+  pid=$(awk -F= '$1 == "MainPID" { print $2; exit }' <<< "$snapshot")
+  [[ $load_state == loaded ]] || {
+    echo "Caddy systemd unit is not loaded (LoadState: ${load_state:-unavailable})" >&2
+    return 1
+  }
+  case $state in
+    active)
+      [[ $pid =~ ^[1-9][0-9]*$ ]] || {
+        echo "Caddy reports active without a main process (MainPID: ${pid:-unavailable})" >&2
+        return 1
+      }
+      printf 'active\n'
+      ;;
+    inactive|failed)
+      [[ $pid == 0 ]] || {
+        echo "Caddy reports $state while a main process is still present (MainPID: $pid)" >&2
+        return 1
+      }
+      printf 'stopped\n'
+      ;;
+    *)
+      echo "Caddy systemd state is transitional or unknown (state: ${state:-unavailable}, MainPID: ${pid:-unavailable})" >&2
+      return 1
+      ;;
+  esac
+}
+
+verify_migrated_view() {
+  local view=$1 source=$2 allow_stopped=${3:-0} state
+  state=$(caddy_service_runtime_state) || return 1
+  if [[ $state == active ]]; then
+    verify_caddy_view_visible "$view" "$source"
+    return $?
+  fi
+  [[ $allow_stopped == 1 ]] || {
+    echo 'Caddy is stopped; refusing to report a completed live view migration' >&2
+    return 1
+  }
+  printf 'Caddy is confirmed stopped; deferring live namespace verification for %s until service startup.\n' "$view" >&2
+}
+
+activate_migrated_routes() {
+  local allow_stopped=${1:-0} state
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null || {
+    echo 'Caddy configuration validation failed after route migration' >&2
+    return 1
+  }
+  state=$(caddy_service_runtime_state) || return 1
+  if [[ $state == stopped && $allow_stopped == 1 ]]; then
+    echo 'Caddy is confirmed stopped; deferring live route activation until service startup.' >&2
+    return 0
+  fi
+  [[ $state == active ]] || {
+    echo 'Caddy is stopped; route migration requires an explicit deferred-startup request' >&2
+    return 1
+  }
+  systemctl reload "$service" || {
+    echo 'Caddy route migration was validated but the live service reload failed' >&2
+    return 1
+  }
+}
+
+detach_caddy_view() {
+  local view=$1 source=$2 pid namespace_path host_source expected_identity service_identity service_mount mount_check_status
+  pid=$(systemctl show "$service" -p MainPID --value) || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || return 0
+  namespace_path="/proc/$pid/root$view"
+  [[ -d $namespace_path ]] || return 0
+  host_source=$(host_namespace_path "$source")
+  expected_identity=$(stat -Lc '%d:%i' -- "$host_source") || return 1
+  service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1
+  nsenter --target "$pid" --mount -- true || {
+    echo "could not inspect Caddy's mount namespace before detaching $view" >&2
+    return 1
+  }
+  if service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>&1); then
+    :
+  else
+    mount_check_status=$?
+    [[ $mount_check_status == 1 && -z $service_mount ]] || {
+      echo "could not verify whether Caddy has a mount at $view" >&2
+      [[ -z $service_mount ]] || printf '%s\n' "$service_mount" >&2
+      return 1
+    }
+    service_mount=''
+  fi
+  [[ $service_identity == "$expected_identity" ]] || {
+    # Older Caddy namespaces did not receive dynamically created site mounts.
+    # There is nothing to detach when the path is only the namespace's
+    # underlying directory; an unexpected mounted object remains an error.
+    [[ -z $service_mount ]] && return 0
+    echo "Caddy's namespace view $view no longer matches its recorded source; refusing to detach it" >&2
+    return 1
+  }
+  [[ $service_mount == "$view" ]] || return 0
+  nsenter --target "$pid" --mount -- umount -- "$view" || {
+    echo "could not detach Caddy's namespace view $view" >&2
+    return 1
+  }
+}
 
 migrate_legacy_routes() {
-  local route site route_directory route_root staged backup view new_root
+  local route site route_directory route_root staged backup view new_root allow_stopped=${1:-0}
   local -a migrated=() backups=()
   local work changed=0 inspected=0
   work=$(mktemp -d /run/stepanel-caddy-migrate.XXXXXX) || return 1
@@ -46,7 +262,7 @@ migrate_legacy_routes() {
       if command -v restorecon >/dev/null 2>&1; then restorecon -F -- "${migrated[$index]}" || true; fi
     done
     if (( changed )); then
-      if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then systemctl restart "$service" || true; fi
+      if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then systemctl reload "$service" || true; fi
     fi
   }
   for route in "$root"/site-*.caddy; do
@@ -56,8 +272,6 @@ migrate_legacy_routes() {
     inspected=$((inspected + 1))
     [[ $(stat -c '%u' -- "$route") == 0 ]] || { echo "refusing non-root-owned managed Caddy route $route" >&2; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     route_root=$(awk '$1 == "root" && $2 == "*" { print $3; n++ } END { if (n != 1) exit 1 }' "$route") || {
-      # Current routes already point at the isolated view; leave them intact.
-      if grep -Eq '^[[:space:]]*root[[:space:]]+\*[[:space:]]+/var/www/\.stepanel-caddy-views/[a-z0-9_-]{1,32}/[a-z0-9._-]+[[:space:]]*$' "$route"; then continue; fi
       echo "managed Caddy route has an ambiguous root directive: $route" >&2
       rollback_legacy_routes; rm -rf -- "$work"; return 1
     }
@@ -70,6 +284,12 @@ migrate_legacy_routes() {
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
       ensure_legacy_caddy_read_access "$service" "$site_home" "$public_root" || {
+        rollback_legacy_routes; rm -rf -- "$work"; return 1
+      }
+      ensure_view "$site" "$site_home" || {
+        rollback_legacy_routes; rm -rf -- "$work"; return 1
+      }
+      verify_migrated_view "$(view_path "$site")" "$site_home" "$allow_stopped" || {
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
       continue
@@ -126,13 +346,14 @@ migrate_legacy_routes() {
     sync -- "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     migrated+=("$route"); backups+=("$backup")
     ensure_view "$site" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    verify_migrated_view "$(view_path "$site")" "$site_home" "$allow_stopped" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     mv -fT -- "$staged" "$route" && sync -- "$root" || {
       rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
     }
     changed=1
   done
   if (( changed )); then
-    if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl restart "$service"; then
+    if ! activate_migrated_routes "$allow_stopped"; then
       echo 'Caddy legacy route migration failed; restoring the previous route files.' >&2
       rollback_legacy_routes
       rm -rf -- "$work"
@@ -141,6 +362,37 @@ migrate_legacy_routes() {
   fi
   echo "Caddy route migration inspected $inspected managed route(s) and migrated ${#migrated[@]}."
   rm -rf -- "$work"
+}
+
+verify_managed_views() {
+  local route route_root site route_directory inspected=0
+  shopt -s nullglob
+  for route in "$root"/site-*.caddy; do
+    [[ -e $route || -L $route ]] || continue
+    [[ -f $route && ! -L $route ]] || {
+      echo "refusing unsafe managed Caddy route $route during post-start verification" >&2
+      return 1
+    }
+    grep -Fxq '# Managed by StePanel. Manual changes will be replaced.' "$route" || continue
+    route_root=$(awk '$1 == "root" && $2 == "*" { print $3; n++ } END { if (n != 1) exit 1 }' "$route") || {
+      echo "managed Caddy route has an ambiguous root directive after migration: $route" >&2
+      return 1
+    }
+    [[ $route_root =~ ^/var/www/\.stepanel-caddy-views/([a-z0-9_-]{1,32})/([a-z0-9._-]+)$ ]] || {
+      echo "managed Caddy route was not migrated to an isolated view: $route" >&2
+      return 1
+    }
+    site=${BASH_REMATCH[1]}
+    route_directory=${BASH_REMATCH[2]}
+    stepanel_site_location "$site" || return 1
+    [[ $route_directory == "$site_directory" ]] || {
+      echo "managed Caddy route does not match the authoritative site location: $route" >&2
+      return 1
+    }
+    verify_caddy_view_visible "$(view_path "$site")" "$site_home" || return 1
+    inspected=$((inspected + 1))
+  done
+  printf 'Verified live Caddy namespace views for %s managed route(s).\n' "$inspected"
 }
 
 # plan_apache_routes accepts only the dedicated, root-owned StePanel Apache
@@ -289,16 +541,12 @@ write_static_cache_block() {
     '# END STEPANEL STATIC ASSET CACHE'
 }
 
-# Caddy's systemd unit may have a private mount namespace. A bind mount added
-# after Caddy started is then invisible to an admin-API reload. Restart only
-# when a site's stable view mount changes so the service receives a fresh
-# namespace; ordinary route edits remain graceful reloads.
+# Caddy's systemd mount namespace receives host mount and unmount events. Keep
+# each site's view as a separate bind mount beneath the service-visible root,
+# then reload the route. Never restart the shared listener for routine site
+# provisioning: a restart briefly interrupts every customer website.
 activate_caddy() {
-  if (( view_mount_changed )); then
-    systemctl restart "$service"
-  else
-    systemctl reload "$service"
-  fi
+  systemctl reload "$service"
 }
 
 # Activate a changed configuration. A reload (caddy reload) validates the new
@@ -307,27 +555,89 @@ activate_caddy() {
 # Caddy on an invalid configuration. Skipping the duplicate full parse halves
 # the cost of a route change on hosts with thousands of routes.
 validate_and_activate_caddy() {
-  if (( view_mount_changed )); then
-    caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1
-  fi
   activate_caddy
 }
 
 validate_and_activate_caddy_after_route_delete() {
-  local view_was_mounted=$1
-  if (( view_was_mounted )); then
-    caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1
+  activate_caddy_after_route_delete
+}
+
+# Restore the previous route before retiring a view. Caddy may have accepted a
+# candidate configuration even when the systemd reload client reported an
+# error; removing the view first could leave that still-live route without its
+# document root. Keep a newly-created view in place unless the prior config is
+# validated and successfully reloaded.
+restore_caddy_route_after_failed_apply() {
+  local site=$1 path=$2 backup=$3 existed=$4 view_was_mounted=$5
+  if (( existed )); then
+    mv -fT -- "$backup" "$path" || {
+      echo "route activation failed and the previous Caddy route could not be restored at $path; preserve the current view and retry reconciliation" >&2
+      return 1
+    }
+  else
+    rm -f -- "$path" || {
+      echo "route activation failed and the new Caddy route could not be removed from $path; preserve the current view and retry reconciliation" >&2
+      return 1
+    }
   fi
-  activate_caddy_after_route_delete "$view_was_mounted"
+  if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null; then
+    echo "previous Caddy route was restored on disk, but validation failed; the live configuration was left unchanged and view cleanup is pending for $site" >&2
+    return 1
+  fi
+  if ! activate_caddy; then
+    echo "previous Caddy route was restored on disk, but Caddy could not reload it; the current view was preserved and reconciliation is required for $site" >&2
+    return 1
+  fi
+  if (( ! existed && ! view_was_mounted )) && ! remove_view "$site"; then
+    echo "previous Caddy route and live configuration were restored, but the newly-created view could not be removed for $site" >&2
+    return 1
+  fi
+}
+
+restore_caddy_route_after_failed_delete() {
+  local site=$1 path=$2 backup=$3 view=$4 site_home=$5
+  mv -fT -- "$backup" "$path" || {
+    echo "route deletion failed and the previous Caddy route could not be restored at $path; rollback snapshot retained at $backup" >&2
+    return 1
+  }
+  sync -- "$(dirname -- "$path")" || {
+    echo "previous Caddy route was restored on disk, but directory durability is unconfirmed for $path" >&2
+    return 1
+  }
+  ensure_view "$site" "$site_home" || {
+    echo "previous route was restored on disk, but its Caddy view could not be restored; route activation remains pending for $site" >&2
+    return 1
+  }
+  verify_caddy_view_visible "$view" "$site_home" || {
+    echo "previous route was restored on disk, but its live Caddy view could not be verified; route activation remains pending for $site" >&2
+    return 1
+  }
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null || {
+    echo 'previous route was restored, but Caddy configuration validation failed; route activation remains pending' >&2
+    return 1
+  }
+  activate_caddy || {
+    echo 'previous route and view were restored, but Caddy activation failed; retry route reconciliation' >&2
+    return 1
+  }
+}
+
+stage_caddy_route_delete_snapshot() {
+  local path=$1 backup=$2 directory=$3
+  if ! cp -p -- "$path" "$backup"; then
+    rm -f -- "$backup"
+    echo 'could not create Caddy route deletion snapshot' >&2
+    return 1
+  fi
+  if ! sync -- "$backup" || ! sync -- "$directory"; then
+    rm -f -- "$backup"
+    echo 'could not make the Caddy route deletion snapshot durable' >&2
+    return 1
+  fi
 }
 
 activate_caddy_after_route_delete() {
-  local view_was_mounted=$1
-  if (( view_was_mounted )); then
-    systemctl restart "$service"
-  else
-    systemctl reload "$service"
-  fi
+  systemctl reload "$service"
 }
 
 mount_unit() {
@@ -348,11 +658,75 @@ mount_flags_unit_path() {
   printf '/etc/systemd/system/%s\n' "$(mount_flags_unit "$1")"
 }
 
+require_caddy_unit() {
+  local unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" expected target
+  systemctl add-requires caddy.service "$unit" || {
+    echo "could not make Caddy require view policy unit $unit" >&2
+    return 1
+  }
+  [[ -L $link ]] || { echo "Caddy policy dependency was not published at $link" >&2; return 1; }
+  target=$(readlink -f -- "$link") || return 1
+  expected=$(readlink -f -- "/etc/systemd/system/$unit") || return 1
+  [[ $target == "$expected" ]] || { echo "Caddy policy dependency $link targets an unexpected unit" >&2; return 1; }
+}
+
+unrequire_caddy_unit() {
+  local unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" target expected
+  [[ ! -e $link && ! -L $link ]] && return 0
+  [[ -L $link ]] || { echo "refusing non-symlink Caddy dependency at $link" >&2; return 1; }
+  target=$(readlink -f -- "$link") || return 1
+  expected=$(readlink -f -- "/etc/systemd/system/$unit") || return 1
+  [[ $target == "$expected" ]] || { echo "refusing unexpected Caddy dependency target at $link" >&2; return 1; }
+  rm -- "$link" || {
+    echo "could not remove Caddy dependency link $link" >&2
+    return 1
+  }
+  sync -- "$(dirname -- "$link")" || {
+    echo "Caddy dependency $link was removed, but directory durability is unconfirmed" >&2
+    return 1
+  }
+}
+
 # ProtectSystem=strict gives the root broker a private mount namespace. The
 # systemd manager mounts these units in PID 1's host namespace, so validate
 # their presence and options against that namespace rather than the broker's.
 host_findmnt() {
   findmnt --task 1 "$@"
+}
+
+# `findmnt -T` normally returns the closest containing mount, including `/`.
+# Keep inspection errors distinct from a verified non-mountpoint: cleanup must
+# never treat unavailable topology data as proof that a customer path is safe
+# to remove.
+host_mount_target() {
+  local path=$1 probe output parent
+  probe=$path
+  # A genuine absent path cannot itself be a mountpoint. Inspect its nearest
+  # existing ancestor so an interrupted cleanup with no legacy directory can
+  # complete without turning a failed findmnt invocation into a pass.
+  while [[ ! -e $probe && ! -L $probe ]]; do
+    parent=${probe%/*}
+    [[ -n $parent ]] || parent=/
+    [[ $parent != "$probe" ]] || break
+    probe=$parent
+  done
+  [[ -e $probe || -L $probe ]] || {
+    printf 'Could not find an existing ancestor for host mount inspection at %s.\n' "$path" >&2
+    return 1
+  }
+  [[ ! -L $probe ]] || {
+    printf 'Refusing mount inspection through symlinked path %s.\n' "$probe" >&2
+    return 1
+  }
+  output=$(host_findmnt -no TARGET -T "$probe" 2>&1) || {
+    printf 'Could not inspect host mount topology at %s: %s\n' "$path" "${output:-findmnt failed}" >&2
+    return 1
+  }
+  [[ -n $output ]] || {
+    printf 'Host mount inspection returned no target for %s.\n' "$path" >&2
+    return 1
+  }
+  printf '%s\n' "$output"
 }
 
 remove_legacy_fstab_target() {
@@ -372,19 +746,28 @@ reload_mount_units() {
 }
 
 stop_managed_mount() {
-  local target=$1 unit flags_unit
+  local target=$1 unit flags_unit mounted
   unit=$(mount_unit "$target")
   flags_unit=$(mount_flags_unit "$target")
+  # Caddy Requires each active view policy. Detach this dependency and reload
+  # the manager before stopping or replacing the per-site policy; otherwise
+  # systemd would stop the shared listener with the required unit.
+  unrequire_caddy_unit "$flags_unit" || return 1
+  reload_mount_units || return 1
   if systemctl is-active --quiet "$flags_unit"; then
-    systemctl stop "$flags_unit"
+    systemctl stop "$flags_unit" || { echo "could not stop no-symlink policy unit $flags_unit" >&2; return 1; }
   fi
   if systemctl is-active --quiet "$unit"; then
-    systemctl stop "$unit"
-  elif [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) == "$target" ]]; then
-    echo "mount $target exists outside its systemd mount unit; refusing namespace-local unmount" >&2
-    return 1
+    systemctl stop "$unit" || { echo "could not stop Caddy view mount unit $unit" >&2; return 1; }
+  else
+    mounted=$(host_mount_target "$target") || return 1
+    if [[ $mounted == "$target" ]]; then
+      echo "mount $target exists outside its systemd mount unit; refusing namespace-local unmount" >&2
+      return 1
+    fi
   fi
-  [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) != "$target" ]] || {
+  mounted=$(host_mount_target "$target") || return 1
+  [[ $mounted != "$target" ]] || {
     echo "systemd mount unit left $target mounted" >&2
     return 1
   }
@@ -393,32 +776,59 @@ stop_managed_mount() {
 write_mount_unit() {
   local target=$1 source=$2 unit_path temp
   unit_path=$(mount_unit_path "$target")
-  temp=$(mktemp /etc/systemd/system/.stepanel-caddy-view.XXXXXX)
-  {
+  temp=$(mktemp /etc/systemd/system/.stepanel-caddy-view.XXXXXX) || return 1
+  if ! {
     printf '[Unit]\nDescription=StePanel isolated Caddy view %s\nRequiresMountsFor=%s %s\nBefore=caddy.service\n\n' "$target" "$source" "$target"
     printf '[Mount]\nWhat=%s\nWhere=%s\nType=none\nOptions=bind\n\n[Install]\nWantedBy=local-fs.target\n' "$source" "$target"
-  } > "$temp"
-  chmod 0644 "$temp"
-  chown root:root "$temp"
-  mv -f "$temp" "$unit_path"
+  } > "$temp"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if ! chmod 0644 "$temp" || ! chown root:root "$temp" || ! sync -- "$temp"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if ! mv -fT -- "$temp" "$unit_path"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  sync -- /etc/systemd/system || {
+    echo "Caddy mount unit was published at $unit_path, but directory durability is unconfirmed." >&2
+    return 1
+  }
 }
 
 write_mount_flags_unit() {
   local target=$1 unit flags_unit_path temp
   unit=$(mount_unit "$target")
   flags_unit_path=$(mount_flags_unit_path "$target")
-  temp=$(mktemp /etc/systemd/system/.stepanel-caddy-view-flags.XXXXXX)
-  {
+  temp=$(mktemp /etc/systemd/system/.stepanel-caddy-view-flags.XXXXXX) || return 1
+  if ! {
     printf '[Unit]\nDescription=Apply no-follow policy to StePanel Caddy view %s\n' "$target"
     printf 'Requires=%s\nAfter=%s\nBefore=caddy.service\n\n' "$unit" "$unit"
     printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nNoNewPrivileges=yes\nCapabilityBoundingSet=CAP_SYS_ADMIN\nRestrictNamespaces=yes\n'
     printf 'ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s\n' "$target"
     printf 'ExecReload=/usr/bin/mount -o remount,bind,nosymfollow %s\n\n' "$target"
-    printf '[Install]\nWantedBy=multi-user.target\nRequiredBy=caddy.service\n'
-  } > "$temp"
-  chmod 0644 "$temp"
-  chown root:root "$temp"
-  mv -f "$temp" "$flags_unit_path"
+    # The policy unit is a required dependency of Caddy. Site removal first
+    # removes that dependency and reloads systemd, so retiring one view never
+    # stops the shared listener.
+    printf '[Install]\nWantedBy=multi-user.target\n'
+  } > "$temp"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if ! chmod 0644 "$temp" || ! chown root:root "$temp" || ! sync -- "$temp"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if ! mv -fT -- "$temp" "$flags_unit_path"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  sync -- /etc/systemd/system || {
+    echo "Caddy mount policy unit was published at $flags_unit_path, but directory durability is unconfirmed." >&2
+    return 1
+  }
 }
 
 remove_mount_unit() {
@@ -430,98 +840,158 @@ remove_mount_unit() {
   [[ ! -L $unit_path ]] || { echo "refusing symlinked Caddy mount unit $unit_path" >&2; return 1; }
   [[ ! -L $flags_unit_path ]] || { echo "refusing symlinked Caddy mount flags unit $flags_unit_path" >&2; return 1; }
   if [[ -f $unit_path && ! -L $unit_path ]]; then
-    # Remove Caddy's RequiredBy edge before stopping the oneshot. Otherwise
-    # systemd stops Caddy as a consequence of stopping one of its required
-    # per-view policy units.
-    systemctl disable "$flags_unit" >/dev/null
-    systemctl disable "$unit" >/dev/null
-    reload_mount_units
-    stop_managed_mount "$target"
-    rm -f -- "$flags_unit_path"
-    rm -f -- "$unit_path"
-    reload_mount_units
+    # Remove persistent mount dependencies without stopping the shared Caddy
+    # service. Route deletion is activated before this function is called.
+    unrequire_caddy_unit "$flags_unit" || return 1
+    reload_mount_units || return 1
+    systemctl disable "$flags_unit" >/dev/null || {
+      echo "could not disable no-symlink policy unit $flags_unit" >&2
+      return 1
+    }
+    systemctl disable "$unit" >/dev/null || {
+      echo "could not disable Caddy view mount unit $unit" >&2
+      return 1
+    }
+    reload_mount_units || return 1
+    stop_managed_mount "$target" || return 1
+    rm -f -- "$flags_unit_path" "$unit_path" || return 1
+    reload_mount_units || return 1
   else
-    stop_managed_mount "$target"
-    remove_legacy_fstab_target "$target"
+    stop_managed_mount "$target" || return 1
+    remove_legacy_fstab_target "$target" || return 1
   fi
 }
 
-start_managed_mount() {
-  local target=$1 source=$2 unit flags_unit
-  write_mount_unit "$target" "$source"
-  write_mount_flags_unit "$target"
-  reload_mount_units
-  unit=$(mount_unit "$target")
+prepare_managed_mount_policy() {
+  local target=$1 flags_unit
   flags_unit=$(mount_flags_unit "$target")
-  systemctl enable "$unit"
-  systemctl enable "$flags_unit"
-  systemctl start "$unit"
-  # Caddy Requires= the policy unit, so restarting it restarts Caddy too, and
-  # activate_caddy then restarts Caddy again moments later. A restart that
-  # lands while Caddy is writing a certificate can leave truncated metadata
-  # that stops Caddy from starting. Start the unit when it is inactive and
-  # reload (which re-runs the remount and does not propagate) when it is not.
+  write_mount_flags_unit "$target" || return 1
+  systemctl enable "$flags_unit" || {
+    echo "could not enable persistent no-symlink policy $flags_unit" >&2
+    return 1
+  }
+  require_caddy_unit "$flags_unit" || return 1
+  reload_mount_units || return 1
+}
+
+activate_managed_mount_policy() {
+  local target=$1 flags_unit
+  flags_unit=$(mount_flags_unit "$target")
   if systemctl is-active --quiet "$flags_unit"; then
-    systemctl reload "$flags_unit"
+    systemctl reload "$flags_unit" || {
+      echo "could not reapply no-symlink policy $flags_unit" >&2
+      return 1
+    }
   else
-    systemctl start "$flags_unit"
+    systemctl start "$flags_unit" || {
+      echo "could not start no-symlink policy $flags_unit" >&2
+      return 1
+    }
   fi
-  [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) == "$target" ]] || {
+}
+
+ensure_managed_mount_policy() {
+  prepare_managed_mount_policy "$1" || return 1
+  activate_managed_mount_policy "$1"
+}
+
+start_managed_mount() {
+  local target=$1 source=$2 unit mounted
+  unit=$(mount_unit "$target")
+  write_mount_unit "$target" "$source" || return 1
+  reload_mount_units || return 1
+  systemctl enable "$unit" || {
+    echo "could not enable persistent Caddy view mount $unit" >&2
+    return 1
+  }
+  # Install and require the policy before exposing the mount. If Caddy is
+  # restarted during this transition, systemd must start the view and apply
+  # nosymfollow before it can serve the route.
+  prepare_managed_mount_policy "$target" || return 1
+  systemctl start "$unit" || {
+    echo "could not start isolated Caddy view mount $unit" >&2
+    return 1
+  }
+  activate_managed_mount_policy "$target" || return 1
+  mounted=$(host_mount_target "$target") || return 1
+  [[ $mounted == "$target" ]] || {
     echo "systemd did not expose the Caddy view mount $target to the helper" >&2
     return 1
   }
 }
 
 remove_legacy_view() {
-  local site=$1 old="$view_root/$1/public" view
+  local site=$1 old="$view_root/$1/public" view mounted
   view=$(view_path "$site")
-  remove_mount_unit "$old"
+  remove_mount_unit "$old" || return 1
   # Once the stable parent is mounted, this pathname reaches the customer's
   # real document root. Only remove a legacy mountpoint beneath the detached
   # view directory, never the source tree.
-  if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    rmdir "$old" 2>/dev/null || true
+  mounted=$(host_mount_target "$view") || return 1
+  if [[ $mounted != "$view" ]]; then
+    remove_empty_view_directory "$old" || return 1
   fi
+}
+
+remove_empty_view_directory() {
+  local path=$1
+  [[ ! -e $path && ! -L $path ]] && return 0
+  [[ -d $path && ! -L $path ]] || {
+    echo "refusing to remove unexpected Caddy view path $path" >&2
+    return 1
+  }
+  rmdir -- "$path" 2>/dev/null || {
+    echo "Caddy view path is not empty or could not be removed: $path" >&2
+    return 1
+  }
 }
 
 remove_view() {
   local site=$1 view
   view=$(view_path "$site")
-  remove_mount_unit "$view"
-  remove_legacy_view "$site"
-  rmdir "$view" 2>/dev/null || true
+  # Remove the per-site bind from the live Caddy namespace before stopping
+  # the host mount. Otherwise a private service namespace can retain a
+  # deleted site's tree after the host-side unit is gone.
+  detach_caddy_view "$view" "$view" || return 1
+  remove_mount_unit "$view" || return 1
+  remove_legacy_view "$site" || return 1
+  remove_empty_view_directory "$view"
 }
 
 ensure_view() {
-  local site=$1 site_home=$2 view options mounted_identity source_identity
+  local site=$1 site_home=$2 view options mounted mounted_identity source_identity
   view=$(view_path "$site")
   # Remove mounts created by older releases from /etc/fstab before publishing
   # the equivalent persistent native unit. With no legacy entry this is a
   # no-op, so hosts without /etc/fstab remain fully supported.
   if [[ -f /etc/fstab ]] && awk -v target="$view" '$2 == target { found=1 } END { exit !found }' /etc/fstab; then
-    stop_managed_mount "$view"
-    remove_legacy_fstab_target "$view"
-    view_mount_changed=1
+    stop_managed_mount "$view" || return 1
+    remove_legacy_fstab_target "$view" || return 1
   fi
-  if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    install -d -m 0755 -o root -g root "$view"
+  [[ ! -L $view ]] || { echo "refusing symlinked Caddy view path $view" >&2; return 1; }
+  if [[ ! -e $view ]]; then
+    install -d -m 0755 -o root -g root "$view" || return 1
   fi
   # Migrate the former public-directory mount. Mounting its stable parent
   # makes later atomic swaps of public/public_html/domain visible to Caddy.
-  remove_legacy_view "$site"
-  if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    start_managed_mount "$view" "$site_home"
-    view_mount_changed=1
+  remove_legacy_view "$site" || return 1
+  mounted=$(host_mount_target "$view") || return 1
+  if [[ $mounted != "$view" ]]; then
+    start_managed_mount "$view" "$site_home" || return 1
   else
-    mounted_identity=$(stat -Lc '%d:%i' -- "$view")
-    source_identity=$(stat -Lc '%d:%i' -- "$site_home")
+    mounted_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$view")") || return 1
+    source_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$site_home")") || return 1
     if [[ $mounted_identity != "$source_identity" ]]; then
-      stop_managed_mount "$view"
-      start_managed_mount "$view" "$site_home"
-      view_mount_changed=1
+      stop_managed_mount "$view" || return 1
+      start_managed_mount "$view" "$site_home" || return 1
+    else
+      ensure_managed_mount_policy "$view" || return 1
     fi
   fi
-  options=$(host_findmnt -no OPTIONS -T "$view" 2>/dev/null || true)
+  options=$(host_findmnt -no OPTIONS -T "$view" 2>&1) || {
+    printf 'Could not inspect host mount options for Caddy view %s: %s\n' "$view" "${options:-findmnt failed}" >&2
+    return 1
+  }
   if [[ ,$options, != *,nosymfollow,* ]]; then
     echo "Caddy view $view is missing nosymfollow (observed mount options: ${options:-unavailable})" >&2
     echo "broker namespace mount: $(findmnt -no TARGET,OPTIONS -T "$view" 2>/dev/null || printf unavailable)" >&2
@@ -538,8 +1008,19 @@ ensure_view() {
 }
 
 if [[ $action == migrate-legacy ]]; then
-  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-legacy' >&2; exit 64; }
-  migrate_legacy_routes
+  (( $# == 1 || $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-legacy [--defer-stopped]' >&2; exit 64; }
+  allow_stopped=0
+  if (( $# == 2 )); then
+    [[ $2 == --defer-stopped ]] || { echo 'unknown Caddy migration option' >&2; exit 64; }
+    allow_stopped=1
+  fi
+  migrate_legacy_routes "$allow_stopped"
+  exit $?
+fi
+
+if [[ $action == verify-views ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl verify-views' >&2; exit 64; }
+  verify_managed_views
   exit $?
 fi
 
@@ -567,27 +1048,35 @@ if [[ $action == delete ]]; then
   view=$(view_path "$site")
   [[ $configured_root == "$view/$site_directory" ]] || { echo 'managed route document root does not match the site location' >&2; exit 1; }
   [[ -d $public_root && ! -L $public_root ]] || { echo 'site document root is unavailable or unsafe' >&2; exit 1; }
-  backup=$(mktemp)
-  trap 'rm -f "$backup"' EXIT
-  view_was_mounted=0
-  systemctl is-active --quiet "$(mount_unit "$view")" && view_was_mounted=1
-  cp -p "$path" "$backup"
-  rm -f "$path"
-  if ! validate_and_activate_caddy_after_route_delete "$view_was_mounted"; then
-    mv -f "$backup" "$path"
-    ensure_view "$site" "$site_home" || true
-    if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
+  backup=$(mktemp "$root/.stepanel-delete.XXXXXX") || { echo 'could not stage Caddy route deletion snapshot' >&2; exit 1; }
+  keep_backup=1
+  cleanup_delete() {
+    if (( ! keep_backup )) && ! rm -f -- "$backup"; then
+      echo "Caddy route deletion completed, but its rollback snapshot could not be removed: $backup" >&2
+      return 1
+    fi
+  }
+  trap cleanup_delete EXIT
+  stage_caddy_route_delete_snapshot "$path" "$backup" "$root" || exit 1
+  rm -f -- "$path" || { echo "could not remove Caddy route $path; rollback snapshot retained at $backup" >&2; exit 1; }
+  if ! sync -- "$root"; then
+    echo "Caddy route was removed on disk, but directory durability is unconfirmed; attempting rollback from $backup" >&2
+    restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home" || exit 1
+    exit 1
+  fi
+  if ! validate_and_activate_caddy_after_route_delete; then
+    restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home" || exit 1
     exit 1
   fi
   # Keep the view mounted while Caddy validates and activates the config
   # without this route. Removing it first can make a reload fail while the
   # active configuration still references its document root.
   if ! remove_view "$site"; then
-    mv -f "$backup" "$path"
-    ensure_view "$site" "$site_home" || true
-    if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
+    restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home" || exit 1
     exit 1
   fi
+  keep_backup=0
+  sync -- "$root" || { echo 'Caddy route deletion completed, but snapshot cleanup durability is unconfirmed' >&2; exit 1; }
   exit 0
 fi
 
@@ -697,23 +1186,22 @@ if [[ -e $existing_route ]]; then
 fi
 
 view_root_path=$(view_path "$site")
-document_root="$view_root_path/$site_directory"
 view_was_mounted=0
 systemctl is-active --quiet "$(mount_unit "$view_root_path")" && view_was_mounted=1
 ensure_view "$site" "$site_home" || { echo 'could not establish a nosymfollow Caddy view' >&2; exit 1; }
+verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1
+document_root="$view_root_path/$site_directory"
 
 name="site-${site}-${domain//./_}.caddy"
 path="$root/$name"
-backup=$(mktemp)
-staged=$(mktemp "$root/.stepanel-site.XXXXXX")
+backup=$(mktemp "$root/.stepanel-backup.XXXXXX") || { echo 'could not stage Caddy route rollback snapshot' >&2; exit 1; }
+staged=$(mktemp "$root/.stepanel-site.XXXXXX") || { rm -f -- "$backup"; echo 'could not stage Caddy route configuration' >&2; exit 1; }
 existed=0
-[[ ! -f $path ]] || { cp -p "$path" "$backup"; existed=1; }
+if [[ -f $path ]]; then
+  cp -p -- "$path" "$backup" || { rm -f -- "$backup" "$staged"; echo 'could not create Caddy route rollback snapshot' >&2; exit 1; }
+  existed=1
+fi
 cleanup() { rm -f "$backup" "$staged"; }
-restore() {
-  if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
-  if (( ! view_was_mounted )); then remove_view "$site" || true; fi
-  if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
-}
 trap cleanup EXIT
 
 case "$action" in
@@ -780,7 +1268,9 @@ EOF
     chown root:root "$staged"
     mv -f "$staged" "$path"
     if ! validate_and_activate_caddy; then
-      restore
+      if ! restore_caddy_route_after_failed_apply "$site" "$path" "$backup" "$existed" "$view_was_mounted"; then
+        echo 'Caddy route activation failed and rollback is incomplete; the site view was preserved where needed and reconciliation is required' >&2
+      fi
       exit 1
     fi
     ;;
@@ -805,7 +1295,9 @@ EOF
     chown root:root "$staged"
     mv -f "$staged" "$path"
     if ! validate_and_activate_caddy; then
-      restore
+      if ! restore_caddy_route_after_failed_apply "$site" "$path" "$backup" "$existed" "$view_was_mounted"; then
+        echo 'Caddy route activation failed and rollback is incomplete; the site view was preserved where needed and reconciliation is required' >&2
+      fi
       exit 1
     fi
     ;;
