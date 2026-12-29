@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Absent scheduled-task timer reconciliation.** When systemd confirms an
+  absent timer is unloaded and inactive, disable reconciliation no longer
+  treats the localized `systemctl is-enabled` missing-unit diagnostic as an
+  operational failure. Active, loaded, foreign, or uninspectable unit states
+  still remain pending for recovery.
+
 ### Added
 
 - **Staging-only host setup.** `get-stepanel.sh --staging-only` skips backup
@@ -202,6 +210,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The streamed bootstrap now rejects contradictory `--caddy-cache` and
+  `--no-caddy-cache` options before host preparation. An Edge dry-run without
+  curl requires a verified pinned commit and never falls back to mutable
+  branch checkout; Edge compatibility checks do not ask for source-build
+  resources.
 - The bootstrap doctor now checks only the package manager for the detected
   distribution. Debian 12 reports apt availability while retaining its
   experimental support status; hermetic distribution fixtures cover human and

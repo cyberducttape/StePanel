@@ -298,6 +298,39 @@ mkdir -p "$tmp/home"
 printf 'yes\n' > "$tmp/answers"
 log="$tmp/install.log"
 
+# Contradictory cache options are command-line errors at the streamed and
+# direct guided entry points. They must be rejected before host preparation,
+# prompts, network/package tools, account setup, quota checks, or checkout.
+guided="$ROOT_DIR/scripts/install-guided.sh"
+for pair in '--caddy-cache --no-caddy-cache' '--no-caddy-cache --caddy-cache'; do
+  read -r first second <<<"$pair"
+  : >"$log"
+  rc=0
+  out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
+    STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+    bash "$get" --edge --dry-run "$first" "$second" 2>&1) || rc=$?
+  [[ $rc == 64 ]] || { echo "bootstrap $pair returned $rc, expected usage status 64" >&2; exit 1; }
+  grep -Fq -- '--caddy-cache and --no-caddy-cache cannot be combined' <<<"$out"
+  [[ ! -s $log ]] || { echo "bootstrap $pair reached a host or network operation" >&2; cat "$log" >&2; exit 1; }
+
+  : >"$log"
+  rc=0
+  out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
+    bash "$guided" "$first" "$second" 2>&1) || rc=$?
+  [[ $rc == 64 ]] || { echo "guided installer $pair returned $rc, expected usage status 64" >&2; exit 1; }
+  grep -Fq -- '--caddy-cache and --no-caddy-cache cannot be combined' <<<"$out"
+  [[ ! -s $log ]] || { echo "guided installer $pair performed work before rejecting options" >&2; cat "$log" >&2; exit 1; }
+done
+
+# Repeating one setting is valid. --help keeps the check side-effect free and
+# distinguishes identical options from contradictory options.
+for option in --caddy-cache --no-caddy-cache; do
+  out=$(HOME="$tmp/home" PATH="$stubs:$base" bash "$get" --edge "$option" "$option" --help 2>&1)
+  grep -Fq 'usage: get-stepanel.sh' <<<"$out"
+  out=$(HOME="$tmp/home" PATH="$stubs:$base" bash "$guided" "$option" "$option" --help 2>&1)
+  grep -Fq 'usage:' <<<"$out"
+done
+
 # Stable is the default and must refuse before package, account, or checkout changes.
 : > "$log"
 if out=$(HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" 2>&1); then
@@ -420,14 +453,65 @@ fi
 grep -Fq 'Bootstrap cancelled before package, account, quota, or checkout changes' <<<"$out"
 printf 'yes\n' > "$tmp/answers"
 
-# Dry-run uses an existing user-level checkout path without installing host
-# packages, then runs the guided host-plan preview.
-out=$(run_get "$log" "$ubuntu" --dry-run 2>&1)
+# An unpinned Edge dry-run cannot defer commit resolution and fall back to a
+# mutable branch checkout when curl is absent. It fails before showing a
+# confirmation prompt, invoking tools, or touching either a fresh or existing
+# checkout.
+: >"$log"
+if out=$(run_get "$log" "$ubuntu" --dry-run 2>&1); then
+  echo 'unresolved Edge dry-run was accepted without curl' >&2
+  exit 1
+fi
+grep -Fq 'An Edge dry-run needs curl to resolve the tested commit' <<<"$out"
+[[ ! -s $log ]] || { echo 'unresolved Edge dry-run performed bootstrap work' >&2; cat "$log" >&2; exit 1; }
+[[ ! -e $tmp/home/StePanel ]] || { echo 'unresolved Edge dry-run created a checkout' >&2; exit 1; }
+
+mkdir -p "$tmp/home/StePanel"
+printf 'preserve this checkout\n' >"$tmp/home/StePanel/KEEP"
+: >"$log"
+if out=$(run_get "$log" "$ubuntu" --dry-run 2>&1); then
+  echo 'unresolved Edge dry-run was accepted with an existing checkout' >&2
+  exit 1
+fi
+grep -Fq 'An Edge dry-run needs curl to resolve the tested commit' <<<"$out"
+[[ ! -s $log && $(<"$tmp/home/StePanel/KEEP") == 'preserve this checkout' ]] || {
+  echo 'unresolved Edge dry-run changed an existing checkout or performed bootstrap work' >&2
+  exit 1
+}
+rm -rf -- "$tmp/home/StePanel"
+
+# A caller with a valid verified pin may dry-run without curl. The exact
+# commit, not the mutable branch head, is used by the checkout. Even when the
+# publication probe is unavailable, Edge must not apply source-build resource
+# requirements to a binary-only installation.
+pinned_commit=1111111111111111111111111111111111111111
+curl_fixture="$tmp/curl-unavailable"
+mkdir -p "$curl_fixture"
+cat >"$curl_fixture/curl" <<'CURL'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CURL_CALL_LOG"
+exit 22
+CURL
+chmod 0755 "$curl_fixture/curl"
+printf 'MemTotal:        500000 kB\nSwapTotal:              0 kB\n' >"$tmp/edge-lowmem"
+curl_call_log="$tmp/curl-calls"
+out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_PINNED_COMMIT="$pinned_commit" \
+  STEPANEL_GET_MEMINFO="$tmp/edge-lowmem" STEPANEL_GET_FREE_KIB=1000000 \
+  CURL_CALL_LOG="$curl_call_log" HOME="$tmp/home" PATH="$curl_fixture:$stubs:$base" \
+  GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+  bash "$get" --edge --dry-run 2>&1)
+grep -Fq 'Edge is binary-only; source-build memory and disk requirements do not apply.' <<<"$out"
+if grep -Fq 'needs at least 2 GiB of RAM plus swap' <<<"$out" || grep -Fq 'needs about 3 GiB free' <<<"$out"; then
+  echo "Edge dry-run applied source-build requirements: $out" >&2
+  exit 1
+fi
+[[ ! -s $curl_call_log ]] || { echo 'a verified pinned Edge dry-run performed an unnecessary availability request' >&2; cat "$curl_call_log" >&2; exit 1; }
 if grep -Eq 'apt-get -q (update|install)|dnf -q install' "$log"; then
   echo '--dry-run invoked a package manager' >&2
   exit 1
 fi
-grep -Fq "git clone --quiet --depth 1 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
+grep -Fq "git clone --quiet --depth 100 --single-branch --branch main https://github.com/cyberducttape/StePanel.git $tmp/home/StePanel" "$log"
+grep -Fq "checkout --quiet --detach $pinned_commit" "$log"
 grep -Fxq 'install-guided --dry-run' "$log"
 # --dry-run only checks quotas; it never offers to change the host.
 grep -Fxq 'enable-quotas --check' "$log"
@@ -685,9 +769,9 @@ expect_source_refused shared-space 'combined build storage on shared' \
 
 # With this commit's verified binaries published nothing is compiled, so a
 # small server is not asked for build memory or build disk space.
-small_out=$(env STEPANEL_GET_PREBUILT=1 STEPANEL_GET_MEMINFO="$tmp/lowmem" STEPANEL_GET_FREE_KIB=1000000 HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_REAL_DF="$real_df" TMPDIR="$tmp/tmp" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --edge 2>&1 </dev/null) || true
-grep -Fq 'Pre-built binaries are published for this version' <<<"$small_out" || { echo "small server: pre-built binaries not noted: $small_out" >&2; exit 1; }
-if grep -Fq 'source build needs 2097152 KiB of RAM plus swap' <<<"$small_out" || grep -Fq 'needs about 3 GiB free' <<<"$small_out"; then
+small_out=$(env STEPANEL_GET_PREBUILT=1 STEPANEL_GET_MEMINFO="$tmp/lowmem" STEPANEL_GET_FREE_KIB=1000000 HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --edge 2>&1 </dev/null) || true
+grep -Fq 'Edge is binary-only; source-build memory and disk requirements do not apply.' <<<"$small_out" || { echo "small server: pre-built binaries not noted: $small_out" >&2; exit 1; }
+if grep -Fq 'needs at least 2 GiB of RAM plus swap' <<<"$small_out" || grep -Fq 'needs about 3 GiB free' <<<"$small_out"; then
   echo "small server: build requirements applied although nothing is compiled: $small_out" >&2; exit 1
 fi
 : > "$log"
