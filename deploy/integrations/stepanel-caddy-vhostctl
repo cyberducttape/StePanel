@@ -34,14 +34,27 @@ view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 host_namespace_path() { printf '/proc/1/root%s\n' "$1"; }
 
 attach_caddy_view() {
-  /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3"
+  /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3" "$4"
+}
+
+caddy_process_start_time() {
+  local pid=$1
+  awk '{
+    sub(/^.*\) /, "")
+    if (NF < 20 || $20 !~ /^[0-9]+$/ || $20 == 0) exit 1
+    print $20
+  }' "/proc/$pid/stat"
 }
 
 verify_caddy_view_visible() {
-  local view=$1 source=$2 pid current_pid namespace_path host_view host_source host_identity source_identity service_identity service_options service_mount mount_check_status
+  local view=$1 source=$2 pid current_pid start_time current_start_time namespace_path host_view host_source host_identity source_identity service_identity service_options service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
+    return 1
+  }
+  start_time=$(caddy_process_start_time "$pid") || {
+    echo "could not capture Caddy process identity for PID $pid" >&2
     return 1
   }
   namespace_path="/proc/$pid/root$view"
@@ -89,7 +102,7 @@ verify_caddy_view_visible() {
       echo "Caddy's namespace has an unexpected mount at $view; refusing to replace it" >&2
       return 1
     }
-    attach_caddy_view "$pid" "$source" "$view" || {
+    attach_caddy_view "$pid" "$start_time" "$source" "$view" || {
       echo "could not attach authoritative Caddy view $source at $view in Caddy's namespace; check the root-broker journal for mount API or sandbox errors" >&2
       return 1
     }
@@ -120,8 +133,9 @@ verify_caddy_view_visible() {
     return 1
   }
   current_pid=$(systemctl show "$service" -p MainPID --value) || return 1
-  [[ $current_pid == "$pid" ]] || {
-    echo 'Caddy restarted while its isolated site view was being verified; retry the route operation' >&2
+  current_start_time=$(caddy_process_start_time "$current_pid") || return 1
+  [[ $current_pid == "$pid" && $current_start_time == "$start_time" ]] || {
+    echo 'Caddy process identity changed while its isolated site view was being verified; retry the route operation' >&2
     return 1
   }
 }

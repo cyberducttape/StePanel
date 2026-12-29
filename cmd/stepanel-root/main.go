@@ -110,8 +110,8 @@ func main() {
 }
 
 func runCaddyViewAttach(args []string) int {
-	if len(args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: stepanel-root caddy-view-attach PID SOURCE TARGET")
+	if len(args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: stepanel-root caddy-view-attach PID START_TIME SOURCE TARGET")
 		return 64
 	}
 	pid, err := strconv.Atoi(args[0])
@@ -119,7 +119,12 @@ func runCaddyViewAttach(args []string) int {
 		fmt.Fprintln(os.Stderr, "invalid Caddy service process ID")
 		return 64
 	}
-	if err := rootbroker.AttachCaddySiteView(pid, args[1], args[2]); err != nil {
+	startTime, err := strconv.ParseUint(args[1], 10, 64)
+	if err != nil || startTime == 0 {
+		fmt.Fprintln(os.Stderr, "invalid Caddy service process start time")
+		return 64
+	}
+	if err := rootbroker.AttachCaddySiteView(pid, startTime, args[2], args[3]); err != nil {
 		fmt.Fprintf(os.Stderr, "could not attach isolated Caddy view: %v\n", err)
 		return 1
 	}

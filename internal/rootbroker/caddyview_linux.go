@@ -18,7 +18,7 @@ import (
 // mount of source into target's mount namespace. Keeping the source mount FD
 // open across setns avoids resolving a customer home through Caddy's
 // ProtectHome overlay and avoids path-based cross-namespace mount failures.
-func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
+func AttachCaddySiteView(pid int, expectedStartTime uint64, source, target string) (resultErr error) {
 	if err := validateCaddyViewPaths(source, target); err != nil {
 		return err
 	}
@@ -27,6 +27,12 @@ func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
 	}
 	if pid <= 1 {
 		return errors.New("invalid Caddy service process ID")
+	}
+	if expectedStartTime == 0 {
+		return errors.New("invalid Caddy service process start time")
+	}
+	if err := verifyCaddyProcessStartTime(pid, expectedStartTime); err != nil {
+		return fmt.Errorf("verify Caddy process identity: %w", err)
 	}
 	sourceFD, err := openDirectoryNoSymlinks(source)
 	if err != nil {
@@ -56,12 +62,20 @@ func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
 		return errors.New("cloned Caddy view source identity changed")
 	}
 
-	namespacePath := "/proc/" + strconv.Itoa(pid) + "/ns/mnt"
-	namespaceFD, err := unix.Open(namespacePath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	procDirFD, err := unix.Open("/proc/"+strconv.Itoa(pid), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open Caddy process directory: %w", err)
+	}
+	defer unix.Close(procDirFD)
+
+	namespaceFD, err := unix.Openat(procDirFD, "ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("open Caddy mount namespace: %w", err)
 	}
 	defer unix.Close(namespaceFD)
+	if err := verifyCaddyProcessStartTime(pid, expectedStartTime); err != nil {
+		return fmt.Errorf("Caddy process changed before namespace entry: %w", err)
+	}
 
 	originalNamespaceFD, err := unix.Open("/proc/self/ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -86,9 +100,12 @@ func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
 	if err := unix.Setns(namespaceFD, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter Caddy mount namespace: %w", err)
 	}
+	if err := verifyCaddyProcessStartTime(pid, expectedStartTime); err != nil {
+		return fmt.Errorf("Caddy process changed during namespace entry: %w", err)
+	}
 
-	processTarget := "/proc/" + strconv.Itoa(pid) + "/root" + target
-	targetFD, err := unix.Open(processTarget, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	processTarget := "root" + target
+	targetFD, err := unix.Openat(procDirFD, processTarget, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return fmt.Errorf("open isolated Caddy view target in service namespace: %w", err)
 	}
@@ -105,11 +122,14 @@ func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
 	if err := unix.MountSetattr(treeFD, "", unix.AT_EMPTY_PATH, attrs); err != nil {
 		return fmt.Errorf("set read-only no-symlink policy on Caddy view (kernel needs mount_setattr support): %w", err)
 	}
+	if err := verifyCaddyProcessStartTime(pid, expectedStartTime); err != nil {
+		return fmt.Errorf("Caddy process changed before view publication: %w", err)
+	}
 	if err := unix.MoveMount(treeFD, "", targetFD, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
 		return fmt.Errorf("attach Caddy view in service namespace: %w", err)
 	}
 
-	verifiedFD, err := unix.Open(processTarget, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	verifiedFD, err := unix.Openat(procDirFD, processTarget, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("reopen attached Caddy view: %w", err)
 	}
@@ -121,7 +141,43 @@ func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
 	if verifiedStat.Dev != sourceStat.Dev || verifiedStat.Ino != sourceStat.Ino {
 		return errors.New("attached Caddy view does not match the verified source inode")
 	}
+	if err := verifyCaddyProcessStartTime(pid, expectedStartTime); err != nil {
+		return fmt.Errorf("Caddy process changed while publishing its view: %w", err)
+	}
 	return nil
+}
+
+func verifyCaddyProcessStartTime(pid int, expected uint64) error {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return err
+	}
+	actual, err := parseCaddyProcessStartTime(string(data))
+	if err != nil {
+		return err
+	}
+	if actual != expected {
+		return fmt.Errorf("process %d start time changed (expected %d, found %d)", pid, expected, actual)
+	}
+	return nil
+}
+
+func parseCaddyProcessStartTime(stat string) (uint64, error) {
+	closeParen := strings.LastIndex(stat, ") ")
+	if closeParen < 0 {
+		return 0, errors.New("malformed /proc process stat record")
+	}
+	fields := strings.Fields(stat[closeParen+2:])
+	// /proc/[pid]/stat starts at field 3 after the parenthesized comm value;
+	// starttime is field 22, the twentieth field in this suffix.
+	if len(fields) < 20 {
+		return 0, errors.New("incomplete /proc process stat record")
+	}
+	startTime, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil || startTime == 0 {
+		return 0, errors.New("invalid process start time in /proc stat record")
+	}
+	return startTime, nil
 }
 
 func validateCaddyViewPaths(source, target string) error {

@@ -1,8 +1,10 @@
 package rootbroker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +45,39 @@ func TestOpenDirectoryNoSymlinksRejectsSymlinkedComponent(t *testing.T) {
 	if fd, err := openDirectoryNoSymlinks(link); err == nil {
 		_ = os.NewFile(uintptr(fd), "unexpected").Close()
 		t.Fatal("openDirectoryNoSymlinks accepted a symlink")
+	}
+}
+
+func TestParseCaddyProcessStartTimeHandlesParenthesizedCommand(t *testing.T) {
+	fields := make([]string, 20)
+	fields[0] = "S"
+	for i := 1; i < len(fields); i++ {
+		fields[i] = "0"
+	}
+	fields[19] = "1234567"
+	stat := fmt.Sprintf("17 (caddy ) worker) %s", strings.Join(fields, " "))
+	got, err := parseCaddyProcessStartTime(stat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 1234567 {
+		t.Fatalf("start time = %d, want 1234567", got)
+	}
+}
+
+func TestVerifyCaddyProcessStartTimeDetectsPIDReuse(t *testing.T) {
+	data, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startTime, err := parseCaddyProcessStartTime(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCaddyProcessStartTime(os.Getpid(), startTime); err != nil {
+		t.Fatalf("current process identity was rejected: %v", err)
+	}
+	if err := verifyCaddyProcessStartTime(os.Getpid(), startTime+1); err == nil {
+		t.Fatal("replacement process start time was accepted")
 	}
 }

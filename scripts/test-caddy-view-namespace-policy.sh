@@ -7,6 +7,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 sed -n \
   -e '/^host_namespace_path() {/,/^}/p' \
+  -e '/^caddy_process_start_time() {/,/^}/p' \
   -e '/^attach_caddy_view() {/,/^}/p' \
   -e '/^verify_caddy_view_visible() {/,/^}/p' \
   -e '/^detach_caddy_view() {/,/^}/p' \
@@ -34,6 +35,8 @@ attach_calls=0
 view_unavailable=0
 namespace_mount_present=0
 attach_fails=0
+change_start_time_after_attach=0
+observed_start_time=100
 
 systemctl() {
   [[ $1 == show && $2 == "$service" && $3 == -p &&
@@ -65,11 +68,22 @@ stat() {
 }
 
 attach_caddy_view() {
-  [[ $1 == "$$" && $2 == "$source" && $3 == "$view" ]] || return 97
+  [[ $1 == "$$" && $2 == "$observed_start_time" && $3 == "$source" && $4 == "$view" ]] || return 97
   attach_calls=$((attach_calls + 1))
   (( attach_fails == 0 )) || return 1
   identity_mismatch=0
   namespace_mount_present=1
+  (( change_start_time_after_attach == 0 )) || observed_start_time=101
+}
+
+observed_start_time=$(caddy_process_start_time "$$")
+[[ $observed_start_time =~ ^[1-9][0-9]*$ ]] || {
+  echo 'Caddy process start time could not be parsed' >&2
+  exit 1
+}
+caddy_process_start_time() {
+  [[ $1 == "$$" ]] || return 1
+  printf '%s\n' "$observed_start_time"
 }
 
 nsenter() {
@@ -186,6 +200,17 @@ namespace_mount_present=0
 verify_caddy_view_visible "$view" "$source" || fail 'verified source was not attached after namespace inspection'
 [[ $identity_mismatch == 0 && $namespace_mount_present == 1 ]] || fail 'attached view identity did not match the verified source'
 pass 'the root mount API attaches the verified source into Caddy namespace'
+
+identity_mismatch=1
+namespace_mount_present=0
+change_start_time_after_attach=1
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
+  fail 'Caddy process identity change during view attachment was accepted'
+fi
+[[ $output == *'process identity changed'* ]] || fail 'Caddy process identity change lacked a retry diagnostic'
+pass 'a Caddy restart or PID reuse during view attachment blocks route publication'
+change_start_time_after_attach=0
+observed_start_time=100
 
 identity_mismatch=1
 namespace_mount_present=1
