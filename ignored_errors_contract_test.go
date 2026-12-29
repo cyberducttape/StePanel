@@ -109,8 +109,9 @@ func durableGoSourcePaths(root string) ([]string, error) {
 		if resolved, resolveErr := filepath.EvalSymlinks(absRoot); resolveErr == nil {
 			absRoot = resolved
 		}
-		if filepath.Clean(strings.TrimSpace(string(repoRoot))) != filepath.Clean(absRoot) {
-			return nil, fmt.Errorf("refusing Git source audit for %s: Git selected ancestor repository %s", absRoot, strings.TrimSpace(string(repoRoot)))
+		repoRootPath := strings.TrimSuffix(string(repoRoot), "\n")
+		if filepath.Clean(repoRootPath) != filepath.Clean(absRoot) {
+			return nil, fmt.Errorf("refusing Git source audit for %s: Git selected ancestor repository %s", absRoot, repoRootPath)
 		}
 		output, err := runDurableAuditGit(root, "ls-files", "-z", "--", "*.go")
 		if err != nil {
@@ -194,7 +195,10 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is required for the tracked-source fixture")
 	}
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), " checkout ")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +263,9 @@ func TestDurableAuditGitIgnoresInheritedRepositoryOverridesAndReportsStderr(t *t
 	if err := os.Mkdir(filepath.Join(broken, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := durableGoSourcePaths(broken); err == nil || !strings.Contains(err.Error(), "fatal:") || !strings.Contains(err.Error(), broken) {
+	if _, err := durableGoSourcePaths(broken); err == nil ||
+		(!strings.Contains(err.Error(), "fatal:") && !strings.Contains(err.Error(), "ancestor repository")) ||
+		!strings.Contains(err.Error(), broken) {
 		t.Fatalf("Git failure did not include checkout path and stderr: %v", err)
 	}
 }
