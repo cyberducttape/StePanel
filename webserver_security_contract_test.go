@@ -382,19 +382,21 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	if removeRoute < 0 || activate < 0 || removeView < 0 || removeRoute > activate || activate > removeView {
 		t.Fatal("Caddy must remove and activate the route before removing a per-site document-root view")
 	}
-	if !strings.Contains(deletion, `if (( ! route_uses_home_view )) && ! remove_view "$site"; then`) ||
-		!strings.Contains(deletion, `if (( ! route_uses_home_view )); then`) {
-		t.Fatal("Caddy must retain the shared /home view while deleting a modern route and remove only a per-site legacy view")
+	if !strings.Contains(deletion, `if ! remove_view "$site"; then`) {
+		t.Fatal("Caddy must remove the per-site view only after route activation succeeds")
 	}
 	if !strings.Contains(source, `activate_caddy_after_route_delete() {
-  local view_was_mounted=$1
-  if (( view_was_mounted )); then
-    systemctl restart "$service"
-  else
-    systemctl reload "$service"
-  fi
+  systemctl reload "$service"
 }`) {
-		t.Fatal("route deletion must propagate only a failed restart or reload")
+		t.Fatal("routine route deletion must reload Caddy without restarting unrelated websites")
+	}
+	if strings.Contains(source, `systemctl restart "$service"`) ||
+		strings.Contains(source, `/var/www/.stepanel-caddy-home`) {
+		t.Fatal("route provisioning must preserve the running Caddy process and per-site filesystem isolation")
+	}
+	if !strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
+		strings.Contains(source, `RequiredBy=caddy.service`) {
+		t.Fatal("per-site mount policy units must not create a Caddy lifecycle dependency")
 	}
 	if !strings.Contains(deletion[removeView:], `mv -f "$backup" "$path"`) ||
 		!strings.Contains(deletion[removeView:], `ensure_view "$site" "$site_home"`) {

@@ -908,11 +908,7 @@ else
     caddy_status=$(caddy_https_status "$sensitive_path")
     [[ $caddy_status == 404 ]] || { echo "Caddy did not deny HTTPS access to $sensitive_path (HTTP $caddy_status)" >&2; exit 1; }
   done
-  if [[ $site_home == "/home/$site" ]]; then
-    view_root="/var/www/.stepanel-caddy-home/$site"
-  else
-    view_root="/var/www/.stepanel-caddy-views/$site"
-  fi
+  view_root="/var/www/.stepanel-caddy-views/$site"
   findmnt -no OPTIONS -T "$view_root" | tr ',' '\n' | grep -Fxq nosymfollow || { echo 'Caddy document root is not mounted with nosymfollow' >&2; exit 1; }
   caddy_activation_diagnostics() {
     local caddy_pid route_file
@@ -1000,7 +996,28 @@ else
   install -d -m 0755 -o "$(stat -c %U "/var/www/sites/$cache_isolation_site")" -g "$(stat -c %G "/var/www/sites/$cache_isolation_site")" "/var/www/sites/$cache_isolation_site/public"
   printf '%s' isolated-version-one > "$cache_isolation_asset"
   /usr/local/sbin/stepanel-sitectl seal "$cache_isolation_site"
+  caddy_identity_before_route=$(systemctl show caddy.service -p MainPID -p InvocationID --value)
   apply_smoke_vhost "$cache_isolation_site" ci-cache-isolation.localhost
+  caddy_identity_after_route=$(systemctl show caddy.service -p MainPID -p InvocationID --value)
+  [[ $caddy_identity_before_route == "$caddy_identity_after_route" ]] || {
+    echo 'Caddy process identity changed while provisioning an unrelated site route' >&2
+    systemctl show caddy.service -p MainPID -p InvocationID -p ActiveState -p SubState >&2 || true
+    journalctl -u caddy.service --no-pager -n 50 >&2 || true
+    exit 1
+  }
+  caddy_pid=${caddy_identity_after_route%%$'\n'*}
+  [[ $caddy_pid =~ ^[1-9][0-9]*$ ]] || { echo "invalid Caddy process identity: $caddy_identity_after_route" >&2; exit 1; }
+  nsenter --target "$caddy_pid" --mount -- test ! -e "/home/$cache_isolation_site/public" || {
+    echo 'Caddy can see a customer home path outside its isolated per-site view' >&2
+    exit 1
+  }
+  nsenter --target "$caddy_pid" --mount -- test -d "/var/www/.stepanel-caddy-views/$cache_isolation_site" || {
+    echo 'the new per-site bind mount did not propagate into the running Caddy namespace' >&2
+    systemctl show caddy.service -p MainPID -p InvocationID >&2 || true
+    findmnt -T "/var/www/.stepanel-caddy-views/$cache_isolation_site" -o TARGET,SOURCE,FSTYPE,OPTIONS >&2 || true
+    journalctl -u caddy.service --no-pager -n 50 >&2 || true
+    exit 1
+  }
   if ! other_cache_response=$(curl --insecure --silent --show-error --max-time 10 \
     --retry 3 --retry-delay 1 --retry-all-errors --write-out $'\n%{http_code}' \
     --resolve ci-cache-isolation.localhost:443:127.0.0.1 \
