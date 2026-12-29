@@ -28,6 +28,67 @@ CodeQL is queued. Exact-source six-host install (52537142598), N-1 upgrade
 available yet. Production remains **NO-GO** until those gates and the
 unexplained Apache exit under capacity are resolved.
 
+**Follow-up audit (2026-12-29 16:19 UTC):** fetched `origin/main` is
+`28faa304e8c49ae2b466fbbbf69dd4524a04307f` (PR #203). The 500-site Apache
+diagnostic run on product source `18513581`
+([52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176))
+has a confirmed `EMFILE` failure: three event-MPM children failed
+`apr_pollset_create` with `Too many open files`, then the master exited and
+systemd restarted it. The route helper rejected success, rolled back its
+configuration, and verified service recovery. That run did not capture the
+old process soft/hard `RLIMIT_NOFILE`. PR #206 adds `LimitNOFILE=65536`, raises
+the active master before enumerating workers, and verifies the process limits
+without restarting Apache. Exact-host and 500-site verification remains
+pending.
+
+Open PRs #202 and #205 have checks queued. PR #206 (`1ab6e0cc`) is stacked on
+PR #207, which corrects a quota rollback fixture that previously failed on
+both the injected forward remount and its compensation remount. The combined
+shell contract, pinned Go tests, formatting check and vet passed locally; the
+race suite was still running, and hosted CI, CodeQL, docs and installed-host
+checks were queued at this snapshot. Six-host install, N-1 upgrade, ext4/XFS
+quota, and Apache/Caddy 500-site workflows were dispatched on the exact PR
+#206 head but had not started. These runs are not certification evidence until
+their results are reviewed.
+
+Source review confirms other requested fixes already present: PR #190 staged
+and journaled scheduled-task publication with interruption-boundary tests;
+PR #191 consolidated Apache lifecycle management; PR #195 added periodic
+durable host reconciliation with bounded retry/backoff and metrics; and the
+upgrade smoke correlates the exact scheduled-backup operation key with its
+artifact. Route batching at 2,000 domains remains open. The release workflow
+reuses the install-tested archive and blocks stable publication while this
+document says NO-GO.
+
+The XFS workflow run
+[52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
+is not evidence of quota failure. Its task smoke saw
+`Reload daemon failed: Message recipient disconnected from message bus without
+replying`; the same guest journal records systemd re-executing for
+`apt-daily-upgrade.service` before the lost D-Bus replies. The helper retained
+pending reconciliation state and returned failure. This is a transient
+systemd-manager reconnection window in the test host, not a confirmed quota
+defect. A retry/recovery smoke during that manager re-exec remains useful.
+
+**Apache retry follow-up (2026-12-29 16:35 UTC):** a source review of PR #206
+found that a retry after a successful drop-in write and failed `daemon-reload`
+could see the file as unchanged and skip reloading systemd. The installer now
+checks the loaded `LimitNOFILE` and `Restart=on-success` properties on every
+run, reloads only when either is stale, and verifies both afterward. This
+preserves recovery policy correctness even when the first install is
+interrupted. Deterministic tests cover stale loaded properties, failed reload,
+inspection failure, live process limit adoption, and worker fork during
+adoption. The full shell contract suite passes locally on the combined PR #206
+and #207 source.
+
+Current PR #206 head is `42605d3e470546f61b11d84cac69387de86e15df`. Its CI,
+CodeQL, and documentation jobs remain queued. The exact-head six-host install,
+N-1 upgrade, ext4/XFS quota, and Apache/Caddy 500-site workflows were
+redispatched and remain queued. The earlier exact-head runs were cancelled
+after this shell-only correction, so they are not current evidence. Production
+remains **NO-GO** until all exact-source installed-host and capacity evidence
+is reviewed and the other gates are closed.
+
 ## Current release status
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the

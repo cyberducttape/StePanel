@@ -15,7 +15,8 @@ apache_policy_apply_line=$(grep -nF 'install_apache_restart_policy \' "$ROOT_DIR
   echo 'Apache restart policy is not registered transactionally before it is applied' >&2
   exit 1
 }
-grep -Fq '"$APACHE_SERVICE" ensure); then' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apache_restart_policy /etc/systemd/system "$APACHE_SERVICE" ensure >/dev/null; then' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE" >/dev/null; then' "$ROOT_DIR/install.sh"
 grep -Fq '"$migration_service" remove); then' "$ROOT_DIR/install.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -70,7 +71,7 @@ restart_uid=$(id -u)
 restart_gid=$(id -g)
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
 restart_policy="$restart_policy_root/httpd.service.d/stepanel-restart.conf"
-[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s' ]]
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
 [[ $(stat -c '%a' -- "$restart_policy") == 644 ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == unchanged ]]
 chmod 0700 "$restart_policy_root/httpd.service.d"
@@ -78,6 +79,16 @@ chmod 0700 "$restart_policy_root/httpd.service.d"
 [[ $(stat -c '%a' -- "$restart_policy_root/httpd.service.d") == 700 ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid") == changed ]]
 [[ ! -e $restart_policy ]]
+
+# The previous managed version shipped the restart policy without a file
+# descriptor limit. Upgrade that exact file content while continuing to reject
+# arbitrary operator-owned changes.
+mkdir -p "$restart_policy_root/httpd.service.d"
+printf '%s\n' '# Managed by StePanel: recover from a clean Apache exit after reload.' \
+  '[Service]' 'Restart=on-success' 'RestartSec=1s' >"$restart_policy"
+[[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
+[[ $(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid") == changed ]]
 
 printf '%s\n' 'operator override' > "$restart_policy"
 if message=$(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid" 2>&1); then
@@ -103,6 +114,135 @@ if message=$(install_apache_restart_policy "$restart_policy_root" apache2 ensure
 fi
 grep -Fq 'Refusing an unsafe Apache restart drop-in' <<<"$message"
 [[ $(<"$outside_policy") == 'operator-owned file' ]]
+
+# Exercise live descriptor-limit adoption without a systemd host. The fixture
+# models a package-started Apache master and two workers still at 1024 files.
+proc_root="$tmp/proc"
+mkdir -p "$proc_root/4242/task/4242" "$proc_root/4243" "$proc_root/4244" "$proc_root/bin"
+: >"$proc_root/bin/httpd"
+for pid in 4242 4243 4244; do
+  ln -s "$proc_root/bin/httpd" "$proc_root/$pid/exe"
+  cat >"$proc_root/$pid/limits" <<'EOF'
+Limit                     Soft Limit           Hard Limit           Units
+Max open files            1024                 4096                 files
+EOF
+done
+printf '4243 4244\n' >"$proc_root/4242/task/4242/children"
+cat >"$tmp/bin/apache-systemctl" <<'EOF'
+#!/bin/sh
+if [ "$1" = show ] && [ "$3" = --property=LimitNOFILE ] && [ "$4" = --value ]; then
+  if [ "${SYSTEMD_SHOW_FAIL:-0}" = 1 ]; then
+    echo 'injected systemd show failure' >&2
+    exit 1
+  fi
+  cat "$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+  exit 0
+fi
+if [ "$1" = show ] && [ "$3" = --property=Restart ] && [ "$4" = --value ]; then
+  if [ "${SYSTEMD_SHOW_FAIL:-0}" = 1 ]; then
+    echo 'injected systemd show failure' >&2
+    exit 1
+  fi
+  cat "$SYSTEMD_EFFECTIVE_RESTART_FILE"
+  exit 0
+fi
+if [ "$1" = daemon-reload ]; then
+  printf '%s\n' daemon-reload >>"$SYSTEMD_RELOAD_CALLS"
+  if [ "${SYSTEMD_RELOAD_STATUS:-0}" != 0 ]; then
+    echo 'injected daemon-reload failure' >&2
+    exit "$SYSTEMD_RELOAD_STATUS"
+  fi
+  printf '%s\n' 65536 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+  printf '%s\n' on-success >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+  exit 0
+fi
+printf '%s\n' 'ActiveState=active' 'MainPID=4242'
+printf 'LimitNOFILE=%s\n' "${SYSTEMD_NOFILE_LIMIT:-65536}"
+EOF
+cat >"$tmp/bin/apache-prlimit" <<'EOF'
+#!/bin/sh
+pid=
+if [ "${PRLIMIT_FAIL:-0}" = 1 ]; then
+  echo 'injected CAP_SYS_RESOURCE denial' >&2
+  exit 1
+fi
+while [ "$#" -gt 0 ]; do
+  case $1 in --pid) pid=$2; shift 2 ;; *) shift ;; esac
+done
+[ -n "$pid" ] || exit 64
+if [ "$pid" = 4242 ] && [ ! -e "$PROC_ROOT/4242/forked-after-raise" ]; then
+  : >"$PROC_ROOT/4242/forked-after-raise"
+  mkdir -p "$PROC_ROOT/4245"
+  ln -s "$PROC_ROOT/bin/httpd" "$PROC_ROOT/4245/exe"
+  cat >"$PROC_ROOT/4245/limits" <<'LIMITS'
+Limit                     Soft Limit           Hard Limit           Units
+Max open files            1024                 4096                 files
+LIMITS
+  printf '4243 4244 4245\n' >"$PROC_ROOT/4242/task/4242/children"
+fi
+printf '%s\n' "$pid" >>"$PRLIMIT_CALLS"
+cat >"$PROC_ROOT/$pid/limits" <<'LIMITS'
+Limit                     Soft Limit           Hard Limit           Units
+Max open files            65536                65536                files
+LIMITS
+EOF
+chmod 0700 "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit"
+export PROC_ROOT="$proc_root" PRLIMIT_CALLS="$tmp/prlimit.calls"
+export SYSTEMD_EFFECTIVE_LIMIT_FILE="$tmp/systemd-effective-limit" \
+  SYSTEMD_EFFECTIVE_RESTART_FILE="$tmp/systemd-effective-restart" \
+  SYSTEMD_RELOAD_CALLS="$tmp/systemd-reload.calls"
+printf '%s\n' 65536 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+printf '%s\n' on-success >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+[[ $(install_apache_ensure_loaded_nofile_limit httpd 65536 "$tmp/bin/apache-systemctl") == unchanged ]]
+[[ ! -e $SYSTEMD_RELOAD_CALLS ]]
+printf '%s\n' 1024 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+printf '%s\n' no >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+[[ $(install_apache_ensure_loaded_nofile_limit httpd 65536 "$tmp/bin/apache-systemctl") == reloaded ]]
+[[ $(<"$SYSTEMD_RELOAD_CALLS") == daemon-reload ]]
+printf '%s\n' no >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+[[ $(install_apache_ensure_loaded_nofile_limit httpd 65536 "$tmp/bin/apache-systemctl") == reloaded ]]
+[[ $(wc -l <"$SYSTEMD_RELOAD_CALLS") == 2 ]]
+printf '%s\n' 1024 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+printf '%s\n' no >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+if message=$(SYSTEMD_RELOAD_STATUS=1 install_apache_ensure_loaded_nofile_limit \
+    httpd 65536 "$tmp/bin/apache-systemctl" 2>&1); then
+  echo 'failed systemd daemon-reload was reported as success' >&2
+  exit 1
+fi
+grep -Fq 'injected daemon-reload failure' <<<"$message"
+if message=$(SYSTEMD_SHOW_FAIL=1 install_apache_ensure_loaded_nofile_limit \
+    httpd 65536 "$tmp/bin/apache-systemctl" 2>&1); then
+  echo 'systemd property inspection failure was reported as success' >&2
+  exit 1
+fi
+grep -Fq 'injected systemd show failure' <<<"$message"
+[[ $(install_apache_raise_live_nofile_limit httpd 65536 \
+    "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit" "$proc_root") == \
+  'active Apache master and current workers use the managed open-file limit' ]]
+[[ $(<"$PRLIMIT_CALLS") == $'4242\n4243\n4244\n4245' ]]
+if message=$(SYSTEMD_NOFILE_LIMIT=1024 install_apache_raise_live_nofile_limit httpd 65536 \
+    "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit" "$proc_root" 2>&1); then
+  echo 'an unloaded Apache unit descriptor limit was accepted' >&2
+  exit 1
+fi
+grep -Fq 'systemd has not loaded the managed httpd open-file limit' <<<"$message"
+cat >"$proc_root/4242/limits" <<'EOF'
+Limit                     Soft Limit           Hard Limit           Units
+Max open files            1024                 4096                 files
+EOF
+if message=$(PRLIMIT_FAIL=1 install_apache_raise_live_nofile_limit httpd 65536 \
+    "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit" "$proc_root" 2>&1); then
+  echo 'descriptor limit failure was reported as success' >&2
+  exit 1
+fi
+grep -Fq 'injected CAP_SYS_RESOURCE denial' <<<"$message"
+grep -Fq 'Apache was not restarted' <<<"$message"
+if message=$(install_apache_raise_live_nofile_limit caddy 65536 \
+    "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit" "$proc_root" 2>&1); then
+  echo 'non-Apache service was accepted for the descriptor-limit update' >&2
+  exit 1
+fi
+grep -Fq 'requires apache2 or httpd' <<<"$message"
 
 export SYSTEMD_RUN_ARGS="$tmp/systemd-run.args"
 [[ $(install_preflight_mount_namespace "$tmp/bin/systemd-run" "$tmp/bin/unshare") == \

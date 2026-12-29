@@ -2082,16 +2082,20 @@ fi
 if [[ "$WEB_SERVER" == "apache" ]]; then
   install_journal_record apache_restart_policy started reversible \
     "ensuring a systemd recovery policy for $APACHE_SERVICE; the managed file snapshot is transactional"
-  if ! apache_restart_policy_result=$(install_apache_restart_policy \
-      /etc/systemd/system "$APACHE_SERVICE" ensure); then
+  if ! install_apache_restart_policy /etc/systemd/system "$APACHE_SERVICE" ensure >/dev/null; then
     echo "Could not install the managed restart policy for $APACHE_SERVICE." >&2
     exit 1
   fi
-  if [[ $apache_restart_policy_result == changed ]]; then
-    systemctl daemon-reload
+  if ! install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE" >/dev/null; then
+    echo "Could not load or verify the managed Apache recovery and descriptor-limit policy for $APACHE_SERVICE." >&2
+    exit 1
+  fi
+  if ! install_apache_raise_live_nofile_limit "$APACHE_SERVICE"; then
+    echo "Could not safely apply Apache's 65536 open-file limit. The service was not restarted; inspect the diagnostics and repair the systemd/resource limit before provisioning more routes." >&2
+    exit 1
   fi
   install_journal_record apache_restart_policy complete reversible \
-    "systemd loaded the managed restart policy for $APACHE_SERVICE"
+    "systemd loaded Apache recovery and open-file policies for $APACHE_SERVICE; active process limits were verified without restarting the service"
 elif [[ "$WEB_SERVER" == "caddy" ]]; then
   for migration_service in apache2 httpd; do
     [[ " ${MIGRATING_WEB_SERVICES[*]} " == *" $migration_service "* ]] || continue
