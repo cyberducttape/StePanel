@@ -1680,10 +1680,11 @@ EOF
     printf '\nimport /etc/caddy/stepanel.d/*.caddy\n' >> /etc/caddy/Caddyfile
   fi
   echo 'Migrating historical StePanel Caddy site routes before service restart.'
-  bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy
+  bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
   systemctl restart caddy
+  bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" verify-views
   if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *' apache2 '* || " ${MIGRATING_WEB_SERVICES[*]} " == *' httpd '* ]]; then
     /usr/local/sbin/stepanel-vhostctl migrate-apache
   fi

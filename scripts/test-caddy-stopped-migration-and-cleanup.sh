@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+sed -n \
+  -e '/^view_path() {/ ,/^}/p' \
+  -e '/^caddy_service_runtime_state() {/,/^}/p' \
+  -e '/^verify_migrated_view() {/,/^}/p' \
+  -e '/^activate_migrated_routes() {/,/^}/p' \
+  -e '/^remove_legacy_view() {/,/^}/p' \
+  -e '/^remove_empty_view_directory() {/,/^}/p' \
+  -e '/^remove_view() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/functions.sh"
+[[ -s $work/functions.sh ]] || { echo 'could not extract Caddy migration and cleanup helpers' >&2; exit 1; }
+# shellcheck disable=SC1091
+. "$work/functions.sh"
+
+service=caddy
+view_root="$work/views"
+mkdir -p "$view_root"
+runtime_state=active
+runtime_pid=100
+reload_calls=0
+mount_remove_fails=0
+detach_calls=0
+
+systemctl() {
+  if [[ $1 == show && $2 == "$service" && $3 == --property=ActiveState &&
+        $4 == --property=MainPID && $5 == --no-pager ]]; then
+    printf 'ActiveState=%s\nMainPID=%s\n' "$runtime_state" "$runtime_pid"
+    return 0
+  fi
+  if [[ $1 == reload && $2 == "$service" ]]; then
+    reload_calls=$((reload_calls + 1))
+    return 0
+  fi
+  echo "unexpected systemctl call: $*" >&2
+  return 97
+}
+caddy() { [[ $1 == validate && $2 == --config && $3 == /etc/caddy/Caddyfile ]]; }
+verify_caddy_view_visible() { verify_calls=$((verify_calls + 1)); }
+remove_mount_unit() { [[ $mount_remove_fails == 0 ]]; }
+detach_caddy_view() { detach_calls=$((detach_calls + 1)); }
+host_findmnt() { printf '/some/other/mount\n'; }
+pass() { printf 'ok: %s\n' "$1"; }
+fail() { echo "FAIL: $1" >&2; exit 1; }
+
+verify_calls=0
+verify_migrated_view "$view_root/site-a" "$work/source" || fail 'active Caddy migration view was not verified'
+[[ $verify_calls == 1 ]] || fail 'active Caddy migration did not verify the namespace view'
+pass 'active Caddy migration verifies the live namespace view'
+
+runtime_state=inactive
+runtime_pid=0
+verify_calls=0
+if verify_migrated_view "$view_root/site-a" "$work/source"; then
+  fail 'manual migration accepted an inactive service without deferred-start authorization'
+fi
+verify_migrated_view "$view_root/site-a" "$work/source" 1 || fail 'installer migration could not defer inactive-service verification'
+[[ $verify_calls == 0 ]] || fail 'stopped Caddy migration attempted live namespace verification'
+pass 'installer migration defers live verification only for a confirmed stopped service'
+
+runtime_state=activating
+if verify_migrated_view "$view_root/site-a" "$work/source" 1; then
+  fail 'transitional Caddy state was treated as safely stopped'
+fi
+pass 'transitional Caddy state fails closed during migration'
+
+runtime_state=inactive
+runtime_pid=0
+activate_migrated_routes 1 || fail 'validated installer migration did not defer activation for stopped Caddy'
+[[ $reload_calls == 0 ]] || fail 'stopped Caddy migration attempted a live reload'
+if activate_migrated_routes; then fail 'manual migration reported live activation while Caddy was stopped'; fi
+pass 'stopped Caddy route activation is deferred only with explicit installer authorization'
+
+runtime_state=active
+runtime_pid=100
+activate_migrated_routes || fail 'active Caddy migration did not reload its validated configuration'
+[[ $reload_calls == 1 ]] || fail 'active Caddy migration did not issue exactly one reload'
+pass 'active Caddy migration validates before reloading'
+
+site=site-a
+view=$(view_path "$site")
+remove_legacy_view "$site" || fail 'an already-absent legacy mountpoint blocked cleanup'
+pass 'an already-absent legacy mountpoint is treated as completed cleanup'
+
+mkdir -p "$view/public"
+touch "$view/public/retained"
+if remove_legacy_view "$site"; then fail 'nonempty legacy mountpoint cleanup was reported as success'; fi
+pass 'nonempty legacy mountpoint cleanup remains a failure'
+
+mount_remove_fails=1
+if remove_view "$site"; then fail 'failed mount removal was reported as successful view cleanup'; fi
+[[ $detach_calls == 1 ]] || fail 'view cleanup did not attempt verified namespace detachment first'
+pass 'view cleanup propagates mount-removal failures'

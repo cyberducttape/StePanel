@@ -21,7 +21,12 @@ current source-equivalent head; its fresh installed-host and N-1 runs are
 still pending. PR #202 is still open. Its current CI, race, documentation,
 CodeQL, and CodeRabbit checks have not yet completed after the latest
 diagnostic/test follow-up, and the previous `CHANGES_REQUESTED` review is on
-an older commit. Neither PR is merged.
+the previous head. That review identified installer migration rejecting a
+stopped Caddy service and cleanup rejecting an already-absent legacy
+mountpoint. The latest branch changes now defer namespace verification until
+after installer startup, verify managed views after restart, and propagate
+unsafe or failed cleanup; focused tests pass locally, with hosted checks still
+pending. Neither PR is merged.
 
 The latest available 500-site Apache KVM profile [52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
 failed on source `358114444040a42d00e1221256a2373b87fc3803` while applying the

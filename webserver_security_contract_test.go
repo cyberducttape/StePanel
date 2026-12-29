@@ -360,8 +360,43 @@ func TestCaddyLegacyViewCleanupNeverRemovesMountedSiteDocumentRoot(t *testing.T)
 	cleanup := source[cleanupStart : cleanupStart+cleanupEnd]
 	if !strings.Contains(cleanup, `remove_mount_unit "$old"`) ||
 		!strings.Contains(cleanup, `if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]`) ||
-		!strings.Contains(cleanup, `rmdir "$old"`) {
+		!strings.Contains(cleanup, `remove_empty_view_directory "$old" || return 1`) {
 		t.Fatal("Caddy legacy cleanup must only remove the detached mountpoint, never a source document root under the stable parent view")
+	}
+	if !strings.Contains(source, `[[ ! -e $path && ! -L $path ]] && return 0`) ||
+		!strings.Contains(source, `Caddy view path is not empty or could not be removed`) {
+		t.Fatal("Caddy cleanup must accept absent paths but report unsafe or unremovable residual directories")
+	}
+}
+
+func TestCaddyStoppedMigrationDefersNamespaceCheckUntilAfterStartup(t *testing.T) {
+	helper := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
+	installer := string(mustReadTestFile(t, "install.sh"))
+	for _, contract := range []string{
+		"caddy_service_runtime_state() {",
+		"verify_migrated_view() {",
+		"activate_migrated_routes() {",
+		"[[ $allow_stopped == 1 ]]",
+		"verify_managed_views() {",
+		"if [[ $action == verify-views ]]; then",
+	} {
+		if !strings.Contains(helper, contract) {
+			t.Errorf("Caddy migration lifecycle contract is missing %q", contract)
+		}
+	}
+	migrate := strings.Index(installer, `migrate-legacy --defer-stopped`)
+	if migrate < 0 {
+		t.Fatal("installer must explicitly defer namespace verification for a confirmed stopped Caddy service")
+	}
+	restart := strings.Index(installer[migrate:], `systemctl restart caddy`)
+	verify := strings.Index(installer[migrate:], `verify-views`)
+	if restart < 0 || verify < 0 || verify < restart {
+		t.Fatal("installer must defer inactive-service migration, restart Caddy, then verify all live views")
+	}
+	if !strings.Contains(helper, `remove_legacy_view "$site" || return 1`) ||
+		!strings.Contains(helper, `stop_managed_mount "$view" || return 1`) ||
+		!strings.Contains(helper, `start_managed_mount "$view" "$site_home" || return 1`) {
+		t.Fatal("Caddy view reconciliation must propagate cleanup, stop, and start failures")
 	}
 }
 

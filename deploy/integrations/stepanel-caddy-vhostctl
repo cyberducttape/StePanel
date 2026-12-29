@@ -140,6 +140,71 @@ verify_caddy_view_visible() {
   }
 }
 
+caddy_service_runtime_state() {
+  local snapshot state pid
+  snapshot=$(systemctl show "$service" --property=ActiveState --property=MainPID --no-pager) || {
+    echo 'could not inspect Caddy systemd state before view verification' >&2
+    return 1
+  }
+  state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<< "$snapshot")
+  pid=$(awk -F= '$1 == "MainPID" { print $2; exit }' <<< "$snapshot")
+  case $state in
+    active)
+      [[ $pid =~ ^[1-9][0-9]*$ ]] || {
+        echo "Caddy reports active without a main process (MainPID: ${pid:-unavailable})" >&2
+        return 1
+      }
+      printf 'active\n'
+      ;;
+    inactive|failed)
+      [[ $pid == 0 ]] || {
+        echo "Caddy reports $state while a main process is still present (MainPID: $pid)" >&2
+        return 1
+      }
+      printf 'stopped\n'
+      ;;
+    *)
+      echo "Caddy systemd state is transitional or unknown (state: ${state:-unavailable}, MainPID: ${pid:-unavailable})" >&2
+      return 1
+      ;;
+  esac
+}
+
+verify_migrated_view() {
+  local view=$1 source=$2 allow_stopped=${3:-0} state
+  state=$(caddy_service_runtime_state) || return 1
+  if [[ $state == active ]]; then
+    verify_caddy_view_visible "$view" "$source"
+    return $?
+  fi
+  [[ $allow_stopped == 1 ]] || {
+    echo 'Caddy is stopped; refusing to report a completed live view migration' >&2
+    return 1
+  }
+  printf 'Caddy is confirmed stopped; deferring live namespace verification for %s until service startup.\n' "$view" >&2
+}
+
+activate_migrated_routes() {
+  local allow_stopped=${1:-0} state
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null || {
+    echo 'Caddy configuration validation failed after route migration' >&2
+    return 1
+  }
+  state=$(caddy_service_runtime_state) || return 1
+  if [[ $state == stopped && $allow_stopped == 1 ]]; then
+    echo 'Caddy is confirmed stopped; deferring live route activation until service startup.' >&2
+    return 0
+  fi
+  [[ $state == active ]] || {
+    echo 'Caddy is stopped; route migration requires an explicit deferred-startup request' >&2
+    return 1
+  }
+  systemctl reload "$service" || {
+    echo 'Caddy route migration was validated but the live service reload failed' >&2
+    return 1
+  }
+}
+
 detach_caddy_view() {
   local view=$1 source=$2 pid namespace_path host_source expected_identity service_identity service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
@@ -180,7 +245,7 @@ detach_caddy_view() {
 }
 
 migrate_legacy_routes() {
-  local route site route_directory route_root staged backup view new_root
+  local route site route_directory route_root staged backup view new_root allow_stopped=${1:-0}
   local -a migrated=() backups=()
   local work changed=0 inspected=0
   work=$(mktemp -d /run/stepanel-caddy-migrate.XXXXXX) || return 1
@@ -219,7 +284,7 @@ migrate_legacy_routes() {
       ensure_view "$site" "$site_home" || {
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
-      verify_caddy_view_visible "$(view_path "$site")" "$site_home" || {
+      verify_migrated_view "$(view_path "$site")" "$site_home" "$allow_stopped" || {
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
       continue
@@ -276,14 +341,14 @@ migrate_legacy_routes() {
     sync -- "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     migrated+=("$route"); backups+=("$backup")
     ensure_view "$site" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
-    verify_caddy_view_visible "$(view_path "$site")" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    verify_migrated_view "$(view_path "$site")" "$site_home" "$allow_stopped" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     mv -fT -- "$staged" "$route" && sync -- "$root" || {
       rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
     }
     changed=1
   done
   if (( changed )); then
-    if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl reload "$service"; then
+    if ! activate_migrated_routes "$allow_stopped"; then
       echo 'Caddy legacy route migration failed; restoring the previous route files.' >&2
       rollback_legacy_routes
       rm -rf -- "$work"
@@ -292,6 +357,37 @@ migrate_legacy_routes() {
   fi
   echo "Caddy route migration inspected $inspected managed route(s) and migrated ${#migrated[@]}."
   rm -rf -- "$work"
+}
+
+verify_managed_views() {
+  local route route_root site route_directory inspected=0
+  shopt -s nullglob
+  for route in "$root"/site-*.caddy; do
+    [[ -e $route || -L $route ]] || continue
+    [[ -f $route && ! -L $route ]] || {
+      echo "refusing unsafe managed Caddy route $route during post-start verification" >&2
+      return 1
+    }
+    grep -Fxq '# Managed by StePanel. Manual changes will be replaced.' "$route" || continue
+    route_root=$(awk '$1 == "root" && $2 == "*" { print $3; n++ } END { if (n != 1) exit 1 }' "$route") || {
+      echo "managed Caddy route has an ambiguous root directive after migration: $route" >&2
+      return 1
+    }
+    [[ $route_root =~ ^/var/www/\.stepanel-caddy-views/([a-z0-9_-]{1,32})/([a-z0-9._-]+)$ ]] || {
+      echo "managed Caddy route was not migrated to an isolated view: $route" >&2
+      return 1
+    }
+    site=${BASH_REMATCH[1]}
+    route_directory=${BASH_REMATCH[2]}
+    stepanel_site_location "$site" || return 1
+    [[ $route_directory == "$site_directory" ]] || {
+      echo "managed Caddy route does not match the authoritative site location: $route" >&2
+      return 1
+    }
+    verify_caddy_view_visible "$(view_path "$site")" "$site_home" || return 1
+    inspected=$((inspected + 1))
+  done
+  printf 'Verified live Caddy namespace views for %s managed route(s).\n' "$inspected"
 }
 
 # plan_apache_routes accepts only the dedicated, root-owned StePanel Apache
@@ -713,8 +809,21 @@ remove_legacy_view() {
   # real document root. Only remove a legacy mountpoint beneath the detached
   # view directory, never the source tree.
   if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    rmdir "$old" 2>/dev/null || [[ -d $old ]]
+    remove_empty_view_directory "$old" || return 1
   fi
+}
+
+remove_empty_view_directory() {
+  local path=$1
+  [[ ! -e $path && ! -L $path ]] && return 0
+  [[ -d $path && ! -L $path ]] || {
+    echo "refusing to remove unexpected Caddy view path $path" >&2
+    return 1
+  }
+  rmdir -- "$path" 2>/dev/null || {
+    echo "Caddy view path is not empty or could not be removed: $path" >&2
+    return 1
+  }
 }
 
 remove_view() {
@@ -726,7 +835,7 @@ remove_view() {
   detach_caddy_view "$view" "$view" || return 1
   remove_mount_unit "$view" || return 1
   remove_legacy_view "$site" || return 1
-  rmdir "$view" 2>/dev/null || [[ -d $view ]]
+  remove_empty_view_directory "$view"
 }
 
 ensure_view() {
@@ -736,23 +845,23 @@ ensure_view() {
   # the equivalent persistent native unit. With no legacy entry this is a
   # no-op, so hosts without /etc/fstab remain fully supported.
   if [[ -f /etc/fstab ]] && awk -v target="$view" '$2 == target { found=1 } END { exit !found }' /etc/fstab; then
-    stop_managed_mount "$view"
-    remove_legacy_fstab_target "$view"
+    stop_managed_mount "$view" || return 1
+    remove_legacy_fstab_target "$view" || return 1
   fi
   if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    install -d -m 0755 -o root -g root "$view"
+    install -d -m 0755 -o root -g root "$view" || return 1
   fi
   # Migrate the former public-directory mount. Mounting its stable parent
   # makes later atomic swaps of public/public_html/domain visible to Caddy.
-  remove_legacy_view "$site"
+  remove_legacy_view "$site" || return 1
   if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    start_managed_mount "$view" "$site_home"
+    start_managed_mount "$view" "$site_home" || return 1
   else
-    mounted_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$view")")
-    source_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$site_home")")
+    mounted_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$view")") || return 1
+    source_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$site_home")") || return 1
     if [[ $mounted_identity != "$source_identity" ]]; then
-      stop_managed_mount "$view"
-      start_managed_mount "$view" "$site_home"
+      stop_managed_mount "$view" || return 1
+      start_managed_mount "$view" "$site_home" || return 1
     else
       ensure_managed_mount_policy "$view" || return 1
     fi
@@ -774,8 +883,19 @@ ensure_view() {
 }
 
 if [[ $action == migrate-legacy ]]; then
-  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-legacy' >&2; exit 64; }
-  migrate_legacy_routes
+  (( $# == 1 || $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-legacy [--defer-stopped]' >&2; exit 64; }
+  allow_stopped=0
+  if (( $# == 2 )); then
+    [[ $2 == --defer-stopped ]] || { echo 'unknown Caddy migration option' >&2; exit 64; }
+    allow_stopped=1
+  fi
+  migrate_legacy_routes "$allow_stopped"
+  exit $?
+fi
+
+if [[ $action == verify-views ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl verify-views' >&2; exit 64; }
+  verify_managed_views
   exit $?
 fi
 
