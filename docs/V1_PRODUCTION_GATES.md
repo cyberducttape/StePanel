@@ -40,7 +40,15 @@ record of each gate's status and remaining work.
 The historical 2026-12-29 03:43 UTC snapshot below recorded `main` at
 `2b9e3a87` (PR #201); it is superseded by the stabilization update above.
 PR #190 merged crash-safe scheduled-task publication and verified timer
-disable/recovery;
+disable/recovery. A follow-up review found that deleting a timer unit file
+could leave the timer loaded and active in systemd while the helper treated
+the missing file as proof that it was stopped. PR #205 now checks the loaded
+unit's fragment path, description, and active state, and preserves a durable
+pending marker when identity or systemd state cannot be confirmed. The local
+failure-injection and shell-contract suites pass; the real-systemd missing-file
+scenario is included in the exact-source Ubuntu Caddy install run
+[52550232641](https://github.com/cyberducttape/StePanel/actions/runs/52550232641),
+which is queued. Installed-host validation remains open;
 PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
 activation reconciliation; PR #198 fixed installer preflight ordering; and
 PR #199 fixed Python rollback recovery after systemd's start limit, passing
