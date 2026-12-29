@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -97,7 +98,7 @@ func TestDurableMutationErrorsAreChecked(t *testing.T) {
 func durableGoSourcePaths(root string) ([]string, error) {
 	metadata := filepath.Join(root, ".git")
 	if _, err := os.Lstat(metadata); err == nil {
-		output, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go").Output()
+		output, err := runDurableAuditGit(root, "ls-files", "-z", "--", "*.go")
 		if err != nil {
 			return nil, err
 		}
@@ -106,7 +107,13 @@ func durableGoSourcePaths(root string) ([]string, error) {
 			if path == "" || strings.HasSuffix(path, "_test.go") || excludedDurableSourcePath(path) {
 				continue
 			}
-			paths = append(paths, filepath.Join(root, filepath.FromSlash(path)))
+			fullPath := filepath.Join(root, filepath.FromSlash(path))
+			if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
+				continue
+			} else if statErr != nil {
+				return nil, fmt.Errorf("inspect tracked Go source %s: %w", fullPath, statErr)
+			}
+			paths = append(paths, fullPath)
 		}
 		return paths, nil
 	} else if !os.IsNotExist(err) {
@@ -132,6 +139,32 @@ func durableGoSourcePaths(root string) ([]string, error) {
 	return paths, err
 }
 
+func runDurableAuditGit(root string, args ...string) ([]byte, error) {
+	cleanArgs := append([]string{"-C", root}, args...)
+	command := exec.Command("git", cleanArgs...)
+	command.Env = durableAuditGitEnvironment()
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	output, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), root, err, strings.TrimSpace(stderr.String()))
+	}
+	return output, nil
+}
+
+func durableAuditGitEnvironment() []string {
+	env := os.Environ()
+	clean := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "GIT_") {
+			continue
+		}
+		clean = append(clean, entry)
+	}
+	return clean
+}
+
 func excludedDurableSourcePath(path string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
 		switch part {
@@ -144,14 +177,14 @@ func excludedDurableSourcePath(path string) bool {
 
 func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	root := t.TempDir()
-	if err := exec.Command("git", "init", "-q", root).Run(); err != nil {
+	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
 		t.Fatal(err)
 	}
 	tracked := filepath.Join(root, "tracked.go")
 	if err := os.WriteFile(tracked, []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command("git", "-C", root, "add", "tracked.go").Run(); err != nil {
+	if _, err := runDurableAuditGit(root, "add", "tracked.go"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "untracked.go"), []byte("not valid Go"), 0o600); err != nil {
@@ -163,6 +196,49 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	}
 	if len(paths) != 1 || paths[0] != tracked {
 		t.Fatalf("durable source audit paths = %v, want only tracked source %s", paths, tracked)
+	}
+	if err := os.Remove(tracked); err != nil {
+		t.Fatal(err)
+	}
+	paths, err = durableGoSourcePaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("deleted tracked source was passed to audit: %v", paths)
+	}
+}
+
+func TestDurableAuditGitIgnoresInheritedRepositoryOverridesAndReportsStderr(t *testing.T) {
+	root := t.TempDir()
+	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(root, "tracked.go")
+	if err := os.WriteFile(tracked, []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(root, "add", "tracked.go"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "other.git"))
+	t.Setenv("GIT_WORK_TREE", t.TempDir())
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "other.index"))
+	t.Setenv("GIT_NOGLOB_PATHSPECS", "1")
+	paths, err := durableGoSourcePaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || paths[0] != tracked {
+		t.Fatalf("inherited Git environment changed audit paths: %v", paths)
+	}
+
+	broken := t.TempDir()
+	if err := os.Mkdir(filepath.Join(broken, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := durableGoSourcePaths(broken); err == nil || !strings.Contains(err.Error(), "fatal:") || !strings.Contains(err.Error(), broken) {
+		t.Fatalf("Git failure did not include checkout path and stderr: %v", err)
 	}
 }
 
