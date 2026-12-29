@@ -292,3 +292,10 @@ grep -Fq 'task_stop_verified_unit "$unit" "StePanel scheduled task $site/$name"'
 grep -Fq 'task_stop_verified_unit "$timer" "StePanel scheduled task timer $site/$name"' "$root/deploy/integrations/stepanel-appctl" ||
   fail 'task deletion does not verify a missing-but-loaded timer unit before removing artifacts'
 pass 'task deletion checks loaded systemd service and timer identity even when unit files disappeared'
+
+missing_file_recovery=$(sed -n '/# Keep the timer active while its file is removed/,/# Deletion above deliberately removed/p' "$root/deploy/lab/task-safeguards-smoke.sh")
+grep -Fq "apply_task dHJ1ZQ== run_once '' 1" <<< "$missing_file_recovery" ||
+  fail 'missing-file smoke does not create an active timer before removing its unit file'
+grep -Fq 'apply_task dHJ1ZQ==' <(sed -n '/# Deletion above deliberately removed/,/if "\$appctl" task-validate/p' "$root/deploy/lab/task-safeguards-smoke.sh") ||
+  fail 'missing-file smoke does not recreate the task before subsequent history checks'
+pass 'missing-file smoke exercises an active timer and recreates the deleted task'

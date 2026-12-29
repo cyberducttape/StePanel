@@ -291,7 +291,9 @@ grep -Fq "task-result $site $task_site_user $name" "/etc/systemd/system/$unit"
 grep -Fq "/var/lib/stepanel/tasks/$site/$name." "/etc/systemd/system/$unit"
 apply_task dHJ1ZQ== skip
 grep -Fxq 'Persistent=false' "/etc/systemd/system/$timer"
-apply_task dHJ1ZQ==
+# Keep the timer active while its file is removed below. The far-future
+# schedule avoids running the task during the smoke test.
+apply_task dHJ1ZQ== run_once '' 1
 
 # Deleting a unit file does not unload an active timer from systemd. Exercise
 # the real manager state that the disable/delete paths must reconcile instead
