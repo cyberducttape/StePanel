@@ -906,11 +906,11 @@ wait_python_listener() {
 # When an explicit recovery sees inactive both before and after reset-failed,
 # the exact "Unit ... not loaded" response means there is no loaded failed
 # unit state left to clear. Other reset errors remain failures. Rollback
-# normally resets only an explicitly failed unit; a user-requested start also
-# checks an inactive unit because its start-limit counter can survive a failed
-# candidate after ActiveState returns to inactive.
+# normally resets only an explicitly failed unit. Explicit start and restart
+# actions reset active and inactive counters because successful managed
+# restarts can also exhaust StartLimitBurst.
 reset_failed_python_unit() {
-  local unit=$1 reset_inactive=${2:-0} active_state reset_output reset_status
+  local unit=$1 reset_for_explicit_start=${2:-0} active_state reset_output reset_status
   active_state=$(systemctl show "$unit" --property=ActiveState --value) || {
     echo "could not inspect the restored Python unit $unit state" >&2
     return 1
@@ -921,9 +921,11 @@ reset_failed_python_unit() {
       # A failed candidate can leave StartLimitBurst consumed even after its
       # process is stopped and ActiveState has returned to inactive. Explicit
       # start/restart actions request cleanup of that stale limiter as well.
-      [[ $reset_inactive == 1 ]] || return 0
+      [[ $reset_for_explicit_start == 1 ]] || return 0
       ;;
-    active|activating|deactivating|reloading|refreshing|maintenance) return 0 ;;
+    active|activating|deactivating|reloading|refreshing|maintenance)
+      [[ $reset_for_explicit_start == 1 ]] || return 0
+      ;;
     *)
       echo "unexpected state for restored Python unit $unit: ${active_state:-empty}" >&2
       return 1
@@ -943,9 +945,11 @@ reset_failed_python_unit() {
       return 1
     }
     case $active_state in
-      active|activating|deactivating|reloading|refreshing|maintenance) return 0 ;;
+      active|activating|deactivating|reloading|refreshing|maintenance)
+        if [[ $reset_for_explicit_start != 1 ]]; then return 0; fi
+        ;;
       inactive)
-        if [[ $reset_inactive != 1 ]]; then return 0; fi
+        if [[ $reset_for_explicit_start != 1 ]]; then return 0; fi
         # A disabled, inactive unit can be unloaded between show and
         # reset-failed. Treat only that exact systemd response as an already
         # clear state; do not retry a generic reset failure or hide a retained
@@ -959,14 +963,40 @@ reset_failed_python_unit() {
   done
 }
 
-# A failed candidate can consume systemd's start limit. Before restarting a
-# previously active generation during rollback, clear only that failed state;
-# otherwise the restored unit may be rejected with start-limit-hit even after
-# its original unit file and virtualenv have been put back.
+# Before restarting a previously active generation during rollback, clear a
+# failed unit state; otherwise the restored unit may be rejected with
+# start-limit-hit even after its original unit file and virtualenv are back.
 restart_restored_python_unit() {
   local unit=$1
-  reset_failed_python_unit "$unit" || return 1
+  reset_failed_python_unit "$unit" 1 || return 1
   systemctl restart "$unit"
+}
+
+# An intentional operator restart or a newly published application generation
+# should be allowed after an earlier failed candidate consumed systemd's
+# StartLimitBurst. The limiter still protects automatic crash-loop restarts;
+# this clears only the historical counter immediately before an explicit
+# managed start/restart.
+reset_app_start_limit() {
+  local unit=$1 output status active_state
+  if output=$(systemctl reset-failed "$unit" 2>&1); then
+    return 0
+  else
+    status=$?
+  fi
+  # A disabled, inactive unit can be unloaded between inspection and reset.
+  # Treat only that exact state as already clear; preserve all other failures.
+  active_state=$(systemctl show "$unit" --property=ActiveState --value 2>/dev/null) || {
+    printf 'could not inspect app unit %s after reset-failed failed (exit %s): %s\n' \
+      "$unit" "$status" "$output" >&2
+    return 1
+  }
+  if [[ $active_state == inactive && $output == *'not loaded'* ]]; then
+    return 0
+  fi
+  printf 'could not clear systemd start limit for app unit %s (exit %s, state %s): %s\n' \
+    "$unit" "$status" "${active_state:-empty}" "$output" >&2
+  return 1
 }
 
 diagnose_python_start_failure() {
@@ -1181,7 +1211,7 @@ case "$action" in
       systemctl daemon-reload || true
       systemd_unlock
       if (( existed && was_active )); then
-        systemctl restart "$unit" || true
+        reset_app_start_limit "$unit" && systemctl restart "$unit" || true
       else
         systemctl stop "$unit" || true
       fi
@@ -1235,13 +1265,13 @@ EOF
     # Distinguish first activation from configuration update
     if (( was_active )); then
       # Service was running: restart to apply new configuration
-      if ! systemctl restart "$unit"; then
+      if ! reset_app_start_limit "$unit" || ! systemctl restart "$unit"; then
         rollback
         exit 1
       fi
     else
       # Service was not running: enable and start for the first time
-      if ! enable_units "$unit" || ! systemctl start "$unit"; then
+      if ! enable_units "$unit" || ! reset_app_start_limit "$unit" || ! systemctl start "$unit"; then
         rollback
         exit 1
       fi
@@ -1308,10 +1338,10 @@ EOF
     systemd_unlock
     # Distinguish first creation from configuration update
     if (( was_active )); then
-      systemctl restart "$unit" || exit 1
+      reset_app_start_limit "$unit" && systemctl restart "$unit" || exit 1
     else
       enable_units "$unit" || exit 1
-      systemctl start "$unit" || exit 1
+      reset_app_start_limit "$unit" && systemctl start "$unit" || exit 1
     fi
     # Verify the service is active
     systemctl is-active --quiet "$unit" || exit 1
@@ -1523,7 +1553,7 @@ EOF
     fi
     # Distinguish first creation from configuration update
     if (( was_active )); then
-      if ! systemctl restart "$unit"; then
+      if ! reset_failed_python_unit "$unit" 1 || ! systemctl restart "$unit"; then
         diagnose_python_start_failure "$unit" "$port"
         if rollback_python_deployment; then
           echo 'Python application restart failed; the previous release was restored.' >&2
@@ -1534,7 +1564,7 @@ EOF
         exit 1
       fi
     else
-      if ! enable_units "$unit" || ! systemctl start "$unit"; then
+      if ! enable_units "$unit" || ! reset_failed_python_unit "$unit" 1 || ! systemctl start "$unit"; then
         diagnose_python_start_failure "$unit" "$port"
         if rollback_python_deployment; then
           echo 'Python application start failed; the previous release state was restored.' >&2
