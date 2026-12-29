@@ -533,13 +533,13 @@ PY
     exit 1
   }
   install -d -m 0755 -o root -g root -- "$python_limit_dir"
+  python_limit_override_created=1
   cat > "$python_limit_override" <<'EOF'
 [Unit]
 StartLimitIntervalSec=60s
 StartLimitBurst=1
 EOF
   chmod 0644 "$python_limit_override"
-  python_limit_override_created=1
   systemctl daemon-reload
   systemctl stop "$python_unit"
   systemctl reset-failed "$python_unit"
