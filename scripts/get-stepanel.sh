@@ -345,7 +345,7 @@ bootstrap_package_manager_available() {
 
 bootstrap_doctor() {
   local json=$1 os_release=${STEPANEL_GET_OS_RELEASE:-/etc/os-release}
-  local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state
+  local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state quota_rc
   local action_required=0 incomplete=0 unsupported=0 unvalidated=0 exit_status=0 result_status=READY host_readiness=READY support_status=BASELINE i
   local -a names=() statuses=() details=() remediations=()
   doctor_add() {
@@ -479,16 +479,13 @@ bootstrap_doctor() {
         case $fstype in
           ext4)
             if command -v quotaon >/dev/null 2>&1; then
-              if quota_state=$(quotaon -p -u "$source" 2>&1); then
-                if [[ $quota_state == *"user quota on "*" ($source) is on"* ]]; then
-                  status=PASS; detail="Enforced ext4 user quotas are active for $path ($mount)."; remediation=''
-                elif [[ $quota_state == *"user quota on "*" ($source) is off"* ]]; then
-                  detail="Ext4 reports user quota enforcement is off for $path ($mount)."
-                else
-                  status=INCOMPLETE; detail="quotaon returned an unrecognized status for $path ($mount); enforcement is unconfirmed."; remediation='Rerun this doctor with permissions to inspect quotas and verify the quota tools output.'
-                fi
+              if quota_state=$(quotaon -p -u "$source" 2>&1); then quota_rc=0; else quota_rc=$?; fi
+              if [[ $quota_state == *"user quota on "*" ($source) is on"* ]]; then
+                status=PASS; detail="Enforced ext4 user quotas are active for $path ($mount)."; remediation=''
+              elif [[ $quota_state == *"user quota on "*" ($source) is off"* ]]; then
+                detail="Ext4 reports user quota enforcement is off for $path ($mount)."
               else
-                status=INCOMPLETE; detail="quotaon could not inspect enforcement for $path ($mount): ${quota_state:-no diagnostic output}"; remediation='Rerun this doctor with sudo and verify quota tools are installed; do not proceed until enforcement is confirmed.'
+                status=INCOMPLETE; detail="quotaon could not confirm enforcement for $path ($mount) (exit $quota_rc): ${quota_state:-no diagnostic output}"; remediation='Rerun this doctor with sudo and verify quota tools are installed; do not proceed until enforcement is confirmed.'
               fi
             else status=INCOMPLETE; detail="Quota mount options exist for $path ($mount), but quota tools are unavailable to verify enforcement."; remediation='Rerun with sudo after installing quota utilities.'; fi
             ;;

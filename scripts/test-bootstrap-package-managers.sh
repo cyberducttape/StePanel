@@ -23,7 +23,7 @@ done
 write_stub uname 'case ${1:-} in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 2 ;; esac'
 write_stub stat '[[ $1 == -f && $2 == -c && $3 == %T ]] || exit 2; echo ext4'
 write_stub findmnt 'case ${2:-} in TARGET) echo / ;; OPTIONS) echo rw,usrquota ;; SOURCE) echo /dev/fixture ;; FSTYPE) echo "${DOCTOR_FIXTURE_FS:-ext4}" ;; *) exit 2 ;; esac'
-write_stub quotaon 'source=${@: -1}; case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "quotaon: permission denied" >&2; exit 1 ;; off) printf "user quota on %s (%s) is off\\n" "$source" "$source" ;; unknown) printf "localized quota status\\n" ;; *) printf "user quota on %s (%s) is on\\n" "$source" "$source" ;; esac'
+write_stub quotaon 'source=${@: -1}; case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "quotaon: permission denied" >&2; exit 1 ;; off) printf "user quota on %s (%s) is off\\n" "$source" "$source" ;; unknown) printf "localized quota status\\n" ;; on-fail) printf "user quota on %s (%s) is on\\n" "$source" "$source"; echo "quotaon: status warning" >&2; exit 1 ;; *) printf "user quota on %s (%s) is on\\n" "$source" "$source" ;; esac'
 write_stub xfs_quota 'case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "xfs_quota: permission denied" >&2; exit 1 ;; off) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: OFF\\n" "${@: -1}" ;; unknown) printf "localized quota status\\n" ;; *) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: ON\\n" "${@: -1}" ;; esac'
 write_stub df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/fixture 20000000 100 19999900 1%% /\\n"'
 write_stub ss 'exit 0'
@@ -125,6 +125,7 @@ for mode in json text; do
   run_case ubuntu 24.04 apt PASS INCOMPLETE 2 "$mode" fail INCOMPLETE ext4
   run_case ubuntu 24.04 apt PASS NEEDS_ATTENTION 1 "$mode" off ACTION_REQUIRED ext4
   run_case ubuntu 24.04 apt PASS INCOMPLETE 2 "$mode" unknown INCOMPLETE ext4
+  run_case ubuntu 24.04 apt PASS READY 0 "$mode" on-fail PASS ext4
   run_case almalinux 9 dnf PASS INCOMPLETE 2 "$mode" fail INCOMPLETE xfs
   run_case almalinux 9 dnf PASS NEEDS_ATTENTION 1 "$mode" off ACTION_REQUIRED xfs
   run_case almalinux 9 dnf PASS INCOMPLETE 2 "$mode" unknown INCOMPLETE xfs
