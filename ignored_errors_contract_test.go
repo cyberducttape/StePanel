@@ -5,6 +5,8 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,25 +39,16 @@ const bestEffortMarker = "best-effort:"
 // already-failing path must say why with a "// best-effort: <reason>" comment
 // on the same or the preceding line, so every exception is reviewable.
 func TestDurableMutationErrorsAreChecked(t *testing.T) {
+	paths, err := durableGoSourcePaths(".")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var violations []string
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			switch entry.Name() {
-			case "node_modules", "testdata", ".git", "sdk", "vendor":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
+	for _, path := range paths {
 		fileSet := token.NewFileSet()
 		file, err := parser.ParseFile(fileSet, path, nil, parser.ParseComments)
 		if err != nil {
-			return err
+			t.Fatalf("parse tracked Go source %s: %v", path, err)
 		}
 		justified := map[int]bool{}
 		for _, group := range file.Comments {
@@ -92,13 +85,108 @@ func TestDurableMutationErrorsAreChecked(t *testing.T) {
 			}
 			return true
 		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	if len(violations) > 0 {
 		t.Fatalf("durable mutation errors are discarded; check them, or justify cleanup with %q:\n  %s", "// "+bestEffortMarker+" <reason>", strings.Join(violations, "\n  "))
+	}
+}
+
+// durableGoSourcePaths limits the contract to repository source. In a Git
+// checkout, untracked scratch files must not change the result of a source
+// audit. Source archives without repository metadata use a filesystem walk.
+func durableGoSourcePaths(root string) ([]string, error) {
+	metadata := filepath.Join(root, ".git")
+	if _, err := os.Lstat(metadata); err == nil {
+		output, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go").Output()
+		if err != nil {
+			return nil, err
+		}
+		var paths []string
+		for _, path := range strings.Split(string(output), "\x00") {
+			if path == "" || strings.HasSuffix(path, "_test.go") || excludedDurableSourcePath(path) {
+				continue
+			}
+			paths = append(paths, filepath.Join(root, filepath.FromSlash(path)))
+		}
+		return paths, nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if path != root && excludedDurableSourcePath(entry.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	return paths, err
+}
+
+func excludedDurableSourcePath(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		switch part {
+		case "node_modules", "testdata", ".git", "sdk", "vendor":
+			return true
+		}
+	}
+	return false
+}
+
+func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := exec.Command("git", "init", "-q", root).Run(); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(root, "tracked.go")
+	if err := os.WriteFile(tracked, []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-C", root, "add", "tracked.go").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "untracked.go"), []byte("not valid Go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := durableGoSourcePaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || paths[0] != tracked {
+		t.Fatalf("durable source audit paths = %v, want only tracked source %s", paths, tracked)
+	}
+}
+
+func TestDurableGoSourcePathsWalkSourceArchivesWithoutGit(t *testing.T) {
+	root := t.TempDir()
+	for path, contents := range map[string]string{
+		"nested/source.go": "package fixture\n",
+		"sdk/generated.go": "package generated\n",
+	} {
+		fullPath := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths, err := durableGoSourcePaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "nested", "source.go")
+	if len(paths) != 1 || paths[0] != want {
+		t.Fatalf("source archive paths = %v, want %s", paths, want)
 	}
 }
 
