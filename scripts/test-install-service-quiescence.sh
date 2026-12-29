@@ -103,4 +103,20 @@ assert test "${states[panel]}" = inactive
 assert test "${states[worker]}" = inactive
 assert test "${states[broker]}" = inactive
 
+install_source=$(<"$repo_root/install.sh")
+quiesce_line=$(grep -nF 'install_stop_services_quiescent stepanel.service stepanel-worker.service stepanel-root-broker.service' \
+  "$repo_root/install.sh" | head -n 1 | cut -d: -f1)
+snapshot_line=$(grep -nF 'control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"' \
+  "$repo_root/install.sh" | head -n 1 | cut -d: -f1)
+[[ -n $quiesce_line && -n $snapshot_line && $quiesce_line -lt $snapshot_line ]] || {
+  echo 'installer must verify all StePanel services stopped before snapshotting SQLite' >&2
+  exit 1
+}
+for service in stepanel.service stepanel-worker.service stepanel-root-broker.service; do
+  [[ $install_source == *"install_service_is_active_or_starting $service"* ]] || {
+    echo "installer does not capture transitional state for $service" >&2
+    exit 1
+  }
+done
+
 echo 'PASS: activating services count as live, stop failures propagate, and database snapshots require inactive zero-PID services'
