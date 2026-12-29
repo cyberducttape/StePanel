@@ -138,6 +138,8 @@ done
 . "$ROOT_DIR/deploy/lib/install-optional-stacks.sh"
 # shellcheck source=deploy/lib/install-rollback.sh
 . "$ROOT_DIR/deploy/lib/install-rollback.sh"
+# shellcheck source=deploy/lib/install-service-activation.sh
+. "$ROOT_DIR/deploy/lib/install-service-activation.sh"
 
 # Serialize authoritative state discovery and guided secret generation across
 # separate source checkouts. Plain host-plan previews stay read-only; guided
@@ -2148,16 +2150,13 @@ if (( root_broker_ready != 1 )); then
   journalctl -u stepanel-root-broker.service --no-pager -n 40 >&2 || true
   exit 1
 fi
-systemctl enable --now stepanel.service stepanel-worker.service
+install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"
 # Application port routing (stepanel-appctl ports-sync) at every boot.
 systemctl enable --now stepanel-app-ports.service
 install_journal_record activation complete partial "core web, database, PHP-FPM, broker, panel and worker activation attempted; prior service state is restored on handled failure"
 install_journal_record verification started partial "waiting for the installed panel readiness endpoint"
 health_ready=0
-for _ in {1..120}; do
-  if curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null; then health_ready=1; break; fi
-  sleep 1
-done
+install_service_activation_wait_ready 120 && health_ready=1
 if (( health_ready != 1 )); then
   echo 'StePanel failed its post-install health check.' >&2
   # /readyz hides failure details from the network, so name each failing
