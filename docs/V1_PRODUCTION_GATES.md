@@ -27,20 +27,21 @@ until those gates and the unexplained Apache exit under capacity are resolved.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 13:41 UTC, main is `28faa304` (PR #203). PR #203 merged
-after all CI, race, UI, CodeQL, documentation, and review checks passed and
-all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption scenarios
-passed in run [52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
-PR #202 is open at `c8734718`. Its CodeQL check passed; CI, race, UI, and
-documentation checks are queued. Fresh exact-source runs were dispatched for
-the six-host install matrix (52532628402), N-1 upgrade matrix (52532694488),
-ext4 and XFS quota installs (52532646866, 52532652165), and 500-site Caddy
-and Apache capacity profiles (52532572956, 52532587086). These runs are
-pending or queued and provide no results yet. Focused local Apache and Caddy
-regressions pass, including the Apache delayed-exit-at-eight-polls scenario
-and injected Caddy mount-inspection failures. Production remains **NO-GO**
-until the exact-source host and capacity gates complete and all other P0
-gates close.
+As of 2026-12-29 13:44 UTC, main is `28faa304` (PR #203). PR #203 merged
+after its normal CI, race, UI, CodeQL, documentation, and review checks passed,
+and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption scenarios
+passed in [run 52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
+PR #202 is open at `d486c939`, which merges the PR #203 installer changes into
+the Caddy-route branch. Its CodeQL check passed on the preceding Caddy-only
+commit; current CI, race, UI, and documentation checks are queued for the
+combined head. Exact-source runs on `d486c939` are pending or queued: six-host
+installation 52533416717; N-1 upgrade 52533415516; ext4/XFS quota
+52533415685/52533415602; and 500-site Apache/Caddy capacity
+52533415532/52533415525. These runs have no results yet. Focused local Apache
+and Caddy regressions pass, including the Apache delayed-exit-at-eight-polls
+scenario and injected Caddy mount-inspection failures. Production remains
+**NO-GO** until those installed-host and capacity gates complete and the
+unexplained Apache exit is resolved.
 
 The latest 500-site Apache KVM failure
 [52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
