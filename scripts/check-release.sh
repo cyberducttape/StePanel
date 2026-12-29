@@ -163,8 +163,9 @@ if ! grep -Fq 'systemctl start --no-block stepanel.service stepanel-worker.servi
   exit 1
 fi
 if ! grep -Fq 'install -d -m 0755 "$APP_DIR"' install.sh ||
-   ! grep -Fq 'install_preflight_appctl_task_inventory /usr/local/sbin/stepanel-appctl "$ROOT_DIR/deploy/integrations/stepanel-appctl"' install.sh ||
-   ! grep -Fq 'does not match this installer' deploy/lib/install-appctl-preflight.sh; then
+   ! grep -Fq 'install_preflight_appctl_task_inventory \' install.sh ||
+   ! grep -Fq '  "$ROOT_DIR/deploy/integrations/stepanel-appctl"' install.sh ||
+   ! grep -Fq 'does not match the installer candidate' deploy/lib/install-appctl-preflight.sh; then
   echo "installer rollback must preserve panel WorkingDirectory access, and the app helper preflight must verify the exact published helper" >&2
   exit 1
 fi
