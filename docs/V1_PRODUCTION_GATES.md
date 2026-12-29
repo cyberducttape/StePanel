@@ -14,17 +14,26 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 03:43 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
-crash-safe scheduled-task publication and verified timer disable/recovery;
-PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
-activation reconciliation; PR #198 fixed installer preflight ordering; and
-PR #199 fixed Python rollback recovery after systemd's start limit, passing
-required CI, sharded race, UI, analysis, and CodeQL checks. PR #201
-(`2168ffcc`) added per-route phase-latency reporting, passed required checks,
-and merged. PR #200 remains open with auto-merge enabled. Its current head
-contains the Apache `RestartUSec` normalization fix described below; required
-checks for the preceding head were cancelled when this fix was pushed, and
-checks for the current head must pass before merge.
+As of 2026-12-29 12:41 UTC, `main` is `2d9003e4` (PR #204). PRs #190, #191,
+#195, #198, #199, #200, #201, and #204 are merged. PR #203's Go CI, race,
+analysis, UI, documentation, CodeQL, and CodeRabbit checks passed on its
+current source-equivalent head; its fresh installed-host and N-1 runs are
+still pending. PR #202 is still open. Its current CI, race, documentation,
+CodeQL, and CodeRabbit checks have not yet completed after the latest
+diagnostic/test follow-up, and the previous `CHANGES_REQUESTED` review is on
+an older commit. Neither PR is merged.
+
+The latest available 500-site Apache KVM profile [52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
+failed on source `358114444040a42d00e1221256a2373b87fc3803` while applying the
+first heavy-backup site's route, before the measured workload. The report
+records Apache's clean MainPID exit two seconds after `SIGUSR1`, the API's
+correct retryable 503, and successful rollback of the prior route and service.
+The collected evidence does not explain why Apache exited. The failure and
+limitations are recorded in
+[`2026-12-29-apache-capacity-clean-exit-3581144440.md`](./lab-results/2026-12-29-apache-capacity-clean-exit-3581144440.md).
+The exact-source install, N-1, quota, and current Caddy/Apache capacity runs
+remain pending; this failed older-source capacity run is not a result for the
+current PR head.
 
 The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
 N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
