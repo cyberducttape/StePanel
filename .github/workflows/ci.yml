@@ -43,7 +43,8 @@ jobs:
       - name: Shell syntax checks
         run: bash -n install.sh deploy/lib/*.sh deploy/integrations/*
       - name: ShellCheck changed privileged and lab helpers
-        run: shellcheck -S warning -x -P SCRIPTDIR deploy/integrations/stepanel-filectl deploy/integrations/stepanel-userctl deploy/integrations/stepanel-appctl deploy/lib/install-apache-selinux.sh deploy/lib/install-appctl-preflight.sh deploy/lab/install-smoke.sh deploy/lab/userctl-interruption-smoke.sh scripts/test-apache-reload-liveness.sh scripts/test-install-apache-selinux-labels.sh scripts/test-task-apply-publication-order.sh scripts/test-task-disable-failures.sh scripts/test-install-appctl-preflight.sh scripts/test-upgrade-scheduled-backup.sh scripts/test-upgrade-login-diagnostics.sh deploy/lab/apache-restart-policy-smoke.sh
+        run: shellcheck -S warning -x -P SCRIPTDIR deploy/integrations/stepanel-filectl deploy/integrations/stepanel-userctl deploy/integrations/stepanel-appctl deploy/lib/install-apache-selinux.sh deploy/lib/install-appctl-preflight.sh deploy/lab/install-smoke.sh deploy/lab/userctl-interruption-smoke.sh scripts/test-apache-reload-liveness.sh scripts/test-caddy-view-namespace-policy.sh scripts/test-caddy-stopped-migration-and-cleanup.sh scripts/test-install-apache-selinux-labels.sh scripts/test-task-apply-publication-order.sh scripts/test-task-disable-failures.sh scripts/test-install-appctl-preflight.sh scripts/test-upgrade-scheduled-backup.sh scripts/test-upgrade-login-diagnostics.sh deploy/lab/apache-restart-policy-smoke.sh
+      - run: shellcheck -S warning scripts/test-caddy-mount-lifecycle-failures.sh
 
   race:
     name: Race tests (sharded)

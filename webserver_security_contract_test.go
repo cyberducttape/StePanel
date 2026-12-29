@@ -57,8 +57,12 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`Where=%s`,
 		`Options=bind`,
 		`ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s`,
-		`RequiredBy=caddy.service`,
-		`WantedBy=multi-user.target`,
+		`[Install]\nWantedBy=multi-user.target\n`,
+		`systemctl add-requires caddy.service "$unit"`,
+		`caddy.service.requires`,
+		`prepare_managed_mount_policy`,
+		`ensure_managed_mount_policy`,
+		`verify_caddy_view_visible`,
 		`NoNewPrivileges=yes`,
 		`CapabilityBoundingSet=CAP_SYS_ADMIN`,
 		`RestrictNamespaces=yes`,
@@ -79,9 +83,6 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`systemctl disable "$unit"`,
 		`systemctl disable "$flags_unit"`,
 		`systemctl daemon-reload`,
-		`view_mount_changed=1`,
-		`systemctl restart "$service"`,
-		`if (( view_mount_changed )); then`,
 		`systemctl reload "$service"`,
 		`find -P "$public_root" -xdev -path "$public_root/node_modules" -prune -o -type l`,
 		`^/(.*/)?(node_modules(/.*)?|`,
@@ -102,11 +103,10 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 			t.Fatalf("Caddy helper is missing protection %q", required)
 		}
 	}
-	// Caddy Requires= each view's policy unit, so restarting that unit also
-	// restarts Caddy; a second restart moments later can interrupt a
-	// certificate write and leave Caddy unable to start.
+	// Caddy receives host mount changes, so each site's policy unit must not
+	// require a listener restart when that unit is stopped or updated.
 	if strings.Contains(source, `systemctl restart "$flags_unit"`) {
-		t.Fatal("Caddy helper must not restart a policy unit that Caddy requires")
+		t.Fatal("Caddy helper must not restart a per-site policy unit")
 	}
 	if strings.Contains(source, "write_fstab_target") || strings.Contains(source, "/etc/fstab is unavailable") {
 		t.Fatal("Caddy view creation must not depend on writing /etc/fstab")
@@ -359,9 +359,49 @@ func TestCaddyLegacyViewCleanupNeverRemovesMountedSiteDocumentRoot(t *testing.T)
 	}
 	cleanup := source[cleanupStart : cleanupStart+cleanupEnd]
 	if !strings.Contains(cleanup, `remove_mount_unit "$old"`) ||
-		!strings.Contains(cleanup, `if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]`) ||
-		!strings.Contains(cleanup, `rmdir "$old"`) {
+		!strings.Contains(cleanup, `mounted=$(host_mount_target "$view") || return 1`) ||
+		!strings.Contains(cleanup, `if [[ $mounted != "$view" ]]; then`) ||
+		!strings.Contains(cleanup, `remove_empty_view_directory "$old" || return 1`) {
 		t.Fatal("Caddy legacy cleanup must only remove the detached mountpoint, never a source document root under the stable parent view")
+	}
+	if strings.Contains(cleanup, `remove_empty_view_directory "$view"`) {
+		t.Fatal("Caddy legacy cleanup must never remove the stable parent that exposes the customer document root")
+	}
+	if !strings.Contains(source, `[[ ! -e $path && ! -L $path ]] && return 0`) ||
+		!strings.Contains(source, `Caddy view path is not empty or could not be removed`) {
+		t.Fatal("Caddy cleanup must accept absent paths but report unsafe or unremovable residual directories")
+	}
+}
+
+func TestCaddyStoppedMigrationDefersNamespaceCheckUntilAfterStartup(t *testing.T) {
+	helper := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
+	installer := string(mustReadTestFile(t, "install.sh"))
+	for _, contract := range []string{
+		"caddy_service_runtime_state() {",
+		"--property=LoadState",
+		"verify_migrated_view() {",
+		"activate_migrated_routes() {",
+		"[[ $allow_stopped == 1 ]]",
+		"verify_managed_views() {",
+		"if [[ $action == verify-views ]]; then",
+	} {
+		if !strings.Contains(helper, contract) {
+			t.Errorf("Caddy migration lifecycle contract is missing %q", contract)
+		}
+	}
+	migrate := strings.Index(installer, `migrate-legacy --defer-stopped`)
+	if migrate < 0 {
+		t.Fatal("installer must explicitly defer namespace verification for a confirmed stopped Caddy service")
+	}
+	restart := strings.Index(installer[migrate:], `systemctl restart caddy`)
+	verify := strings.Index(installer[migrate:], `verify-views`)
+	if restart < 0 || verify < 0 || verify < restart {
+		t.Fatal("installer must defer inactive-service migration, restart Caddy, then verify all live views")
+	}
+	if !strings.Contains(helper, `remove_legacy_view "$site" || return 1`) ||
+		!strings.Contains(helper, `stop_managed_mount "$view" || return 1`) ||
+		!strings.Contains(helper, `start_managed_mount "$view" "$site_home" || return 1`) {
+		t.Fatal("Caddy view reconciliation must propagate cleanup, stop, and start failures")
 	}
 }
 
@@ -376,25 +416,59 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		t.Fatal("Caddy route deletion branch is unterminated")
 	}
 	deletion := source[deleteStart : deleteStart+deleteEnd]
-	removeRoute := strings.Index(deletion, `rm -f "$path"`)
-	activate := strings.Index(deletion, `! validate_and_activate_caddy_after_route_delete "$view_was_mounted"`)
-	removeView := strings.Index(deletion, `if ! remove_view "$site"; then`)
+	removeRoute := strings.Index(deletion, `rm -f -- "$path"`)
+	activate := strings.Index(deletion, `! validate_and_activate_caddy_after_route_delete`)
+	removeView := strings.Index(deletion, `remove_view "$site"`)
 	if removeRoute < 0 || activate < 0 || removeView < 0 || removeRoute > activate || activate > removeView {
-		t.Fatal("Caddy must remove and activate the route while its document-root view is mounted")
+		t.Fatal("Caddy must remove and activate the route before removing a per-site document-root view")
+	}
+	if !strings.Contains(deletion, `if ! remove_view "$site"; then`) {
+		t.Fatal("Caddy must remove the per-site view only after route activation succeeds")
 	}
 	if !strings.Contains(source, `activate_caddy_after_route_delete() {
-  local view_was_mounted=$1
-  if (( view_was_mounted )); then
-    systemctl restart "$service"
-  else
-    systemctl reload "$service"
-  fi
+  systemctl reload "$service"
 }`) {
-		t.Fatal("route deletion must propagate only a failed restart or reload")
+		t.Fatal("routine route deletion must reload Caddy without restarting unrelated websites")
 	}
-	if !strings.Contains(deletion[removeView:], `mv -f "$backup" "$path"`) ||
-		!strings.Contains(deletion[removeView:], `ensure_view "$site" "$site_home"`) {
+	if strings.Contains(source, `systemctl restart "$service"`) ||
+		strings.Contains(source, `/var/www/.stepanel-caddy-home`) {
+		t.Fatal("route provisioning must preserve the running Caddy process and per-site filesystem isolation")
+	}
+	if !strings.Contains(source, `verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1`) {
+		t.Fatal("Caddy must verify the isolated mount through its live process namespace before route publication")
+	}
+	if !strings.Contains(source, `attach_caddy_view "$pid" "$start_time" "$source" "$view"`) ||
+		!strings.Contains(source, `/usr/local/sbin/stepanel-root caddy-view-attach`) {
+		t.Fatal("Caddy must attach a verified source with the root broker's mount namespace helper")
+	}
+	if !strings.Contains(source, `detach_caddy_view "$view" "$view" || return 1`) {
+		t.Fatal("Caddy must detach only its verified live namespace view before removing the host mount")
+	}
+	if !strings.Contains(source, `nsenter --target "$pid" --mount -- mount -o remount,bind,nosymfollow "$view"`) ||
+		!strings.Contains(source, `nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS`) {
+		t.Fatal("Caddy must apply and verify nosymfollow inside the live service mount namespace")
+	}
+	if strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
+		!strings.Contains(source, `systemctl add-requires caddy.service "$unit"`) ||
+		!strings.Contains(source, `unrequire_caddy_unit "$flags_unit"`) {
+		t.Fatal("Caddy must require each view policy and remove that dependency before per-site cleanup")
+	}
+	if !strings.Contains(deletion[removeView:], `restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home"`) {
 		t.Fatal("failed Caddy view cleanup must restore the route and its protected view")
+	}
+	rollbackStart := strings.Index(source, "restore_caddy_route_after_failed_delete() {")
+	if rollbackStart < 0 {
+		t.Fatal("Caddy route delete rollback helper is missing")
+	}
+	rollbackEnd := strings.Index(source[rollbackStart:], "\n}\n")
+	if rollbackEnd < 0 {
+		t.Fatal("Caddy route delete rollback helper is unterminated")
+	}
+	rollback := source[rollbackStart : rollbackStart+rollbackEnd]
+	if !strings.Contains(rollback, `mv -fT -- "$backup" "$path"`) ||
+		!strings.Contains(rollback, `ensure_view "$site" "$site_home"`) ||
+		!strings.Contains(rollback, `verify_caddy_view_visible "$view" "$site_home"`) {
+		t.Fatal("Caddy route delete rollback must atomically restore, verify, and reactivate the protected route")
 	}
 
 	cleanupStart := strings.Index(source, "remove_mount_unit() {")
@@ -407,10 +481,23 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	}
 	cleanup := source[cleanupStart : cleanupStart+cleanupEnd]
 	disable := strings.Index(cleanup, `systemctl disable "$flags_unit"`)
-	reload := strings.Index(cleanup, "reload_mount_units")
 	stop := strings.Index(cleanup, `stop_managed_mount "$target"`)
-	if disable < 0 || reload < 0 || stop < 0 || disable > reload || reload > stop {
-		t.Fatal("Caddy must remove and reload the RequiredBy edge before stopping its policy unit")
+	unrequire := strings.Index(cleanup, `unrequire_caddy_unit "$flags_unit"`)
+	reloadBeforeDisable := -1
+	reloadAfterDisable := -1
+	if unrequire >= 0 {
+		if relative := strings.Index(cleanup[unrequire:], "reload_mount_units"); relative >= 0 {
+			reloadBeforeDisable = unrequire + relative
+		}
+	}
+	if disable >= 0 {
+		if relative := strings.Index(cleanup[disable:], "reload_mount_units"); relative >= 0 {
+			reloadAfterDisable = disable + relative
+		}
+	}
+	if disable < 0 || reloadBeforeDisable < 0 || reloadAfterDisable < 0 || stop < 0 || unrequire < 0 ||
+		unrequire > reloadBeforeDisable || reloadBeforeDisable > disable || disable > reloadAfterDisable || reloadAfterDisable > stop {
+		t.Fatal("Caddy must remove and reload the required policy edge before stopping its policy unit")
 	}
 }
 
@@ -444,29 +531,25 @@ func mustReadTestFile(t *testing.T, path string) []byte {
 	return data
 }
 
-// A Caddy reload validates and keeps the running configuration when the new
-// one is rejected, so route changes skip a separate validation before a
-// reload. A restart would stop Caddy on an invalid configuration, so it must
-// always be validated first.
-func TestCaddyValidatesBeforeEveryRestart(t *testing.T) {
+// Routine route activation uses Caddy's graceful reload path, including when
+// a per-site view mount was just added or removed. It must not restart the
+// listener and interrupt unrelated sites.
+func TestCaddyRouteActivationUsesGracefulReload(t *testing.T) {
 	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
 	for _, function := range []string{
-		"validate_and_activate_caddy() {\n  if (( view_mount_changed )); then\n    caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1\n  fi\n  activate_caddy\n}",
-		"validate_and_activate_caddy_after_route_delete() {\n  local view_was_mounted=$1\n  if (( view_was_mounted )); then\n    caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1\n  fi\n  activate_caddy_after_route_delete \"$view_was_mounted\"\n}",
+		"activate_caddy() {\n  systemctl reload \"$service\"\n}",
+		"activate_caddy_after_route_delete() {\n  systemctl reload \"$service\"\n}",
 	} {
 		if !strings.Contains(source, function) {
-			t.Errorf("Caddy activation must validate before the restart path:\n%s", function)
+			t.Errorf("Caddy route activation must use the graceful reload path:\n%s", function)
 		}
 	}
-	// activate_caddy restarts exactly when view_mount_changed is set, and the
-	// delete variant exactly when the view was mounted; those are the
-	// conditions guarded above.
-	if !strings.Contains(source, "activate_caddy() {\n  if (( view_mount_changed )); then\n    systemctl restart \"$service\"") {
-		t.Error("activate_caddy must restart only when the view mount changed")
+	if strings.Contains(source, `systemctl restart "$service"`) {
+		t.Error("routine Caddy route activation must not restart the shared service")
 	}
-	for _, unguarded := range []string{"|| ! activate_caddy; then", "! activate_caddy_after_route_delete \"$view_was_mounted\"; then"} {
+	for _, unguarded := range []string{"|| ! activate_caddy; then", "! activate_caddy_after_route_delete; then"} {
 		if strings.Contains(source, unguarded) {
-			t.Errorf("route changes must activate through the validating wrappers, found %q", unguarded)
+			t.Errorf("route changes must use the checked activation wrapper, found %q", unguarded)
 		}
 	}
 }
