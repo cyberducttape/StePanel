@@ -355,6 +355,18 @@ disable_task_timer() {
       echo "absent scheduled task timer $timer has an unexpected loaded systemd identity" >&2
       return 1
     fi
+    # systemctl is-enabled on a unit that systemd has fully unloaded may
+    # return exit 1 with a localized "Failed to get unit file state" message
+    # instead of the token "not-found". The checked LoadState/ActiveState/
+    # FragmentPath snapshot above is authoritative for this absent-unit case.
+    # Do not turn that expected CLI wording into an installation failure.
+    if [[ $load_state == not-found && $active_state == inactive ]]; then
+      rm -f -- "$task_root/$2.disable-pending" && sync -- "$task_root" || {
+        echo "timer $timer is absent, but its pending journal could not be cleared" >&2
+        return 1
+      }
+      return 0
+    fi
     enabled_state=$(systemctl is-enabled "$timer" 2>&1) && rc=0 || rc=$?
     if (( rc == 0 )) || [[ $enabled_state != disabled && $enabled_state != not-found ]]; then
       printf 'absent scheduled task timer %s is not confirmed disabled (state: %s, status: %s)\n' "$timer" "$enabled_state" "$rc" >&2
