@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 
-sed -n '/^task_state_dir() {$/,/^}$/p; /^task_systemd_property() {$/,/^}$/p; /^task_stop_verified_unit() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
+sed -n '/^task_state_dir() {$/,/^}$/p; /^task_systemd_property() {$/,/^}$/p; /^task_stop_verified_unit() {$/,/^}$/p; /^task_stop_timer_and_service() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
   "$root/deploy/integrations/stepanel-appctl" > "$tmp/functions.sh"
 # shellcheck disable=SC1091
 source "$tmp/functions.sh"
@@ -231,6 +231,24 @@ fi
 [[ $mock_active_state == failed ]] || fail 'failed-state reset error changed the fixture state'
 pass 'task deletion preserves artifacts when failed-state reset fails'
 reset_failed_rc=0
+
+(
+  timer_active=1
+  stop_order=()
+  task_stop_verified_unit() {
+    stop_order+=("$1")
+    if [[ $1 == *.timer ]]; then
+      timer_active=0
+      return 0
+    fi
+    [[ $timer_active == 0 ]] || return 1
+    return 0
+  }
+  task_stop_timer_and_service ci job || fail 'timer-first task shutdown failed'
+  [[ ${stop_order[*]} == 'stepanel-task-ci-job.timer stepanel-task-ci-job.service' ]] ||
+    fail "task units were stopped in the wrong order: ${stop_order[*]}"
+) || fail 'scheduled task service was not protected from timer reactivation'
+pass 'task deletion stops the timer before the service to prevent expiry races'
 
 mock_fragment_path="$task_systemd_unit_dir/stepanel-task-other-job.service"
 mock_description='StePanel scheduled task other/job'

@@ -302,6 +302,17 @@ task_stop_verified_unit() {
     return 1
   }
 }
+task_stop_timer_and_service() {
+  local site=$1 name=$2
+  local timer="stepanel-task-${site}-${name}.timer"
+  local unit="stepanel-task-${site}-${name}.service"
+
+  # Prevent a timer expiry from starting the service after deletion has
+  # verified that service stopped. A queued activation is then caught by the
+  # service stop and its post-stop state check.
+  task_stop_verified_unit "$timer" "StePanel scheduled task timer $site/$name" || return 1
+  task_stop_verified_unit "$unit" "StePanel scheduled task $site/$name"
+}
 disable_task_timer() {
   local timer active_state enabled_state rc task_root unit_description snapshot load_state fragment_path
   timer="stepanel-task-$1-$2.timer"
@@ -2171,8 +2182,7 @@ EOF
       echo "task $name belongs to another site" >&2; exit 1
     fi
     task_root=$(task_state_dir "$site")
-    if ! task_stop_verified_unit "$unit" "StePanel scheduled task $site/$name" ||
-       ! task_stop_verified_unit "$timer" "StePanel scheduled task timer $site/$name"; then
+    if ! task_stop_timer_and_service "$site" "$name"; then
       exit 1
     fi
     if [[ -e /etc/systemd/system/$unit ]]; then
