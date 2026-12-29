@@ -214,6 +214,26 @@ def log(message):
     print(f"[capacity {time.strftime('%H:%M:%S')}] {message}", file=sys.stderr, flush=True)
 
 
+def caddy_service_identity():
+    """Return Caddy's PID and invocation ID to detect every service restart."""
+    result = subprocess.run(
+        ["systemctl", "show", "caddy.service", "--property=MainPID",
+         "--property=InvocationID", "--value"],
+        capture_output=True, text=True, timeout=5)
+    if result.returncode != 0:
+        raise SystemExit(f"could not inspect Caddy service identity: {result.stderr.strip()}")
+    values = result.stdout.splitlines()
+    if len(values) != 2 or not values[1].strip():
+        raise SystemExit(f"Caddy returned an incomplete service identity: {result.stdout!r}")
+    try:
+        pid = int(values[0].strip())
+    except ValueError as error:
+        raise SystemExit(f"Caddy returned an invalid MainPID: {result.stdout!r}") from error
+    if pid <= 0:
+        raise SystemExit("Caddy is not running while route provisioning is active")
+    return pid, values[1].strip()
+
+
 def totp(secret):
     secret = secret.strip().upper()
     secret += "=" * ((8 - len(secret) % 8) % 8)
@@ -1264,6 +1284,11 @@ def main():
         raise SystemExit(f"representative database-backed PHP check failed before scale-out: root={static_docroot!r}, probe={database_probe_path!r}, HTTP {database_status} {database_detail[:500]}")
     log(f"representative PHP/database write-read passed ({database_engine}) before scale-out")
 
+    # Creating the first modern site may establish the shared Caddy home view.
+    # After that one-time setup, ordinary account and route changes must not
+    # restart the shared listener and interrupt unrelated websites.
+    caddy_identity_before_scale = caddy_service_identity() if WEB_SERVER == "caddy" else None
+
     boundary_site = f"cap-{SITES - 1:03d}"
     boundary_docroot = static_docroot if boundary_site == "cap-000" else None
     for index in range(1, SITES):
@@ -1273,6 +1298,8 @@ def main():
         if name == boundary_site:
             boundary_docroot = document_root
         domains.append(domain)
+        if caddy_identity_before_scale is not None and caddy_service_identity() != caddy_identity_before_scale:
+            raise SystemExit(f"Caddy restarted while provisioning unrelated route {domain}")
         if (index + 1) % 25 == 0:
             log(f"created {index + 1}/{SITES} sites")
     heavy = []
@@ -1292,6 +1319,8 @@ def main():
     for count, (name, domain) in enumerate(aliases, 1):
         add_route(panel, name, domain, route_metrics)
         domains.append(domain)
+        if caddy_identity_before_scale is not None and caddy_service_identity() != caddy_identity_before_scale:
+            raise SystemExit(f"Caddy restarted while adding unrelated alias route {domain}")
         if count % 100 == 0:
             log(f"added {count}/{len(aliases)} alias domains")
     continuity_stop.set()

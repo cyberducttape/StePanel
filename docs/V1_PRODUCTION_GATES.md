@@ -104,6 +104,17 @@ regression covers `1s`, a composite `1s 250ms` value, and malformed input. The
 Apache lifecycle suite passes locally with the formatted value; hosted CI and
 installed-host confirmation are still pending.
 
+A small Caddy capacity run on PR #200's earlier source (`723f5dcb`, not current
+`main`) provisioned 25 sites and 100 domains, but 16 of 250 identity-checked
+requests to the already-established site failed during provisioning. Source
+tracing found that each new per-site bind mount forced `systemctl restart
+caddy`, briefly removing the shared listener. The route helper now uses one
+`nosymfollow` bind mount of the stable `/home` parent for modern accounts, so
+later home-directory additions are visible without restarting Caddy; the
+capacity profile also checks Caddy's MainPID throughout site and alias route
+provisioning. Exact-source KVM capacity validation is still required before
+this closes the availability gate.
+
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
 had a confirmed Ubuntu/Caddy failure: broker interruption left a valid,

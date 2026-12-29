@@ -11,7 +11,10 @@ command -v findmnt >/dev/null 2>&1 || { echo 'findmnt is required for Caddy file
 command -v systemd-escape >/dev/null 2>&1 || { echo 'systemd-escape is required for Caddy filesystem isolation' >&2; exit 1; }
 install -d -m 0755 -o root -g root "$root"
 view_root=/var/www/.stepanel-caddy-views
+home_view_root=/var/www/.stepanel-caddy-home
 install -d -m 0755 -o root -g root "$view_root"
+[[ ! -L $home_view_root ]] || { echo "refusing symbolic link at $home_view_root" >&2; exit 1; }
+install -d -m 0755 -o root -g root "$home_view_root"
 exec 9>/run/lock/stepanel-caddy.lock
 flock -x 9
 location_lib=/usr/local/lib/stepanel/site-location.sh
@@ -67,6 +70,21 @@ migrate_legacy_routes() {
       stepanel_site_location "$site" || { rollback_legacy_routes; rm -rf -- "$work"; return 1; }
       [[ $route_directory == "$site_directory" ]] || {
         echo "isolated Caddy route does not match the authoritative site location: $route" >&2
+        rollback_legacy_routes; rm -rf -- "$work"; return 1
+      }
+      ensure_legacy_caddy_read_access "$service" "$site_home" "$public_root" || {
+        rollback_legacy_routes; rm -rf -- "$work"; return 1
+      }
+      ensure_home_view || { rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+      (( view_mount_changed )) && changed=1
+      continue
+    fi
+    if [[ $route_root =~ ^/var/www/\.stepanel-caddy-home/([a-z0-9_-]{1,32})/([a-z0-9._-]+)$ ]]; then
+      site=${BASH_REMATCH[1]}
+      route_directory=${BASH_REMATCH[2]}
+      stepanel_site_location "$site" || { rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+      [[ $site_home == "/home/$site" && $route_directory == "$site_directory" ]] || {
+        echo "shared Caddy route does not match the authoritative site location: $route" >&2
         rollback_legacy_routes; rm -rf -- "$work"; return 1
       }
       ensure_legacy_caddy_read_access "$service" "$site_home" "$public_root" || {
@@ -537,6 +555,36 @@ ensure_view() {
   fi
 }
 
+# Modern StePanel accounts live directly beneath /home. Mount that stable
+# parent once, before Caddy's private filesystem namespace is refreshed. New
+# account directories then appear through the existing bind mount, so adding
+# another website does not require stopping the shared Caddy listener.
+ensure_home_view() {
+  local target=$home_view_root options mounted_identity source_identity
+  [[ -d /home && ! -L /home ]] || {
+    echo 'the configured StePanel home root /home is unavailable or unsafe' >&2
+    return 1
+  }
+  if [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) != "$target" ]]; then
+    start_managed_mount "$target" /home || return 1
+    view_mount_changed=1
+  else
+    mounted_identity=$(stat -Lc '%d:%i' -- "$target") || return 1
+    source_identity=$(stat -Lc '%d:%i' -- /home) || return 1
+    [[ $mounted_identity == "$source_identity" ]] || {
+      echo "shared Caddy home view $target is mounted from an unexpected source" >&2
+      return 1
+    }
+  fi
+  options=$(host_findmnt -no OPTIONS -T "$target" 2>/dev/null || true)
+  [[ ,$options, == *,nosymfollow,* ]] || {
+    echo "shared Caddy home view $target is missing nosymfollow (observed mount options: ${options:-unavailable})" >&2
+    systemctl show "$(mount_unit "$target")" -p ActiveState -p SubState -p Result -p What -p Where -p Options >&2 || true
+    journalctl -b -u "$(mount_unit "$target")" --no-pager -n 20 >&2 || true
+    return 1
+  }
+}
+
 if [[ $action == migrate-legacy ]]; then
   (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl migrate-legacy' >&2; exit 64; }
   migrate_legacy_routes
@@ -561,28 +609,41 @@ if [[ $action == delete ]]; then
   [[ -f $path ]] || { echo 'site route is not a regular file' >&2; exit 1; }
   [[ -z $expected || $(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$path") == "$expected" ]] || { echo 'site route serves another domain; refusing to delete it' >&2; exit 1; }
   configured_root=$(awk '$1 == "root" && $2 == "*" { print $3; exit }' "$path")
-  [[ $configured_root =~ ^/var/www/\.stepanel-caddy-views/[a-z0-9_-]{1,32}/[a-z0-9._-]+$ ]] || { echo 'managed route does not use an isolated Caddy view' >&2; exit 1; }
-  site=${configured_root#"$view_root/"}; site=${site%%/*}
+  [[ $configured_root =~ ^/var/www/\.stepanel-caddy-(views|home)/[a-z0-9_-]{1,32}/[a-z0-9._-]+$ ]] || { echo 'managed route does not use an isolated Caddy view' >&2; exit 1; }
+  route_uses_home_view=0
+  route_view_root=$view_root
+  if [[ $configured_root == "$home_view_root/"* ]]; then
+    route_uses_home_view=1
+    route_view_root=$home_view_root
+  fi
+  site=${configured_root#"$route_view_root/"}; site=${site%%/*}
   stepanel_site_location "$site" || exit 1
-  view=$(view_path "$site")
-  [[ $configured_root == "$view/$site_directory" ]] || { echo 'managed route document root does not match the site location' >&2; exit 1; }
+  if (( route_uses_home_view )); then
+    view="$home_view_root/$site"
+    [[ $site_home == "/home/$site" && $configured_root == "$home_view_root/$site/$site_directory" ]] || { echo 'managed shared Caddy view does not match the site location' >&2; exit 1; }
+  else
+    view=$(view_path "$site")
+    [[ $configured_root == "$view/$site_directory" ]] || { echo 'managed route document root does not match the site location' >&2; exit 1; }
+  fi
   [[ -d $public_root && ! -L $public_root ]] || { echo 'site document root is unavailable or unsafe' >&2; exit 1; }
   backup=$(mktemp)
   trap 'rm -f "$backup"' EXIT
   view_was_mounted=0
-  systemctl is-active --quiet "$(mount_unit "$view")" && view_was_mounted=1
+  if (( ! route_uses_home_view )); then
+    systemctl is-active --quiet "$(mount_unit "$view")" && view_was_mounted=1
+  fi
   cp -p "$path" "$backup"
   rm -f "$path"
   if ! validate_and_activate_caddy_after_route_delete "$view_was_mounted"; then
     mv -f "$backup" "$path"
-    ensure_view "$site" "$site_home" || true
+    if (( ! route_uses_home_view )); then ensure_view "$site" "$site_home" || true; fi
     if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
     exit 1
   fi
   # Keep the view mounted while Caddy validates and activates the config
   # without this route. Removing it first can make a reload fail while the
   # active configuration still references its document root.
-  if ! remove_view "$site"; then
+  if (( ! route_uses_home_view )) && ! remove_view "$site"; then
     mv -f "$backup" "$path"
     ensure_view "$site" "$site_home" || true
     if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
@@ -697,10 +758,21 @@ if [[ -e $existing_route ]]; then
 fi
 
 view_root_path=$(view_path "$site")
-document_root="$view_root_path/$site_directory"
 view_was_mounted=0
-systemctl is-active --quiet "$(mount_unit "$view_root_path")" && view_was_mounted=1
-ensure_view "$site" "$site_home" || { echo 'could not establish a nosymfollow Caddy view' >&2; exit 1; }
+if [[ -f $existing_route && ! -L $existing_route ]]; then
+  previous_root=$(awk '$1 == "root" && $2 == "*" { print $3; exit }' "$existing_route")
+  if [[ $previous_root == "$view_root_path/"* ]]; then
+    systemctl is-active --quiet "$(mount_unit "$view_root_path")" && view_was_mounted=1
+  fi
+fi
+if [[ $site_home == "/home/$site" ]]; then
+  ensure_home_view || { echo 'could not establish the shared nosymfollow Caddy home view' >&2; exit 1; }
+  view_root_path=$home_view_root/$site
+else
+  systemctl is-active --quiet "$(mount_unit "$view_root_path")" && view_was_mounted=1
+  ensure_view "$site" "$site_home" || { echo 'could not establish a nosymfollow Caddy view' >&2; exit 1; }
+fi
+document_root="$view_root_path/$site_directory"
 
 name="site-${site}-${domain//./_}.caddy"
 path="$root/$name"

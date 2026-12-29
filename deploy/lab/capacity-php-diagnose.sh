@@ -17,7 +17,11 @@ else
 fi
 probe="$root/stepanel-capacity-db.php"
 site_directory=${root##*/}
-view_root="/var/www/.stepanel-caddy-views/$site/$site_directory"
+if [[ $root == "/home/$site/"* ]]; then
+  view_root="/var/www/.stepanel-caddy-home/$site/$site_directory"
+else
+  view_root="/var/www/.stepanel-caddy-views/$site/$site_directory"
+fi
 echo "Resolved site document root: $root"
 
 echo '=== SELinux runtime ==='

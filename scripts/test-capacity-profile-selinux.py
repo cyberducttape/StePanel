@@ -78,5 +78,42 @@ class CapacityProfileSELinuxTest(unittest.TestCase):
         self.assertTrue(CAPACITY.selinuxfs_is_mounted(str(path), str(self.mountinfo)))
 
 
+class CapacityProfileCaddyTest(unittest.TestCase):
+    @mock.patch.object(CAPACITY.subprocess, "run")
+    def test_caddy_identity_includes_pid_and_invocation_id(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = "1234\n0123456789abcdef0123456789abcdef\n"
+        self.assertEqual(
+            CAPACITY.caddy_service_identity(),
+            (1234, "0123456789abcdef0123456789abcdef"),
+        )
+        run.assert_called_once_with(
+            ["systemctl", "show", "caddy.service", "--property=MainPID",
+             "--property=InvocationID", "--value"],
+            capture_output=True, text=True, timeout=5,
+        )
+
+    @mock.patch.object(CAPACITY.subprocess, "run")
+    def test_caddy_identity_rejects_inactive_service(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = "0\n0123456789abcdef0123456789abcdef\n"
+        with self.assertRaisesRegex(SystemExit, "Caddy is not running"):
+            CAPACITY.caddy_service_identity()
+
+    @mock.patch.object(CAPACITY.subprocess, "run")
+    def test_caddy_identity_reports_systemd_failure(self, run):
+        run.return_value.returncode = 1
+        run.return_value.stderr = "Failed to connect to bus"
+        with self.assertRaisesRegex(SystemExit, "Failed to connect to bus"):
+            CAPACITY.caddy_service_identity()
+
+    @mock.patch.object(CAPACITY.subprocess, "run")
+    def test_caddy_identity_rejects_missing_invocation_id(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = "1234\n\n"
+        with self.assertRaisesRegex(SystemExit, "incomplete service identity"):
+            CAPACITY.caddy_service_identity()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -908,7 +908,11 @@ else
     caddy_status=$(caddy_https_status "$sensitive_path")
     [[ $caddy_status == 404 ]] || { echo "Caddy did not deny HTTPS access to $sensitive_path (HTTP $caddy_status)" >&2; exit 1; }
   done
-  view_root="/var/www/.stepanel-caddy-views/$site"
+  if [[ $site_home == "/home/$site" ]]; then
+    view_root="/var/www/.stepanel-caddy-home/$site"
+  else
+    view_root="/var/www/.stepanel-caddy-views/$site"
+  fi
   findmnt -no OPTIONS -T "$view_root" | tr ',' '\n' | grep -Fxq nosymfollow || { echo 'Caddy document root is not mounted with nosymfollow' >&2; exit 1; }
   caddy_activation_diagnostics() {
     local caddy_pid route_file
