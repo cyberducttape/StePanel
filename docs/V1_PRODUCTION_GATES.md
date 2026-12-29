@@ -1,8 +1,8 @@
-# StePanel v1.0.0 Production Readiness Gates
+# StePanel v0.9.0 Stable Release and Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
 **Last Updated:** 2026-12-29
-**Target:** Ready to run 100+ production WordPress/PHP customer sites  
+**Target:** Establish a stable v0.9.0 release; separately certify capacity toward 500 sites, 2,000 domains, and 100 hosting accounts.
 **Approach:** Complete existing architectural contracts, add robustness testing
 
 All release approval decisions must use this document. `PRODUCTION_READINESS.md`
