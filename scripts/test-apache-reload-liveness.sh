@@ -329,9 +329,12 @@ pass 'a unit stuck reloading fails closed with bounded diagnostics and no route 
 reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'
 state_set live_revision new
-state_set delayed_probe_stop 8
+# Six polls is later than the former fixed settling window. Keep the exit
+# inside the configured restart horizon so a route response cannot be treated
+# as durable before systemd observes Apache's clean exit.
+state_set delayed_probe_stop 6
 if apache_lifecycle_probe example.test new; then fail 'route response was accepted before a delayed Apache exit'; fi
-[[ $(state_get probe_calls) == 8 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
+[[ $(state_get probe_calls) == 6 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
 apache_lifecycle_recover || fail 'Apache did not recover for rollback after a delayed exit'
 state_set live_revision old
 apache_lifecycle_probe example.test old || fail 'the previous route did not remain available after recovery'
