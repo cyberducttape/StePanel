@@ -585,7 +585,11 @@ PY
     echo 'disabled-unit rollback left the replacement unit installed' >&2
     exit 1
   }
-  "$appctl" python-start "$site" "$site_user"
+  if ! python_start_output=$("$appctl" python-start "$site" "$site_user" 2>&1); then
+    printf 'python-start could not recover the previous release after an occupied-port rollback:\n%s\n' \
+      "$python_start_output" >&2
+    exit 1
+  fi
   [[ $(systemctl is-active "stepanel-app-$site-python.service") == active ]] || {
     echo 'previous Python release did not start after disabled-state rollback' >&2
     exit 1
