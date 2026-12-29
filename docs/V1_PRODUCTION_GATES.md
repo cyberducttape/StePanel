@@ -9,40 +9,44 @@ All release approval decisions must use this document. `PRODUCTION_READINESS.md`
 is a deployment-status summary; `archive/PRODUCTION_SCORECARD.md` (archived) and prior audits are
 historical and must not be treated as current approval.
 
-**Stabilization update (2026-12-29 14:10 UTC):** Main is `28faa304` (PR #203).
+**Stabilization update (2026-12-29 14:59 UTC):** Main is `28faa304` (PR #203).
 PR #203 merged after its normal CI, race, UI, CodeQL, documentation, and review
 checks passed, and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption
 scenarios passed in [run 52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
-PR #202 is open at `18513581`. It adds Caddy route isolation and rollback
+PR #202 is open at `c2c02d58` (latest product changes are at `18513581`; the
+newer commit updates rollback security contract tests). It adds Caddy route isolation and rollback
 verification. Review found that route-delete rollback used a `/tmp` snapshot
 and removed that snapshot on exit even when restore failed. It now stages and
 syncs the snapshot beside the route, retains it after incomplete rollback, and
 does not reload Caddy until the restored route and view are verified. The
-focused rollback contract and full local shell-contract suite pass. Required
-CI, race, UI, CodeQL, and documentation checks are queued. Exact-source install,
-N-1, ext4/XFS quota, and 500-site Apache/Caddy workflows are also queued or
-pending: 52537142598, 52537147034, 52537151934, 52537156538, 52537160849, and
-52537165654. They have no results yet. Production remains **NO-GO** until those
-gates and the unexplained Apache exit under capacity are resolved.
+focused rollback contract and full local shell-contract suite pass. The local
+Go tests, vet, and full race suite also pass. PR CI and docs checks are pending;
+CodeQL is queued. Exact-source six-host install (52537142598), N-1 upgrade
+(52537147034), and ext4 quota (52537151934) are pending/queued; XFS quota
+(52537156538) and 500-site Apache capacity (52537160849) are in progress;
+500-site Caddy capacity (52537165654) is queued. No new host result is
+available yet. Production remains **NO-GO** until those gates and the
+unexplained Apache exit under capacity are resolved.
 
 ## Current release status
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 14:10 UTC, main is `28faa304` (PR #203). PR #203 merged
+As of 2026-12-29 14:59 UTC, main is `28faa304` (PR #203). PR #203 merged
 after its normal CI, race, UI, CodeQL, documentation, and review checks passed,
 and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption scenarios
 passed in [run 52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
-PR #202 is open at `18513581` with the PR #203 installer changes included.
-Current CI, race, UI, CodeQL, and documentation checks are queued. Exact-source
-runs are queued or pending: six-host installation 52537142598; N-1 upgrade
-52537147034; ext4/XFS quota 52537151934/52537156538; and 500-site Apache/Caddy
-capacity 52537160849/52537165654. These runs have no results yet. Focused local
-Apache and Caddy regressions pass, including delayed Apache-exit recovery,
-Caddy mount-inspection failures, and Caddy apply/delete rollback failure
-injection. Production remains **NO-GO** until installed-host and capacity
-gates complete and the unexplained Apache exit is resolved.
+PR #202 is open at `c2c02d58` with the PR #203 installer changes included.
+Its CI and docs checks are pending and CodeQL is queued. Exact-source runs are
+queued or pending: six-host installation 52537142598; N-1 upgrade 52537147034;
+ext4 quota 52537151934; and 500-site Caddy capacity 52537165654. XFS quota
+52537156538 and 500-site Apache capacity 52537160849 are in progress. No
+finished result is available yet. Focused local Apache and Caddy regressions
+pass, including delayed Apache-exit recovery, Caddy mount-inspection failures,
+and Caddy apply/delete rollback failure injection. Production remains **NO-GO**
+until installed-host and capacity gates complete and the unexplained Apache
+exit is resolved.
 
 The latest 500-site Apache KVM failure
 [52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
