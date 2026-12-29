@@ -14,15 +14,15 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 03:30 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
+As of 2026-12-29 03:36 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
 activation reconciliation; PR #198 fixed installer preflight ordering; and
 PR #199 fixed Python rollback recovery after systemd's start limit, passing
 required CI, sharded race, UI, analysis, and CodeQL checks. PR #201
 (`2168ffcc`) added per-route phase-latency reporting, passed required checks,
-and merged. PR #200 is open at `bc15ca75` with auto-merge enabled; its required
-checks are pending.
+and merged. PR #200 is open at `a46d5499` with auto-merge enabled; its required
+checks have been queued since 03:32 UTC and no job had started as of 03:36 UTC.
 
 The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
 N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
@@ -30,10 +30,12 @@ ext4 quota [52441073723](https://github.com/cyberducttape/StePanel/actions/runs/
 XFS quota [52441076881](https://github.com/cyberducttape/StePanel/actions/runs/52441076881),
 small Caddy KVM [52441093992](https://github.com/cyberducttape/StePanel/actions/runs/52441093992),
 and 500-site Apache KVM [52441063874](https://github.com/cyberducttape/StePanel/actions/runs/52441063874)
-were dispatched at `bc15ca75`, which contains the appctl fix. The later PR
-head commits update this audit document only, so those guest runs exercise the
-same product code but do not contain the latest documentation bytes. PR
-required checks target the latest head. The prior small Apache KVM run
+were dispatched at `bc15ca75`, which contains the appctl fix. Later PR head
+commits update the audit document only, so those guest runs exercise the same
+product code but do not contain the latest documentation bytes. PR required
+checks target `a46d5499`. As of 03:36 UTC, all six host runs and PR checks were
+still queued, with no active workflow jobs; they provide no new test results.
+The prior small Apache KVM run
 [52433892357](https://github.com/cyberducttape/StePanel/actions/runs/52433892357)
 completed and reproduced the scheduled-task helper failure during install.
 Its VM log showed that the candidate and installed helper matched, then the
