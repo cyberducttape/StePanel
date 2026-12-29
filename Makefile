@@ -72,7 +72,7 @@ shell-contract-check:
 	bash scripts/test-install-journal.sh
 	bash scripts/test-install-apache-selinux-labels.sh
 	bash scripts/test-apache-reload-liveness.sh
-	bash -n deploy/integrations/stepanel-apache-lifecycle.sh deploy/integrations/stepanel-vhostctl deploy/integrations/stepanel-proxyctl deploy/integrations/stepanel-certbot
+	bash -n deploy/integrations/stepanel-apache-lifecycle.sh deploy/integrations/stepanel-apache-reload deploy/integrations/stepanel-vhostctl deploy/integrations/stepanel-proxyctl deploy/integrations/stepanel-certbot
 	bash scripts/test-upgrade-scheduled-backup.sh
 	bash scripts/test-task-apply-publication-order.sh
 	bash scripts/test-task-disable-failures.sh
