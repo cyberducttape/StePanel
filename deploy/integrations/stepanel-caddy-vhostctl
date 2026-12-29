@@ -331,6 +331,17 @@ mount_flags_unit_path() {
   printf '/etc/systemd/system/%s\n' "$(mount_flags_unit "$1")"
 }
 
+remove_legacy_caddy_required_by() {
+  local flags_unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" target expected
+  [[ ! -e $link && ! -L $link ]] && return 0
+  [[ -L $link ]] || { echo "refusing non-symlink Caddy dependency at $link" >&2; return 1; }
+  target=$(readlink -f -- "$link") || return 1
+  expected=$(readlink -f -- "/etc/systemd/system/$flags_unit") || return 1
+  [[ $target == "$expected" ]] || { echo "refusing unexpected Caddy dependency target at $link" >&2; return 1; }
+  rm -- "$link"
+  reload_mount_units
+}
+
 # ProtectSystem=strict gives the root broker a private mount namespace. The
 # systemd manager mounts these units in PID 1's host namespace, so validate
 # their presence and options against that namespace rather than the broker's.
@@ -432,17 +443,14 @@ remove_mount_unit() {
 
 start_managed_mount() {
   local target=$1 source=$2 unit flags_unit
+  unit=$(mount_unit "$target")
+  flags_unit=$(mount_flags_unit "$target")
   write_mount_unit "$target" "$source"
   write_mount_flags_unit "$target"
   reload_mount_units
-  unit=$(mount_unit "$target")
-  flags_unit=$(mount_flags_unit "$target")
   systemctl enable "$unit"
-  # Remove the historical RequiredBy=caddy.service symlink before enabling
-  # this version's weaker Wants relationship. disable does not stop the
-  # already-running policy or Caddy service.
-  systemctl disable "$flags_unit" >/dev/null || return 1
   systemctl enable "$flags_unit"
+  remove_legacy_caddy_required_by "$flags_unit" || return 1
   systemctl start "$unit"
   # A systemd service with ProtectHome/ProtectSystem uses a slave mount
   # namespace: host mount additions/removals propagate into the running Caddy

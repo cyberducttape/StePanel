@@ -57,8 +57,8 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`Where=%s`,
 		`Options=bind`,
 		`ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s`,
-		`RequiredBy=caddy.service`,
-		`WantedBy=multi-user.target`,
+		`WantedBy=multi-user.target caddy.service`,
+		`remove_legacy_caddy_required_by`,
 		`NoNewPrivileges=yes`,
 		`CapabilityBoundingSet=CAP_SYS_ADMIN`,
 		`RestrictNamespaces=yes`,
@@ -79,9 +79,6 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`systemctl disable "$unit"`,
 		`systemctl disable "$flags_unit"`,
 		`systemctl daemon-reload`,
-		`view_mount_changed=1`,
-		`systemctl restart "$service"`,
-		`if (( view_mount_changed )); then`,
 		`systemctl reload "$service"`,
 		`find -P "$public_root" -xdev -path "$public_root/node_modules" -prune -o -type l`,
 		`^/(.*/)?(node_modules(/.*)?|`,
@@ -102,11 +99,10 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 			t.Fatalf("Caddy helper is missing protection %q", required)
 		}
 	}
-	// Caddy Requires= each view's policy unit, so restarting that unit also
-	// restarts Caddy; a second restart moments later can interrupt a
-	// certificate write and leave Caddy unable to start.
+	// Caddy receives host mount changes, so each site's policy unit must not
+	// require a listener restart when that unit is stopped or updated.
 	if strings.Contains(source, `systemctl restart "$flags_unit"`) {
-		t.Fatal("Caddy helper must not restart a policy unit that Caddy requires")
+		t.Fatal("Caddy helper must not restart a per-site policy unit")
 	}
 	if strings.Contains(source, "write_fstab_target") || strings.Contains(source, "/etc/fstab is unavailable") {
 		t.Fatal("Caddy view creation must not depend on writing /etc/fstab")
@@ -450,29 +446,25 @@ func mustReadTestFile(t *testing.T, path string) []byte {
 	return data
 }
 
-// A Caddy reload validates and keeps the running configuration when the new
-// one is rejected, so route changes skip a separate validation before a
-// reload. A restart would stop Caddy on an invalid configuration, so it must
-// always be validated first.
-func TestCaddyValidatesBeforeEveryRestart(t *testing.T) {
+// Routine route activation uses Caddy's graceful reload path, including when
+// a per-site view mount was just added or removed. It must not restart the
+// listener and interrupt unrelated sites.
+func TestCaddyRouteActivationUsesGracefulReload(t *testing.T) {
 	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-caddy-vhostctl"))
 	for _, function := range []string{
-		"validate_and_activate_caddy() {\n  if (( view_mount_changed )); then\n    caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1\n  fi\n  activate_caddy\n}",
-		"validate_and_activate_caddy_after_route_delete() {\n  local view_was_mounted=$1\n  if (( view_was_mounted )); then\n    caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1\n  fi\n  activate_caddy_after_route_delete \"$view_was_mounted\"\n}",
+		"activate_caddy() {\n  systemctl reload \"$service\"\n}",
+		"activate_caddy_after_route_delete() {\n  systemctl reload \"$service\"\n}",
 	} {
 		if !strings.Contains(source, function) {
-			t.Errorf("Caddy activation must validate before the restart path:\n%s", function)
+			t.Errorf("Caddy route activation must use the graceful reload path:\n%s", function)
 		}
 	}
-	// activate_caddy restarts exactly when view_mount_changed is set, and the
-	// delete variant exactly when the view was mounted; those are the
-	// conditions guarded above.
-	if !strings.Contains(source, "activate_caddy() {\n  if (( view_mount_changed )); then\n    systemctl restart \"$service\"") {
-		t.Error("activate_caddy must restart only when the view mount changed")
+	if strings.Contains(source, `systemctl restart "$service"`) {
+		t.Error("routine Caddy route activation must not restart the shared service")
 	}
-	for _, unguarded := range []string{"|| ! activate_caddy; then", "! activate_caddy_after_route_delete \"$view_was_mounted\"; then"} {
+	for _, unguarded := range []string{"|| ! activate_caddy; then", "! activate_caddy_after_route_delete; then"} {
 		if strings.Contains(source, unguarded) {
-			t.Errorf("route changes must activate through the validating wrappers, found %q", unguarded)
+			t.Errorf("route changes must use the checked activation wrapper, found %q", unguarded)
 		}
 	}
 }
