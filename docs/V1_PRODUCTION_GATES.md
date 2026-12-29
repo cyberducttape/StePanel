@@ -50,6 +50,23 @@ confirmed provisioning scalability concern. Apache's clean MainPID exit under
 load also remains unexplained; see the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
+**Bulk route provisioning follow-up (2026-12-29):** PR #201 adds per-route
+preview/apply timing to the capacity report; no before/after batch result
+exists yet. Current Caddy route files are durable inputs under
+`/etc/caddy/stepanel.d`, and ordinary changes call `systemctl reload caddy`,
+which sends the assembled configuration through Caddy's admin API. The admin
+endpoint is already restricted to the root-only Unix socket
+`/run/caddy/stepanel-admin.sock`. A direct incremental API mutation would need
+to keep the persistent route files, Caddy's live JSON configuration, durable
+per-route outcomes, ownership checks, and rollback in sync. That transaction
+contract is not implemented, so changing to API patches would currently risk
+runtime/disk drift. The safe next implementation is a bounded same-site route
+batch with sorted site/route locks, one combined validation and activation,
+and per-route durable commit or recovery. Cross-site batching remains out of
+scope until the broker has equivalent multi-tenant fencing. Route batching and
+an exact-source 500-site result remain open; the historical 0.29 routes/s
+measurement is the only comparable baseline.
+
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
 found that a clean exit on route probe 8 could occur just after the prior
 seven-sample probe returned success. The follow-up now verifies the route and
