@@ -10,6 +10,20 @@ apache_lifecycle_snapshot() {
     --property=Result --no-pager
 }
 
+# A unit can briefly be deactivating both because an operator requested a
+# stop and because its main process exited during our operation. Preserve a
+# requested stop, but do not infer user intent from ActiveState alone. systemd
+# exposes the queued job type through list-jobs; a stop job is the authoritative
+# indication that the manager is carrying out an explicit stop transaction.
+apache_lifecycle_stop_job_pending() {
+  local jobs
+  jobs=$(LC_ALL=C systemctl list-jobs --no-legend --no-pager "$apache_service" 2>&1) || {
+    printf 'Could not inspect pending systemd jobs while Apache was deactivating: %s\n' "$jobs" >&2
+    return 1
+  }
+  awk -v unit="$apache_service" '$2 == unit && $3 == "stop" { found=1 } END { exit !found }' <<< "$jobs"
+}
+
 # /proc/uptime is monotonic and available in the Apache helper's service
 # environment. Route stability must cover the manager's configured restart
 # horizon, not merely a fixed count of fast successful HTTP requests.
@@ -143,8 +157,12 @@ apache_lifecycle_wait_reload_ack() {
     case $state in
       active|reloading) ;;
       deactivating)
-        apache_lifecycle_recovery_allowed=0
-        apache_lifecycle_diagnostics "Apache left service state $state before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts)"
+        if apache_lifecycle_stop_job_pending; then
+          apache_lifecycle_recovery_allowed=0
+          apache_lifecycle_diagnostics "Apache has an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts); preserving the requested stopped state"
+        else
+          apache_lifecycle_diagnostics "Apache entered deactivating without an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts)"
+        fi
         return 1
         ;;
       inactive|failed|activating) ;;
@@ -376,8 +394,12 @@ apache_lifecycle_reload() {
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
     if [[ $state == deactivating ]]; then
-      apache_lifecycle_recovery_allowed=0
-      echo 'Apache entered a stop transition during the StePanel operation; preserving the stopped state' >&2
+      if apache_lifecycle_stop_job_pending; then
+        apache_lifecycle_recovery_allowed=0
+        echo 'Apache has an explicit systemd stop job during the StePanel operation; preserving the requested stopped state' >&2
+      else
+        echo 'Apache entered deactivating without an explicit systemd stop job during the StePanel operation; rollback may recover the service' >&2
+      fi
       return 1
     fi
     if [[ $state == active && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then

@@ -40,6 +40,8 @@ systemctl() {
       stop_at_snapshot=$(state_get stop_at_snapshot)
       if (( stop_at_snapshot > 0 && snapshot_calls == stop_at_snapshot )); then
         shown_state=deactivating
+        state_set unit_state inactive
+        state_set unit_pid 0
       fi
       if (( reloading_from > 0 && snapshot_calls >= reloading_from &&
             snapshot_calls <= reloading_through )); then
@@ -52,6 +54,11 @@ systemctl() {
         "$shown_state" "$shown_substate" \
         "$(state_get unit_pid)" "$(state_get unit_restarts)" \
         "$(state_get unit_restart)" "$(state_get restart_usec)" "$(state_get unit_result)"
+      ;;
+    list-jobs)
+      if (( $(state_get stop_job_pending) )); then
+        printf '123 %s stop running\n' "$apache_service"
+      fi
       ;;
     kill)
       [[ $2 == --kill-whom=main && $3 == --signal=SIGUSR1 && $4 == "$apache_service" ]] || {
@@ -202,6 +209,7 @@ snapshot_calls=0
 reloading_from_snapshot=0
 reloading_through_snapshot=0
 stop_at_snapshot=0
+stop_job_pending=0
 probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
@@ -348,10 +356,19 @@ pass 'intentionally stopped Apache is left untouched'
 
 reset_case
 state_set stop_at_snapshot 2
+state_set stop_job_pending 1
 if apache_lifecycle_reload; then fail 'an intentional stop transition during the operation was accepted'; fi
 apache_lifecycle_recover || fail 'rollback rejected the intentional stop transition'
 [[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted Apache after observing an intentional stop transition'
 pass 'an observed intentional stop transition stays stopped through rollback'
+
+reset_case
+apache_lifecycle_recovery_allowed=1
+state_set stop_at_snapshot 2
+state_set stop_job_pending 0
+apache_lifecycle_reload || fail 'Apache did not recover after an unexpected deactivation'
+[[ $(state_get start_calls) == 1 && $(state_get unit_state) == active ]] || fail 'unexpected deactivation did not restore Apache availability'
+pass 'an unexpected deactivation without a systemd stop job is recovered and the new configuration is reloaded'
 
 reset_case
 state_set reload_stops 1
