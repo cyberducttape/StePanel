@@ -535,6 +535,11 @@ stop_managed_mount() {
   local target=$1 unit flags_unit
   unit=$(mount_unit "$target")
   flags_unit=$(mount_flags_unit "$target")
+  # Caddy Requires each active view policy. Detach this dependency and reload
+  # the manager before stopping or replacing the per-site policy; otherwise
+  # systemd would stop the shared listener with the required unit.
+  unrequire_caddy_unit "$flags_unit" || return 1
+  reload_mount_units || return 1
   if systemctl is-active --quiet "$flags_unit"; then
     systemctl stop "$flags_unit"
   fi

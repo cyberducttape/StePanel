@@ -4,7 +4,8 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-sed -n '/^start_managed_mount() {/,/^}/p' \
+sed -n -e '/^start_managed_mount() {/,/^}/p' \
+  -e '/^stop_managed_mount() {/,/^}/p' \
   "$repo_root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/start.sh"
 [[ -s $work/start.sh ]] || { echo 'could not extract Caddy mount activation' >&2; exit 1; }
 # shellcheck disable=SC1091
@@ -13,6 +14,7 @@ sed -n '/^start_managed_mount() {/,/^}/p' \
 failure=
 flags_active=0
 host_mount_visible=1
+mount_active=0
 calls=()
 
 mount_unit() { printf 'stepanel-test.mount\n'; }
@@ -21,6 +23,7 @@ write_mount_unit() { calls+=(write-mount); [[ $failure != write-mount ]]; }
 write_mount_flags_unit() { calls+=(write-policy); [[ $failure != write-policy ]]; }
 reload_mount_units() { calls+=(daemon-reload); [[ $failure != daemon-reload ]]; }
 require_caddy_unit() { calls+=(require-caddy-policy); [[ $failure != require-caddy-policy ]]; }
+unrequire_caddy_unit() { calls+=(unrequire-caddy-policy); [[ $failure != unrequire-caddy-policy ]]; }
 host_findmnt() {
   [[ $1 == -no && $2 == TARGET && $3 == -T ]] || return 97
   (( host_mount_visible )) || return 1
@@ -32,6 +35,9 @@ systemctl() {
     'enable stepanel-test.mount') [[ $failure != enable-mount ]] ;;
     'enable stepanel-test-nosymfollow.service') [[ $failure != enable-policy ]] ;;
     'start stepanel-test.mount') [[ $failure != start-mount ]] ;;
+    'stop stepanel-test.mount') calls+=(stop-mount); mount_active=0 ;;
+    'stop stepanel-test-nosymfollow.service') calls+=(stop-policy); flags_active=0 ;;
+    'is-active --quiet stepanel-test.mount') (( mount_active )) ;;
     'is-active --quiet stepanel-test-nosymfollow.service') (( flags_active )) ;;
     'reload stepanel-test-nosymfollow.service') [[ $failure != reload-policy ]] ;;
     'start stepanel-test-nosymfollow.service') [[ $failure != start-policy ]] ;;
@@ -99,6 +105,44 @@ start_managed_mount /view /home/site
 [[ " ${calls[*]} " == *' start stepanel-test.mount '* &&
    " ${calls[*]} " == *' reload stepanel-test-nosymfollow.service '* ]] || {
   echo 'successful mount activation skipped a required lifecycle operation' >&2
+  exit 1
+}
+
+failure=
+flags_active=1
+mount_active=1
+host_mount_visible=0
+calls=()
+stop_managed_mount /view
+unrequire_index=-1
+stop_policy_index=-1
+stop_mount_index=-1
+for index in "${!calls[@]}"; do
+  case ${calls[$index]} in
+    unrequire-caddy-policy) unrequire_index=$index ;;
+    stop\ stepanel-test-nosymfollow.service) stop_policy_index=$index ;;
+    stop-policy) stop_policy_index=$index ;;
+    stop\ stepanel-test.mount) stop_mount_index=$index ;;
+    stop-mount) stop_mount_index=$index ;;
+  esac
+done
+[[ $unrequire_index -ge 0 && $stop_policy_index -gt $unrequire_index &&
+   $stop_mount_index -gt $stop_policy_index ]] || {
+  echo "mount replacement stopped Caddy policy before removing its requirement: ${calls[*]}" >&2
+  exit 1
+}
+
+failure=unrequire-caddy-policy
+flags_active=1
+mount_active=1
+calls=()
+if stop_managed_mount /view; then
+  echo 'failed Caddy dependency removal was ignored before stopping the view policy' >&2
+  exit 1
+fi
+[[ " ${calls[*]} " == *' unrequire-caddy-policy '* &&
+   " ${calls[*]} " != *' stop-policy '* ]] || {
+  echo "view policy stop proceeded while Caddy still required it: ${calls[*]}" >&2
   exit 1
 }
 
