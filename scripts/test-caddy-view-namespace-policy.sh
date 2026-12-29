@@ -30,6 +30,7 @@ identity_mismatch=0
 view_unavailable=0
 namespace_mount_present=0
 bind_fails=0
+source_namespace_mismatch=0
 
 systemctl() {
   [[ $1 == show && $2 == "$service" && $3 == -p &&
@@ -55,6 +56,10 @@ nsenter() {
   shift 4
   case ${1:-} in
     true) return 0 ;;
+    stat)
+      [[ $2 == -Lc && $3 == '%d:%i' && $4 == -- && $5 == "/proc/1/root$source" ]] || return 97
+      if (( source_namespace_mismatch )); then printf '10:21\n'; else printf '10:20\n'; fi
+      ;;
     findmnt)
       (( inspect_fails == 0 )) || return 1
       [[ $2 == --mountpoint && $3 == "$view" && $4 == -no ]] || return 97
@@ -67,7 +72,7 @@ nsenter() {
       fi
       ;;
     mount)
-      if [[ $2 == --bind && $3 == "$source" && $4 == "$view" ]]; then
+      if [[ $2 == --bind && $3 == "/proc/1/root$source" && $4 == "$view" ]]; then
         (( bind_fails == 0 )) || return 1
         identity_mismatch=0
         namespace_mount_present=1
@@ -148,6 +153,16 @@ fi
 [[ $output == *'could not attach authoritative Caddy view'* ]] || fail 'bind failure lacked an actionable diagnostic'
 pass 'failed Caddy namespace synchronization refuses publication'
 bind_fails=0
+
+identity_mismatch=1
+namespace_mount_present=0
+source_namespace_mismatch=1
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
+  fail 'a changed Caddy namespace source identity was accepted'
+fi
+[[ $output == *'source identity changed'* ]] || fail 'source identity mismatch lacked an actionable diagnostic'
+pass 'Caddy namespace source identity is checked before bind'
+source_namespace_mismatch=0
 
 identity_mismatch=1
 namespace_mount_present=1
