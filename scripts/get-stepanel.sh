@@ -246,7 +246,22 @@ main() {
 
   # Read-only: refuse a host StePanel cannot run on before installing a
   # package, creating an account, or touching quotas.
-  check_host_compatibility "$repo_url" "$branch" "$edge_commit" "$edge_pending"
+  local build_home=${HOME:-/} build_checkout=''
+  if (( EUID == 0 )); then
+    local account_home
+    account_home=$(getent passwd "$admin_user" | cut -d: -f6 || true)
+    [[ -n $account_home ]] || account_home="/home/$admin_user"
+    build_home=$account_home
+  fi
+  if [[ $dir_set == 1 ]]; then
+    if [[ $dir == /* ]]; then build_checkout=$dir
+    elif (( EUID == 0 )); then build_checkout="$build_home/$dir"
+    else build_checkout="$PWD/$dir"
+    fi
+  else
+    build_checkout="$build_home/StePanel"
+  fi
+  check_host_compatibility "$repo_url" "$branch" "$edge_commit" "$edge_pending" "$build_home" "$build_checkout" "$admin_user"
 
   if (( EUID == 0 )); then
     root_handoff "$family" "$repo_url" "$branch" "$admin_user" "$dir" "$dir_set" "$channel" "$edge_commit" "${passthrough[@]}"
@@ -491,26 +506,16 @@ bootstrap_doctor() {
     doctor_add "User quotas for $path" "$status" "$detail" "$remediation"
   done
 
-  for path in "${TMPDIR:-/tmp}" /var; do
-    local available_kib=''
-    if command -v df >/dev/null 2>&1; then
-      available_kib=$(df -Pk -- "$path" 2>/dev/null | awk 'NR == 2 { print $4 }') || available_kib=
-    fi
-    if [[ $available_kib =~ ^[0-9]+$ ]]; then
-      local required_kib=524288
-      if [[ $path == "${TMPDIR:-/tmp}" ]]; then
-        if (( available_kib >= 2097152 )); then doctor_add "Free space on $path" INFO "$((available_kib / 1024)) MiB available; a source-build fallback needs approximately 2048 MiB." ''
-        else doctor_add "Free space on $path" INFO "$((available_kib / 1024)) MiB available; source fallback may need approximately 2048 MiB." 'A matching verified prebuilt avoids local compilation; the installer resolves this before enforcing source-build space.'; fi
-      elif (( available_kib >= required_kib )); then
-        doctor_add "Free space on $path" PASS "$((available_kib / 1024)) MiB available." ''
-      else
-        doctor_add "Free space on $path" ACTION_REQUIRED "$((available_kib / 1024)) MiB available; at least $((required_kib / 1024)) MiB is required." 'Free space before installing; the guided doctor checks host storage requirements again.'
-      fi
-    else
-      if [[ $path == /var ]]; then doctor_add "Free space on $path" INCOMPLETE "Could not read available space on $path." 'Check free storage before installation.'
-      else doctor_add "Free space on $path" INFO "Could not read available space on $path." 'Check free storage before installation.'; fi
-    fi
-  done
+  local tmp_available_kib=''
+  if command -v df >/dev/null 2>&1; then
+    tmp_available_kib=$(df -Pk -- "${TMPDIR:-/tmp}" 2>/dev/null | awk 'NR == 2 { print $4 }') || tmp_available_kib=
+  fi
+  if [[ $tmp_available_kib =~ ^[0-9]+$ ]]; then
+    doctor_add "Free space on ${TMPDIR:-/tmp}" INFO "$((tmp_available_kib / 1024)) MiB available; source-build storage is checked against the selected checkout and Go cache paths after channel selection." ''
+  else
+    doctor_add "Free space on ${TMPDIR:-/tmp}" INFO 'Could not read temporary-directory free space.' 'The detailed source-build preflight reports an inspection failure before downloading a compiler.'
+  fi
+
   local listeners=''
   if command -v ss >/dev/null 2>&1; then
     listeners=$(ss -ltnH '( sport = :80 or sport = :443 )' 2>/dev/null) || listeners=unknown
@@ -689,6 +694,176 @@ prebuilt_bundle_published() {
     "$base/stepanel-edge-$commit-linux-$arch.tar.gz.sha256" 2>/dev/null
 }
 
+# bootstrap_source_build_resource_issues mirrors the measured checks in
+# install-build-preflight.sh so source-only hosts are rejected before bootstrap
+# installs packages, creates an account, or prepares quotas. The guided checker
+# repeats the checks at the actual checkout immediately before compiler use.
+bootstrap_source_build_resource_issues() {
+  local build_home=$1 checkout=$2 build_user=${3:-}
+  local tmp_root=${TMPDIR:-/tmp} cache_root=${XDG_CACHE_HOME:-$build_home/.cache}
+  local go_cache go_path module_cache go_path_first existing record filesystem available device_id index path label required
+  local cgroup_path cgroup_dir cgroup_limit memory_path cgroup_v1_dir cgroup_root current_cgroup limit_file limit parent_cgroup cgroup_problem cgroup_file_name
+  local index2 found meminfo=${STEPANEL_GET_MEMINFO:-/proc/meminfo} cgroup_file=${STEPANEL_GET_CGROUP_FILE:-/proc/self/cgroup}
+  local mem_kib minimum_tmp minimum_repo minimum_cache minimum_memory
+  local -a missing=() paths=() labels=() required_kib=() devices=() filesystems=() disk_required=() disk_free=() disk_labels=()
+  minimum_tmp=${STEPANEL_MIN_BUILD_TMP_KIB:-2097152}
+  minimum_repo=${STEPANEL_MIN_BUILD_REPO_KIB:-524288}
+  minimum_cache=${STEPANEL_MIN_BUILD_CACHE_KIB:-2097152}
+  minimum_memory=${STEPANEL_MIN_BUILD_MEMORY_KIB:-2097152}
+  for required in "$minimum_tmp" "$minimum_repo" "$minimum_cache" "$minimum_memory"; do
+    if [[ ! $required =~ ^[1-9][0-9]*$ ]]; then
+      printf 'invalid source-build resource threshold: %s\n' "$required"
+      return 0
+    fi
+  done
+  if [[ $EUID == 0 && -n $build_user ]]; then
+    if command -v go >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1 &&
+      [[ $(id -u "$build_user" 2>/dev/null || true) =~ ^[0-9]+$ ]]; then
+      go_cache=${GOCACHE:-$(runuser -u "$build_user" -- env HOME="$build_home" go env GOCACHE 2>/dev/null || true)}
+      go_path=${GOPATH:-$(runuser -u "$build_user" -- env HOME="$build_home" go env GOPATH 2>/dev/null || true)}
+      module_cache=${GOMODCACHE:-$(runuser -u "$build_user" -- env HOME="$build_home" go env GOMODCACHE 2>/dev/null || true)}
+    else
+      # The target account may not exist yet; do not use root's persisted Go
+      # settings to predict its eventual source-build paths.
+      go_cache=${GOCACHE:-$cache_root/go-build}
+      go_path=${GOPATH:-$build_home/go}
+      go_path_first=${go_path%%:*}
+      module_cache=${GOMODCACHE:-$go_path_first/pkg/mod}
+    fi
+  elif command -v go >/dev/null 2>&1; then
+    go_cache=${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}
+    go_path=${GOPATH:-$(go env GOPATH 2>/dev/null || true)}
+    module_cache=${GOMODCACHE:-$(go env GOMODCACHE 2>/dev/null || true)}
+  else
+    go_cache=${GOCACHE:-$cache_root/go-build}
+    go_path=${GOPATH:-$build_home/go}
+    go_path_first=${go_path%%:*}
+    module_cache=${GOMODCACHE:-$go_path_first/pkg/mod}
+  fi
+  go_path_first=${go_path%%:*}
+  if [[ -z $go_cache || -z $go_path || -z $module_cache ]]; then
+    missing+=("could not resolve effective Go build and module cache paths")
+  fi
+  paths=("$tmp_root" "$checkout" "$go_cache" "$module_cache")
+  labels=('temporary build files' 'checkout' 'Go build cache' 'Go module cache')
+  required_kib=("$minimum_tmp" "$minimum_repo" "$((minimum_cache / 2))" "$((minimum_cache - minimum_cache / 2))")
+
+  mem_kib=$(awk '$1 == "MemTotal:" { m = $2 } $1 == "SwapTotal:" { s = $2; have_swap = 1 } END { if (m && have_swap) print m + s }' "$meminfo" 2>/dev/null || true)
+  if [[ ! $mem_kib =~ ^[0-9]+$ ]]; then
+    missing+=("could not inspect RAM and swap totals from $meminfo")
+  elif (( mem_kib < minimum_memory )); then
+    missing+=("source build needs ${minimum_memory} KiB of RAM plus swap; this host has ${mem_kib} KiB. Add swap before installing (see docs/INSTALLATION.md#build-resources)")
+  fi
+  cgroup_membership=
+  cgroup_path=
+  memory_path=
+  cgroup_limit=
+  cgroup_problem=
+  if ! cgroup_membership=$(cat "$cgroup_file" 2>/dev/null); then
+    cgroup_problem="could not inspect cgroup membership from $cgroup_file"
+  else
+    # Check for v1 memory first because hybrid hosts also have a unified entry.
+    memory_path=$(awk -F: '$2 ~ /(^|,)memory(,|$)/ {print $3; exit}' <<<"$cgroup_membership")
+    cgroup_path=$(awk -F: '$1 == "0" {print $3; exit}' <<<"$cgroup_membership")
+  fi
+  if [[ -n $memory_path ]]; then
+    cgroup_root=${STEPANEL_GET_CGROUP_V1_ROOT:-/sys/fs/cgroup/memory}
+    cgroup_dir=${STEPANEL_GET_CGROUP_V1_DIR:-/sys/fs/cgroup/memory$memory_path}
+    current_cgroup=$cgroup_dir
+    cgroup_file_name=memory.limit_in_bytes
+  elif [[ -n $cgroup_path ]]; then
+    cgroup_root=${STEPANEL_GET_CGROUP_ROOT:-/sys/fs/cgroup}
+    cgroup_dir=${STEPANEL_GET_CGROUP_DIR:-/sys/fs/cgroup$cgroup_path}
+    current_cgroup=$cgroup_dir
+    cgroup_file_name=memory.max
+  fi
+  if [[ -n ${current_cgroup:-} ]]; then
+    while :; do
+      limit_file=$current_cgroup/$cgroup_file_name
+      if [[ ! -e $limit_file && $cgroup_file_name == memory.max ]]; then
+        # cgroup v2 omits memory.max where its memory controller is not
+        # enabled. Walk up to find any imposed ancestor limit; the mount root
+        # itself may not expose the controller file.
+        [[ $current_cgroup == "$cgroup_root" ]] && break
+        parent_cgroup=$(dirname -- "$current_cgroup")
+        if [[ $parent_cgroup == "$current_cgroup" || $current_cgroup != "$cgroup_root"/* ]]; then
+          cgroup_problem="could not walk cgroup memory limits from $current_cgroup to $cgroup_root"
+          break
+        fi
+        current_cgroup=$parent_cgroup
+        continue
+      fi
+      if ! limit=$(cat "$limit_file" 2>/dev/null); then
+        cgroup_problem="could not inspect cgroup memory limit at $limit_file"
+        break
+      fi
+      if [[ $limit =~ ^[0-9]+$ ]]; then
+        if [[ $cgroup_file_name == memory.limit_in_bytes ]] && (( limit > 9000000000000000000 )); then
+          :
+        elif [[ -z $cgroup_limit ]] || (( limit < cgroup_limit )); then
+          cgroup_limit=$limit
+        fi
+      elif [[ $cgroup_file_name == memory.max && $limit != max ]]; then
+        cgroup_problem="unrecognized cgroup memory limit '$limit' at $limit_file"
+        break
+      fi
+      [[ $current_cgroup == "$cgroup_root" ]] && break
+      parent_cgroup=$(dirname -- "$current_cgroup")
+      if [[ $parent_cgroup == "$current_cgroup" || $current_cgroup != "$cgroup_root"/* ]]; then
+        cgroup_problem="could not walk cgroup memory limits from $current_cgroup to $cgroup_root"
+        break
+      fi
+      current_cgroup=$parent_cgroup
+    done
+  fi
+  [[ -z $cgroup_problem ]] || missing+=("$cgroup_problem")
+  if [[ $cgroup_limit =~ ^[0-9]+$ ]] && (( cgroup_limit / 1024 < minimum_memory )); then
+    missing+=("source build cgroup memory limit is $((cgroup_limit / 1024)) KiB; ${minimum_memory} KiB required")
+  fi
+
+  for index in "${!paths[@]}"; do
+    path=${paths[index]}
+    existing=$path
+    while [[ ! -e $existing && ! -L $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
+    if ! record=$(df -Pk -- "$existing" 2>/dev/null | awk 'NR == 2 { print $1 "\t" $4 }'); then
+      missing+=("could not inspect free space for ${labels[index]} at $path")
+      continue
+    fi
+    IFS=$'\t' read -r filesystem available <<<"$record"
+    if [[ -z $filesystem || ! $available =~ ^[0-9]+$ ]]; then
+      missing+=("could not inspect free space for ${labels[index]} at $path")
+      continue
+    fi
+    device_id=$(stat -c '%d' -- "$existing" 2>/dev/null) || {
+      missing+=("could not inspect filesystem identity for ${labels[index]} at $path")
+      continue
+    }
+    found=0
+    for index2 in "${!filesystems[@]}"; do
+      if [[ ${devices[index2]} == "$device_id" ]]; then
+        disk_required[index2]=$((disk_required[index2] + required_kib[index]))
+        disk_labels[index2]+="; ${labels[index]} ($path)"
+        if (( available < disk_free[index2] )); then disk_free[index2]=$available; fi
+        found=1
+        break
+      fi
+    done
+    if (( ! found )); then
+      devices+=("$device_id")
+      filesystems+=("$filesystem")
+      disk_required+=("${required_kib[index]}")
+      disk_free+=("$available")
+      disk_labels+=("${labels[index]} ($path)")
+    fi
+  done
+  for index in "${!filesystems[@]}"; do
+    if (( disk_free[index] < disk_required[index] )); then
+      missing+=("combined build storage on ${filesystems[index]}: ${disk_free[index]} KiB free for ${disk_labels[index]}, ${disk_required[index]} KiB required. Move TMPDIR, checkout, GOCACHE, or GOMODCACHE to a filesystem with enough space, or free space there")
+    fi
+  done
+  printf '%s\n' "${missing[@]}"
+}
+
 # check_host_compatibility inspects the host without changing it. Problems the
 # installer cannot fix (wrong architecture, no systemd, a container, another
 # control panel, an unsupported filesystem) stop here, before the first change.
@@ -696,8 +871,9 @@ prebuilt_bundle_published() {
 # can be supplied by STEPANEL_GET_* for scripts/test-get-stepanel.sh.
 check_host_compatibility() {
   local repo_url=${1:-} branch=${2:-main} expected_commit=${3:-} edge_pending=${4:-0}
+  local build_home=${5:-${HOME:-/}} build_checkout=${6:-} admin_user=${7:-}
   local -a unsupported=() prepare=()
-  local arch virt mem_kib=0 swap_kib=0 key value _ free_kib fstype path existing marker prebuilt=0
+  local arch virt value fstype path existing marker prebuilt=0 resource_issue
   local root=${STEPANEL_GET_ROOT:-}
   step 'Checking this server (read-only)'
 
@@ -734,10 +910,8 @@ check_host_compatibility() {
     fi
   done
 
-  # Compiling is what needs 2 GiB of memory and 3 GiB of disk. When this
-  # commit's verified binaries are published, nothing is compiled here; if
-  # they turn out to be unusable later, the guided installer repeats the
-  # build checks before downloading a compiler.
+  # Source compilation is checked only when a verified binary bundle is not
+  # available; the checks use the target user's actual build paths.
   if prebuilt_bundle_published "$repo_url" "$branch" "$arch" "$expected_commit"; then
     prebuilt=1
     note 'Pre-built binaries are published for this version, so nothing is compiled on this server.'
@@ -746,29 +920,27 @@ check_host_compatibility() {
     note 'Edge binary and resource checks will finish after the confirmed bootstrap tools are installed; source compilation is not planned.'
   fi
 
-  while IFS=': ' read -r key value _; do
-    case $key in
-      MemTotal) mem_kib=$value ;;
-      SwapTotal) swap_kib=$value ;;
-    esac
-  done <"${STEPANEL_GET_MEMINFO:-/proc/meminfo}" 2>/dev/null || true
-  if [[ $mem_kib =~ ^[0-9]+$ && $swap_kib =~ ^[0-9]+$ ]] && (( mem_kib > 0 )); then
-    note "Memory: $(( mem_kib / 1024 )) MiB RAM, $(( swap_kib / 1024 )) MiB swap"
-    # Building from source peaks near 2 GiB (the Caddy build, measured with
-    # two compile jobs); see docs/INSTALLATION.md#build-resources.
-    if (( ! prebuilt && mem_kib + swap_kib < 2 * 1024 * 1024 )); then
-      prepare+=("Building StePanel from source needs at least 2 GiB of RAM plus swap; this server has $(( (mem_kib + swap_kib) / 1024 )) MiB. Add swap first, for example: sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile (see docs/INSTALLATION.md#build-resources).")
+  if (( ! prebuilt )); then
+    if [[ -n $admin_user && $EUID == 0 ]]; then
+      local passwd_record target_home
+      passwd_record=$(getent passwd "$admin_user" 2>/dev/null || true)
+      target_home=$(cut -d: -f6 <<<"$passwd_record")
+      [[ -n $target_home ]] || target_home="/home/$admin_user"
+      build_home=${STEPANEL_GET_BUILD_HOME:-$target_home}
+    else
+      build_home=${STEPANEL_GET_BUILD_HOME:-$build_home}
     fi
-  fi
-
-  free_kib=${STEPANEL_GET_FREE_KIB:-}
-  if [[ -z $free_kib ]] && command -v df >/dev/null 2>&1; then
-    free_kib=$(df -Pk -- "${HOME:-/}" 2>/dev/null | { read -r _; read -r _ _ _ value _; printf '%s' "${value:-}"; }) || free_kib=
-  fi
-  if [[ $free_kib =~ ^[0-9]+$ ]] && (( ! prebuilt )); then
-    note "Free disk space for the source build: $(( free_kib / 1024 )) MiB"
-    (( free_kib >= 3 * 1024 * 1024 )) ||
-      prepare+=("The source build needs about 3 GiB free (toolchain, module and build caches); free some space on the filesystem holding ${HOME:-/}.")
+    if [[ -n ${STEPANEL_GET_BUILD_DIR:-} ]]; then
+      build_checkout=$STEPANEL_GET_BUILD_DIR
+    elif [[ -z $build_checkout ]]; then
+      build_checkout="$build_home/StePanel"
+    elif [[ $build_checkout != /* ]]; then
+      if [[ $EUID == 0 ]]; then build_checkout="$build_home/$build_checkout"; else build_checkout="$PWD/$build_checkout"; fi
+    fi
+    note "Checking source-build storage for TMPDIR, checkout, Go build cache, and module cache before bootstrap changes."
+    while IFS= read -r resource_issue; do
+      [[ -n $resource_issue ]] && prepare+=("$resource_issue")
+    done < <(bootstrap_source_build_resource_issues "$build_home" "$build_checkout" "$admin_user")
   fi
 
   for path in /var/www /home; do
@@ -1179,7 +1351,7 @@ root_handoff() {
   cd "$home"
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
-  exec runuser -u "$admin_user" -- env HOME="$home" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_ORIGINAL_SSH_USER="$original_ssh_user" STEPANEL_ORIGINAL_SSH_CONNECTION="$original_ssh_connection" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
+  exec runuser -u "$admin_user" -- env HOME="$home" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-$home/.cache}" GOCACHE="${GOCACHE:-}" GOPATH="${GOPATH:-$home/go}" GOMODCACHE="${GOMODCACHE:-}" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_ORIGINAL_SSH_USER="$original_ssh_user" STEPANEL_ORIGINAL_SSH_CONNECTION="$original_ssh_connection" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
 $(declare -f step note fail need_commands canonical_repo_url verify_checkout_identity checkout_edge_revision fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir") $(printf '%q' "$edge_commit")
 cd $(printf '%q' "$dir")
