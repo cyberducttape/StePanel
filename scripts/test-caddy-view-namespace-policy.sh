@@ -134,9 +134,10 @@ pass 'an existing Caddy namespace symlink policy is accepted without mutation'
 
 host_mismatch=1
 attach_calls=0
-if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
+if verify_caddy_view_visible "$view" "$source" >"$work/output" 2>&1; then
   fail 'a host mount that differs from the authoritative source was accepted'
 fi
+output=$(cat "$work/output")
 [[ $output == *'host Caddy view'* && $attach_calls == 0 ]] ||
   fail 'a mismatched host mount was not rejected before namespace attachment'
 host_mismatch=0

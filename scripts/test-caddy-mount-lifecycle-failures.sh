@@ -20,7 +20,7 @@ mount_flags_unit() { printf 'stepanel-test-nosymfollow.service\n'; }
 write_mount_unit() { calls+=(write-mount); [[ $failure != write-mount ]]; }
 write_mount_flags_unit() { calls+=(write-policy); [[ $failure != write-policy ]]; }
 reload_mount_units() { calls+=(daemon-reload); [[ $failure != daemon-reload ]]; }
-remove_legacy_caddy_required_by() { calls+=(remove-legacy-require); [[ $failure != remove-legacy-require ]]; }
+require_caddy_unit() { calls+=(require-caddy-policy); [[ $failure != require-caddy-policy ]]; }
 host_findmnt() {
   [[ $1 == -no && $2 == TARGET && $3 == -T ]] || return 97
   (( host_mount_visible )) || return 1
@@ -53,7 +53,7 @@ assert_failed_at() {
     daemon-reload) expected_last=daemon-reload ;;
     enable-mount) expected_last='enable stepanel-test.mount' ;;
     enable-policy) expected_last='enable stepanel-test-nosymfollow.service' ;;
-    remove-legacy-require) expected_last=remove-legacy-require ;;
+    require-caddy-policy) expected_last=require-caddy-policy ;;
     start-mount) expected_last='start stepanel-test.mount' ;;
     reload-policy) expected_last='reload stepanel-test-nosymfollow.service' ;;
     *) echo "unknown failure point $point" >&2; exit 1 ;;
@@ -66,7 +66,7 @@ assert_failed_at() {
 }
 
 for point in write-mount write-policy daemon-reload enable-mount enable-policy \
-  remove-legacy-require start-mount reload-policy; do
+  require-caddy-policy start-mount reload-policy; do
   flags_active=1
   assert_failed_at "$point"
 done

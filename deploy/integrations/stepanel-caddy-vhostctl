@@ -479,15 +479,33 @@ mount_flags_unit_path() {
   printf '/etc/systemd/system/%s\n' "$(mount_flags_unit "$1")"
 }
 
-remove_legacy_caddy_required_by() {
-  local flags_unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" target expected
+require_caddy_unit() {
+  local unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" expected target
+  systemctl add-requires caddy.service "$unit" || {
+    echo "could not make Caddy require view policy unit $unit" >&2
+    return 1
+  }
+  [[ -L $link ]] || { echo "Caddy policy dependency was not published at $link" >&2; return 1; }
+  target=$(readlink -f -- "$link") || return 1
+  expected=$(readlink -f -- "/etc/systemd/system/$unit") || return 1
+  [[ $target == "$expected" ]] || { echo "Caddy policy dependency $link targets an unexpected unit" >&2; return 1; }
+}
+
+unrequire_caddy_unit() {
+  local unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" target expected
   [[ ! -e $link && ! -L $link ]] && return 0
   [[ -L $link ]] || { echo "refusing non-symlink Caddy dependency at $link" >&2; return 1; }
   target=$(readlink -f -- "$link") || return 1
-  expected=$(readlink -f -- "/etc/systemd/system/$flags_unit") || return 1
+  expected=$(readlink -f -- "/etc/systemd/system/$unit") || return 1
   [[ $target == "$expected" ]] || { echo "refusing unexpected Caddy dependency target at $link" >&2; return 1; }
-  rm -- "$link"
-  reload_mount_units
+  rm -- "$link" || {
+    echo "could not remove Caddy dependency link $link" >&2
+    return 1
+  }
+  sync -- "$(dirname -- "$link")" || {
+    echo "Caddy dependency $link was removed, but directory durability is unconfirmed" >&2
+    return 1
+  }
 }
 
 # ProtectSystem=strict gives the root broker a private mount namespace. The
@@ -568,9 +586,10 @@ write_mount_flags_unit() {
     printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nNoNewPrivileges=yes\nCapabilityBoundingSet=CAP_SYS_ADMIN\nRestrictNamespaces=yes\n'
     printf 'ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s\n' "$target"
     printf 'ExecReload=/usr/bin/mount -o remount,bind,nosymfollow %s\n\n' "$target"
-    # Start the policy with Caddy, but make it a weak dependency so changing
-    # or removing a per-site unit cannot stop the shared listener.
-    printf '[Install]\nWantedBy=multi-user.target caddy.service\n'
+    # The policy unit is a required dependency of Caddy. Site removal first
+    # removes that dependency and reloads systemd, so retiring one view never
+    # stops the shared listener.
+    printf '[Install]\nWantedBy=multi-user.target\n'
   } > "$temp"; then
     rm -f -- "$temp"
     return 1
@@ -600,6 +619,8 @@ remove_mount_unit() {
   if [[ -f $unit_path && ! -L $unit_path ]]; then
     # Remove persistent mount dependencies without stopping the shared Caddy
     # service. Route deletion is activated before this function is called.
+    unrequire_caddy_unit "$flags_unit" || return 1
+    reload_mount_units || return 1
     systemctl disable "$flags_unit" >/dev/null || {
       echo "could not disable no-symlink policy unit $flags_unit" >&2
       return 1
@@ -613,8 +634,8 @@ remove_mount_unit() {
     rm -f -- "$flags_unit_path" "$unit_path" || return 1
     reload_mount_units || return 1
   else
-    stop_managed_mount "$target"
-    remove_legacy_fstab_target "$target"
+    stop_managed_mount "$target" || return 1
+    remove_legacy_fstab_target "$target" || return 1
   fi
 }
 
@@ -633,7 +654,8 @@ start_managed_mount() {
     echo "could not enable persistent no-symlink policy $flags_unit" >&2
     return 1
   }
-  remove_legacy_caddy_required_by "$flags_unit" || return 1
+  require_caddy_unit "$flags_unit" || return 1
+  reload_mount_units || return 1
   systemctl start "$unit" || {
     echo "could not start isolated Caddy view mount $unit" >&2
     return 1
@@ -661,12 +683,12 @@ start_managed_mount() {
 remove_legacy_view() {
   local site=$1 old="$view_root/$1/public" view
   view=$(view_path "$site")
-  remove_mount_unit "$old"
+  remove_mount_unit "$old" || return 1
   # Once the stable parent is mounted, this pathname reaches the customer's
   # real document root. Only remove a legacy mountpoint beneath the detached
   # view directory, never the source tree.
   if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
-    rmdir "$old" 2>/dev/null || true
+    rmdir "$old" 2>/dev/null || [[ -d $old ]]
   fi
 }
 
@@ -677,9 +699,9 @@ remove_view() {
   # the host mount. Otherwise a private service namespace can retain a
   # deleted site's tree after the host-side unit is gone.
   detach_caddy_view "$view" "$view" || return 1
-  remove_mount_unit "$view"
-  remove_legacy_view "$site"
-  rmdir "$view" 2>/dev/null || true
+  remove_mount_unit "$view" || return 1
+  remove_legacy_view "$site" || return 1
+  rmdir "$view" 2>/dev/null || [[ -d $view ]]
 }
 
 ensure_view() {
@@ -760,7 +782,7 @@ if [[ $action == delete ]]; then
   rm -f "$path"
   if ! validate_and_activate_caddy_after_route_delete; then
     mv -f "$backup" "$path"
-    ensure_view "$site" "$site_home" || true
+    if ensure_view "$site" "$site_home"; then verify_caddy_view_visible "$view" "$site_home" || true; fi
     if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
     exit 1
   fi
@@ -769,7 +791,7 @@ if [[ $action == delete ]]; then
   # active configuration still references its document root.
   if ! remove_view "$site"; then
     mv -f "$backup" "$path"
-    ensure_view "$site" "$site_home" || true
+    if ensure_view "$site" "$site_home"; then verify_caddy_view_visible "$view" "$site_home" || true; fi
     if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
     exit 1
   fi
