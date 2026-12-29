@@ -31,21 +31,28 @@ if [[ $action != plan-apache ]]; then
 fi
 
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
+host_namespace_path() { printf '/proc/1/root%s\n' "$1"; }
 
 attach_caddy_view() {
   /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3"
 }
 
 verify_caddy_view_visible() {
-  local view=$1 source=$2 pid current_pid namespace_path host_identity source_identity service_identity service_options service_mount mount_check_status
+  local view=$1 source=$2 pid current_pid namespace_path host_view host_source host_identity source_identity service_identity service_options service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
     return 1
   }
   namespace_path="/proc/$pid/root$view"
-  host_identity=$(stat -Lc '%d:%i' -- "$view") || return 1
-  source_identity=$(stat -Lc '%d:%i' -- "$source") || {
+  # Mount units are installed by PID 1. ProtectSystem gives this helper a
+  # private namespace that may not receive those mounts, so compare identities
+  # through PID 1's root instead of mistaking the broker's underlying
+  # directory for the host mount.
+  host_view=$(host_namespace_path "$view")
+  host_source=$(host_namespace_path "$source")
+  host_identity=$(stat -Lc '%d:%i' -- "$host_view") || return 1
+  source_identity=$(stat -Lc '%d:%i' -- "$host_source") || {
     echo "Caddy view source is unavailable: $source" >&2
     return 1
   }
@@ -635,8 +642,8 @@ ensure_view() {
   if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]; then
     start_managed_mount "$view" "$site_home"
   else
-    mounted_identity=$(stat -Lc '%d:%i' -- "$view")
-    source_identity=$(stat -Lc '%d:%i' -- "$site_home")
+    mounted_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$view")")
+    source_identity=$(stat -Lc '%d:%i' -- "$(host_namespace_path "$site_home")")
     if [[ $mounted_identity != "$source_identity" ]]; then
       stop_managed_mount "$view"
       start_managed_mount "$view" "$site_home"

@@ -99,7 +99,11 @@ fixed. The first exact-source run then exposed a Go-specific namespace issue:
 `setns` returned `EINVAL` because Go runtime threads share `CLONE_FS` state.
 The attachment thread now detaches its filesystem state before joining Caddy's
 mount namespace and restores the broker namespace before it is reused. The
-corrected exact-source six-host matrix is running; no host-level pass is
+next run found that the broker's own `ProtectSystem` namespace also does not
+see mount units created by PID 1; identity checks now use `/proc/1/root` for
+the authoritative host mount and source. The shell regression deliberately
+gives the broker-local view a different inode so it catches this mistake.
+The corrected exact-source six-host matrix is running; no host-level pass is
 claimed yet.
 
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test

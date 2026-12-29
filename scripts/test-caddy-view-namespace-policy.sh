@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 sed -n \
+  -e '/^host_namespace_path() {/,/^}/p' \
   -e '/^attach_caddy_view() {/,/^}/p' \
   -e '/^verify_caddy_view_visible() {/,/^}/p' \
   -e '/^detach_caddy_view() {/,/^}/p' \
@@ -41,8 +42,13 @@ systemctl() {
 stat() {
   local path=${*: -1}
   [[ $1 == -Lc && $2 == '%d:%i' && $3 == -- ]] || return 97
-  if [[ $path == "$view" || $path == "$source" ]]; then
+  if [[ $path == "/proc/1/root$view" || $path == "/proc/1/root$source" ]]; then
     printf '10:20\n'
+  elif [[ $path == "$source" ]]; then
+    printf '10:20\n'
+  elif [[ $path == "$view" ]]; then
+    # The broker's private namespace keeps seeing the underlying directory.
+    printf '10:22\n'
   elif [[ $path == "/proc/$$/root$view" ]]; then
     (( view_unavailable == 0 )) || return 1
     if (( identity_mismatch )); then printf '10:21\n'; else printf '10:20\n'; fi
