@@ -20,10 +20,31 @@ grep -Fxq 'RestartSec=1s' "$policy" || {
   echo "managed Apache restart drop-in has an unexpected restart delay: $policy" >&2
   exit 1
 }
+grep -Fxq 'LimitNOFILE=65536' "$policy" || {
+  echo "managed Apache descriptor limit is missing or unexpected: $policy" >&2
+  exit 1
+}
 [[ $(systemctl show "$unit" --property=Restart --value) == on-success ]] || {
   echo "systemd did not load the clean-exit recovery policy for $unit" >&2
   exit 1
 }
+unit_limit=$(systemctl show "$unit" --property=LimitNOFILE --value)
+[[ $unit_limit =~ ^[0-9]+$ ]] && (( unit_limit >= 65536 )) || {
+  echo "systemd did not load the managed open-file limit for $unit (LimitNOFILE=$unit_limit)" >&2
+  exit 1
+}
+main_pid=$(systemctl show "$unit" --property=MainPID --value)
+[[ $main_pid =~ ^[1-9][0-9]*$ && -r /proc/$main_pid/limits ]] || {
+  echo "could not inspect active Apache MainPID open-file limits (MainPID=$main_pid)" >&2
+  exit 1
+}
+read -r soft_limit hard_limit < <(awk '$1 == "Max" && $2 == "open" && $3 == "files" { print $4, $5; exit }' "/proc/$main_pid/limits")
+[[ $soft_limit =~ ^[0-9]+$ && $hard_limit =~ ^[0-9]+$ ]] &&
+  (( soft_limit >= 65536 && hard_limit >= 65536 )) || {
+    echo "active Apache MainPID $main_pid has insufficient open-file limits (soft=$soft_limit hard=$hard_limit; expected at least 65536)" >&2
+    exit 1
+  }
+printf 'active Apache MainPID %s open-file limits: soft=%s hard=%s\n' "$main_pid" "$soft_limit" "$hard_limit"
 
 probe="stepanel-restart-policy-smoke-$$"
 probe_marker="/run/$probe.started"

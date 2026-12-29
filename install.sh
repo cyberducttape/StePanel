@@ -2088,10 +2088,17 @@ if [[ "$WEB_SERVER" == "apache" ]]; then
     exit 1
   fi
   if [[ $apache_restart_policy_result == changed ]]; then
-    systemctl daemon-reload
+    if ! systemctl daemon-reload; then
+      echo "Could not load the managed Apache recovery and descriptor-limit policy for $APACHE_SERVICE." >&2
+      exit 1
+    fi
+  fi
+  if ! install_apache_raise_live_nofile_limit "$APACHE_SERVICE"; then
+    echo "Could not safely apply Apache's 65536 open-file limit. The service was not restarted; inspect the diagnostics and repair the systemd/resource limit before provisioning more routes." >&2
+    exit 1
   fi
   install_journal_record apache_restart_policy complete reversible \
-    "systemd loaded the managed restart policy for $APACHE_SERVICE"
+    "systemd loaded Apache recovery and open-file policies for $APACHE_SERVICE; active process limits were verified without restarting the service"
 elif [[ "$WEB_SERVER" == "caddy" ]]; then
   for migration_service in apache2 httpd; do
     [[ " ${MIGRATING_WEB_SERVICES[*]} " == *" $migration_service "* ]] || continue
