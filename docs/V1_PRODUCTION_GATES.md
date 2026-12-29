@@ -87,7 +87,12 @@ Apache restart policy. The follow-up also shares the lifecycle implementation
 with manual Apache reload and requires installed-helper candidate identity
 before scheduled-task inventory. PR #200's hosted checks and exact-source
 Apache capacity run remain pending; this does not identify why Apache exits
-during repeated graceful reloads.
+during repeated graceful reloads. A later state review found that `deactivating`
+alone cannot distinguish an operator-requested stop from an unexpected process
+exit. The lifecycle helper now checks systemd's pending job type: a pending
+`stop` job preserves the stopped state, while an unplanned deactivation is
+eligible for recovery. Deterministic tests cover both branches and successful
+recovery; installed-host validation of this final change is still pending.
 
 The liveness guard initially treated `RestartUSec` as decimal microseconds.
 `systemctl show` actually emits a systemd timespan such as `1s`, so that guard
