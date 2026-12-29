@@ -167,7 +167,13 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	}
 	appDirSetup := strings.Index(text, `install -d -m 0755 "$APP_DIR"`)
 	appCtlPreflight := strings.Index(text, "install_preflight_appctl_task_inventory \\")
-	appCtlCandidate := strings.Index(text, `"$ROOT_DIR/deploy/integrations/stepanel-appctl"`)
+	appCtlCandidate := -1
+	if appCtlPreflight >= 0 {
+		candidateOffset := strings.Index(text[appCtlPreflight:], `"$ROOT_DIR/deploy/integrations/stepanel-appctl"`)
+		if candidateOffset >= 0 {
+			appCtlCandidate = appCtlPreflight + candidateOffset
+		}
+	}
 	if appDirSetup < 0 || appCtlPreflight < 0 || appCtlCandidate < appCtlPreflight || appDirSetup >= appCtlPreflight {
 		t.Fatal("install.sh must keep the panel WorkingDirectory traversable before an early preflight can trigger rollback")
 	}
