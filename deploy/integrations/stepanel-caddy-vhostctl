@@ -33,7 +33,7 @@ fi
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 
 verify_caddy_view_visible() {
-  local view=$1 source=$2 pid current_pid namespace_path host_identity source_identity service_identity service_options service_mount
+  local view=$1 source=$2 pid current_pid namespace_path host_identity source_identity service_identity service_options service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
@@ -59,7 +59,21 @@ verify_caddy_view_visible() {
     # verified source there instead of restarting the shared web server.
     # Never replace a mount that already exists in Caddy's namespace: it may
     # represent an unexpected administrator or provider mount.
-    service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>/dev/null) || service_mount=''
+    nsenter --target "$pid" --mount -- true || {
+      echo "could not inspect Caddy's mount namespace before attaching $view" >&2
+      return 1
+    }
+    if service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>&1); then
+      :
+    else
+      mount_check_status=$?
+      [[ $mount_check_status == 1 && -z $service_mount ]] || {
+        echo "could not verify whether Caddy already has a mount at $view" >&2
+        [[ -z $service_mount ]] || printf '%s\n' "$service_mount" >&2
+        return 1
+      }
+      service_mount=''
+    fi
     [[ -z $service_mount ]] || {
       echo "Caddy's namespace has an unexpected mount at $view; refusing to replace it" >&2
       return 1
@@ -102,14 +116,28 @@ verify_caddy_view_visible() {
 }
 
 detach_caddy_view() {
-  local view=$1 source=$2 pid namespace_path expected_identity service_identity service_mount
+  local view=$1 source=$2 pid namespace_path expected_identity service_identity service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || return 0
   namespace_path="/proc/$pid/root$view"
   [[ -d $namespace_path ]] || return 0
   expected_identity=$(stat -Lc '%d:%i' -- "$source") || return 1
   service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1
-  service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>/dev/null) || service_mount=''
+  nsenter --target "$pid" --mount -- true || {
+    echo "could not inspect Caddy's mount namespace before detaching $view" >&2
+    return 1
+  }
+  if service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>&1); then
+    :
+  else
+    mount_check_status=$?
+    [[ $mount_check_status == 1 && -z $service_mount ]] || {
+      echo "could not verify whether Caddy has a mount at $view" >&2
+      [[ -z $service_mount ]] || printf '%s\n' "$service_mount" >&2
+      return 1
+    }
+    service_mount=''
+  fi
   [[ $service_identity == "$expected_identity" ]] || {
     # Older Caddy namespaces did not receive dynamically created site mounts.
     # There is nothing to detach when the path is only the namespace's

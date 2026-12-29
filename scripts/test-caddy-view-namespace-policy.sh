@@ -5,7 +5,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-awk '/^verify_caddy_view_visible\(\) \{/ { copy=1 } copy { print } copy && /^\}/ { copy=0; done++ } /^detach_caddy_view\(\) \{/ { copy=1 } copy && done == 1 { print } copy && done == 1 && /^\}/ { exit }' \
+sed -n \
+  -e '/^verify_caddy_view_visible() {/,/^}/p' \
+  -e '/^detach_caddy_view() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >"$work/function.sh"
 [[ -s $work/function.sh ]] || {
   echo 'could not extract Caddy view namespace verification' >&2
@@ -52,11 +54,12 @@ nsenter() {
   [[ $1 == --target && $2 == "$$" && $3 == --mount && $4 == -- ]] || return 97
   shift 4
   case ${1:-} in
+    true) return 0 ;;
     findmnt)
       (( inspect_fails == 0 )) || return 1
       [[ $2 == --mountpoint && $3 == "$view" && $4 == -no ]] || return 97
       if [[ $5 == TARGET && -z ${6:-} ]]; then
-        (( namespace_mount_present == 0 )) || printf '%s\n' "$view"
+        if (( namespace_mount_present )); then printf '%s\n' "$view"; else return 1; fi
       elif [[ $5 == OPTIONS && -z ${6:-} ]]; then
         printf '%s\n' "$ns_service_options"
       else
