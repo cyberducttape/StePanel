@@ -161,7 +161,7 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	text := string(script)
 	stop := strings.Index(text, "if (( STEPANEL_BROKER_WAS_ACTIVE )); then systemctl stop stepanel-root-broker.service; fi")
 	begin := strings.Index(text, `control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"`)
-	start := strings.Index(text, "systemctl enable --now stepanel.service stepanel-worker.service")
+	start := strings.Index(text, `install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"`)
 	if stop < 0 || begin < 0 || start < 0 || !(stop < begin && begin < start) {
 		t.Fatal("install.sh must snapshot the control-plane database after stopping services and before starting the candidate")
 	}
@@ -306,7 +306,7 @@ func TestPanelServicesStartAfterRootBroker(t *testing.T) {
 	text := string(script)
 	brokerStart := strings.Index(text, "systemctl enable --now stepanel-root-broker.service")
 	brokerProbe := strings.Index(text, "/usr/local/sbin/stepanel-root health")
-	panelStart := strings.Index(text, "systemctl enable --now stepanel.service stepanel-worker.service")
+	panelStart := strings.Index(text, `install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"`)
 	if brokerStart < 0 || brokerProbe < 0 || panelStart < 0 || !(brokerStart < brokerProbe && brokerProbe < panelStart) {
 		t.Fatal("installer must wait for an accepting root-broker socket before starting panel and worker")
 	}
