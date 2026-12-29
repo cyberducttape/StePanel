@@ -138,7 +138,8 @@ class CapacityProbeTest(unittest.TestCase):
             {
                 key: value
                 for key, value in metrics.items()
-                if key not in {"elapsed_s", "preview_elapsed_s", "apply_elapsed_s"}
+                if key not in {"elapsed_s", "preview_elapsed_s", "apply_elapsed_s",
+                               "_preview_samples_s", "_apply_samples_s"}
             },
             {
                 "attempted": 1,
@@ -151,6 +152,8 @@ class CapacityProbeTest(unittest.TestCase):
         self.assertAlmostEqual(metrics["elapsed_s"], 0.4)
         self.assertAlmostEqual(metrics["preview_elapsed_s"], 0.1)
         self.assertAlmostEqual(metrics["apply_elapsed_s"], 0.15)
+        self.assertAlmostEqual(metrics["_preview_samples_s"][0], 0.1)
+        self.assertAlmostEqual(metrics["_apply_samples_s"][0], 0.15)
         self.assertEqual(len(panel.calls), 2)
 
         failed_metrics = capacity_profile.new_route_provision_metrics()
@@ -171,6 +174,8 @@ class CapacityProbeTest(unittest.TestCase):
             "apply_elapsed_s": 0.0,
             "preview_failed": 1,
             "apply_failed": 0,
+            "_preview_samples_s": [1.5],
+            "_apply_samples_s": [0.0],
         })
 
         apply_metrics = capacity_profile.new_route_provision_metrics()
