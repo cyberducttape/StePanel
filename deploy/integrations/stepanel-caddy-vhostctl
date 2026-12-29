@@ -14,7 +14,6 @@ view_root=/var/www/.stepanel-caddy-views
 home_view_root=/var/www/.stepanel-caddy-home
 install -d -m 0755 -o root -g root "$view_root"
 [[ ! -L $home_view_root ]] || { echo "refusing symbolic link at $home_view_root" >&2; exit 1; }
-install -d -m 0755 -o root -g root "$home_view_root"
 exec 9>/run/lock/stepanel-caddy.lock
 flock -x 9
 location_lib=/usr/local/lib/stepanel/site-location.sh
@@ -566,6 +565,7 @@ ensure_home_view() {
     return 1
   }
   if [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) != "$target" ]]; then
+    install -d -m 0755 -o root -g root "$target"
     start_managed_mount "$target" /home || return 1
     view_mount_changed=1
   else
