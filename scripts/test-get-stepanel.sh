@@ -673,6 +673,15 @@ expect_source_refused temp-space 'temporary build files' \
   STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" \
   STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
 
+mkdir -p "$tmp/go-tmp"
+printf '%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/go-tmp" gotmpfs "$((1024 * 1024))" "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-gotmp"
+expect_source_refused gotmp-space 'temporary build files' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-gotmp" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" GOTMPDIR="$tmp/go-tmp" \
+  STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
+
 # Separate mounts are accepted when each has its own required space, even if
 # HOME is below the former 3 GiB aggregate threshold.
 printf '%s|%s|%s\n%s|%s|%s\n' \

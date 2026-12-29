@@ -416,8 +416,9 @@ therefore require at least **2 GiB of RAM plus swap**, with no tighter cgroup
 memory limit on the session; 2 GiB free in the active temporary directory;
 512 MiB free on the checkout filesystem; and 2 GiB across the Go build and
 module cache filesystems. When those paths share a filesystem, the preflight
-adds their requirements before comparing available space. It reads `TMPDIR`,
-`GOCACHE`, `GOMODCACHE`, `GOPATH`, and `XDG_CACHE_HOME`, so separate `/tmp`,
+adds their requirements before comparing available space. It reads `GOTMPDIR`
+(`TMPDIR` when `GOTMPDIR` is unset), `GOCACHE`, `GOMODCACHE`, `GOPATH`, and
+`XDG_CACHE_HOME`, so separate `/tmp`,
 checkout, and cache mounts are checked where they will actually be used. A
 1 GB VPS can build after
 adding swap:

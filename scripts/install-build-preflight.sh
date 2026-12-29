@@ -12,7 +12,7 @@ if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   missing+=('curl or wget')
 fi
 
-tmp_root=${TMPDIR:-/tmp}
+tmp_root=${GOTMPDIR:-${TMPDIR:-/tmp}}
 # Measured thresholds; see docs/INSTALLATION.md#build-resources. Account for
 # each actual build path and add requirements that share a filesystem.
 minimum_tmp_kib=${STEPANEL_MIN_BUILD_TMP_KIB:-2097152}

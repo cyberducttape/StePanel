@@ -715,7 +715,7 @@ prebuilt_bundle_published() {
 # repeats the checks at the actual checkout immediately before compiler use.
 bootstrap_source_build_resource_issues() {
   local build_home=$1 checkout=$2 build_user=${3:-}
-  local tmp_root=${TMPDIR:-/tmp} cache_root=${XDG_CACHE_HOME:-$build_home/.cache}
+  local tmp_root=${GOTMPDIR:-${TMPDIR:-/tmp}} cache_root=${XDG_CACHE_HOME:-$build_home/.cache}
   local go_cache go_path module_cache go_path_first existing record filesystem available device_id index path label required
   local cgroup_path cgroup_dir cgroup_limit memory_path cgroup_v1_dir cgroup_root current_cgroup limit_file limit parent_cgroup cgroup_problem cgroup_file_name
   local index2 found meminfo=${STEPANEL_GET_MEMINFO:-/proc/meminfo} cgroup_file=${STEPANEL_GET_CGROUP_FILE:-/proc/self/cgroup}
@@ -1370,6 +1370,7 @@ root_handoff() {
   [[ -n ${GOCACHE:-} ]] && go_environment+=("GOCACHE=$GOCACHE")
   [[ -n ${GOPATH:-} ]] && go_environment+=("GOPATH=$GOPATH")
   [[ -n ${GOMODCACHE:-} ]] && go_environment+=("GOMODCACHE=$GOMODCACHE")
+  [[ -n ${GOTMPDIR:-} ]] && go_environment+=("GOTMPDIR=$GOTMPDIR")
   for arg in "${passthrough[@]}"; do quoted_args+=" $(printf '%q' "$arg")"; done
   step "Continuing as $admin_user"
   note "sudo will ask for the password you set for $admin_user."
