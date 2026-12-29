@@ -46,49 +46,88 @@ func TestDurableMutationErrorsAreChecked(t *testing.T) {
 	}
 	var violations []string
 	for _, path := range paths {
-		fileSet := token.NewFileSet()
-		file, err := parser.ParseFile(fileSet, path, nil, parser.ParseComments)
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read tracked Go source %s: %v", path, err)
+		}
+		fileViolations, err := discardedDurableMutations(path, source)
 		if err != nil {
 			t.Fatalf("parse tracked Go source %s: %v", path, err)
 		}
-		justified := map[int]bool{}
-		for _, group := range file.Comments {
-			for _, comment := range group.List {
-				if text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//")); strings.HasPrefix(text, bestEffortMarker) && len(strings.TrimSpace(strings.TrimPrefix(text, bestEffortMarker))) > 0 {
-					justified[fileSet.Position(comment.Slash).Line] = true
-				}
-			}
-		}
-		report := func(call *ast.CallExpr) {
-			name, durable := durableCallName(call)
-			if !durable {
-				return
-			}
-			line := fileSet.Position(call.Pos()).Line
-			if justified[line] || justified[line-1] {
-				return
-			}
-			violations = append(violations, fileSet.Position(call.Pos()).String()+": "+name)
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			switch statement := node.(type) {
-			case *ast.ExprStmt:
-				if call, ok := statement.X.(*ast.CallExpr); ok {
-					report(call)
-				}
-			case *ast.AssignStmt:
-				if len(statement.Rhs) != 1 || !allBlank(statement.Lhs) {
-					return true
-				}
-				if call, ok := statement.Rhs[0].(*ast.CallExpr); ok {
-					report(call)
-				}
-			}
-			return true
-		})
+		violations = append(violations, fileViolations...)
 	}
 	if len(violations) > 0 {
 		t.Fatalf("durable mutation errors are discarded; check them, or justify cleanup with %q:\n  %s", "// "+bestEffortMarker+" <reason>", strings.Join(violations, "\n  "))
+	}
+}
+
+func discardedDurableMutations(path string, source []byte) ([]string, error) {
+	fileSet := token.NewFileSet()
+	file, err := parser.ParseFile(fileSet, path, source, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	justified := map[int]bool{}
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			if text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//")); strings.HasPrefix(text, bestEffortMarker) && len(strings.TrimSpace(strings.TrimPrefix(text, bestEffortMarker))) > 0 {
+				justified[fileSet.Position(comment.Slash).Line] = true
+			}
+		}
+	}
+	var violations []string
+	report := func(call *ast.CallExpr) {
+		name, durable := durableCallName(call)
+		if !durable {
+			return
+		}
+		line := fileSet.Position(call.Pos()).Line
+		if justified[line] || justified[line-1] {
+			return
+		}
+		violations = append(violations, fileSet.Position(call.Pos()).String()+": "+name)
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch statement := node.(type) {
+		case *ast.ExprStmt:
+			if call, ok := statement.X.(*ast.CallExpr); ok {
+				report(call)
+			}
+		case *ast.AssignStmt:
+			if len(statement.Rhs) != 1 || !allBlank(statement.Lhs) {
+				return true
+			}
+			if call, ok := statement.Rhs[0].(*ast.CallExpr); ok {
+				report(call)
+			}
+		}
+		return true
+	})
+	return violations, nil
+}
+
+func TestDurableMutationContractDetectsDiscardedErrorFixture(t *testing.T) {
+	source := []byte(`package fixture
+import "os"
+func mutate(path string) { os.WriteFile(path, nil, 0600) }
+`)
+	violations, err := discardedDurableMutations("fixture.go", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) != 1 || !strings.Contains(violations[0], "os.WriteFile") {
+		t.Fatalf("discarded durable mutation was not detected: %v", violations)
+	}
+	justified := []byte(`package fixture
+import "os"
+func mutate(path string) {
+ // best-effort: discard an optional staging marker
+ os.WriteFile(path, nil, 0600)
+}
+`)
+	violations, err = discardedDurableMutations("fixture.go", justified)
+	if err != nil || len(violations) != 0 {
+		t.Fatalf("explicit best-effort cleanup was not respected: violations=%v err=%v", violations, err)
 	}
 }
 
@@ -248,8 +287,11 @@ func TestDurableGoSourcePathsSupportLinkedWorktreesAndUnusualNames(t *testing.T)
 	if _, err := runDurableAuditGit(parent, "config", "user.email", "fixture@example.invalid"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"space name.go", "line\nbreak.go"} {
+	for _, name := range []string{"space name.go", "line\nbreak.go", "vendor/generated.go", "testdata/fixture.go"} {
 		path := filepath.Join(parent, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, []byte("package fixture\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -301,6 +343,25 @@ func TestDurableGoSourcePathsRejectEmptyCheckout(t *testing.T) {
 	paths, err := durableGoSourcePaths(root)
 	if err == nil || !strings.Contains(err.Error(), "no tracked production Go sources") {
 		t.Fatalf("empty checkout did not fail closed: paths=%v err=%v", paths, err)
+	}
+}
+
+func TestDurableGoSourcePathsReportGitUnavailableForCheckout(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required to create the metadata fixture")
+	}
+	root := t.TempDir()
+	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	noCommands := filepath.Join(t.TempDir(), "empty-path")
+	if err := os.Mkdir(noCommands, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", noCommands)
+	paths, err := durableGoSourcePaths(root)
+	if err == nil || !strings.Contains(err.Error(), "executable file not found") {
+		t.Fatalf("Git-unavailable checkout did not report an audit error: paths=%v err=%v", paths, err)
 	}
 }
 
