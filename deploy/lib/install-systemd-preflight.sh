@@ -149,6 +149,57 @@ install_apache_raise_process_nofile_limit() {
   }
 }
 
+# The managed file may have been published even when a prior daemon-reload
+# failed. Compare systemd's loaded value on every installer run so retrying an
+# interrupted install can complete the policy transition.
+install_apache_ensure_loaded_nofile_limit() {
+  local service=${1:-} limit=${2:-65536} systemctl_cmd=${3:-systemctl}
+  local loaded restart reload_output
+  [[ $service == apache2 || $service == httpd ]] || {
+    echo 'Apache descriptor limit requires apache2 or httpd' >&2
+    return 64
+  }
+  [[ $limit =~ ^[0-9]+$ && $limit -ge 65536 ]] || {
+    echo 'Apache descriptor limit must be an integer of at least 65536' >&2
+    return 64
+  }
+  if ! loaded=$("$systemctl_cmd" show "$service" --property=LimitNOFILE --value --no-pager 2>&1); then
+    printf 'Could not inspect the loaded %s descriptor limit: %s\n' "$service" "$loaded" >&2
+    return 1
+  fi
+  if ! restart=$("$systemctl_cmd" show "$service" --property=Restart --value --no-pager 2>&1); then
+    printf 'Could not inspect the loaded %s recovery policy: %s\n' "$service" "$restart" >&2
+    return 1
+  fi
+  if [[ $loaded =~ ^[0-9]+$ ]] && (( loaded >= limit )) && [[ $restart == on-success ]]; then
+    printf '%s' unchanged
+    return 0
+  fi
+  if ! reload_output=$("$systemctl_cmd" daemon-reload 2>&1); then
+    printf 'Could not reload systemd after installing the %s descriptor policy: %s\n' "$service" "$reload_output" >&2
+    return 1
+  fi
+  if ! loaded=$("$systemctl_cmd" show "$service" --property=LimitNOFILE --value --no-pager 2>&1); then
+    printf 'Could not verify the loaded %s descriptor limit after daemon-reload: %s\n' "$service" "$loaded" >&2
+    return 1
+  fi
+  if ! restart=$("$systemctl_cmd" show "$service" --property=Restart --value --no-pager 2>&1); then
+    printf 'Could not verify the loaded %s recovery policy after daemon-reload: %s\n' "$service" "$restart" >&2
+    return 1
+  fi
+  [[ $loaded =~ ^[0-9]+$ ]] && (( loaded >= limit )) || {
+    printf 'systemd still reports %s LimitNOFILE=%s after daemon-reload; expected at least %s\n' \
+      "$service" "${loaded:-missing}" "$limit" >&2
+    return 1
+  }
+  [[ $restart == on-success ]] || {
+    printf 'systemd still reports %s Restart=%s after daemon-reload; expected on-success\n' \
+      "$service" "${restart:-missing}" >&2
+    return 1
+  }
+  printf '%s' reloaded
+}
+
 # Apache's current service process may predate this drop-in (package managers
 # often start it before StePanel installs its systemd policy). Raise the
 # running master before enumerating direct worker children, then raise each

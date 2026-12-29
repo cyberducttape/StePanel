@@ -2082,16 +2082,13 @@ fi
 if [[ "$WEB_SERVER" == "apache" ]]; then
   install_journal_record apache_restart_policy started reversible \
     "ensuring a systemd recovery policy for $APACHE_SERVICE; the managed file snapshot is transactional"
-  if ! apache_restart_policy_result=$(install_apache_restart_policy \
-      /etc/systemd/system "$APACHE_SERVICE" ensure); then
+  if ! install_apache_restart_policy /etc/systemd/system "$APACHE_SERVICE" ensure >/dev/null; then
     echo "Could not install the managed restart policy for $APACHE_SERVICE." >&2
     exit 1
   fi
-  if [[ $apache_restart_policy_result == changed ]]; then
-    if ! systemctl daemon-reload; then
-      echo "Could not load the managed Apache recovery and descriptor-limit policy for $APACHE_SERVICE." >&2
-      exit 1
-    fi
+  if ! apache_loaded_limit_result=$(install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE"); then
+    echo "Could not load or verify the managed Apache recovery and descriptor-limit policy for $APACHE_SERVICE." >&2
+    exit 1
   fi
   if ! install_apache_raise_live_nofile_limit "$APACHE_SERVICE"; then
     echo "Could not safely apply Apache's 65536 open-file limit. The service was not restarted; inspect the diagnostics and repair the systemd/resource limit before provisioning more routes." >&2

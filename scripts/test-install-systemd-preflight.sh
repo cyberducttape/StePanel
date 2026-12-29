@@ -15,7 +15,8 @@ apache_policy_apply_line=$(grep -nF 'install_apache_restart_policy \' "$ROOT_DIR
   echo 'Apache restart policy is not registered transactionally before it is applied' >&2
   exit 1
 }
-grep -Fq '"$APACHE_SERVICE" ensure); then' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apache_restart_policy /etc/systemd/system "$APACHE_SERVICE" ensure >/dev/null; then' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE"' "$ROOT_DIR/install.sh"
 grep -Fq '"$migration_service" remove); then' "$ROOT_DIR/install.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -128,6 +129,32 @@ done
 printf '4243 4244\n' >"$proc_root/4242/task/4242/children"
 cat >"$tmp/bin/apache-systemctl" <<'EOF'
 #!/bin/sh
+if [ "$1" = show ] && [ "$3" = --property=LimitNOFILE ] && [ "$4" = --value ]; then
+  if [ "${SYSTEMD_SHOW_FAIL:-0}" = 1 ]; then
+    echo 'injected systemd show failure' >&2
+    exit 1
+  fi
+  cat "$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+  exit 0
+fi
+if [ "$1" = show ] && [ "$3" = --property=Restart ] && [ "$4" = --value ]; then
+  if [ "${SYSTEMD_SHOW_FAIL:-0}" = 1 ]; then
+    echo 'injected systemd show failure' >&2
+    exit 1
+  fi
+  cat "$SYSTEMD_EFFECTIVE_RESTART_FILE"
+  exit 0
+fi
+if [ "$1" = daemon-reload ]; then
+  printf '%s\n' daemon-reload >>"$SYSTEMD_RELOAD_CALLS"
+  if [ "${SYSTEMD_RELOAD_STATUS:-0}" != 0 ]; then
+    echo 'injected daemon-reload failure' >&2
+    exit "$SYSTEMD_RELOAD_STATUS"
+  fi
+  printf '%s\n' 65536 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+  printf '%s\n' on-success >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+  exit 0
+fi
 printf '%s\n' 'ActiveState=active' 'MainPID=4242'
 printf 'LimitNOFILE=%s\n' "${SYSTEMD_NOFILE_LIMIT:-65536}"
 EOF
@@ -160,6 +187,34 @@ LIMITS
 EOF
 chmod 0700 "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit"
 export PROC_ROOT="$proc_root" PRLIMIT_CALLS="$tmp/prlimit.calls"
+export SYSTEMD_EFFECTIVE_LIMIT_FILE="$tmp/systemd-effective-limit" \
+  SYSTEMD_EFFECTIVE_RESTART_FILE="$tmp/systemd-effective-restart" \
+  SYSTEMD_RELOAD_CALLS="$tmp/systemd-reload.calls"
+printf '%s\n' 65536 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+printf '%s\n' on-success >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+[[ $(install_apache_ensure_loaded_nofile_limit httpd 65536 "$tmp/bin/apache-systemctl") == unchanged ]]
+[[ ! -e $SYSTEMD_RELOAD_CALLS ]]
+printf '%s\n' 1024 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+printf '%s\n' no >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+[[ $(install_apache_ensure_loaded_nofile_limit httpd 65536 "$tmp/bin/apache-systemctl") == reloaded ]]
+[[ $(<"$SYSTEMD_RELOAD_CALLS") == daemon-reload ]]
+printf '%s\n' no >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+[[ $(install_apache_ensure_loaded_nofile_limit httpd 65536 "$tmp/bin/apache-systemctl") == reloaded ]]
+[[ $(wc -l <"$SYSTEMD_RELOAD_CALLS") == 2 ]]
+printf '%s\n' 1024 >"$SYSTEMD_EFFECTIVE_LIMIT_FILE"
+printf '%s\n' no >"$SYSTEMD_EFFECTIVE_RESTART_FILE"
+if message=$(SYSTEMD_RELOAD_STATUS=1 install_apache_ensure_loaded_nofile_limit \
+    httpd 65536 "$tmp/bin/apache-systemctl" 2>&1); then
+  echo 'failed systemd daemon-reload was reported as success' >&2
+  exit 1
+fi
+grep -Fq 'injected daemon-reload failure' <<<"$message"
+if message=$(SYSTEMD_SHOW_FAIL=1 install_apache_ensure_loaded_nofile_limit \
+    httpd 65536 "$tmp/bin/apache-systemctl" 2>&1); then
+  echo 'systemd property inspection failure was reported as success' >&2
+  exit 1
+fi
+grep -Fq 'injected systemd show failure' <<<"$message"
 [[ $(install_apache_raise_live_nofile_limit httpd 65536 \
     "$tmp/bin/apache-systemctl" "$tmp/bin/apache-prlimit" "$proc_root") == \
   'active Apache master and current workers use the managed open-file limit' ]]
