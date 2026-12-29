@@ -92,6 +92,16 @@ apachectl() {
   fi
 }
 
+httpd() {
+  [[ $1 == -t && $2 == -D && $3 == DUMP_RUN_CFG ]] || return 99
+  state_set httpd_calls "$(($(state_get httpd_calls) + 1))"
+  if [[ $(state_get reload_ack_mode) == journal ]]; then
+    printf 'Syntax OK\nMain ErrorLog: "syslog"\n'
+  else
+    printf 'Syntax OK\nMain ErrorLog: "%s"\n' "$reload_error_log"
+  fi
+}
+
 journalctl() {
   if [[ " $* " == *' --show-cursor '* ]]; then
     printf '%s\n' '-- cursor: apache-test-cursor'
@@ -186,6 +196,7 @@ signal_fails=0
 reload_ack_after_signal=1
 reload_ack_mode=file
 apachectl_calls=0
+httpd_calls=0
 recover_at_snapshot=0
 snapshot_calls=0
 reloading_from_snapshot=0
@@ -262,10 +273,10 @@ pass 'Apache activation stops before reload when the effective SELinux label is 
 
 reset_case
 apache_lifecycle_config_test >/dev/null || fail 'Apache configuration dump validation failed'
-[[ $(state_get apachectl_calls) == 1 ]] || fail 'configuration validation did not use one Apache config dump'
+[[ $(state_get httpd_calls) == 1 && $(state_get apachectl_calls) == 0 ]] || fail 'EL configuration dump did not use the native httpd executable'
 apache_lifecycle_reload || fail 'Apache reload after configuration validation was rejected'
-[[ $(state_get apachectl_calls) == 1 ]] || fail 'reload repeated the Apache configuration dump unnecessarily'
-pass 'configuration validation supplies the reload log cursor without a second full parse'
+[[ $(state_get httpd_calls) == 1 && $(state_get apachectl_calls) == 0 ]] || fail 'reload repeated the configuration dump or used the EL-incompatible apachectl wrapper'
+pass 'EL configuration validation uses httpd directly and supplies the reload log cursor without a second full parse'
 
 reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'

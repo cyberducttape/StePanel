@@ -22,6 +22,20 @@ apache_lifecycle_value() {
   awk -F= -v property="$property" '$1 == property { print substr($0, index($0, "=") + 1); exit }' <<< "$snapshot"
 }
 
+# EL's apachectl wrapper rejects arguments after its service verbs. Use the
+# httpd executable there for DUMP_RUN_CFG; Debian/Ubuntu keeps the environment
+# setup in apachectl and generally has no `httpd` command.
+apache_lifecycle_dump_run_config() {
+  if command -v httpd >/dev/null 2>&1; then
+    httpd -t -D DUMP_RUN_CFG
+  elif command -v apachectl >/dev/null 2>&1; then
+    apachectl -t -D DUMP_RUN_CFG
+  else
+    echo 'neither httpd nor apachectl is available' >&2
+    return 1
+  fi
+}
+
 # A successful systemctl reload or signal delivery only acknowledges that the
 # request was sent. Apache's graceful restart is asynchronous. Capture both
 # supported completion channels before signalling so a route cannot be
@@ -37,13 +51,7 @@ apache_lifecycle_reload_ack_prepare() {
   if [[ ${apache_lifecycle_config_dump_valid:-0} == 1 ]]; then
     error_log=${apache_lifecycle_main_error_log:-}
   else
-    if command -v apachectl >/dev/null 2>&1; then
-      output=$(apachectl -t -D DUMP_RUN_CFG 2>&1) || output=''
-    elif command -v httpd >/dev/null 2>&1; then
-      output=$(httpd -t -D DUMP_RUN_CFG 2>&1) || output=''
-    else
-      output=''
-    fi
+    output=$(apache_lifecycle_dump_run_config 2>&1) || output=''
     error_log=$(apache_lifecycle_error_log_from_dump "$output")
   fi
   if [[ $error_log == /* && -f $error_log && ! -L $error_log && -r $error_log ]]; then
@@ -180,13 +188,7 @@ apache_lifecycle_report_error_log() {
 apache_lifecycle_diagnostics() {
   local reason=${1:-Apache lifecycle operation failed} output
   printf '%s\n' "$reason" >&2
-  if command -v apachectl >/dev/null 2>&1; then
-    output=$(apachectl -t -D DUMP_RUN_CFG 2>&1) || true
-  elif command -v httpd >/dev/null 2>&1; then
-    output=$(httpd -t -D DUMP_RUN_CFG 2>&1) || true
-  else
-    output='neither apachectl nor httpd is available'
-  fi
+  output=$(apache_lifecycle_dump_run_config 2>&1) || true
   [[ -z $output ]] || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
   apache_lifecycle_report_config_access "$output"
   apache_lifecycle_report_error_log "$output"
@@ -246,23 +248,11 @@ apache_lifecycle_restore_file() {
 apache_lifecycle_config_test() {
   local output
   apache_lifecycle_config_dump_valid=0
-  if command -v apachectl >/dev/null 2>&1; then
-    if output=$(apachectl -t -D DUMP_RUN_CFG 2>&1); then
-      apache_lifecycle_config_dump_valid=1
-      apache_lifecycle_main_error_log=$(apache_lifecycle_error_log_from_dump "$output")
-      printf '%s\n' "$output"
-      return 0
-    fi
-  elif command -v httpd >/dev/null 2>&1; then
-    if output=$(httpd -t -D DUMP_RUN_CFG 2>&1); then
-      apache_lifecycle_config_dump_valid=1
-      apache_lifecycle_main_error_log=$(apache_lifecycle_error_log_from_dump "$output")
-      printf '%s\n' "$output"
-      return 0
-    fi
-  else
-    echo 'neither apachectl nor httpd is available' >&2
-    return 1
+  if output=$(apache_lifecycle_dump_run_config 2>&1); then
+    apache_lifecycle_config_dump_valid=1
+    apache_lifecycle_main_error_log=$(apache_lifecycle_error_log_from_dump "$output")
+    printf '%s\n' "$output"
+    return 0
   fi
   printf '%s\n' "$output" >&2
   apache_lifecycle_report_config_access "$output"
