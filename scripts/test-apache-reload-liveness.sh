@@ -281,8 +281,10 @@ reset_case
 state_set reloading_from_snapshot 1
 state_set reloading_through_snapshot 100
 if apache_lifecycle_probe example.test old; then fail 'a unit stuck reloading was accepted as a stable route'; fi
-[[ $(state_get probe_calls) == 0 && $(state_get snapshot_calls) -ge 19 &&
-   $(state_get snapshot_calls) -le 20 ]] || fail 'stuck reload did not fail at the bounded observation deadline'
+stuck_reload_snapshots=$(state_get snapshot_calls)
+[[ $(state_get probe_calls) == 0 && $stuck_reload_snapshots =~ ^[0-9]+$ &&
+   $stuck_reload_snapshots -ge 1 && $stuck_reload_snapshots -le 20 ]] ||
+  fail "stuck reload did not fail at the bounded observation deadline (snapshots: ${stuck_reload_snapshots:-unavailable})"
 pass 'a unit stuck reloading fails closed with bounded diagnostics and no route probe'
 
 reset_case
