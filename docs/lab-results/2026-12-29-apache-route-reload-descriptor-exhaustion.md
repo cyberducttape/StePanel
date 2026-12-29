@@ -28,12 +28,15 @@ but not enough to assign the descriptor growth to one specific Apache subsystem.
 ## Change
 
 StePanel's Apache unit drop-in now sets `LimitNOFILE=65536`, alongside the
-existing clean-exit restart policy. During installation, StePanel reloads the
-systemd manager and raises the active Apache master and its current direct
-workers in place, after verifying their executable identities. This avoids a
-service restart solely to apply the limit. Workers forked later inherit the
-raised master limit. The installer fails with a specific diagnostic if it
-cannot inspect or safely raise the live processes.
+existing clean-exit restart policy. During installation, StePanel verifies
+that systemd loaded both `LimitNOFILE` and `Restart=on-success`. If a previous
+attempt published the drop-in but failed during `daemon-reload`, a retry
+detects the stale loaded policy and completes the reload. StePanel then raises
+the active Apache master and its current direct workers in place, after
+verifying their executable identities. This avoids a service restart solely
+to apply the limit. Workers forked later inherit the raised master limit. The
+installer fails with a specific diagnostic if it cannot inspect or safely
+raise the live processes.
 
 The installed-host Apache smoke checks both the loaded unit policy and the
 active master process's soft and hard limits. This fixes the descriptor
@@ -44,5 +47,9 @@ can be considered resolved.
 
 ## Validation
 
-Pending local contract, ShellCheck, full Go and shell suites, CI, and an
-installed-host 500-site Apache capacity rerun.
+The Apache preflight and lifecycle regression tests and the full shell
+contract suite pass locally on the combined PR #206 and #207 source. Pinned Go
+tests, formatting, vet, and race tests passed before the latest shell-only
+retry change; no Go files changed afterward. Hosted CI, ShellCheck, installed
+host matrix, N-1 upgrade, quota checks, and 500-site Apache/Caddy runs remain
+pending on the exact current PR source.

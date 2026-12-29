@@ -70,6 +70,25 @@ pending reconciliation state and returned failure. This is a transient
 systemd-manager reconnection window in the test host, not a confirmed quota
 defect. A retry/recovery smoke during that manager re-exec remains useful.
 
+**Apache retry follow-up (2026-12-29 16:35 UTC):** a source review of PR #206
+found that a retry after a successful drop-in write and failed `daemon-reload`
+could see the file as unchanged and skip reloading systemd. The installer now
+checks the loaded `LimitNOFILE` and `Restart=on-success` properties on every
+run, reloads only when either is stale, and verifies both afterward. This
+preserves recovery policy correctness even when the first install is
+interrupted. Deterministic tests cover stale loaded properties, failed reload,
+inspection failure, live process limit adoption, and worker fork during
+adoption. The full shell contract suite passes locally on the combined PR #206
+and #207 source.
+
+Current PR #206 head is `42605d3e470546f61b11d84cac69387de86e15df`. Its CI,
+CodeQL, and documentation jobs remain queued. The exact-head six-host install,
+N-1 upgrade, ext4/XFS quota, and Apache/Caddy 500-site workflows were
+redispatched and remain queued. The earlier exact-head runs were cancelled
+after this shell-only correction, so they are not current evidence. Production
+remains **NO-GO** until all exact-source installed-host and capacity evidence
+is reviewed and the other gates are closed.
+
 ## Current release status
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
