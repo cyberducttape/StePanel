@@ -648,7 +648,7 @@ remove_mount_unit() {
   fi
 }
 
-ensure_managed_mount_policy() {
+prepare_managed_mount_policy() {
   local target=$1 flags_unit
   flags_unit=$(mount_flags_unit "$target")
   write_mount_flags_unit "$target" || return 1
@@ -658,6 +658,11 @@ ensure_managed_mount_policy() {
   }
   require_caddy_unit "$flags_unit" || return 1
   reload_mount_units || return 1
+}
+
+activate_managed_mount_policy() {
+  local target=$1 flags_unit
+  flags_unit=$(mount_flags_unit "$target")
   if systemctl is-active --quiet "$flags_unit"; then
     systemctl reload "$flags_unit" || {
       echo "could not reapply no-symlink policy $flags_unit" >&2
@@ -671,8 +676,13 @@ ensure_managed_mount_policy() {
   fi
 }
 
+ensure_managed_mount_policy() {
+  prepare_managed_mount_policy "$1" || return 1
+  activate_managed_mount_policy "$1"
+}
+
 start_managed_mount() {
-  local target=$1 source=$2 unit flags_unit
+  local target=$1 source=$2 unit
   unit=$(mount_unit "$target")
   write_mount_unit "$target" "$source" || return 1
   reload_mount_units || return 1
@@ -680,11 +690,15 @@ start_managed_mount() {
     echo "could not enable persistent Caddy view mount $unit" >&2
     return 1
   }
+  # Install and require the policy before exposing the mount. If Caddy is
+  # restarted during this transition, systemd must start the view and apply
+  # nosymfollow before it can serve the route.
+  prepare_managed_mount_policy "$target" || return 1
   systemctl start "$unit" || {
     echo "could not start isolated Caddy view mount $unit" >&2
     return 1
   }
-  ensure_managed_mount_policy "$target" || return 1
+  activate_managed_mount_policy "$target" || return 1
   [[ $(host_findmnt -no TARGET -T "$target" 2>/dev/null || true) == "$target" ]] || {
     echo "systemd did not expose the Caddy view mount $target to the helper" >&2
     return 1

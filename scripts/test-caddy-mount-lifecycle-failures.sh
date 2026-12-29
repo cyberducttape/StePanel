@@ -5,6 +5,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 sed -n -e '/^start_managed_mount() {/,/^}/p' \
+  -e '/^prepare_managed_mount_policy() {/,/^}/p' \
+  -e '/^activate_managed_mount_policy() {/,/^}/p' \
   -e '/^ensure_managed_mount_policy() {/,/^}/p' \
   -e '/^stop_managed_mount() {/,/^}/p' \
   "$repo_root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/start.sh"
@@ -103,9 +105,17 @@ failure=
 flags_active=1
 calls=()
 start_managed_mount /view /home/site
-[[ " ${calls[*]} " == *' start stepanel-test.mount '* &&
+require_index=-1
+mount_start_index=-1
+for index in "${!calls[@]}"; do
+  case ${calls[$index]} in
+    require-caddy-policy) require_index=$index ;;
+    'start stepanel-test.mount') mount_start_index=$index ;;
+  esac
+done
+[[ $require_index -ge 0 && $mount_start_index -gt $require_index &&
    " ${calls[*]} " == *' reload stepanel-test-nosymfollow.service '* ]] || {
-  echo 'successful mount activation skipped a required lifecycle operation' >&2
+  echo 'successful mount activation exposed the view before requiring its policy' >&2
   exit 1
 }
 
