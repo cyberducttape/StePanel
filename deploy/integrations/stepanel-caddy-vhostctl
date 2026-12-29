@@ -562,6 +562,38 @@ validate_and_activate_caddy_after_route_delete() {
   activate_caddy_after_route_delete
 }
 
+# Restore the previous route before retiring a view. Caddy may have accepted a
+# candidate configuration even when the systemd reload client reported an
+# error; removing the view first could leave that still-live route without its
+# document root. Keep a newly-created view in place unless the prior config is
+# validated and successfully reloaded.
+restore_caddy_route_after_failed_apply() {
+  local site=$1 path=$2 backup=$3 existed=$4 view_was_mounted=$5
+  if (( existed )); then
+    mv -fT -- "$backup" "$path" || {
+      echo "route activation failed and the previous Caddy route could not be restored at $path; preserve the current view and retry reconciliation" >&2
+      return 1
+    }
+  else
+    rm -f -- "$path" || {
+      echo "route activation failed and the new Caddy route could not be removed from $path; preserve the current view and retry reconciliation" >&2
+      return 1
+    }
+  fi
+  if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null; then
+    echo "previous Caddy route was restored on disk, but validation failed; the live configuration was left unchanged and view cleanup is pending for $site" >&2
+    return 1
+  fi
+  if ! activate_caddy; then
+    echo "previous Caddy route was restored on disk, but Caddy could not reload it; the current view was preserved and reconciliation is required for $site" >&2
+    return 1
+  fi
+  if (( ! view_was_mounted )) && ! remove_view "$site"; then
+    echo "previous Caddy route and live configuration were restored, but the newly-created view could not be removed for $site" >&2
+    return 1
+  fi
+}
+
 activate_caddy_after_route_delete() {
   systemctl reload "$service"
 }
@@ -1114,16 +1146,14 @@ document_root="$view_root_path/$site_directory"
 
 name="site-${site}-${domain//./_}.caddy"
 path="$root/$name"
-backup=$(mktemp)
-staged=$(mktemp "$root/.stepanel-site.XXXXXX")
+backup=$(mktemp "$root/.stepanel-backup.XXXXXX") || { echo 'could not stage Caddy route rollback snapshot' >&2; exit 1; }
+staged=$(mktemp "$root/.stepanel-site.XXXXXX") || { rm -f -- "$backup"; echo 'could not stage Caddy route configuration' >&2; exit 1; }
 existed=0
-[[ ! -f $path ]] || { cp -p "$path" "$backup"; existed=1; }
+if [[ -f $path ]]; then
+  cp -p -- "$path" "$backup" || { rm -f -- "$backup" "$staged"; echo 'could not create Caddy route rollback snapshot' >&2; exit 1; }
+  existed=1
+fi
 cleanup() { rm -f "$backup" "$staged"; }
-restore() {
-  if (( existed )); then mv -f "$backup" "$path"; else rm -f "$path"; fi
-  if (( ! view_was_mounted )); then remove_view "$site" || true; fi
-  if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
-}
 trap cleanup EXIT
 
 case "$action" in
@@ -1190,7 +1220,9 @@ EOF
     chown root:root "$staged"
     mv -f "$staged" "$path"
     if ! validate_and_activate_caddy; then
-      restore
+      if ! restore_caddy_route_after_failed_apply "$site" "$path" "$backup" "$existed" "$view_was_mounted"; then
+        echo 'Caddy route activation failed and rollback is incomplete; the site view was preserved where needed and reconciliation is required' >&2
+      fi
       exit 1
     fi
     ;;
@@ -1215,7 +1247,9 @@ EOF
     chown root:root "$staged"
     mv -f "$staged" "$path"
     if ! validate_and_activate_caddy; then
-      restore
+      if ! restore_caddy_route_after_failed_apply "$site" "$path" "$backup" "$existed" "$view_was_mounted"; then
+        echo 'Caddy route activation failed and rollback is incomplete; the site view was preserved where needed and reconciliation is required' >&2
+      fi
       exit 1
     fi
     ;;
