@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 sed -n \
+  -e '/^attach_caddy_view() {/,/^}/p' \
   -e '/^verify_caddy_view_visible() {/,/^}/p' \
   -e '/^detach_caddy_view() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >"$work/function.sh"
@@ -29,8 +30,7 @@ remount_ignored=0
 identity_mismatch=0
 view_unavailable=0
 namespace_mount_present=0
-bind_fails=0
-source_namespace_mismatch=0
+attach_fails=0
 
 systemctl() {
   [[ $1 == show && $2 == "$service" && $3 == -p &&
@@ -51,15 +51,22 @@ stat() {
   fi
 }
 
+attach_caddy_view() {
+  [[ $1 == "$$" && $2 == "$source" && $3 == "$view" ]] || return 97
+  (( attach_fails == 0 )) || return 1
+  identity_mismatch=0
+  namespace_mount_present=1
+}
+
 nsenter() {
-  [[ $1 == --target && $2 == "$$" && $3 == --mount && $4 == -- ]] || return 97
-  shift 4
+  [[ $1 == --target && $2 == "$$" && $3 == --mount ]] || return 97
+  if [[ $4 == -- ]]; then
+    shift 4
+  else
+    return 97
+  fi
   case ${1:-} in
     true) return 0 ;;
-    stat)
-      [[ $2 == -Lc && $3 == '%d:%i' && $4 == -- && $5 == "/proc/1/root$source" ]] || return 97
-      if (( source_namespace_mismatch )); then printf '10:21\n'; else printf '10:20\n'; fi
-      ;;
     findmnt)
       (( inspect_fails == 0 )) || return 1
       [[ $2 == --mountpoint && $3 == "$view" && $4 == -no ]] || return 97
@@ -72,11 +79,7 @@ nsenter() {
       fi
       ;;
     mount)
-      if [[ $2 == --no-canonicalize && $3 == --bind && $4 == "/proc/1/root$source" && $5 == "$view" ]]; then
-        (( bind_fails == 0 )) || return 1
-        identity_mismatch=0
-        namespace_mount_present=1
-      elif [[ $2 == -o && $3 == remount,bind,nosymfollow && $4 == "$view" ]]; then
+      if [[ $2 == -o && $3 == remount,bind,nosymfollow && $4 == "$view" ]]; then
         remount_count=$((remount_count + 1))
         (( remount_fails == 0 )) || return 1
         if (( remount_ignored == 0 )); then ns_service_options+=,nosymfollow; fi
@@ -146,23 +149,19 @@ pass 'a missing propagated mount is attached and verified in Caddy namespace'
 
 identity_mismatch=1
 namespace_mount_present=0
-bind_fails=1
+attach_fails=1
 if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
   fail 'a failed service namespace bind was accepted'
 fi
 [[ $output == *'could not attach authoritative Caddy view'* ]] || fail 'bind failure lacked an actionable diagnostic'
 pass 'failed Caddy namespace synchronization refuses publication'
-bind_fails=0
+attach_fails=0
 
 identity_mismatch=1
 namespace_mount_present=0
-source_namespace_mismatch=1
-if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
-  fail 'a changed Caddy namespace source identity was accepted'
-fi
-[[ $output == *'source identity changed'* ]] || fail 'source identity mismatch lacked an actionable diagnostic'
-pass 'Caddy namespace source identity is checked before bind'
-source_namespace_mismatch=0
+verify_caddy_view_visible "$view" "$source" || fail 'verified source was not attached after namespace inspection'
+[[ $identity_mismatch == 0 && $namespace_mount_present == 1 ]] || fail 'attached view identity did not match the verified source'
+pass 'the root mount API attaches the verified source into Caddy namespace'
 
 identity_mismatch=1
 namespace_mount_present=1

@@ -32,8 +32,12 @@ fi
 
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 
+attach_caddy_view() {
+  /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3"
+}
+
 verify_caddy_view_visible() {
-  local view=$1 source=$2 pid current_pid namespace_path host_identity source_identity service_identity service_options service_mount source_namespace_path source_namespace_identity mount_check_status
+  local view=$1 source=$2 pid current_pid namespace_path host_identity source_identity service_identity service_options service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
@@ -78,20 +82,8 @@ verify_caddy_view_visible() {
       echo "Caddy's namespace has an unexpected mount at $view; refusing to replace it" >&2
       return 1
     }
-    # ProtectHome can hide the source path in Caddy's namespace. Resolve it
-    # through PID 1's root, which retains the host view, and independently
-    # confirm that it names the same inode verified by the broker.
-    source_namespace_path="/proc/1/root$source"
-    source_namespace_identity=$(nsenter --target "$pid" --mount -- stat -Lc '%d:%i' -- "$source_namespace_path") || {
-      echo "Caddy's namespace cannot resolve the verified site source $source through the host root" >&2
-      return 1
-    }
-    [[ $source_namespace_identity == "$source_identity" ]] || {
-      echo "Caddy namespace source identity changed while attaching $source" >&2
-      return 1
-    }
-    nsenter --target "$pid" --mount -- mount --no-canonicalize --bind "$source_namespace_path" "$view" || {
-      echo "could not attach authoritative Caddy view $source at $view in Caddy's namespace" >&2
+    attach_caddy_view "$pid" "$source" "$view" || {
+      echo "could not attach authoritative Caddy view $source at $view in Caddy's namespace; check the root-broker journal for mount API or sandbox errors" >&2
       return 1
     }
     service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1

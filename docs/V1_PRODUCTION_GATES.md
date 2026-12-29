@@ -87,11 +87,15 @@ Route publication now checks the host mount against its authoritative site
 home, attaches a missing view in Caddy's live namespace without restarting the
 shared server, and verifies `nosymfollow` there before activating the route.
 Because Caddy's `ProtectHome` policy hides `/home` from its namespace, the
-attach operation resolves the source through PID 1's root and checks the
-device/inode against the broker-verified source before mounting. Unexpected
-existing mounts and inspection errors fail closed. Site cleanup detaches only
-a verified view. The source-level contract test passes; installed-host matrix
-validation is still required before this is considered fixed.
+root broker clones the already verified source mount, applies read-only and
+`nosymfollow` attributes, then moves the detached mount into Caddy's live
+namespace with the Linux mount API. It checks the mounted device/inode before
+publication. Unexpected existing mounts and inspection errors fail closed.
+Site cleanup detaches only a verified view. This requires kernel support for
+`open_tree` and `mount_setattr`; unsupported hosts receive an actionable error
+and do not publish the route. The source-level contract test passes;
+installed-host matrix validation is still required before this is considered
+fixed.
 
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
 found that a clean exit on route probe 8 could occur just after the prior

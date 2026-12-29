@@ -41,6 +41,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "account-home-remove" {
 		os.Exit(runAccountHomeRemove(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "caddy-view-attach" {
+		os.Exit(runCaddyViewAttach(os.Args[2:]))
+	}
 	webRootFlag := flag.String("webroot", "/var/www", "Web root directory")
 	controlPlaneDBFlag := flag.String("control-plane-db", os.Getenv("STEPANEL_CONTROL_PLANE_DB"), "SQLite control-plane database used for fencing")
 	recoveryRootFlag := flag.String("recovery-root", os.Getenv("STEPANEL_RECOVERY_ROOT"), "durable recovery journal root")
@@ -104,6 +107,23 @@ func main() {
 	}
 
 	serveRequests(broker, os.Stdin, os.Stdout, logger)
+}
+
+func runCaddyViewAttach(args []string) int {
+	if len(args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: stepanel-root caddy-view-attach PID SOURCE TARGET")
+		return 64
+	}
+	pid, err := strconv.Atoi(args[0])
+	if err != nil || pid <= 1 {
+		fmt.Fprintln(os.Stderr, "invalid Caddy service process ID")
+		return 64
+	}
+	if err := rootbroker.AttachCaddySiteView(pid, args[1], args[2]); err != nil {
+		fmt.Fprintf(os.Stderr, "could not attach isolated Caddy view: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func runAccountHomeRemove(args []string) int {
