@@ -174,6 +174,25 @@ access_diagnostics=$(apache_lifecycle_report_config_access \
    $access_diagnostics == *'ls fixture inspected /etc/httpd/conf.d/stepanel-sites/example.conf'* ]] || fail 'httpd permission diagnostics omitted component ownership and label inspection'
 pass 'httpd permission errors include actionable path and SELinux diagnostics'
 
+error_log=$(mktemp)
+error_log_link="$error_log.link"
+printf 'AH00060: parent process exited after graceful restart\n' >"$error_log"
+error_output=$(apache_lifecycle_report_error_log "Main ErrorLog: \"$error_log\"" 2>&1)
+[[ $error_output == *"Recent Apache error log ($error_log):"* &&
+   $error_output == *'AH00060: parent process exited after graceful restart'* ]] || {
+  rm -f -- "$error_log" "$error_log_link"
+  fail 'Apache lifecycle diagnostics omitted the main error log contents'
+}
+ln -s -- "$error_log" "$error_log_link"
+link_output=$(apache_lifecycle_report_error_log "Main ErrorLog: \"$error_log_link\"" 2>&1)
+[[ $link_output == *'not a safe readable regular file'* &&
+   $link_output != *'AH00060'* ]] || {
+  rm -f -- "$error_log" "$error_log_link"
+  fail 'Apache lifecycle diagnostics followed a linked error log'
+}
+rm -f -- "$error_log" "$error_log_link"
+pass 'Apache failure diagnostics capture the configured error log without following a symlink'
+
 reset_case
 restorecon_called=0
 matchpathcon_rc=1
