@@ -162,6 +162,12 @@ if ! grep -Fq 'systemctl start --no-block stepanel.service stepanel-worker.servi
   echo "installer service activation must avoid an unbounded systemd start wait and require both units plus the panel readiness endpoint" >&2
   exit 1
 fi
+if ! grep -Fq 'install -d -m 0755 "$APP_DIR"' install.sh ||
+   ! grep -Fq 'install_preflight_appctl_task_inventory /usr/local/sbin/stepanel-appctl "$ROOT_DIR/deploy/integrations/stepanel-appctl"' install.sh ||
+   ! grep -Fq 'does not match this installer' deploy/lib/install-appctl-preflight.sh; then
+  echo "installer rollback must preserve panel WorkingDirectory access, and the app helper preflight must verify the exact published helper" >&2
+  exit 1
+fi
 if ! grep -Fqx 'install -m 0644 "$ROOT_DIR/deploy/stepanel-root-broker.service" /etc/systemd/system/stepanel-root-broker.service' install.sh; then
   echo "install.sh does not install the root broker service" >&2
   exit 1

@@ -165,6 +165,11 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	if stop < 0 || begin < 0 || start < 0 || !(stop < begin && begin < start) {
 		t.Fatal("install.sh must snapshot the control-plane database after stopping services and before starting the candidate")
 	}
+	appDirSetup := strings.Index(text, `install -d -m 0755 "$APP_DIR"`)
+	appCtlPreflight := strings.Index(text, `install_preflight_appctl_task_inventory /usr/local/sbin/stepanel-appctl`)
+	if appDirSetup < 0 || appCtlPreflight < 0 || appDirSetup >= appCtlPreflight {
+		t.Fatal("install.sh must keep the panel WorkingDirectory traversable before an early preflight can trigger rollback")
+	}
 	// rollback_install lives in deploy/lib/install-rollback.sh; install.sh
 	// must source it before installing it as the ERR and EXIT trap.
 	sourced := strings.Index(text, `. "$ROOT_DIR/deploy/lib/install-rollback.sh"`)

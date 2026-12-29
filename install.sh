@@ -1410,7 +1410,11 @@ for link_protection in fs.protected_hardlinks fs.protected_symlinks; do
   [[ $(sysctl -n "$link_protection" 2>/dev/null) == 1 ]] || { echo "$link_protection must be 1: site sealing depends on it, and it could not be enabled on this host." >&2; exit 1; }
 done
 
-install -d -m 0750 "$APP_DIR" "$DATA_DIR/imports" "$DATA_DIR/mail" "$DATA_DIR/apps" /var/www/sites
+# The panel and worker use this directory as WorkingDirectory. Keep it
+# traversable by the service identity from the first mutation onward so an
+# early installer failure can restart the previous release during rollback.
+install -d -m 0755 "$APP_DIR"
+install -d -m 0750 "$DATA_DIR/imports" "$DATA_DIR/mail" "$DATA_DIR/apps" /var/www/sites
 install -d -m 0755 -o root -g root /usr/local/bin
 install -d -m 0755 -o root -g root "$PROXY_ROOT" "$VHOST_ROOT"
 install -d -m 0700 -o root -g root /var/lib/stepanel-privileged
