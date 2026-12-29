@@ -374,6 +374,7 @@ func TestCaddyStoppedMigrationDefersNamespaceCheckUntilAfterStartup(t *testing.T
 	installer := string(mustReadTestFile(t, "install.sh"))
 	for _, contract := range []string{
 		"caddy_service_runtime_state() {",
+		"--property=LoadState",
 		"verify_migrated_view() {",
 		"activate_migrated_routes() {",
 		"[[ $allow_stopped == 1 ]]",

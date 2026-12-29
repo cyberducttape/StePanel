@@ -141,13 +141,18 @@ verify_caddy_view_visible() {
 }
 
 caddy_service_runtime_state() {
-  local snapshot state pid
-  snapshot=$(systemctl show "$service" --property=ActiveState --property=MainPID --no-pager) || {
+  local snapshot load_state state pid
+  snapshot=$(systemctl show "$service" --property=LoadState --property=ActiveState --property=MainPID --no-pager) || {
     echo 'could not inspect Caddy systemd state before view verification' >&2
     return 1
   }
+  load_state=$(awk -F= '$1 == "LoadState" { print $2; exit }' <<< "$snapshot")
   state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<< "$snapshot")
   pid=$(awk -F= '$1 == "MainPID" { print $2; exit }' <<< "$snapshot")
+  [[ $load_state == loaded ]] || {
+    echo "Caddy systemd unit is not loaded (LoadState: ${load_state:-unavailable})" >&2
+    return 1
+  }
   case $state in
     active)
       [[ $pid =~ ^[1-9][0-9]*$ ]] || {

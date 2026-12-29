@@ -9,6 +9,7 @@ sed -n \
   -e '/^caddy_service_runtime_state() {/,/^}/p' \
   -e '/^verify_migrated_view() {/,/^}/p' \
   -e '/^activate_migrated_routes() {/,/^}/p' \
+  -e '/^verify_managed_views() {/,/^}/p' \
   -e '/^remove_legacy_view() {/,/^}/p' \
   -e '/^remove_empty_view_directory() {/,/^}/p' \
   -e '/^remove_view() {/,/^}/p' \
@@ -22,14 +23,15 @@ view_root="$work/views"
 mkdir -p "$view_root"
 runtime_state=active
 runtime_pid=100
+runtime_load_state=loaded
 reload_calls=0
 mount_remove_fails=0
 detach_calls=0
 
 systemctl() {
-  if [[ $1 == show && $2 == "$service" && $3 == --property=ActiveState &&
-        $4 == --property=MainPID && $5 == --no-pager ]]; then
-    printf 'ActiveState=%s\nMainPID=%s\n' "$runtime_state" "$runtime_pid"
+  if [[ $1 == show && $2 == "$service" && $3 == --property=LoadState &&
+        $4 == --property=ActiveState && $5 == --property=MainPID && $6 == --no-pager ]]; then
+    printf 'LoadState=%s\nActiveState=%s\nMainPID=%s\n' "$runtime_load_state" "$runtime_state" "$runtime_pid"
     return 0
   fi
   if [[ $1 == reload && $2 == "$service" ]]; then
@@ -41,6 +43,7 @@ systemctl() {
 }
 caddy() { [[ $1 == validate && $2 == --config && $3 == /etc/caddy/Caddyfile ]]; }
 verify_caddy_view_visible() { verify_calls=$((verify_calls + 1)); }
+stepanel_site_location() { site_directory=$1; site_home="$work/source"; }
 remove_mount_unit() { [[ $mount_remove_fails == 0 ]]; }
 detach_caddy_view() { detach_calls=$((detach_calls + 1)); }
 host_findmnt() { printf '/some/other/mount\n'; }
@@ -51,6 +54,20 @@ verify_calls=0
 verify_migrated_view "$view_root/site-a" "$work/source" || fail 'active Caddy migration view was not verified'
 [[ $verify_calls == 1 ]] || fail 'active Caddy migration did not verify the namespace view'
 pass 'active Caddy migration verifies the live namespace view'
+
+root="$work/routes"
+mkdir -p "$root"
+printf '%s\n' '# Managed by StePanel. Manual changes will be replaced.' \
+  'site-a.localhost {' 'root * /var/www/.stepanel-caddy-views/site-a/site-a' '}' > "$root/site-a-localhost.caddy"
+verify_calls=0
+verify_managed_views || fail 'post-start verification rejected a migrated site view'
+[[ $verify_calls == 1 ]] || fail 'post-start verification skipped a managed route view'
+pass 'post-start verification inspects every migrated managed view'
+
+printf '%s\n' '# Managed by StePanel. Manual changes will be replaced.' \
+  'site-a.localhost {' 'root * /var/www/sites/site-a/public' '}' > "$root/site-a-localhost.caddy"
+if verify_managed_views; then fail 'post-start verification accepted an unmigrated legacy route'; fi
+pass 'post-start verification rejects a route that remained on its legacy document root'
 
 runtime_state=inactive
 runtime_pid=0
@@ -67,6 +84,15 @@ if verify_migrated_view "$view_root/site-a" "$work/source" 1; then
   fail 'transitional Caddy state was treated as safely stopped'
 fi
 pass 'transitional Caddy state fails closed during migration'
+
+runtime_state=inactive
+runtime_pid=0
+runtime_load_state=not-found
+if verify_migrated_view "$view_root/site-a" "$work/source" 1; then
+  fail 'an absent Caddy unit was classified as safely stopped'
+fi
+runtime_load_state=loaded
+pass 'an absent Caddy systemd unit is not mistaken for an intentionally stopped service'
 
 runtime_state=inactive
 runtime_pid=0
