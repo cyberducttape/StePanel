@@ -390,7 +390,7 @@ bootstrap_doctor() {
           fi ;;
       esac
     else
-      doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version is outside the distributions admitted by the automated installer, even if a package manager is present." 'Use Ubuntu, Debian, AlmaLinux, or Rocky Linux for automated installation; use --preview for local evaluation or follow the documented manual source-install path.'
+      doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version is outside the distributions admitted by the automated installer, even if a package manager is present." 'Use Ubuntu, Debian, AlmaLinux, or Rocky Linux for automated installation; use --preview for local evaluation.'
     fi
   else
     doctor_add 'Linux distribution and package manager' UNSUPPORTED "Cannot read $os_release." 'Use a Linux host with a readable /etc/os-release and apt-get or dnf.'

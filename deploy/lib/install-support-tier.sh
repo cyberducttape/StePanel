@@ -65,7 +65,7 @@ install_guided_host_support() {
     return 1
   fi
   family=$(install_host_package_family "$ID" "$ID_LIKE") || {
-    echo "Unsupported distribution: $PRETTY_NAME ($ID $VERSION_ID). Automated installation is limited to Ubuntu/Debian-family and RHEL-family hosts; use --preview for local evaluation or follow the documented manual source-install path." >&2
+    echo "Unsupported distribution: $PRETTY_NAME ($ID $VERSION_ID). Automated installation is limited to Ubuntu/Debian-family and RHEL-family hosts; use --preview for local evaluation or run setup on a supported Linux distribution." >&2
     return 1
   }
   if ! install_host_package_manager_available "$family"; then

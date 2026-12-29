@@ -75,6 +75,21 @@ early=$(PATH="$fixture_bin" install_guided_host_support "$fixture")
 grep -Fq 'HOST DETECTED: Ubuntu 24.04 LTS (ubuntu 24.04)' <<<"$early"
 grep -Fq 'RECOMMENDED BETA PROFILE: Ubuntu 24.04 + Caddy + MariaDB' <<<"$early"
 
+cat >"$fixture" <<'EOF'
+ID=unknownlinux
+VERSION_ID=1
+PRETTY_NAME="Unknown Linux 1"
+EOF
+if unsupported=$(PATH="$fixture_bin" install_guided_host_support "$fixture" 2>&1); then
+  echo 'unknown distributions must remain outside automated installation' >&2
+  exit 1
+fi
+grep -Fq 'use --preview for local evaluation' <<<"$unsupported"
+if grep -Fqi 'manual source-install path' <<<"$unsupported"; then
+  echo 'unsupported-host guidance points back to the rejecting installer' >&2
+  exit 1
+fi
+
 # The current host/profile check must precede setup's questions and secrets.
 host_check_line=$(grep -n 'install_guided_host_support$' "$ROOT_DIR/install.sh" | head -1 | cut -d: -f1)
 installed_guard_line=$(grep -n 'StePanel is already installed on this server' "$ROOT_DIR/install.sh" | head -1 | cut -d: -f1)

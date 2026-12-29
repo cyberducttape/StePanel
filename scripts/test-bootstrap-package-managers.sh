@@ -23,7 +23,7 @@ done
 write_stub uname 'case ${1:-} in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 2 ;; esac'
 write_stub stat '[[ $1 == -f && $2 == -c && $3 == %T ]] || exit 2; echo ext4'
 write_stub findmnt 'case ${2:-} in TARGET) echo / ;; OPTIONS) echo rw,usrquota ;; SOURCE) echo /dev/fixture ;; FSTYPE) echo "${DOCTOR_FIXTURE_FS:-ext4}" ;; *) exit 2 ;; esac'
-write_stub quotaon 'source=${@: -1}; case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "quotaon: permission denied" >&2; exit 1 ;; off) printf "user quota on %s (%s) is off\\n" "$source" "$source" ;; unknown) printf "localized quota status\\n" ;; on-fail) printf "user quota on %s (%s) is on\\n" "$source" "$source"; echo "quotaon: status warning" >&2; exit 1 ;; *) printf "user quota on %s (%s) is on\\n" "$source" "$source" ;; esac'
+write_stub quotaon 'source=${@: -1}; case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "quotaon: permission denied" >&2; exit 1 ;; off) printf "user quota on %s (%s) is off\\n" "$source" "$source" ;; unknown) printf "localized quota status\\n" ;; on|on-fail) printf "user quota on %s (%s) is on\\n" "$source" "$source"; exit 1 ;; *) printf "user quota on %s (%s) is on\\n" "$source" "$source" ;; esac'
 write_stub xfs_quota 'case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "xfs_quota: permission denied" >&2; exit 1 ;; off) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: OFF\\n" "${@: -1}" ;; unknown) printf "localized quota status\\n" ;; *) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: ON\\n" "${@: -1}" ;; esac'
 write_stub df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/fixture 20000000 100 19999900 1%% /\\n"'
 write_stub ss 'exit 0'
@@ -82,6 +82,8 @@ if sys.argv[1].find("debian") >= 0:
     assert report["support_status"] == "UNVALIDATED", report
 if sys.argv[4] == "UNSUPPORTED":
     assert check["remediation"], check
+if sys.argv[2] == "unknownlinux":
+    assert "--preview" in check["remediation"] and "manual source-install" not in check["remediation"], check
 assert int(sys.argv[6]) == {"READY": 0, "NEEDS_ATTENTION": 1, "INCOMPLETE": 2, "UNSUPPORTED": 3, "UNVALIDATED": 4}[report["status"]]
 quota = next(item for item in report["checks"] if item["name"] == "User quotas for /var/www")
 assert quota["status"] == sys.argv[7], (quota, sys.argv[7])
