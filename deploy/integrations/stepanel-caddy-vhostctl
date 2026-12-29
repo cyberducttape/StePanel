@@ -90,7 +90,7 @@ verify_caddy_view_visible() {
       echo "Caddy namespace source identity changed while attaching $source" >&2
       return 1
     }
-    nsenter --target "$pid" --mount -- mount --bind "$source_namespace_path" "$view" || {
+    nsenter --target "$pid" --mount -- mount --no-canonicalize --bind "$source_namespace_path" "$view" || {
       echo "could not attach authoritative Caddy view $source at $view in Caddy's namespace" >&2
       return 1
     }

@@ -72,7 +72,7 @@ nsenter() {
       fi
       ;;
     mount)
-      if [[ $2 == --bind && $3 == "/proc/1/root$source" && $4 == "$view" ]]; then
+      if [[ $2 == --no-canonicalize && $3 == --bind && $4 == "/proc/1/root$source" && $5 == "$view" ]]; then
         (( bind_fails == 0 )) || return 1
         identity_mismatch=0
         namespace_mount_present=1

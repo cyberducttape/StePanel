@@ -395,7 +395,7 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		t.Fatal("Caddy must verify the isolated mount through its live process namespace before route publication")
 	}
 	if !strings.Contains(source, `source_namespace_path="/proc/1/root$source"`) ||
-		!strings.Contains(source, `mount --bind "$source_namespace_path" "$view"`) {
+		!strings.Contains(source, `mount --no-canonicalize --bind "$source_namespace_path" "$view"`) {
 		t.Fatal("Caddy must bind the broker-verified source through the host root when ProtectHome hides it")
 	}
 	if !strings.Contains(source, `detach_caddy_view "$view" "$view" || return 1`) {
