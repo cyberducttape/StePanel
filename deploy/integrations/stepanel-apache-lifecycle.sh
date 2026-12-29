@@ -6,12 +6,179 @@
 apache_lifecycle_snapshot() {
   systemctl show "$apache_service" \
     --property=ActiveState --property=SubState --property=MainPID \
-    --property=NRestarts --property=Result --no-pager
+    --property=NRestarts --property=Restart --property=RestartUSec \
+    --property=Result --no-pager
+}
+
+# A unit can briefly be deactivating both because an operator requested a
+# stop and because its main process exited during our operation. Preserve a
+# requested stop, but do not infer user intent from ActiveState alone. systemd
+# exposes the queued job type through list-jobs; a stop job is the authoritative
+# indication that the manager is carrying out an explicit stop transaction.
+apache_lifecycle_stop_job_pending() {
+  local jobs
+  jobs=$(LC_ALL=C systemctl list-jobs --no-legend --no-pager "$apache_service" 2>&1) || {
+    printf 'Could not inspect pending systemd jobs while Apache was deactivating: %s\n' "$jobs" >&2
+    return 1
+  }
+  awk -v unit="$apache_service" '$2 == unit && $3 == "stop" { found=1 } END { exit !found }' <<< "$jobs"
+}
+
+# /proc/uptime is monotonic and available in the Apache helper's service
+# environment. Route stability must cover the manager's configured restart
+# horizon, not merely a fixed count of fast successful HTTP requests.
+apache_lifecycle_monotonic_seconds() {
+  awk '{ print $1; exit }' /proc/uptime
 }
 
 apache_lifecycle_value() {
   local snapshot=$1 property=$2
   awk -F= -v property="$property" '$1 == property { print substr($0, index($0, "=") + 1); exit }' <<< "$snapshot"
+}
+
+# EL's apachectl wrapper rejects arguments after its service verbs. Use the
+# httpd executable there for DUMP_RUN_CFG; Debian/Ubuntu keeps the environment
+# setup in apachectl and generally has no `httpd` command.
+apache_lifecycle_dump_run_config() {
+  if command -v httpd >/dev/null 2>&1; then
+    httpd -t -D DUMP_RUN_CFG
+  elif command -v apachectl >/dev/null 2>&1; then
+    apachectl -t -D DUMP_RUN_CFG
+  else
+    echo 'neither httpd nor apachectl is available' >&2
+    return 1
+  fi
+}
+
+# A successful systemctl reload or signal delivery only acknowledges that the
+# request was sent. Apache's graceful restart is asynchronous. Capture both
+# supported completion channels before signalling so a route cannot be
+# reported active until Apache has logged that it loaded a new configuration.
+apache_lifecycle_reload_ack_prepare() {
+  local output error_log cursor metadata
+  apache_lifecycle_ack_log=''
+  apache_lifecycle_ack_dev=''
+  apache_lifecycle_ack_inode=''
+  apache_lifecycle_ack_size=''
+  apache_lifecycle_ack_cursor=''
+
+  if [[ ${apache_lifecycle_config_dump_valid:-0} == 1 ]]; then
+    error_log=${apache_lifecycle_main_error_log:-}
+  else
+    output=$(apache_lifecycle_dump_run_config 2>&1) || output=''
+    error_log=$(apache_lifecycle_error_log_from_dump "$output")
+  fi
+  if [[ $error_log == /* && -f $error_log && ! -L $error_log && -r $error_log ]]; then
+    metadata=$(stat -c '%d %i %s' -- "$error_log") || return 1
+    read -r apache_lifecycle_ack_dev apache_lifecycle_ack_inode apache_lifecycle_ack_size <<< "$metadata"
+    apache_lifecycle_ack_log=$error_log
+  fi
+
+  if command -v journalctl >/dev/null 2>&1; then
+    cursor=$(journalctl -u "$apache_service" --no-pager --lines=0 --show-cursor 2>/dev/null |
+      sed -n 's/^-- cursor: //p' | tail -n 1)
+    apache_lifecycle_ack_cursor=$cursor
+  fi
+
+  if [[ -z $apache_lifecycle_ack_log && -z $apache_lifecycle_ack_cursor ]]; then
+    echo 'Cannot capture an Apache error-log or systemd-journal cursor to verify graceful-reload completion' >&2
+    return 1
+  fi
+}
+
+apache_lifecycle_reload_ack_seen() {
+  local output metadata dev inode size
+  if [[ -n $apache_lifecycle_ack_log && -f $apache_lifecycle_ack_log && ! -L $apache_lifecycle_ack_log ]]; then
+    metadata=$(stat -c '%d %i %s' -- "$apache_lifecycle_ack_log") || metadata=''
+    if [[ -n $metadata ]]; then
+      read -r dev inode size <<< "$metadata"
+      if [[ $dev == "$apache_lifecycle_ack_dev" && $inode == "$apache_lifecycle_ack_inode" &&
+            $size =~ ^[0-9]+$ && $apache_lifecycle_ack_size =~ ^[0-9]+$ &&
+            $size -gt $apache_lifecycle_ack_size ]]; then
+        output=$(tail -c "+$((apache_lifecycle_ack_size + 1))" -- "$apache_lifecycle_ack_log") || output=''
+        if grep -Eq 'AH00163: .*configured -- resuming normal operations|Server configured, listening on:' <<< "$output"; then
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  if [[ -n $apache_lifecycle_ack_cursor ]] && output=$(journalctl -u "$apache_service" \
+    --no-pager --after-cursor="$apache_lifecycle_ack_cursor" -o cat 2>/dev/null); then
+    if grep -Eq 'AH00163: .*configured -- resuming normal operations|Server configured, listening on:' <<< "$output"; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+apache_lifecycle_error_log_from_dump() {
+  sed -n 's/^[[:space:]]*Main ErrorLog: "\([^"|]*\)".*/\1/p' <<< "$1" | head -n 1
+}
+
+# systemctl show exposes usec_t properties as systemd time-span strings (for
+# example, RestartUSec=1s or RestartUSec=250ms), not as decimal microseconds.
+# Normalize through systemd-analyze instead of guessing at the accepted unit
+# grammar; the numeric result is used only for a bounded liveness horizon.
+apache_lifecycle_timespan_usec() {
+  local value=${1:-} output
+  [[ -n $value && $value != infinity ]] || {
+    echo 'Apache systemd restart interval is empty or unbounded' >&2
+    return 1
+  }
+  command -v systemd-analyze >/dev/null 2>&1 || {
+    echo 'systemd-analyze is required to verify Apache restart timing' >&2
+    return 1
+  }
+  output=$(LC_ALL=C systemd-analyze timespan "$value" 2>&1) || {
+    printf 'Could not parse Apache systemd restart interval %q: %s\n' "$value" "$output" >&2
+    return 1
+  }
+  awk -F: '
+    $1 ~ /^[[:space:]]*us[[:space:]]*$/ {
+      gsub(/[[:space:]]/, "", $2)
+      if ($2 !~ /^[0-9]+$/ || ++count != 1) exit 1
+      value=$2
+    }
+    END { if (count != 1) exit 1; print value }
+  ' <<< "$output"
+}
+
+apache_lifecycle_wait_reload_ack() {
+  local deadline=$((SECONDS + 12)) snapshot state pid restarts
+  while (( SECONDS < deadline )); do
+    snapshot=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache systemd state while waiting for graceful-reload completion'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$snapshot" ActiveState)
+    pid=$(apache_lifecycle_value "$snapshot" MainPID)
+    restarts=$(apache_lifecycle_value "$snapshot" NRestarts)
+    case $state in
+      active|reloading) ;;
+      deactivating)
+        if apache_lifecycle_stop_job_pending; then
+          apache_lifecycle_recovery_allowed=0
+          apache_lifecycle_diagnostics "Apache has an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts); preserving the requested stopped state"
+        else
+          apache_lifecycle_diagnostics "Apache entered deactivating without an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts)"
+        fi
+        return 1
+        ;;
+      inactive|failed|activating) ;;
+      *)
+        apache_lifecycle_diagnostics "Apache reported an unexpected service state before graceful-reload completion (state: $state, MainPID: $pid, NRestarts: $restarts)"
+        return 1
+        ;;
+    esac
+    if [[ $state == active ]] && apache_lifecycle_reload_ack_seen; then
+      printf 'Apache acknowledged graceful configuration load (MainPID %s, NRestarts %s)\n' "$pid" "$restarts" >&2
+      return 0
+    fi
+    sleep 0.2
+  done
+  apache_lifecycle_diagnostics 'Apache did not acknowledge loading the graceful-reload configuration before the deadline'
+  return 1
 }
 
 apache_lifecycle_report_config_access() {
@@ -24,18 +191,25 @@ apache_lifecycle_report_config_access() {
   if command -v matchpathcon >/dev/null 2>&1; then matchpathcon -V -- "$denied_path" >&2 || true; fi
 }
 
+apache_lifecycle_report_error_log() {
+  local config_output=$1 error_log
+  error_log=$(sed -n 's/^[[:space:]]*Main ErrorLog: "\([^"]*\)".*/\1/p' <<< "$config_output" | head -n 1)
+  [[ -n $error_log ]] || return 0
+  if [[ $error_log != /* || ! -f $error_log || -L $error_log ]]; then
+    printf 'Apache main error log is not a safe readable regular file: %s\n' "$error_log" >&2
+    return 0
+  fi
+  printf 'Recent Apache error log (%s):\n' "$error_log" >&2
+  tail -n 120 -- "$error_log" >&2 || printf 'Could not read Apache error log: %s\n' "$error_log" >&2
+}
+
 apache_lifecycle_diagnostics() {
   local reason=${1:-Apache lifecycle operation failed} output
   printf '%s\n' "$reason" >&2
-  if command -v apachectl >/dev/null 2>&1; then
-    output=$(apachectl -t 2>&1) || true
-  elif command -v httpd >/dev/null 2>&1; then
-    output=$(httpd -t 2>&1) || true
-  else
-    output='neither apachectl nor httpd is available'
-  fi
+  output=$(apache_lifecycle_dump_run_config 2>&1) || true
   [[ -z $output ]] || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
   apache_lifecycle_report_config_access "$output"
+  apache_lifecycle_report_error_log "$output"
   systemctl status "$apache_service" --no-pager >&2 || true
   journalctl -u "$apache_service" --no-pager -n 80 >&2 || true
   if command -v ausearch >/dev/null 2>&1; then
@@ -91,13 +265,12 @@ apache_lifecycle_restore_file() {
 
 apache_lifecycle_config_test() {
   local output
-  if command -v apachectl >/dev/null 2>&1; then
-    if output=$(apachectl -t 2>&1); then printf '%s\n' "$output"; return 0; fi
-  elif command -v httpd >/dev/null 2>&1; then
-    if output=$(httpd -t 2>&1); then printf '%s\n' "$output"; return 0; fi
-  else
-    echo 'neither apachectl nor httpd is available' >&2
-    return 1
+  apache_lifecycle_config_dump_valid=0
+  if output=$(apache_lifecycle_dump_run_config 2>&1); then
+    apache_lifecycle_config_dump_valid=1
+    apache_lifecycle_main_error_log=$(apache_lifecycle_error_log_from_dump "$output")
+    printf '%s\n' "$output"
+    return 0
   fi
   printf '%s\n' "$output" >&2
   apache_lifecycle_report_config_access "$output"
@@ -167,6 +340,11 @@ apache_lifecycle_reload() {
     return 1
   }
 
+  apache_lifecycle_reload_ack_prepare || {
+    apache_lifecycle_diagnostics 'could not establish an Apache graceful-reload completion cursor'
+    return 1
+  }
+
   # `systemctl reload` invokes the distribution unit's ExecReload. On EL that
   # is `httpd -k graceful`, which can spawn an unmanaged daemon if Apache's
   # main process exits between our state check and ExecReload's PID-file
@@ -176,6 +354,31 @@ apache_lifecycle_reload() {
   if ! systemctl kill --kill-whom=main --signal=SIGUSR1 "$apache_service"; then
     apache_lifecycle_diagnostics 'systemd could not deliver Apache graceful-reload signal to the tracked main process'
     return 1
+  fi
+
+  # SIGUSR1 delivery and systemctl success are not completion acknowledgments.
+  # In particular, systemd can still report active while Apache has not loaded
+  # the changed configuration. Wait for Apache's post-signal configuration
+  # event, while rejecting unit exits and restart failures immediately.
+  if ! apache_lifecycle_wait_reload_ack; then
+    after=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache state after graceful-reload acknowledgement failed'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$after" ActiveState)
+    if [[ ( $state == inactive || $state == failed ) && ${apache_lifecycle_recovery_allowed:-1} != 0 ]]; then
+      echo 'Apache exited before acknowledging its graceful reload; attempting service recovery' >&2
+      if ! systemctl start "$apache_service"; then
+        apache_lifecycle_diagnostics 'systemd could not recover Apache after an unacknowledged graceful reload'
+        return 1
+      fi
+      if ! apache_lifecycle_wait_reload_ack; then
+        apache_lifecycle_diagnostics 'Apache service recovery did not acknowledge loading the changed configuration'
+        return 1
+      fi
+    else
+      return 1
+    fi
   fi
 
   # Observe unit transitions rather than assuming reload completion means the
@@ -191,8 +394,12 @@ apache_lifecycle_reload() {
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
     if [[ $state == deactivating ]]; then
-      apache_lifecycle_recovery_allowed=0
-      echo 'Apache entered a stop transition during the StePanel operation; preserving the stopped state' >&2
+      if apache_lifecycle_stop_job_pending; then
+        apache_lifecycle_recovery_allowed=0
+        echo 'Apache has an explicit systemd stop job during the StePanel operation; preserving the requested stopped state' >&2
+      else
+        echo 'Apache entered deactivating without an explicit systemd stop job during the StePanel operation; rollback may recover the service' >&2
+      fi
       return 1
     fi
     if [[ $state == active && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
@@ -250,8 +457,10 @@ apache_lifecycle_read_revision() {
 apache_lifecycle_probe() {
   local domain=$1 expected_revision=$2 expected_status=${3:-any} absent_revision=${4:-}
   local deadline=$((SECONDS + 20)) response status headers revision route_domain tls_response tls_status
-  local route_ok before after before_state before_pid before_restarts state pid restarts
-  local stable_samples=0 stable_pid='' stable_restarts=''
+  local route_ok before after before_state before_pid before_restarts before_restart before_restart_usec
+  local state pid restarts after_restart restart_usec stable_horizon stable_now stable_elapsed
+  local stable_samples=0 stable_pid='' stable_restarts='' stable_since=''
+  local configured_restart_usec='' configured_restart_value=''
   local required_stable_samples=7
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the live Apache route' >&2; return 1; }
   while (( SECONDS < deadline )); do
@@ -262,6 +471,8 @@ apache_lifecycle_probe() {
     before_state=$(apache_lifecycle_value "$before" ActiveState)
     before_pid=$(apache_lifecycle_value "$before" MainPID)
     before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    before_restart=$(apache_lifecycle_value "$before" Restart)
+    before_restart_usec=$(apache_lifecycle_value "$before" RestartUSec)
     state=$before_state
     pid=$before_pid
     restarts=$before_restarts
@@ -274,11 +485,31 @@ apache_lifecycle_probe() {
       stable_samples=0
       stable_pid=''
       stable_restarts=''
+      stable_since=''
       sleep 0.2
       continue
     fi
     if [[ $before_state != active || ! $before_pid =~ ^[1-9][0-9]*$ || ! $before_restarts =~ ^[0-9]+$ ]]; then
       apache_lifecycle_diagnostics "Apache left its active process state during live route verification (state: $before_state, MainPID: $before_pid, NRestarts: $before_restarts)"
+      return 1
+    fi
+    if [[ $before_restart != on-success && $before_restart != always ]]; then
+      apache_lifecycle_diagnostics "Apache lacks a bounded clean-exit recovery policy (Restart: ${before_restart:-unavailable}, RestartUSec: ${before_restart_usec:-unavailable}); run the StePanel installer upgrade or repair to restore its Apache restart drop-in"
+      return 1
+    fi
+    if [[ -z $configured_restart_usec ]]; then
+      configured_restart_usec=$(apache_lifecycle_timespan_usec "$before_restart_usec") || {
+        apache_lifecycle_diagnostics "Apache restart interval could not be normalized (RestartUSec: ${before_restart_usec:-unavailable})"
+        return 1
+      }
+      [[ $configured_restart_usec =~ ^[1-9][0-9]*$ ]] &&
+        (( configured_restart_usec <= 16000000 )) || {
+          apache_lifecycle_diagnostics "Apache restart interval is outside the safe bound (RestartUSec: ${before_restart_usec:-unavailable})"
+          return 1
+        }
+      configured_restart_value=$before_restart_usec
+    elif [[ $before_restart_usec != "$configured_restart_value" ]]; then
+      apache_lifecycle_diagnostics 'Apache restart interval changed during live route verification'
       return 1
     fi
 
@@ -327,6 +558,8 @@ apache_lifecycle_probe() {
     state=$(apache_lifecycle_value "$after" ActiveState)
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
+    after_restart=$(apache_lifecycle_value "$after" Restart)
+    restart_usec=$(apache_lifecycle_value "$after" RestartUSec)
     if [[ $state == reloading && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
       # The request may have completed just as systemd began a reload. Do not
       # count that response toward the stable window; the next active sample
@@ -334,6 +567,7 @@ apache_lifecycle_probe() {
       stable_samples=0
       stable_pid=''
       stable_restarts=''
+      stable_since=''
       sleep 0.2
       continue
     fi
@@ -341,28 +575,60 @@ apache_lifecycle_probe() {
       apache_lifecycle_diagnostics "Apache stopped during live route verification (state: $state, MainPID: $pid, NRestarts: $restarts)"
       return 1
     fi
+    if [[ $before_restart != "$after_restart" || $before_restart_usec != "$restart_usec" ]]; then
+      apache_lifecycle_diagnostics 'Apache systemd restart policy changed during live route verification'
+      return 1
+    fi
 
     # A successful curl is only one observation. Require the route response
     # and the same active systemd process identity to remain stable across
-    # several samples so a graceful-reload child that exits after signaling
-    # cannot produce an early false-success.
-    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" ]]; then
+    # several samples and beyond the manager's configured restart interval by
+    # more than one poll interval. A clean exit can be delayed beyond a
+    # handful of successful requests; returning before systemd has had time to
+    # observe and schedule that exit would recreate the false-success window.
+    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" &&
+                            $before_restart == "$after_restart" &&
+                            $configured_restart_usec =~ ^[1-9][0-9]*$ &&
+                            $restart_usec == "$before_restart_usec" ]]; then
       if [[ $stable_pid == "$pid" && $stable_restarts == "$restarts" ]]; then
         stable_samples=$((stable_samples + 1))
+        if [[ -z $stable_since ]]; then
+          stable_since=$(apache_lifecycle_monotonic_seconds) || {
+            apache_lifecycle_diagnostics 'could not read a monotonic clock while verifying Apache route stability'
+            return 1
+          }
+        fi
       else
         stable_pid=$pid
         stable_restarts=$restarts
         stable_samples=1
+        stable_since=$(apache_lifecycle_monotonic_seconds) || {
+          apache_lifecycle_diagnostics 'could not read a monotonic clock while verifying Apache route stability'
+          return 1
+        }
       fi
       if (( stable_samples >= required_stable_samples )); then
-        printf 'Apache route verified across %s stable observations (MainPID %s, NRestarts %s)\n' \
-          "$stable_samples" "$pid" "$restarts" >&2
-        return 0
+        stable_now=$(apache_lifecycle_monotonic_seconds) || {
+          apache_lifecycle_diagnostics 'could not read a monotonic clock while verifying Apache route stability'
+          return 1
+        }
+        [[ $stable_since =~ ^[0-9]+([.][0-9]+)?$ && $stable_now =~ ^[0-9]+([.][0-9]+)?$ ]] || {
+          apache_lifecycle_diagnostics 'monotonic clock returned an invalid value while verifying Apache route stability'
+          return 1
+        }
+        stable_horizon=$(awk -v restart_usec="$configured_restart_usec" 'BEGIN { printf "%.3f", (restart_usec + 300000) / 1000000 }') || return 1
+        stable_elapsed=$(awk -v start="$stable_since" -v now="$stable_now" 'BEGIN { printf "%.3f", now - start }') || return 1
+        if awk -v elapsed="$stable_elapsed" -v horizon="$stable_horizon" 'BEGIN { exit !(elapsed >= horizon) }'; then
+          printf 'Apache route verified across %s stable observations for %ss (MainPID %s, NRestarts %s)\n' \
+            "$stable_samples" "$stable_elapsed" "$pid" "$restarts" >&2
+          return 0
+        fi
       fi
     else
       stable_samples=0
       stable_pid=$pid
       stable_restarts=$restarts
+      stable_since=''
     fi
     sleep 0.2
   done

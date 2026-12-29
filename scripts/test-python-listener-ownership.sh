@@ -153,4 +153,94 @@ run_reset ok failed inactive
 run_reset fail failed ERROR
 reset_fails=0
 
+# A unit may already have moved from failed to inactive while systemd still
+# retains the start-limit counter. Explicit recovery starts force reset-failed
+# for that state before they issue start/restart.
+printf 'inactive\n' >"$states_file"
+: >"$work/systemctl.calls"
+if ! reset_failed_python_unit test-python.service 1; then
+  echo 'explicit Python recovery did not clear the inactive unit start limit' >&2
+  exit 1
+fi
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed ]] || {
+  echo "inactive Python recovery did not clear the start limit: $calls" >&2
+  exit 1
+}
+
+# For explicit recovery, a failed reset remains a failure even if another
+# inspection sees inactive: that state alone does not prove the limiter was
+# cleared.
+printf 'inactive\ninactive\n' >"$states_file"
+: >"$work/systemctl.calls"
+systemctl() {
+  case $1 in
+    show)
+      printf 'show\n' >>"$work/systemctl.calls"
+      local state
+      state=$(head -n 1 "$states_file")
+      sed -i 1d "$states_file"
+      printf '%s\n' "$state"
+      ;;
+    reset-failed)
+      printf 'reset-failed\n' >>"$work/systemctl.calls"
+      printf 'Failed to reset start limit.\n' >&2
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+if reset_failed_python_unit test-python.service 1 2>"$work/forced-reset.err"; then
+  echo 'explicit Python recovery accepted an unverified start-limit reset' >&2
+  exit 1
+fi
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed,show ]] || {
+  echo "failed forced reset did not recheck systemd state: $calls" >&2
+  exit 1
+}
+
+# If an inactive unit unloads between show and reset-failed, the exact
+# "not loaded" response is an idempotent success: systemd has no loaded failed
+# state to clear. Other reset errors remain failures above.
+printf 'inactive\ninactive\n' >"$states_file"
+: >"$work/systemctl.calls"
+systemctl() {
+  case $1 in
+    show)
+      printf 'show\n' >>"$work/systemctl.calls"
+      local state
+      state=$(head -n 1 "$states_file")
+      sed -i 1d "$states_file"
+      printf '%s\n' "$state"
+      ;;
+    reset-failed)
+      printf 'reset-failed\n' >>"$work/systemctl.calls"
+      printf 'Failed to reset failed state of unit %s: Unit %s not loaded.\n' \
+        test-python.service test-python.service >&2
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+reset_failed_python_unit test-python.service 1
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed,show ]] || {
+  echo "inactive unloaded-unit state was not handled idempotently: $calls" >&2
+  exit 1
+}
+
+# The same message must not be accepted if the unit still reports failed.
+printf 'failed\nfailed\n' >"$states_file"
+: >"$work/systemctl.calls"
+if reset_failed_python_unit test-python.service 1 2>"$work/unloaded-failed.err"; then
+  echo 'reset-failed accepted an unloaded unit that still reported failed' >&2
+  exit 1
+fi
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed,show ]] || {
+  echo "failed unit state was not preserved for operator recovery: $calls" >&2
+  exit 1
+}
+
 echo 'Python listener ownership tests passed'

@@ -1509,7 +1509,9 @@ install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-filectl" /usr/local/sbin
 # Root-owned and not writable: every privileged helper sources it.
 install -d -m 0755 -o root -g root /usr/local/lib/stepanel
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-site-location.sh" /usr/local/lib/stepanel/site-location.sh
-install_preflight_appctl_task_inventory /usr/local/sbin/stepanel-appctl
+install_preflight_appctl_task_inventory \
+  /usr/local/sbin/stepanel-appctl \
+  "$ROOT_DIR/deploy/integrations/stepanel-appctl"
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-apache-lifecycle.sh" /usr/local/lib/stepanel/apache-lifecycle.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/lib/caddy-legacy-permissions.sh" /usr/local/lib/stepanel/caddy-legacy-permissions.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh" /usr/local/lib/stepanel/quota-state.sh

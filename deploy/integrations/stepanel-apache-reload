@@ -2,13 +2,31 @@
 set -Eeuo pipefail
 if [[ $EUID -ne 0 ]]; then echo 'must run as root' >&2; exit 1; fi
 (( $# == 0 )) || { echo 'stepanel-apache-reload accepts no arguments' >&2; exit 64; }
-if command -v apachectl >/dev/null 2>&1; then
-  apachectl -t
-  systemctl reload apache2 2>/dev/null || systemctl reload httpd
-elif command -v httpd >/dev/null 2>&1; then
-  httpd -t
-  systemctl reload httpd
+if [[ -d /etc/apache2 ]]; then
+  apache_service=apache2
+elif [[ -d /etc/httpd ]]; then
+  apache_service=httpd
 else
-  echo 'Apache was not found' >&2
+  echo 'Apache configuration directory was not found' >&2
   exit 1
 fi
+
+apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
+[[ -f $apache_lifecycle_file && ! -L $apache_lifecycle_file &&
+   $(stat -c '%u' -- "$apache_lifecycle_file") == 0 &&
+   $(( 8#$(stat -c '%a' -- "$apache_lifecycle_file") & 022 )) == 0 ]] || {
+  echo 'trusted Apache lifecycle library is missing or unsafe' >&2
+  exit 1
+}
+# shellcheck source=stepanel-apache-lifecycle.sh
+. "$apache_lifecycle_file"
+
+apache_lifecycle_config_test || {
+  apache_lifecycle_diagnostics 'Apache configuration validation failed before the manual reload'
+  exit 1
+}
+apache_lifecycle_active || {
+  apache_lifecycle_diagnostics 'Apache was not active before the manual reload; leaving its service state unchanged'
+  exit 1
+}
+apache_lifecycle_reload

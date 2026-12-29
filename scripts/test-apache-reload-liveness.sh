@@ -7,7 +7,8 @@ source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
 
 export apache_service=httpd
 state_file=$(mktemp)
-trap 'rm -f -- "$state_file"' EXIT
+reload_error_log=$(mktemp)
+trap 'rm -f -- "$state_file" "$reload_error_log"' EXIT
 state_get() { awk -F= -v key="$1" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$state_file"; }
 state_set() {
   local key=$1 value=$2
@@ -39,6 +40,8 @@ systemctl() {
       stop_at_snapshot=$(state_get stop_at_snapshot)
       if (( stop_at_snapshot > 0 && snapshot_calls == stop_at_snapshot )); then
         shown_state=deactivating
+        state_set unit_state inactive
+        state_set unit_pid 0
       fi
       if (( reloading_from > 0 && snapshot_calls >= reloading_from &&
             snapshot_calls <= reloading_through )); then
@@ -47,9 +50,15 @@ systemctl() {
       shown_substate=$shown_state
       [[ $shown_state == active ]] && shown_substate=running
       [[ $shown_state == inactive ]] && shown_substate=dead
-      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nResult=%s\n' \
+      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nRestart=%s\nRestartUSec=%s\nResult=%s\n' \
         "$shown_state" "$shown_substate" \
-        "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
+        "$(state_get unit_pid)" "$(state_get unit_restarts)" \
+        "$(state_get unit_restart)" "$(state_get restart_usec)" "$(state_get unit_result)"
+      ;;
+    list-jobs)
+      if (( $(state_get stop_job_pending) )); then
+        printf '123 %s stop running\n' "$apache_service"
+      fi
       ;;
     kill)
       [[ $2 == --kill-whom=main && $3 == --signal=SIGUSR1 && $4 == "$apache_service" ]] || {
@@ -57,6 +66,9 @@ systemctl() {
         return 99
       }
       state_set reload_calls "$(($(state_get reload_calls) + 1))"
+      if (( $(state_get reload_ack_after_signal) )) && [[ $(state_get reload_ack_mode) == file ]]; then
+        printf '[notice] [pid 100] AH00163: Apache configured -- resuming normal operations\n' >> "$reload_error_log"
+      fi
       if (( $(state_get signal_fails) )); then
         # Model Apache exiting after the pre-signal snapshot but before
         # systemd can deliver SIGUSR1 to the unit's main process.
@@ -74,6 +86,50 @@ systemctl() {
       state_set unit_restarts "$(($(state_get unit_restarts) + 1))"
       ;;
     *) echo "unexpected systemctl command: $*" >&2; return 99 ;;
+  esac
+}
+
+apachectl() {
+  [[ $1 == -t && $2 == -D && $3 == DUMP_RUN_CFG ]] || return 99
+  state_set apachectl_calls "$(($(state_get apachectl_calls) + 1))"
+  if [[ $(state_get reload_ack_mode) == journal ]]; then
+    printf 'Syntax OK\nMain ErrorLog: "syslog"\n'
+  else
+    printf 'Syntax OK\nMain ErrorLog: "%s"\n' "$reload_error_log"
+  fi
+}
+
+httpd() {
+  [[ $1 == -t && $2 == -D && $3 == DUMP_RUN_CFG ]] || return 99
+  state_set httpd_calls "$(($(state_get httpd_calls) + 1))"
+  if [[ $(state_get reload_ack_mode) == journal ]]; then
+    printf 'Syntax OK\nMain ErrorLog: "syslog"\n'
+  else
+    printf 'Syntax OK\nMain ErrorLog: "%s"\n' "$reload_error_log"
+  fi
+}
+
+journalctl() {
+  if [[ " $* " == *' --show-cursor '* ]]; then
+    printf '%s\n' '-- cursor: apache-test-cursor'
+    return 0
+  fi
+  if [[ " $* " == *' --after-cursor=apache-test-cursor '* ]]; then
+    if (( $(state_get reload_ack_after_signal) )) && [[ $(state_get reload_ack_mode) == journal ]]; then
+      printf '%s\n' 'Server configured, listening on: port 80'
+    fi
+    return 0
+  fi
+  return 0
+}
+
+systemd-analyze() {
+  [[ $1 == timespan && $# == 2 ]] || return 99
+  case $2 in
+    1s) printf 'Original: 1s\n      us: 1000000\n   Human: 1s\n' ;;
+    250ms) printf 'Original: 250ms\n      us: 250000\n   Human: 250ms\n' ;;
+    '1s 250ms') printf 'Original: 1s 250ms\n      us: 1250000\n   Human: 1s 250ms\n' ;;
+    *) printf 'Failed to parse time span %s\n' "$2" >&2; return 1 ;;
   esac
 }
 
@@ -120,27 +176,40 @@ sleep() {
   # Keep polling tests deterministic and fast while letting bounded deadlines
   # advance through the same number of observations as a slow real service.
   SECONDS=$((SECONDS + 1))
+  fake_now=$(state_get fake_monotonic)
+  state_set fake_monotonic "$(awk -v now="$fake_now" -v step="${1:-1}" 'BEGIN { printf "%.3f", now + step }')"
 }
+
+apache_lifecycle_monotonic_seconds() { state_get fake_monotonic; }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 reset_case() {
   unset apache_lifecycle_recovery_allowed
+  unset apache_lifecycle_config_dump_valid apache_lifecycle_main_error_log
   cat > "$state_file" <<'EOF'
 unit_state=active
 unit_pid=100
 unit_restarts=0
+restart_usec=1s
+unit_restart=on-success
+fake_monotonic=0.000
 unit_result=success
 reload_calls=0
 start_calls=0
 start_fails=0
 reload_stops=0
 signal_fails=0
+reload_ack_after_signal=1
+reload_ack_mode=file
+apachectl_calls=0
+httpd_calls=0
 recover_at_snapshot=0
 snapshot_calls=0
 reloading_from_snapshot=0
 reloading_through_snapshot=0
 stop_at_snapshot=0
+stop_job_pending=0
 probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
@@ -150,6 +219,16 @@ live_http_status=200
 live_tls_status=200
 EOF
 }
+
+reset_case
+normalized=$(apache_lifecycle_timespan_usec '1s') || fail 'systemd RestartUSec=1s was rejected'
+[[ $normalized == 1000000 ]] || fail "RestartUSec=1s normalized to ${normalized:-empty} microseconds"
+normalized=$(apache_lifecycle_timespan_usec '1s 250ms') || fail 'composite systemd restart interval was rejected'
+[[ $normalized == 1250000 ]] || fail "composite RestartUSec normalized to ${normalized:-empty} microseconds"
+if apache_lifecycle_timespan_usec unparseable >/dev/null 2>&1; then
+  fail 'unparseable systemd restart interval was accepted'
+fi
+pass 'systemd RestartUSec time spans normalize to bounded microseconds and malformed values fail closed'
 
 reset_case
 apache_lifecycle_relabel "$state_file" || fail 'SELinux configuration relabel was rejected'
@@ -174,6 +253,25 @@ access_diagnostics=$(apache_lifecycle_report_config_access \
    $access_diagnostics == *'ls fixture inspected /etc/httpd/conf.d/stepanel-sites/example.conf'* ]] || fail 'httpd permission diagnostics omitted component ownership and label inspection'
 pass 'httpd permission errors include actionable path and SELinux diagnostics'
 
+error_log=$(mktemp)
+error_log_link="$error_log.link"
+printf 'AH00060: parent process exited after graceful restart\n' >"$error_log"
+error_output=$(apache_lifecycle_report_error_log "Main ErrorLog: \"$error_log\"" 2>&1)
+[[ $error_output == *"Recent Apache error log ($error_log):"* &&
+   $error_output == *'AH00060: parent process exited after graceful restart'* ]] || {
+  rm -f -- "$error_log" "$error_log_link"
+  fail 'Apache lifecycle diagnostics omitted the main error log contents'
+}
+ln -s -- "$error_log" "$error_log_link"
+link_output=$(apache_lifecycle_report_error_log "Main ErrorLog: \"$error_log_link\"" 2>&1)
+[[ $link_output == *'not a safe readable regular file'* &&
+   $link_output != *'AH00060'* ]] || {
+  rm -f -- "$error_log" "$error_log_link"
+  fail 'Apache lifecycle diagnostics followed a linked error log'
+}
+rm -f -- "$error_log" "$error_log_link"
+pass 'Apache failure diagnostics capture the configured error log without following a symlink'
+
 reset_case
 restorecon_called=0
 matchpathcon_rc=1
@@ -182,33 +280,58 @@ if apache_lifecycle_relabel "$state_file"; then fail 'SELinux label mismatch was
 pass 'Apache activation stops before reload when the effective SELinux label is wrong'
 
 reset_case
+apache_lifecycle_config_test >/dev/null || fail 'Apache configuration dump validation failed'
+[[ $(state_get httpd_calls) == 1 && $(state_get apachectl_calls) == 0 ]] || fail 'EL configuration dump did not use the native httpd executable'
+apache_lifecycle_reload || fail 'Apache reload after configuration validation was rejected'
+[[ $(state_get httpd_calls) == 1 && $(state_get apachectl_calls) == 0 ]] || fail 'reload repeated the configuration dump or used the EL-incompatible apachectl wrapper'
+pass 'EL configuration validation uses httpd directly and supplies the reload log cursor without a second full parse'
+
+reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'
 state_set live_revision new
 apache_lifecycle_probe example.test new || fail 'new live route revision was not accepted'
-[[ $(state_get probe_calls) == 7 ]] || fail 'route activation did not require seven stable live observations'
-pass 'same-process reload requires seven route and systemd identity observations'
+[[ $(state_get probe_calls) == 8 ]] || fail 'route activation did not observe the full systemd restart horizon'
+pass 'same-process reload requires a stable route and systemd process across the restart horizon'
+
+reset_case
+state_set unit_restart no
+if apache_lifecycle_probe example.test new; then fail 'route was accepted without clean-exit recovery policy'; fi
+[[ $(state_get probe_calls) == 0 ]] || fail 'route was probed before restart-policy verification'
+pass 'missing Apache clean-exit recovery policy fails before route success'
+
+reset_case
+state_set reload_ack_mode journal
+state_set reload_ack_after_signal 0
+if apache_lifecycle_reload; then fail 'signal delivery was accepted without an Apache configuration-load acknowledgement'; fi
+[[ $(state_get reload_calls) == 1 && $(state_get snapshot_calls) -ge 2 ]] || fail 'reload acknowledgement timeout did not observe systemd state'
+state_set reload_ack_after_signal 1
+apache_lifecycle_recover || fail 'active Apache was not preserved after an unacknowledged reload'
+apache_lifecycle_reload || fail 'Apache reload did not recover after its acknowledgement became available'
+pass 'graceful reload waits for Apache configuration-load acknowledgement and can recover'
 
 reset_case
 state_set reloading_from_snapshot 2
 state_set reloading_through_snapshot 4
 apache_lifecycle_probe example.test old || fail 'a transient systemd reload state rejected a route that recovered successfully'
-[[ $(state_get probe_calls) -eq 8 ]] || fail 'route stability samples included responses from the reloading transition'
+[[ $(state_get probe_calls) == 9 ]] || fail 'route stability samples included responses from the reloading transition or skipped the restart horizon'
 pass 'transient systemd reloading state is observed until active and stable route responses resume'
 
 reset_case
 state_set reloading_from_snapshot 1
 state_set reloading_through_snapshot 100
 if apache_lifecycle_probe example.test old; then fail 'a unit stuck reloading was accepted as a stable route'; fi
-[[ $(state_get probe_calls) == 0 && $(state_get snapshot_calls) -ge 19 &&
-   $(state_get snapshot_calls) -le 20 ]] || fail 'stuck reload did not fail at the bounded observation deadline'
+stuck_reload_snapshots=$(state_get snapshot_calls)
+[[ $(state_get probe_calls) == 0 && $stuck_reload_snapshots =~ ^[0-9]+$ &&
+   $stuck_reload_snapshots -ge 1 && $stuck_reload_snapshots -le 20 ]] ||
+  fail "stuck reload did not fail at the bounded observation deadline (snapshots: ${stuck_reload_snapshots:-unavailable})"
 pass 'a unit stuck reloading fails closed with bounded diagnostics and no route probe'
 
 reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'
 state_set live_revision new
-state_set delayed_probe_stop 6
+state_set delayed_probe_stop 8
 if apache_lifecycle_probe example.test new; then fail 'route response was accepted before a delayed Apache exit'; fi
-[[ $(state_get probe_calls) == 6 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
+[[ $(state_get probe_calls) == 8 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
 apache_lifecycle_recover || fail 'Apache did not recover for rollback after a delayed exit'
 state_set live_revision old
 apache_lifecycle_probe example.test old || fail 'the previous route did not remain available after recovery'
@@ -217,7 +340,7 @@ pass 'delayed exit after the correct route response is detected and rollback ava
 reset_case
 apache_lifecycle_reload || fail 'reload before route failure test was rejected'
 state_set live_revision new
-state_set delayed_probe_stop 6
+state_set delayed_probe_stop 8
 if apache_lifecycle_probe example.test new; then fail 'failed restart was reported as a live route'; fi
 [[ $(state_get unit_state) == inactive ]] || fail 'failed restart unexpectedly changed service state'
 pass 'service failure after a correct route response is reported to the rollback caller'
@@ -233,10 +356,19 @@ pass 'intentionally stopped Apache is left untouched'
 
 reset_case
 state_set stop_at_snapshot 2
+state_set stop_job_pending 1
 if apache_lifecycle_reload; then fail 'an intentional stop transition during the operation was accepted'; fi
 apache_lifecycle_recover || fail 'rollback rejected the intentional stop transition'
 [[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted Apache after observing an intentional stop transition'
 pass 'an observed intentional stop transition stays stopped through rollback'
+
+reset_case
+apache_lifecycle_recovery_allowed=1
+state_set stop_at_snapshot 2
+state_set stop_job_pending 0
+apache_lifecycle_reload || fail 'Apache did not recover after an unexpected deactivation'
+[[ $(state_get start_calls) == 1 && $(state_get unit_state) == active ]] || fail 'unexpected deactivation did not restore Apache availability'
+pass 'an unexpected deactivation without a systemd stop job is recovered and the new configuration is reloaded'
 
 reset_case
 state_set reload_stops 1

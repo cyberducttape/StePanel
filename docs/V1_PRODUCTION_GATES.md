@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-28
+**Last Updated:** 2026-12-29
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -14,24 +14,95 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 23:01 UTC, `main` is `0912dced` (PR #196). PR #190 merged
+As of 2026-12-29 03:43 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
-PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
-deployment/restart overlap coverage; PR #194 fixed recovery of a partially
-normalized site-placement stage after broker interruption. Apache's earlier
-clean MainPID exit under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
+activation reconciliation; PR #198 fixed installer preflight ordering; and
+PR #199 fixed Python rollback recovery after systemd's start limit, passing
+required CI, sharded race, UI, analysis, and CodeQL checks. PR #201
+(`2168ffcc`) added per-route phase-latency reporting, passed required checks,
+and merged. PR #200 remains open with auto-merge enabled. Its current head
+contains the Apache `RestartUSec` normalization fix described below; required
+checks for the preceding head were cancelled when this fix was pushed, and
+checks for the current head must pass before merge.
+
+The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
+N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
+ext4 quota [52441073723](https://github.com/cyberducttape/StePanel/actions/runs/52441073723),
+XFS quota [52441076881](https://github.com/cyberducttape/StePanel/actions/runs/52441076881),
+small Caddy KVM [52441093992](https://github.com/cyberducttape/StePanel/actions/runs/52441093992),
+and 500-site Apache KVM [52441063874](https://github.com/cyberducttape/StePanel/actions/runs/52441063874)
+were dispatched at `bc15ca75`, which contains the appctl fix but predates the
+Apache restart-interval normalization fix. Those guest runs do not validate
+the current PR product code and were cancelled; fresh runs must target the
+current head. The prior small Apache KVM run
+[52433892357](https://github.com/cyberducttape/StePanel/actions/runs/52433892357)
+completed and reproduced the scheduled-task helper failure during install.
+Its VM log showed that the candidate and installed helper matched, then the
+real `task-pending-list` action still returned `invalid site`: the action
+passed the initial site-argument exemption but continued into later
+site-placement and site-unit initialization, which requires a site. This is
+a confirmed product defect, not an image or quota failure. PR #200 now handles
+the global task inventory before site-specific setup and adds an isolated
+regression that executes the actual helper. The targeted contract and full
+shell-contract suite passed locally on the updated branch. The six-host,
+upgrade, quota, and capacity runs remain necessary; the earlier ext4/XFS
+failures are not evidence of quota defects. In the reproduced disposable
+guest, package installation had begun, panel services had not activated, and
+the install journal reported that host-level rollback was incomplete; no
+customer data existed in that fixture, so this run demonstrates partial host
+state rather than customer-data loss.
+
+The 500-site Caddy result on older product-equivalent source `3c0ec4c7`
+remains 2,002 active routes in 7,021.6 seconds (0.29 routes/second), a
+confirmed provisioning scalability concern. Apache's clean MainPID exit under
+load also remains unexplained; see the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-PR #195 runtime activation reconciliation and PR #196 task-inventory installer
-preflight are merged after required CI, race, UI, and CodeQL checks passed.
-PR #197's Python restart fixture correction and PR #192's gate-document update
-are rebased on `0912dced`; their required checks are running. The current-main
-Ubuntu/Caddy installation smoke [52402737199](https://github.com/cyberducttape/StePanel/actions/runs/52402737199)
-failed because the task-inventory preflight ran before its required
-`deploy/integrations/stepanel-site-location.sh` library was installed. PR #198 moves the check after that
-dependency is published and adds an ordering regression assertion. Its direct
-preflight test and full shell-contract suite pass locally; hosted checks are
-pending.
+**Bulk route provisioning follow-up (2026-12-29):** PR #201 adds per-route
+preview/apply timing to the capacity report; no before/after batch result
+exists yet. Current Caddy route files are durable inputs under
+`/etc/caddy/stepanel.d`, and ordinary changes call `systemctl reload caddy`,
+which sends the assembled configuration through Caddy's admin API. The admin
+endpoint is already restricted to the root-only Unix socket
+`/run/caddy/stepanel-admin.sock`. A direct incremental API mutation would need
+to keep the persistent route files, Caddy's live JSON configuration, durable
+per-route outcomes, ownership checks, and rollback in sync. That transaction
+contract is not implemented, so changing to API patches would currently risk
+runtime/disk drift. The safe next implementation is a bounded same-site route
+batch with sorted site/route locks, one combined validation and activation,
+and per-route durable commit or recovery. Cross-site batching remains out of
+scope until the broker has equivalent multi-tenant fencing. Route batching and
+an exact-source 500-site result remain open; the historical 0.29 routes/s
+measurement is the only comparable baseline.
+
+**Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
+found that a clean exit on route probe 8 could occur just after the prior
+seven-sample probe returned success. The follow-up now verifies the route and
+unchanged systemd process through the effective `RestartUSec` interval plus
+polling headroom, and refuses success if the managed clean-exit restart policy
+is missing. The delayed-exit-at-probe-8 and rollback contracts pass locally.
+This adds one 200 ms liveness observation under StePanel's current one-second
+Apache restart policy. The follow-up also shares the lifecycle implementation
+with manual Apache reload and requires installed-helper candidate identity
+before scheduled-task inventory. PR #200's hosted checks and exact-source
+Apache capacity run remain pending; this does not identify why Apache exits
+during repeated graceful reloads. A later state review found that `deactivating`
+alone cannot distinguish an operator-requested stop from an unexpected process
+exit. The lifecycle helper now checks systemd's pending job type: a pending
+`stop` job preserves the stopped state, while an unplanned deactivation is
+eligible for recovery. Deterministic tests cover both branches and successful
+recovery; installed-host validation of this final change is still pending.
+
+The liveness guard initially treated `RestartUSec` as decimal microseconds.
+`systemctl show` actually emits a systemd timespan such as `1s`, so that guard
+would reject the installed restart policy on real hosts; the prior fixture's
+numeric mock missed the compatibility defect. PR #200 now normalizes the
+formatted value with `systemd-analyze timespan`, checks that it is finite and
+within the configured bound, and fails closed if it cannot be parsed. The
+regression covers `1s`, a composite `1s 250ms` value, and malformed input. The
+Apache lifecycle suite passes locally with the formatted value; hosted CI and
+installed-host confirmation are still pending.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)

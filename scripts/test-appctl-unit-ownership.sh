@@ -136,6 +136,7 @@ grep -qF 'systemctl enable --now stepanel-app-ports.service' install.sh || fail 
 python_actions=$(awk '/^  python-start\|python-stop\|python-restart\)/,/;;$/' "$helper")
 grep -q 'disable_units "$python_unit"' <<< "$python_actions" || fail 'python-stop does not disable the unit'
 grep -q 'enable_units "$python_unit"' <<< "$python_actions" || fail 'python-start does not enable the unit'
+grep -q 'reset_failed_python_unit "$python_unit" 1' <<< "$python_actions" || fail 'python-start does not clear a retained systemd start limit'
 ! grep -nE 'try-restart .*\|\| true' "$helper" || fail 'a restart failure is discarded'
 # The installed-host concurrency smoke must supply the account identity
 # required by python-restart's tenant ownership check. Otherwise its overlap
