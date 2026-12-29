@@ -21,7 +21,23 @@ install_capture_service_state() {
 # still able to reopen its database. Treat transitional live states as running
 # when deciding whether to drain and stop StePanel before snapshotting SQLite.
 install_service_is_active_or_starting() {
-  local service=$1 state
+  local service=$1 load_state state
+  load_state=$(systemctl show "$service" --property=LoadState --value) || {
+    printf 'Could not inspect systemd load state for %s before the installer transaction.\n' "$service" >&2
+    return 2
+  }
+  [[ -n $load_state ]] || {
+    printf 'Systemd returned an empty load state for %s before the installer transaction.\n' "$service" >&2
+    return 2
+  }
+  [[ $load_state != not-found ]] || return 1
+  case $load_state in
+    loaded|masked|stub|generated|transient|merged|dependency) ;;
+    *)
+      printf 'Unexpected systemd LoadState for %s: %s\n' "$service" "$load_state" >&2
+      return 2
+      ;;
+  esac
   state=$(systemctl show "$service" --property=ActiveState --value) || {
     printf 'Could not inspect systemd state for %s before the installer transaction.\n' "$service" >&2
     return 2
@@ -53,11 +69,34 @@ install_any_service_active_or_starting() {
 # MainPID before the installer copies SQLite's database/WAL/SHM file set.
 # Return only after no process can mutate or checkpoint the database.
 install_stop_service_quiescent() {
-  local service=$1 attempts=${2:-40} state pid attempt
+  local service=$1 attempts=${2:-40} load_state state pid attempt
   [[ $attempts =~ ^[1-9][0-9]*$ ]] || {
     echo 'Invalid systemd stop verification deadline.' >&2
     return 1
   }
+  load_state=$(systemctl show "$service" --property=LoadState --value) || {
+    printf 'Could not inspect systemd load state for %s before stopping it.\n' "$service" >&2
+    return 1
+  }
+  if [[ $load_state == not-found ]]; then
+    return 0
+  fi
+  case $load_state in
+    loaded|stub|generated|transient|merged|dependency) ;;
+    masked)
+      state=$(systemctl show "$service" --property=ActiveState --value) || return 1
+      pid=$(systemctl show "$service" --property=MainPID --value) || return 1
+      if [[ ( $state == inactive || $state == failed ) && $pid == 0 ]]; then
+        return 0
+      fi
+      printf 'Masked service %s is not quiescent (ActiveState=%s, MainPID=%s).\n' "$service" "${state:-empty}" "${pid:-unknown}" >&2
+      return 1
+      ;;
+    *)
+      printf 'Unexpected systemd LoadState for %s before stop: %s\n' "$service" "${load_state:-empty}" >&2
+      return 1
+      ;;
+  esac
   systemctl stop "$service" || {
     printf 'Could not stop %s before the installer database snapshot.\n' "$service" >&2
     return 1

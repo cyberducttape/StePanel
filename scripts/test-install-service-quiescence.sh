@@ -8,6 +8,8 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 declare -A states=() pids=()
 calls=()
 fail_stop=0
+fail_show=0
+stop_calls=0
 keep_activating=0
 
 systemctl() {
@@ -15,15 +17,20 @@ systemctl() {
   calls+=("$*")
   case $action in
     show)
+      (( fail_show == 0 )) || return 1
       property=${3#--property=}
       case $property in
+        LoadState)
+          [[ -n ${states[$unit]:-} ]] && printf 'loaded\n' || printf 'not-found\n'
+          ;;
         ActiveState) printf '%s\n' "${states[$unit]:-}" ;;
         MainPID) printf '%s\n' "${pids[$unit]:-0}" ;;
         *) return 2 ;;
       esac
-      [[ -n ${states[$unit]:-} ]] || return 1
+      [[ $property == LoadState || -n ${states[$unit]:-} ]] || return 1
       ;;
     stop)
+      stop_calls=$((stop_calls + 1))
       (( fail_stop == 0 )) || return 1
       if (( keep_activating == 0 )); then
         states[$unit]=inactive
@@ -39,6 +46,16 @@ sleep() { :; }
 assert() {
   "$@" || { echo "assertion failed: $*" >&2; exit 1; }
 }
+
+if install_service_is_active_or_starting missing; then
+  echo 'not-found systemd unit was classified as active' >&2
+  exit 1
+else
+  assert test "$?" -eq 1
+fi
+stop_calls_before=$stop_calls
+install_stop_service_quiescent missing || { echo 'confirmed absent unit blocked a clean installation' >&2; exit 1; }
+assert test "$stop_calls" -eq "$stop_calls_before"
 
 states[panel]=active
 assert install_service_is_active_or_starting panel
@@ -67,6 +84,21 @@ if install_service_is_active_or_starting panel 2>/dev/null; then
 else
   assert test "$?" -eq 2
 fi
+
+fail_show=1
+if install_service_is_active_or_starting panel >/dev/null 2>&1; then
+  echo 'systemd inspection outage was accepted as a known unit state' >&2
+  exit 1
+else
+  assert test "$?" -eq 2
+fi
+stop_calls_before=$stop_calls
+if install_stop_service_quiescent panel 2 >/dev/null 2>&1; then
+  echo 'systemd inspection outage was accepted before stopping services' >&2
+  exit 1
+fi
+assert test "$stop_calls" -eq "$stop_calls_before"
+fail_show=0
 
 states[panel]=activating
 pids[panel]=325
