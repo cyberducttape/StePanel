@@ -32,6 +32,25 @@ fi
 
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 
+verify_caddy_view_visible() {
+  local view=$1 pid namespace_path host_identity service_identity
+  pid=$(systemctl show "$service" -p MainPID --value) || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
+    echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
+    return 1
+  }
+  namespace_path="/proc/$pid/root$view"
+  host_identity=$(stat -Lc '%d:%i' -- "$view") || return 1
+  service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || {
+    echo "Caddy's mount namespace cannot access the isolated site view $view" >&2
+    return 1
+  }
+  [[ $host_identity == "$service_identity" ]] || {
+    echo "Caddy's mount namespace sees a different object at isolated view $view" >&2
+    return 1
+  }
+}
+
 migrate_legacy_routes() {
   local route site route_directory route_root staged backup view new_root
   local -a migrated=() backups=()
@@ -125,6 +144,7 @@ migrate_legacy_routes() {
     sync -- "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     migrated+=("$route"); backups+=("$backup")
     ensure_view "$site" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    verify_caddy_view_visible "$(view_path "$site")" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     mv -fT -- "$staged" "$route" && sync -- "$root" || {
       rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
     }
@@ -689,6 +709,7 @@ view_root_path=$(view_path "$site")
 view_was_mounted=0
 systemctl is-active --quiet "$(mount_unit "$view_root_path")" && view_was_mounted=1
 ensure_view "$site" "$site_home" || { echo 'could not establish a nosymfollow Caddy view' >&2; exit 1; }
+verify_caddy_view_visible "$view_root_path" || exit 1
 document_root="$view_root_path/$site_directory"
 
 name="site-${site}-${domain//./_}.caddy"

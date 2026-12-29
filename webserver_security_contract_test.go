@@ -59,6 +59,7 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s`,
 		`WantedBy=multi-user.target caddy.service`,
 		`remove_legacy_caddy_required_by`,
+		`verify_caddy_view_visible`,
 		`NoNewPrivileges=yes`,
 		`CapabilityBoundingSet=CAP_SYS_ADMIN`,
 		`RestrictNamespaces=yes`,
@@ -389,6 +390,9 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	if strings.Contains(source, `systemctl restart "$service"`) ||
 		strings.Contains(source, `/var/www/.stepanel-caddy-home`) {
 		t.Fatal("route provisioning must preserve the running Caddy process and per-site filesystem isolation")
+	}
+	if !strings.Contains(source, `verify_caddy_view_visible "$view_root_path" || exit 1`) {
+		t.Fatal("Caddy must verify the isolated mount through its live process namespace before route publication")
 	}
 	if !strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
 		strings.Contains(source, `RequiredBy=caddy.service`) {
