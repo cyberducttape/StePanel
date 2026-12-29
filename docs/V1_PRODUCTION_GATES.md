@@ -30,7 +30,10 @@ ext4 quota [52441073723](https://github.com/cyberducttape/StePanel/actions/runs/
 XFS quota [52441076881](https://github.com/cyberducttape/StePanel/actions/runs/52441076881),
 small Caddy KVM [52441093992](https://github.com/cyberducttape/StePanel/actions/runs/52441093992),
 and 500-site Apache KVM [52441063874](https://github.com/cyberducttape/StePanel/actions/runs/52441063874)
-all target PR #200's current source. The prior small Apache KVM run
+were dispatched at `bc15ca75`, which contains the appctl fix. The later PR
+head commits update this audit document only, so those guest runs exercise the
+same product code but do not contain the latest documentation bytes. PR
+required checks target the latest head. The prior small Apache KVM run
 [52433892357](https://github.com/cyberducttape/StePanel/actions/runs/52433892357)
 completed and reproduced the scheduled-task helper failure during install.
 Its VM log showed that the candidate and installed helper matched, then the
@@ -42,7 +45,11 @@ the global task inventory before site-specific setup and adds an isolated
 regression that executes the actual helper. The targeted contract and full
 shell-contract suite passed locally on the updated branch. The six-host,
 upgrade, quota, and capacity runs remain necessary; the earlier ext4/XFS
-failures are not evidence of quota defects.
+failures are not evidence of quota defects. In the reproduced disposable
+guest, package installation had begun, panel services had not activated, and
+the install journal reported that host-level rollback was incomplete; no
+customer data existed in that fixture, so this run demonstrates partial host
+state rather than customer-data loss.
 
 The 500-site Caddy result on older product-equivalent source `3c0ec4c7`
 remains 2,002 active routes in 7,021.6 seconds (0.29 routes/second), a
