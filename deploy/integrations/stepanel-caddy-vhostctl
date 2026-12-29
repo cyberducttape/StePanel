@@ -127,12 +127,13 @@ verify_caddy_view_visible() {
 }
 
 detach_caddy_view() {
-  local view=$1 source=$2 pid namespace_path expected_identity service_identity service_mount mount_check_status
+  local view=$1 source=$2 pid namespace_path host_source expected_identity service_identity service_mount mount_check_status
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || return 0
   namespace_path="/proc/$pid/root$view"
   [[ -d $namespace_path ]] || return 0
-  expected_identity=$(stat -Lc '%d:%i' -- "$source") || return 1
+  host_source=$(host_namespace_path "$source")
+  expected_identity=$(stat -Lc '%d:%i' -- "$host_source") || return 1
   service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1
   nsenter --target "$pid" --mount -- true || {
     echo "could not inspect Caddy's mount namespace before detaching $view" >&2

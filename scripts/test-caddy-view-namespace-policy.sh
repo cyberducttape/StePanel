@@ -51,7 +51,8 @@ stat() {
       printf '10:20\n'
     fi
   elif [[ $path == "$source" ]]; then
-    printf '10:20\n'
+    # The broker-local source can also be behind a different mount view.
+    printf '10:23\n'
   elif [[ $path == "$view" ]]; then
     # The broker's private namespace keeps seeing the underlying directory.
     printf '10:22\n'

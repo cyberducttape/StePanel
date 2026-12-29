@@ -103,6 +103,10 @@ next run found that the broker's own `ProtectSystem` namespace also does not
 see mount units created by PID 1; identity checks now use `/proc/1/root` for
 the authoritative host mount and source. The shell regression deliberately
 gives the broker-local view a different inode so it catches this mistake.
+The recovery proof then exposed the matching teardown check still comparing a
+PID 1 mount with the broker-local source path. Detach now checks source
+identity through PID 1 as well, and the regression gives that local source a
+different inode too.
 The corrected exact-source six-host matrix is running; no host-level pass is
 claimed yet.
 
