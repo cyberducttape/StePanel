@@ -118,9 +118,10 @@ grep -Fq 'Refusing an unsafe Apache restart drop-in' <<<"$message"
 # Exercise live descriptor-limit adoption without a systemd host. The fixture
 # models a package-started Apache master and two workers still at 1024 files.
 proc_root="$tmp/proc"
-mkdir -p "$proc_root/4242/task/4242" "$proc_root/4243" "$proc_root/4244"
+mkdir -p "$proc_root/4242/task/4242" "$proc_root/4243" "$proc_root/4244" "$proc_root/bin"
+: >"$proc_root/bin/httpd"
 for pid in 4242 4243 4244; do
-  ln -s /usr/sbin/httpd "$proc_root/$pid/exe"
+  ln -s "$proc_root/bin/httpd" "$proc_root/$pid/exe"
   cat >"$proc_root/$pid/limits" <<'EOF'
 Limit                     Soft Limit           Hard Limit           Units
 Max open files            1024                 4096                 files
@@ -172,7 +173,7 @@ done
 if [ "$pid" = 4242 ] && [ ! -e "$PROC_ROOT/4242/forked-after-raise" ]; then
   : >"$PROC_ROOT/4242/forked-after-raise"
   mkdir -p "$PROC_ROOT/4245"
-  ln -s /usr/sbin/httpd "$PROC_ROOT/4245/exe"
+  ln -s "$PROC_ROOT/bin/httpd" "$PROC_ROOT/4245/exe"
   cat >"$PROC_ROOT/4245/limits" <<'LIMITS'
 Limit                     Soft Limit           Hard Limit           Units
 Max open files            1024                 4096                 files
