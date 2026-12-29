@@ -786,18 +786,22 @@ if [[ $action == delete ]]; then
   cp -p "$path" "$backup"
   rm -f "$path"
   if ! validate_and_activate_caddy_after_route_delete; then
-    mv -f "$backup" "$path"
-    if ensure_view "$site" "$site_home"; then verify_caddy_view_visible "$view" "$site_home" || true; fi
-    if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
+    mv -f "$backup" "$path" || { echo 'route deletion failed and the previous Caddy route could not be restored' >&2; exit 1; }
+    ensure_view "$site" "$site_home" || { echo 'previous route was restored on disk, but its Caddy view could not be restored; route activation remains pending' >&2; exit 1; }
+    verify_caddy_view_visible "$view" "$site_home" || { echo 'previous route was restored on disk, but its live Caddy view could not be verified; route activation remains pending' >&2; exit 1; }
+    caddy validate --config /etc/caddy/Caddyfile >/dev/null || { echo 'previous route was restored, but Caddy configuration validation failed; route activation remains pending' >&2; exit 1; }
+    activate_caddy || { echo 'previous route and view were restored, but Caddy activation failed; retry route reconciliation' >&2; exit 1; }
     exit 1
   fi
   # Keep the view mounted while Caddy validates and activates the config
   # without this route. Removing it first can make a reload fail while the
   # active configuration still references its document root.
   if ! remove_view "$site"; then
-    mv -f "$backup" "$path"
-    if ensure_view "$site" "$site_home"; then verify_caddy_view_visible "$view" "$site_home" || true; fi
-    if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then activate_caddy || true; fi
+    mv -f "$backup" "$path" || { echo 'view cleanup failed and the previous Caddy route could not be restored' >&2; exit 1; }
+    ensure_view "$site" "$site_home" || { echo 'previous route was restored on disk, but its Caddy view could not be restored; route activation remains pending' >&2; exit 1; }
+    verify_caddy_view_visible "$view" "$site_home" || { echo 'previous route was restored on disk, but its live Caddy view could not be verified; route activation remains pending' >&2; exit 1; }
+    caddy validate --config /etc/caddy/Caddyfile >/dev/null || { echo 'previous route was restored, but Caddy configuration validation failed; route activation remains pending' >&2; exit 1; }
+    activate_caddy || { echo 'previous route and view were restored, but Caddy activation failed; retry route reconciliation' >&2; exit 1; }
     exit 1
   fi
   exit 0
