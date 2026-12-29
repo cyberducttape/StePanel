@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Bootstrap host support and quota diagnostics.** The doctor, guided installer,
+  bootstrap, and native installer now require a recognized distribution family
+  and its matching package manager. Unknown distributions no longer receive
+  staging-install guidance that the bootstrap cannot honor. Quota inspection
+  failures and unrecognized output are reported as incomplete; confirmed
+  inactive quota enforcement remains an action item.
 - **Absent scheduled-task timer reconciliation.** When systemd confirms an
   absent timer is unloaded and inactive, disable reconciliation no longer
   treats the localized `systemctl is-enabled` missing-unit diagnostic as an

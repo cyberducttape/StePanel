@@ -52,16 +52,43 @@ for tuple in \
   grep -Fq 'needs operator validation' <<<"$result"
 done
 
-fixture=$(mktemp)
+fixture_dir=$(mktemp -d)
+trap 'rm -rf -- "$fixture_dir"' EXIT
+fixture="$fixture_dir/os-release"
+fixture_bin="$fixture_dir/bin"
+mkdir -p "$fixture_bin"
+cat >"$fixture_bin/apt-get" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat >"$fixture_bin/dnf" <<'EOF'
+#!/usr/bin/env bash
+exit 97
+EOF
+chmod 0755 "$fixture_bin/apt-get" "$fixture_bin/dnf"
 cat >"$fixture" <<'EOF'
 ID=ubuntu
 VERSION_ID=24.04
 PRETTY_NAME="Ubuntu 24.04 LTS"
 EOF
-early=$(install_guided_host_support "$fixture")
+early=$(PATH="$fixture_bin" install_guided_host_support "$fixture")
 grep -Fq 'HOST DETECTED: Ubuntu 24.04 LTS (ubuntu 24.04)' <<<"$early"
 grep -Fq 'RECOMMENDED BETA PROFILE: Ubuntu 24.04 + Caddy + MariaDB' <<<"$early"
-rm -f "$fixture"
+
+cat >"$fixture" <<'EOF'
+ID=unknownlinux
+VERSION_ID=1
+PRETTY_NAME="Unknown Linux 1"
+EOF
+if unsupported=$(PATH="$fixture_bin" install_guided_host_support "$fixture" 2>&1); then
+  echo 'unknown distributions must remain outside automated installation' >&2
+  exit 1
+fi
+grep -Fq 'use --preview for local evaluation' <<<"$unsupported"
+if grep -Fqi 'manual source-install path' <<<"$unsupported"; then
+  echo 'unsupported-host guidance points back to the rejecting installer' >&2
+  exit 1
+fi
 
 # The current host/profile check must precede setup's questions and secrets.
 host_check_line=$(grep -n 'install_guided_host_support$' "$ROOT_DIR/install.sh" | head -1 | cut -d: -f1)

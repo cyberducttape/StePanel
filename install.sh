@@ -443,7 +443,17 @@ if [[ "$INSTALL_DB_ADMIN" != "0" && "$INSTALL_DB_ADMIN" != "1" ]]; then echo 'ST
 
 # shellcheck source=/etc/os-release
 source /etc/os-release
-if command -v apt-get >/dev/null; then PKG="apt"; APACHE_SERVICE="apache2"; elif command -v dnf >/dev/null; then PKG="dnf"; APACHE_SERVICE="httpd"; else echo "Unsupported operating system: $ID" >&2; exit 1; fi
+# shellcheck source=deploy/lib/install-support-tier.sh
+. "$ROOT_DIR/deploy/lib/install-support-tier.sh"
+if PKG_FAMILY=$(install_host_package_family "${ID:-}" "${ID_LIKE:-}") &&
+  install_host_package_manager_available "$PKG_FAMILY"; then
+  if [[ $PKG_FAMILY == apt ]]; then PKG=apt; APACHE_SERVICE=apache2
+  else PKG=dnf; APACHE_SERVICE=httpd
+  fi
+else
+  echo "Unsupported host package configuration: ${ID:-unknown} ${VERSION_ID:-}; automated installation requires a recognized Ubuntu/Debian family with apt-get or RHEL family with dnf." >&2
+  exit 1
+fi
 PROCPS_PACKAGE="$([[ "$PKG" == "dnf" ]] && printf procps-ng || printf procps)"
 
 if [[ -z "${STEPANEL_DB_ENGINE:-}" && -t 0 ]]; then
@@ -497,7 +507,6 @@ MIGRATING_WEB_SERVICES=()
 PRESERVED_INACTIVE_WEB_SERVICES=()
 preflight_blockers=()
 . "$ROOT_DIR/deploy/lib/install-service-state.sh"
-. "$ROOT_DIR/deploy/lib/install-support-tier.sh"
 . "$ROOT_DIR/deploy/lib/install-systemd-preflight.sh"
 . "$ROOT_DIR/deploy/lib/install-package-preflight.sh"
 . "$ROOT_DIR/deploy/lib/install-database-version-preflight.sh"

@@ -27,6 +27,10 @@ trap cleanup EXIT
 # cleanup trap never removes its build directory; keep that directory, and
 # anything else it creates with mktemp, inside this test's directory.
 export TMPDIR="$tmp"
+# This contract test uses stub compilers and never writes build payloads.
+# Keep it independent of the disposable runner's real free-space capacity;
+# scripts/test-install-build-preflight.sh tests the production thresholds.
+export STEPANEL_MIN_BUILD_TMP_KIB=1 STEPANEL_MIN_BUILD_REPO_KIB=1 STEPANEL_MIN_BUILD_CACHE_KIB=1
 fake_repo="$tmp/repo"
 fake_bin="$tmp/bin"
 export FAKE_REPO="$fake_repo"

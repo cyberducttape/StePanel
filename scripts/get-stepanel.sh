@@ -224,6 +224,7 @@ main() {
     *' rhel '*|*' fedora '*|*' centos '*|*' rocky '*|*' almalinux '*) family=dnf ;;
     *) fail "Unsupported distribution: ${id:-unknown}. Use Ubuntu 24.04 (recommended), Debian 12, AlmaLinux 9, or Rocky Linux 9." ;;
   esac
+  bootstrap_package_manager_available "$family" || fail "The $family package manager required by ${id:-unknown} is unavailable; restore the distribution's package manager before installation."
   if [[ $id != ubuntu || $version_id != 24.04 ]]; then
     note "This host is ${id:-unknown} ${version_id:-}. The recommended, best-tested choice is Ubuntu 24.04; the installer will show this host's support tier before changing anything."
   fi
@@ -359,7 +360,7 @@ bootstrap_package_manager_available() {
 
 bootstrap_doctor() {
   local json=$1 os_release=${STEPANEL_GET_OS_RELEASE:-/etc/os-release}
-  local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state
+  local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state quota_rc
   local action_required=0 incomplete=0 unsupported=0 unvalidated=0 exit_status=0 result_status=READY host_readiness=READY support_status=BASELINE i
   local -a names=() statuses=() details=() remediations=()
   doctor_add() {
@@ -404,11 +405,7 @@ bootstrap_doctor() {
           fi ;;
       esac
     else
-      if command -v apt-get >/dev/null 2>&1 || command -v dnf >/dev/null 2>&1; then
-        doctor_add 'Linux distribution and package manager' UNVALIDATED "$id $version is outside the documented host baseline, though an installer-supported package manager is present." 'Use a baseline distribution or proceed only on a disposable staging host after reviewing package and feature compatibility.'
-      else
-        doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version has no installer-supported package manager." 'Use a Linux host with apt-get or dnf.'
-      fi
+      doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version is outside the distributions admitted by the automated installer, even if a package manager is present." 'Use Ubuntu, Debian, AlmaLinux, or Rocky Linux for automated installation; use --preview for local evaluation.'
     fi
   else
     doctor_add 'Linux distribution and package manager' UNSUPPORTED "Cannot read $os_release." 'Use a Linux host with a readable /etc/os-release and apt-get or dnf.'
@@ -497,14 +494,22 @@ bootstrap_doctor() {
         case $fstype in
           ext4)
             if command -v quotaon >/dev/null 2>&1; then
-              quota_state=$(quotaon -p -u "$source" 2>&1 || true)
-              if [[ $quota_state == *"user quota on "*" ($source) is on"* ]]; then status=PASS; detail="Enforced ext4 user quotas are active for $path ($mount)."; remediation=''; fi
+              if quota_state=$(quotaon -p -u "$source" 2>&1); then quota_rc=0; else quota_rc=$?; fi
+              if [[ $quota_state == *"user quota on "*" ($source) is on"* ]]; then
+                status=PASS; detail="Enforced ext4 user quotas are active for $path ($mount)."; remediation=''
+              elif [[ $quota_state == *"user quota on "*" ($source) is off"* ]]; then
+                detail="Ext4 reports user quota enforcement is off for $path ($mount)."
+              else
+                status=INCOMPLETE; detail="quotaon could not confirm enforcement for $path ($mount) (exit $quota_rc): ${quota_state:-no diagnostic output}"; remediation='Rerun this doctor with sudo and verify quota tools are installed; do not proceed until enforcement is confirmed.'
+              fi
             else status=INCOMPLETE; detail="Quota mount options exist for $path ($mount), but quota tools are unavailable to verify enforcement."; remediation='Rerun with sudo after installing quota utilities.'; fi
             ;;
           xfs)
             if command -v xfs_quota >/dev/null 2>&1 && quota_state=$(xfs_quota -x -c 'state -u' "$mount" 2>&1); then
               if [[ $quota_state == *"User quota state on $mount ("* && $quota_state == *'Accounting: ON'* && $quota_state == *'Enforcement: ON'* ]]; then status=PASS; detail="Enforced XFS user quotas are active for $path ($mount)."; remediation=''
-              else detail="XFS user quota accounting/enforcement is not both active for $path ($mount)."; fi
+              elif [[ $quota_state == *"User quota state on $mount ("* && $quota_state == *'Accounting: '* && $quota_state == *'Enforcement: '* && ( $quota_state == *'Accounting: OFF'* || $quota_state == *'Enforcement: OFF'* ) ]]; then
+                detail="XFS user quota accounting or enforcement is off for $path ($mount)."
+              else status=INCOMPLETE; detail="xfs_quota returned an unrecognized status for $path ($mount); enforcement is unconfirmed."; remediation='Rerun this doctor with permissions to inspect quotas and verify the quota tools output.'; fi
             else status=INCOMPLETE; detail="Quota mount options exist for $path ($mount), but XFS enforcement could not be verified."; remediation='Rerun with sudo after installing xfs_quota.'; fi
             ;;
           *) status=UNSUPPORTED; detail="User-quota mount options exist, but $fstype is not a supported quota filesystem for $path ($mount)." ;;
