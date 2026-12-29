@@ -80,10 +80,15 @@ measurement is the only comparable baseline.
 capacity install on `2d8f44f1` failed the installed smoke when Caddy returned
 HTTP 200 with the contents of a symlink inside the document root. The host
 mount showed `nosymfollow`, but the running Caddy process has a private mount
-namespace and the smoke had not verified that mount attribute there. Route
-publication now applies and checks `nosymfollow` inside Caddy's live mount
-namespace before activating the route. The source-level contract test passes;
-an installed-host rerun is required before this is considered fixed.
+namespace and the smoke had not verified that mount attribute there. The
+2026-12-29 installed-host matrix then showed that newly created per-site bind
+mounts were not consistently visible in Caddy's already-running namespace.
+Route publication now checks the host mount against its authoritative site
+home, attaches a missing view in Caddy's live namespace without restarting the
+shared server, and verifies `nosymfollow` there before activating the route.
+Unexpected existing mounts fail closed. Site cleanup detaches only a verified
+view. The source-level contract test passes; installed-host matrix validation
+is still required before this is considered fixed.
 
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
 found that a clean exit on route probe 8 could occur just after the prior

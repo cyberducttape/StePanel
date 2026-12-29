@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-awk '/^verify_caddy_view_visible\(\) \{/,/^\}/' \
+awk '/^verify_caddy_view_visible\(\) \{/ { copy=1 } copy { print } copy && /^\}/ { copy=0; done++ } /^detach_caddy_view\(\) \{/ { copy=1 } copy && done == 1 { print } copy && done == 1 && /^\}/ { exit }' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >"$work/function.sh"
 [[ -s $work/function.sh ]] || {
   echo 'could not extract Caddy view namespace verification' >&2
@@ -15,7 +15,9 @@ awk '/^verify_caddy_view_visible\(\) \{/,/^\}/' \
 . "$work/function.sh"
 
 view="$work/view"
+source="$work/source"
 mkdir -m 0755 "$view"
+mkdir -m 0755 "$source"
 service=caddy
 ns_service_options=rw,relatime
 remount_count=0
@@ -24,6 +26,8 @@ remount_fails=0
 remount_ignored=0
 identity_mismatch=0
 view_unavailable=0
+namespace_mount_present=0
+bind_fails=0
 
 systemctl() {
   [[ $1 == show && $2 == "$service" && $3 == -p &&
@@ -34,7 +38,7 @@ systemctl() {
 stat() {
   local path=${*: -1}
   [[ $1 == -Lc && $2 == '%d:%i' && $3 == -- ]] || return 97
-  if [[ $path == "$view" ]]; then
+  if [[ $path == "$view" || $path == "$source" ]]; then
     printf '10:20\n'
   elif [[ $path == "/proc/$$/root$view" ]]; then
     (( view_unavailable == 0 )) || return 1
@@ -50,14 +54,31 @@ nsenter() {
   case ${1:-} in
     findmnt)
       (( inspect_fails == 0 )) || return 1
-      [[ $2 == --mountpoint && $3 == "$view" && $4 == -no && $5 == OPTIONS ]] || return 97
-      printf '%s\n' "$ns_service_options"
+      [[ $2 == --mountpoint && $3 == "$view" && $4 == -no ]] || return 97
+      if [[ $5 == TARGET && -z ${6:-} ]]; then
+        (( namespace_mount_present == 0 )) || printf '%s\n' "$view"
+      elif [[ $5 == OPTIONS && -z ${6:-} ]]; then
+        printf '%s\n' "$ns_service_options"
+      else
+        return 97
+      fi
       ;;
     mount)
-      [[ $2 == -o && $3 == remount,bind,nosymfollow && $4 == "$view" ]] || return 97
-      remount_count=$((remount_count + 1))
-      (( remount_fails == 0 )) || return 1
-      if (( remount_ignored == 0 )); then ns_service_options+=,nosymfollow; fi
+      if [[ $2 == --bind && $3 == "$source" && $4 == "$view" ]]; then
+        (( bind_fails == 0 )) || return 1
+        identity_mismatch=0
+        namespace_mount_present=1
+      elif [[ $2 == -o && $3 == remount,bind,nosymfollow && $4 == "$view" ]]; then
+        remount_count=$((remount_count + 1))
+        (( remount_fails == 0 )) || return 1
+        if (( remount_ignored == 0 )); then ns_service_options+=,nosymfollow; fi
+      else
+        return 97
+      fi
+      ;;
+    umount)
+      [[ $2 == -- && $3 == "$view" ]] || return 97
+      namespace_mount_present=0
       ;;
     *) return 97 ;;
   esac
@@ -68,20 +89,20 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 
 ns_service_options=rw,relatime,nosymfollow
 remount_count=0
-verify_caddy_view_visible "$view" || fail 'an already protected service mount was rejected'
+verify_caddy_view_visible "$view" "$source" || fail 'an already protected service mount was rejected'
 [[ $remount_count == 0 ]] || fail 'an already protected mount was needlessly remounted'
 pass 'an existing Caddy namespace symlink policy is accepted without mutation'
 
 ns_service_options=rw,relatime
 remount_count=0
-verify_caddy_view_visible "$view" || fail 'a remountable Caddy namespace mount was rejected'
+verify_caddy_view_visible "$view" "$source" || fail 'a remountable Caddy namespace mount was rejected'
 [[ $remount_count == 1 ]] || fail 'missing Caddy namespace policy was not applied exactly once'
 pass 'missing Caddy namespace policy is applied and rechecked'
 
 ns_service_options=rw,relatime
 remount_count=0
 remount_fails=1
-if output=$(verify_caddy_view_visible "$view" 2>&1); then
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
   fail 'failed Caddy namespace remount was accepted'
 fi
 [[ $output == *'could not apply nosymfollow'* ]] ||
@@ -92,7 +113,7 @@ remount_fails=0
 ns_service_options=rw,relatime
 remount_count=0
 remount_ignored=1
-if output=$(verify_caddy_view_visible "$view" 2>&1); then
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
   fail 'a remount that did not enforce nosymfollow was accepted'
 fi
 [[ $output == *'does not enforce nosymfollow'* ]] ||
@@ -101,7 +122,7 @@ pass 'Caddy refuses publication when the namespace policy does not take effect'
 remount_ignored=0
 
 inspect_fails=1
-if output=$(verify_caddy_view_visible "$view" 2>&1); then
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
   fail 'Caddy namespace inspection failure was accepted'
 fi
 [[ $output == *'could not inspect Caddy'"'"'s mount options'* ]] ||
@@ -110,15 +131,37 @@ pass 'Caddy namespace inspection errors fail closed'
 inspect_fails=0
 
 identity_mismatch=1
-if output=$(verify_caddy_view_visible "$view" 2>&1); then
-  fail 'a different service-visible object was accepted'
+namespace_mount_present=0
+verify_caddy_view_visible "$view" "$source" || fail 'an unmounted service view was not synchronized'
+[[ $identity_mismatch == 0 && $namespace_mount_present == 1 ]] || fail 'the verified source was not attached in Caddy namespace'
+pass 'a missing propagated mount is attached and verified in Caddy namespace'
+
+identity_mismatch=1
+namespace_mount_present=0
+bind_fails=1
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
+  fail 'a failed service namespace bind was accepted'
 fi
-[[ $output == *'sees a different object'* ]] || fail 'view identity mismatch was not reported'
-pass 'a different object in the service namespace blocks route publication'
+[[ $output == *'could not attach authoritative Caddy view'* ]] || fail 'bind failure lacked an actionable diagnostic'
+pass 'failed Caddy namespace synchronization refuses publication'
+bind_fails=0
+
+identity_mismatch=1
+namespace_mount_present=1
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
+  fail 'an unexpected existing service mount was replaced'
+fi
+[[ $output == *'unexpected mount'* ]] || fail 'unexpected namespace mount was not reported'
+pass 'unexpected service namespace mounts fail closed'
 identity_mismatch=0
+namespace_mount_present=1
+detach_caddy_view "$view" "$source" || fail 'verified Caddy namespace view could not be detached'
+[[ $namespace_mount_present == 0 ]] || fail 'Caddy namespace view remained mounted after detach'
+pass 'verified Caddy namespace views are detached before site cleanup'
+namespace_mount_present=0
 
 view_unavailable=1
-if output=$(verify_caddy_view_visible "$view" 2>&1); then
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
   fail 'an unavailable service-visible view was accepted'
 fi
 [[ $output == *'cannot access the isolated site view'* ]] || fail 'missing view diagnostic was not actionable'

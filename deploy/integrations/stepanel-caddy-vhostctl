@@ -33,7 +33,7 @@ fi
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 
 verify_caddy_view_visible() {
-  local view=$1 pid namespace_path host_identity service_identity service_options
+  local view=$1 source=$2 pid namespace_path host_identity source_identity service_identity service_options service_mount
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
@@ -41,18 +41,41 @@ verify_caddy_view_visible() {
   }
   namespace_path="/proc/$pid/root$view"
   host_identity=$(stat -Lc '%d:%i' -- "$view") || return 1
+  source_identity=$(stat -Lc '%d:%i' -- "$source") || {
+    echo "Caddy view source is unavailable: $source" >&2
+    return 1
+  }
+  [[ $host_identity == "$source_identity" ]] || {
+    echo "host Caddy view $view does not reference its authoritative source $source" >&2
+    return 1
+  }
   service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || {
     echo "Caddy's mount namespace cannot access the isolated site view $view" >&2
     return 1
   }
-  [[ $host_identity == "$service_identity" ]] || {
-    echo "Caddy's mount namespace sees a different object at isolated view $view" >&2
+  if [[ $service_identity != "$source_identity" ]]; then
+    # Some systemd/container combinations do not propagate a mount created
+    # after Caddy started into its service namespace. Attach the already
+    # verified source there instead of restarting the shared web server.
+    # Never replace a mount that already exists in Caddy's namespace: it may
+    # represent an unexpected administrator or provider mount.
+    service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>/dev/null) || service_mount=''
+    [[ -z $service_mount ]] || {
+      echo "Caddy's namespace has an unexpected mount at $view; refusing to replace it" >&2
+      return 1
+    }
+    nsenter --target "$pid" --mount -- mount --bind "$source" "$view" || {
+      echo "could not attach authoritative Caddy view $source at $view in Caddy's namespace" >&2
+      return 1
+    }
+    service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1
+  fi
+  [[ $service_identity == "$source_identity" ]] || {
+    echo "Caddy's mount namespace does not expose the authoritative site source at $view" >&2
     return 1
   }
-  # Caddy uses a private, slave mount namespace. Host-side remount flag
-  # changes do not reliably update mount attributes on an already-running
-  # namespace, even when the bind mount itself propagated. Apply and verify
-  # nosymfollow in the exact namespace that serves customer requests.
+  # Mount attributes can differ between the host and service namespaces.
+  # Apply and verify nosymfollow in the exact namespace serving requests.
   service_options=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS) || {
     echo "could not inspect Caddy's mount options for isolated view $view" >&2
     return 1
@@ -69,6 +92,30 @@ verify_caddy_view_visible() {
   fi
   [[ ,$service_options, == *,nosymfollow,* ]] || {
     echo "Caddy's mount namespace does not enforce nosymfollow for isolated view $view (options: ${service_options:-unavailable})" >&2
+    return 1
+  }
+}
+
+detach_caddy_view() {
+  local view=$1 source=$2 pid namespace_path expected_identity service_identity service_mount
+  pid=$(systemctl show "$service" -p MainPID --value) || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || return 0
+  namespace_path="/proc/$pid/root$view"
+  [[ -d $namespace_path ]] || return 0
+  expected_identity=$(stat -Lc '%d:%i' -- "$source") || return 1
+  service_identity=$(stat -Lc '%d:%i' -- "$namespace_path") || return 1
+  service_mount=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no TARGET 2>/dev/null) || service_mount=''
+  [[ $service_identity == "$expected_identity" ]] || {
+    # Older Caddy namespaces did not receive dynamically created site mounts.
+    # There is nothing to detach when the path is only the namespace's
+    # underlying directory; an unexpected mounted object remains an error.
+    [[ -z $service_mount ]] && return 0
+    echo "Caddy's namespace view $view no longer matches its recorded source; refusing to detach it" >&2
+    return 1
+  }
+  [[ $service_mount == "$view" ]] || return 0
+  nsenter --target "$pid" --mount -- umount -- "$view" || {
+    echo "could not detach Caddy's namespace view $view" >&2
     return 1
   }
 }
@@ -166,7 +213,7 @@ migrate_legacy_routes() {
     sync -- "$staged" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     migrated+=("$route"); backups+=("$backup")
     ensure_view "$site" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
-    verify_caddy_view_visible "$(view_path "$site")" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
+    verify_caddy_view_visible "$(view_path "$site")" "$site_home" || { rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1; }
     mv -fT -- "$staged" "$route" && sync -- "$root" || {
       rm -f -- "$staged"; rollback_legacy_routes; rm -rf -- "$work"; return 1;
     }
@@ -523,6 +570,10 @@ remove_legacy_view() {
 remove_view() {
   local site=$1 view
   view=$(view_path "$site")
+  # Remove the per-site bind from the live Caddy namespace before stopping
+  # the host mount. Otherwise a private service namespace can retain a
+  # deleted site's tree after the host-side unit is gone.
+  detach_caddy_view "$view" "$view" || return 1
   remove_mount_unit "$view"
   remove_legacy_view "$site"
   rmdir "$view" 2>/dev/null || true
@@ -731,7 +782,7 @@ view_root_path=$(view_path "$site")
 view_was_mounted=0
 systemctl is-active --quiet "$(mount_unit "$view_root_path")" && view_was_mounted=1
 ensure_view "$site" "$site_home" || { echo 'could not establish a nosymfollow Caddy view' >&2; exit 1; }
-verify_caddy_view_visible "$view_root_path" || exit 1
+verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1
 document_root="$view_root_path/$site_directory"
 
 name="site-${site}-${domain//./_}.caddy"
