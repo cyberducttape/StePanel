@@ -6,7 +6,15 @@
 apache_lifecycle_snapshot() {
   systemctl show "$apache_service" \
     --property=ActiveState --property=SubState --property=MainPID \
-    --property=NRestarts --property=Result --no-pager
+    --property=NRestarts --property=Restart --property=RestartUSec \
+    --property=Result --no-pager
+}
+
+# /proc/uptime is monotonic and available in the Apache helper's service
+# environment. Route stability must cover the manager's configured restart
+# horizon, not merely a fixed count of fast successful HTTP requests.
+apache_lifecycle_monotonic_seconds() {
+  awk '{ print $1; exit }' /proc/uptime
 }
 
 apache_lifecycle_value() {
@@ -409,8 +417,9 @@ apache_lifecycle_read_revision() {
 apache_lifecycle_probe() {
   local domain=$1 expected_revision=$2 expected_status=${3:-any} absent_revision=${4:-}
   local deadline=$((SECONDS + 20)) response status headers revision route_domain tls_response tls_status
-  local route_ok before after before_state before_pid before_restarts state pid restarts
-  local stable_samples=0 stable_pid='' stable_restarts=''
+  local route_ok before after before_state before_pid before_restarts before_restart before_restart_usec
+  local state pid restarts after_restart restart_usec stable_horizon stable_now stable_elapsed
+  local stable_samples=0 stable_pid='' stable_restarts='' stable_since=''
   local required_stable_samples=7
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the live Apache route' >&2; return 1; }
   while (( SECONDS < deadline )); do
@@ -421,6 +430,8 @@ apache_lifecycle_probe() {
     before_state=$(apache_lifecycle_value "$before" ActiveState)
     before_pid=$(apache_lifecycle_value "$before" MainPID)
     before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    before_restart=$(apache_lifecycle_value "$before" Restart)
+    before_restart_usec=$(apache_lifecycle_value "$before" RestartUSec)
     state=$before_state
     pid=$before_pid
     restarts=$before_restarts
@@ -433,11 +444,17 @@ apache_lifecycle_probe() {
       stable_samples=0
       stable_pid=''
       stable_restarts=''
+      stable_since=''
       sleep 0.2
       continue
     fi
     if [[ $before_state != active || ! $before_pid =~ ^[1-9][0-9]*$ || ! $before_restarts =~ ^[0-9]+$ ]]; then
       apache_lifecycle_diagnostics "Apache left its active process state during live route verification (state: $before_state, MainPID: $before_pid, NRestarts: $before_restarts)"
+      return 1
+    fi
+    if [[ $before_restart != on-success && $before_restart != always ]] ||
+       [[ ! $before_restart_usec =~ ^[1-9][0-9]*$ || $before_restart_usec -gt 16000000 ]]; then
+      apache_lifecycle_diagnostics "Apache lacks a bounded clean-exit recovery policy (Restart: ${before_restart:-unavailable}, RestartUSec: ${before_restart_usec:-unavailable}); run the StePanel installer upgrade or repair to restore its Apache restart drop-in"
       return 1
     fi
 
@@ -486,6 +503,8 @@ apache_lifecycle_probe() {
     state=$(apache_lifecycle_value "$after" ActiveState)
     pid=$(apache_lifecycle_value "$after" MainPID)
     restarts=$(apache_lifecycle_value "$after" NRestarts)
+    after_restart=$(apache_lifecycle_value "$after" Restart)
+    restart_usec=$(apache_lifecycle_value "$after" RestartUSec)
     if [[ $state == reloading && $pid =~ ^[1-9][0-9]*$ && $restarts =~ ^[0-9]+$ ]]; then
       # The request may have completed just as systemd began a reload. Do not
       # count that response toward the stable window; the next active sample
@@ -493,6 +512,7 @@ apache_lifecycle_probe() {
       stable_samples=0
       stable_pid=''
       stable_restarts=''
+      stable_since=''
       sleep 0.2
       continue
     fi
@@ -500,28 +520,60 @@ apache_lifecycle_probe() {
       apache_lifecycle_diagnostics "Apache stopped during live route verification (state: $state, MainPID: $pid, NRestarts: $restarts)"
       return 1
     fi
+    if [[ $before_restart != "$after_restart" || $before_restart_usec != "$restart_usec" ]]; then
+      apache_lifecycle_diagnostics 'Apache systemd restart policy changed during live route verification'
+      return 1
+    fi
 
     # A successful curl is only one observation. Require the route response
     # and the same active systemd process identity to remain stable across
-    # several samples so a graceful-reload child that exits after signaling
-    # cannot produce an early false-success.
-    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" ]]; then
+    # several samples and beyond the manager's configured restart interval by
+    # more than one poll interval. A clean exit can be delayed beyond a
+    # handful of successful requests; returning before systemd has had time to
+    # observe and schedule that exit would recreate the false-success window.
+    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" &&
+                            $before_restart == "$after_restart" &&
+                            $before_restart_usec =~ ^[1-9][0-9]*$ &&
+                            $restart_usec == "$before_restart_usec" ]]; then
       if [[ $stable_pid == "$pid" && $stable_restarts == "$restarts" ]]; then
         stable_samples=$((stable_samples + 1))
+        if [[ -z $stable_since ]]; then
+          stable_since=$(apache_lifecycle_monotonic_seconds) || {
+            apache_lifecycle_diagnostics 'could not read a monotonic clock while verifying Apache route stability'
+            return 1
+          }
+        fi
       else
         stable_pid=$pid
         stable_restarts=$restarts
         stable_samples=1
+        stable_since=$(apache_lifecycle_monotonic_seconds) || {
+          apache_lifecycle_diagnostics 'could not read a monotonic clock while verifying Apache route stability'
+          return 1
+        }
       fi
       if (( stable_samples >= required_stable_samples )); then
-        printf 'Apache route verified across %s stable observations (MainPID %s, NRestarts %s)\n' \
-          "$stable_samples" "$pid" "$restarts" >&2
-        return 0
+        stable_now=$(apache_lifecycle_monotonic_seconds) || {
+          apache_lifecycle_diagnostics 'could not read a monotonic clock while verifying Apache route stability'
+          return 1
+        }
+        [[ $stable_since =~ ^[0-9]+([.][0-9]+)?$ && $stable_now =~ ^[0-9]+([.][0-9]+)?$ ]] || {
+          apache_lifecycle_diagnostics 'monotonic clock returned an invalid value while verifying Apache route stability'
+          return 1
+        }
+        stable_horizon=$(awk -v restart_usec="$restart_usec" 'BEGIN { printf "%.3f", (restart_usec + 300000) / 1000000 }') || return 1
+        stable_elapsed=$(awk -v start="$stable_since" -v now="$stable_now" 'BEGIN { printf "%.3f", now - start }') || return 1
+        if awk -v elapsed="$stable_elapsed" -v horizon="$stable_horizon" 'BEGIN { exit !(elapsed >= horizon) }'; then
+          printf 'Apache route verified across %s stable observations for %ss (MainPID %s, NRestarts %s)\n' \
+            "$stable_samples" "$stable_elapsed" "$pid" "$restarts" >&2
+          return 0
+        fi
       fi
     else
       stable_samples=0
       stable_pid=$pid
       stable_restarts=$restarts
+      stable_since=''
     fi
     sleep 0.2
   done

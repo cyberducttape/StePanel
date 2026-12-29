@@ -48,9 +48,10 @@ systemctl() {
       shown_substate=$shown_state
       [[ $shown_state == active ]] && shown_substate=running
       [[ $shown_state == inactive ]] && shown_substate=dead
-      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nResult=%s\n' \
+      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nRestart=%s\nRestartUSec=%s\nResult=%s\n' \
         "$shown_state" "$shown_substate" \
-        "$(state_get unit_pid)" "$(state_get unit_restarts)" "$(state_get unit_result)"
+        "$(state_get unit_pid)" "$(state_get unit_restarts)" \
+        "$(state_get unit_restart)" "$(state_get restart_usec)" "$(state_get unit_result)"
       ;;
     kill)
       [[ $2 == --kill-whom=main && $3 == --signal=SIGUSR1 && $4 == "$apache_service" ]] || {
@@ -148,7 +149,11 @@ sleep() {
   # Keep polling tests deterministic and fast while letting bounded deadlines
   # advance through the same number of observations as a slow real service.
   SECONDS=$((SECONDS + 1))
+  fake_now=$(state_get fake_monotonic)
+  state_set fake_monotonic "$(awk -v now="$fake_now" -v step="${1:-1}" 'BEGIN { printf "%.3f", now + step }')"
 }
+
+apache_lifecycle_monotonic_seconds() { state_get fake_monotonic; }
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
@@ -159,6 +164,9 @@ reset_case() {
 unit_state=active
 unit_pid=100
 unit_restarts=0
+restart_usec=1000000
+unit_restart=on-success
+fake_monotonic=0.000
 unit_result=success
 reload_calls=0
 start_calls=0
@@ -243,8 +251,14 @@ reset_case
 apache_lifecycle_reload || fail 'active same-process reload was rejected'
 state_set live_revision new
 apache_lifecycle_probe example.test new || fail 'new live route revision was not accepted'
-[[ $(state_get probe_calls) == 7 ]] || fail 'route activation did not require seven stable live observations'
-pass 'same-process reload requires seven route and systemd identity observations'
+[[ $(state_get probe_calls) == 8 ]] || fail 'route activation did not observe the full systemd restart horizon'
+pass 'same-process reload requires a stable route and systemd process across the restart horizon'
+
+reset_case
+state_set unit_restart no
+if apache_lifecycle_probe example.test new; then fail 'route was accepted without clean-exit recovery policy'; fi
+[[ $(state_get probe_calls) == 0 ]] || fail 'route was probed before restart-policy verification'
+pass 'missing Apache clean-exit recovery policy fails before route success'
 
 reset_case
 state_set reload_ack_mode journal
@@ -260,7 +274,7 @@ reset_case
 state_set reloading_from_snapshot 2
 state_set reloading_through_snapshot 4
 apache_lifecycle_probe example.test old || fail 'a transient systemd reload state rejected a route that recovered successfully'
-[[ $(state_get probe_calls) -eq 8 ]] || fail 'route stability samples included responses from the reloading transition'
+[[ $(state_get probe_calls) == 9 ]] || fail 'route stability samples included responses from the reloading transition or skipped the restart horizon'
 pass 'transient systemd reloading state is observed until active and stable route responses resume'
 
 reset_case
@@ -274,9 +288,9 @@ pass 'a unit stuck reloading fails closed with bounded diagnostics and no route 
 reset_case
 apache_lifecycle_reload || fail 'active route reload was rejected'
 state_set live_revision new
-state_set delayed_probe_stop 6
+state_set delayed_probe_stop 8
 if apache_lifecycle_probe example.test new; then fail 'route response was accepted before a delayed Apache exit'; fi
-[[ $(state_get probe_calls) == 6 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
+[[ $(state_get probe_calls) == 8 && $(state_get unit_state) == inactive ]] || fail 'delayed exit after a correct response was accepted'
 apache_lifecycle_recover || fail 'Apache did not recover for rollback after a delayed exit'
 state_set live_revision old
 apache_lifecycle_probe example.test old || fail 'the previous route did not remain available after recovery'
@@ -285,7 +299,7 @@ pass 'delayed exit after the correct route response is detected and rollback ava
 reset_case
 apache_lifecycle_reload || fail 'reload before route failure test was rejected'
 state_set live_revision new
-state_set delayed_probe_stop 6
+state_set delayed_probe_stop 8
 if apache_lifecycle_probe example.test new; then fail 'failed restart was reported as a live route'; fi
 [[ $(state_get unit_state) == inactive ]] || fail 'failed restart unexpectedly changed service state'
 pass 'service failure after a correct route response is reported to the rollback caller'

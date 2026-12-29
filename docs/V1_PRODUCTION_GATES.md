@@ -1,7 +1,7 @@
 # StePanel v1.0.0 Production Readiness Gates
 
 **Status:** CURRENT AUTHORITATIVE RELEASE-GATE DOCUMENT
-**Last Updated:** 2026-12-28
+**Last Updated:** 2026-12-29
 **Target:** Ready to run 100+ production WordPress/PHP customer sites  
 **Approach:** Complete existing architectural contracts, add robustness testing
 
@@ -14,24 +14,34 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-28 23:01 UTC, `main` is `0912dced` (PR #196). PR #190 merged
-crash-safe scheduled-task publication and verified timer disable/recovery;
-PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
-deployment/restart overlap coverage; PR #194 fixed recovery of a partially
-normalized site-placement stage after broker interruption. Apache's earlier
-clean MainPID exit under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+As of 2026-12-29, `main` is `bdd533fd` (PR #198). PR #190 merged crash-safe
+scheduled-task publication and verified timer disable/recovery; PR #191 merged
+the shared Apache lifecycle fix; PR #195 merged runtime activation
+reconciliation; and PR #198 fixed installer preflight ordering. PRs #199 and
+#200 are open with auto-merge enabled; their current required checks are
+queued. PR #201 adds capacity phase-latency reporting and is also waiting on
+required checks.
+
+The six-host install, N-1 upgrade, ext4, XFS, and current Apache capacity
+runs dispatched for this stabilization pass have not completed. The three
+host-based runs currently in progress are the ext4 quota smoke, XFS quota
+smoke, and KVM capacity profile; the install and N-1 runs are queued. The
+500-site Caddy result on older product-equivalent source `3c0ec4c7` remains
+2,002 active routes in 7,021.6 seconds (0.29 routes/second), a confirmed
+provisioning scalability concern. Apache's clean MainPID exit under load also
+remains unexplained; see the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-PR #195 runtime activation reconciliation and PR #196 task-inventory installer
-preflight are merged after required CI, race, UI, and CodeQL checks passed.
-PR #197's Python restart fixture correction and PR #192's gate-document update
-are rebased on `0912dced`; their required checks are running. The current-main
-Ubuntu/Caddy installation smoke [52402737199](https://github.com/cyberducttape/StePanel/actions/runs/52402737199)
-failed because the task-inventory preflight ran before its required
-`deploy/integrations/stepanel-site-location.sh` library was installed. PR #198 moves the check after that
-dependency is published and adds an ordering regression assertion. Its direct
-preflight test and full shell-contract suite pass locally; hosted checks are
-pending.
+**Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
+found that a clean exit on route probe 8 could occur just after the prior
+seven-sample probe returned success. The follow-up now verifies the route and
+unchanged systemd process through the effective `RestartUSec` interval plus
+polling headroom, and refuses success if the managed clean-exit restart policy
+is missing. The delayed-exit-at-probe-8 and rollback contracts pass locally.
+This adds one 200 ms liveness observation under StePanel's current one-second
+Apache restart policy. PR #200's hosted checks and exact-source Apache capacity
+run remain pending; this does not identify why Apache exits during repeated
+graceful reloads.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
