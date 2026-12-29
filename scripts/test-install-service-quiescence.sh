@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=../deploy/lib/install-service-state.sh
+. "$repo_root/deploy/lib/install-service-state.sh"
+
+declare -A states=() pids=()
+calls=()
+fail_stop=0
+keep_activating=0
+
+systemctl() {
+  local action=$1 unit=$2 property
+  calls+=("$*")
+  case $action in
+    show)
+      property=${3#--property=}
+      case $property in
+        ActiveState) printf '%s\n' "${states[$unit]:-}" ;;
+        MainPID) printf '%s\n' "${pids[$unit]:-0}" ;;
+        *) return 2 ;;
+      esac
+      [[ -n ${states[$unit]:-} ]] || return 1
+      ;;
+    stop)
+      (( fail_stop == 0 )) || return 1
+      if (( keep_activating == 0 )); then
+        states[$unit]=inactive
+        pids[$unit]=0
+      fi
+      ;;
+    *) echo "unexpected systemctl call: $*" >&2; return 99 ;;
+  esac
+}
+
+sleep() { :; }
+
+assert() {
+  "$@" || { echo "assertion failed: $*" >&2; exit 1; }
+}
+
+states[panel]=active
+assert install_service_is_active_or_starting panel
+states[panel]=activating
+assert install_service_is_active_or_starting panel
+states[panel]=reloading
+assert install_service_is_active_or_starting panel
+states[panel]=inactive
+if install_service_is_active_or_starting panel; then
+  echo 'inactive service was classified as active' >&2
+  exit 1
+else
+  assert test "$?" -eq 1
+fi
+states[panel]=failed
+if install_service_is_active_or_starting panel; then
+  echo 'failed service was classified as active' >&2
+  exit 1
+else
+  assert test "$?" -eq 1
+fi
+states[panel]=unknown
+if install_service_is_active_or_starting panel 2>/dev/null; then
+  echo 'unknown service state was accepted' >&2
+  exit 1
+else
+  assert test "$?" -eq 2
+fi
+
+states[panel]=activating
+pids[panel]=325
+install_stop_service_quiescent panel 2
+assert test "${states[panel]}" = inactive
+assert test "${pids[panel]}" = 0
+
+states[panel]=active
+pids[panel]=329
+fail_stop=1
+if install_stop_service_quiescent panel 2 2>/dev/null; then
+  echo 'failed systemctl stop was accepted' >&2
+  exit 1
+fi
+fail_stop=0
+
+states[panel]=activating
+pids[panel]=331
+keep_activating=1
+if install_stop_service_quiescent panel 2 2>/dev/null; then
+  echo 'service that remained in auto-restart was accepted as quiescent' >&2
+  exit 1
+fi
+keep_activating=0
+
+states[panel]=active
+pids[panel]=337
+states[worker]=activating
+pids[worker]=341
+states[broker]=inactive
+pids[broker]=0
+install_stop_services_quiescent panel worker broker
+assert test "${states[panel]}" = inactive
+assert test "${states[worker]}" = inactive
+assert test "${states[broker]}" = inactive
+
+echo 'PASS: activating services count as live, stop failures propagate, and database snapshots require inactive zero-PID services'
