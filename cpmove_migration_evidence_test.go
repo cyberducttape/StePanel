@@ -86,8 +86,52 @@ func TestCPMoveMigrationEvidenceReportsDomainPlacementFailure(t *testing.T) {
 		if item.Category != "domains" {
 			continue
 		}
-		if item.Status != "completed" || !slices.Contains(item.SkippedItems, result.DomainErrors[0]) {
-			t.Fatalf("domain placement evidence = %#v", item)
+		if item.Status != "partial" || !slices.Contains(item.SkippedItems, result.DomainErrors[0]) {
+			t.Fatalf("domain placement evidence = %#v, want partial with the unresolved conflict", item)
+		}
+		return
+	}
+	t.Fatal("domain placement evidence is missing")
+}
+
+func TestCPMoveMigrationEvidenceTreatsUnchangedPlacementAsComplete(t *testing.T) {
+	plan := cpmoveDomainPlan{
+		InventoryAvailable: true,
+		MainDomain:         "example.test",
+		Sites:              []cpmoveDomainSite{{Domain: "shop.example.test", Source: "present"}},
+	}
+	result := ImportResult{
+		User: "alice", Account: "alice", MainDomain: "example.test",
+		DomainsUnchanged: []ImportedDomain{{Domain: "shop.example.test", Site: "shop"}},
+	}
+	evidence := buildCPMoveMigrationEvidence(CPMoveInfo{User: "alice"}, result, true, plan, nil)
+	for _, item := range evidence {
+		if item.Category != "domains" {
+			continue
+		}
+		if item.Status != "completed" || len(item.SkippedItems) != 0 ||
+			!slices.Contains(item.ImportedItems, "shop.example.test (already served by site shop; left unchanged)") {
+			t.Fatalf("unchanged domain placement evidence = %#v", item)
+		}
+		return
+	}
+	t.Fatal("domain placement evidence is missing")
+}
+
+func TestCPMoveMigrationEvidenceReportsUnresolvedSkippedPlacement(t *testing.T) {
+	plan := cpmoveDomainPlan{
+		InventoryAvailable: true,
+		MainDomain:         "example.test",
+		Sites:              []cpmoveDomainSite{{Domain: "shop.example.test", Source: "present"}},
+	}
+	result := ImportResult{User: "alice", Account: "alice", MainDomain: "example.test"}
+	evidence := buildCPMoveMigrationEvidence(CPMoveInfo{User: "alice"}, result, true, plan, nil)
+	for _, item := range evidence {
+		if item.Category != "domains" {
+			continue
+		}
+		if item.Status != "partial" || !slices.Contains(item.SkippedItems, "shop.example.test: domain site was not restored") {
+			t.Fatalf("unresolved domain placement evidence = %#v", item)
 		}
 		return
 	}

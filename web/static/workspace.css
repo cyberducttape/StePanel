@@ -1605,7 +1605,8 @@ button.activity-link { padding: 0; border: 0; background: transparent; text-alig
 .migration-evidence-item li { overflow-wrap: anywhere; }
 .migration-evidence-item p { margin: 6px 0 0; color: var(--panel-muted); }
 .migration-evidence-not_inspected,
-.migration-evidence-not_selected { border-left: 3px solid #bd8120; }
+.migration-evidence-not_selected,
+.migration-evidence-partial { border-left: 3px solid #bd8120; }
 .migration-preview { display:grid; gap:10px; margin-top:14px; padding:14px; border:1px solid var(--panel-border); border-radius:10px; background:var(--panel-bg); }
 .migration-preview h3 { margin:0; }
 .migration-checks,.migration-plan { display:grid; gap:7px; margin:0; padding:0; list-style:none; }
