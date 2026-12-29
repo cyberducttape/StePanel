@@ -359,9 +359,13 @@ func TestCaddyLegacyViewCleanupNeverRemovesMountedSiteDocumentRoot(t *testing.T)
 	}
 	cleanup := source[cleanupStart : cleanupStart+cleanupEnd]
 	if !strings.Contains(cleanup, `remove_mount_unit "$old"`) ||
-		!strings.Contains(cleanup, `if [[ $(host_findmnt -no TARGET -T "$view" 2>/dev/null || true) != "$view" ]]`) ||
+		!strings.Contains(cleanup, `mounted=$(host_mount_target "$view") || return 1`) ||
+		!strings.Contains(cleanup, `if [[ $mounted != "$view" ]]; then`) ||
 		!strings.Contains(cleanup, `remove_empty_view_directory "$old" || return 1`) {
 		t.Fatal("Caddy legacy cleanup must only remove the detached mountpoint, never a source document root under the stable parent view")
+	}
+	if strings.Contains(cleanup, `remove_empty_view_directory "$view"`) {
+		t.Fatal("Caddy legacy cleanup must never remove the stable parent that exposes the customer document root")
 	}
 	if !strings.Contains(source, `[[ ! -e $path && ! -L $path ]] && return 0`) ||
 		!strings.Contains(source, `Caddy view path is not empty or could not be removed`) {
@@ -412,7 +416,7 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		t.Fatal("Caddy route deletion branch is unterminated")
 	}
 	deletion := source[deleteStart : deleteStart+deleteEnd]
-	removeRoute := strings.Index(deletion, `rm -f "$path"`)
+	removeRoute := strings.Index(deletion, `rm -f -- "$path"`)
 	activate := strings.Index(deletion, `! validate_and_activate_caddy_after_route_delete`)
 	removeView := strings.Index(deletion, `remove_view "$site"`)
 	if removeRoute < 0 || activate < 0 || removeView < 0 || removeRoute > activate || activate > removeView {
@@ -449,9 +453,22 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		!strings.Contains(source, `unrequire_caddy_unit "$flags_unit"`) {
 		t.Fatal("Caddy must require each view policy and remove that dependency before per-site cleanup")
 	}
-	if !strings.Contains(deletion[removeView:], `mv -f "$backup" "$path"`) ||
-		!strings.Contains(deletion[removeView:], `ensure_view "$site" "$site_home"`) {
+	if !strings.Contains(deletion[removeView:], `restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home"`) {
 		t.Fatal("failed Caddy view cleanup must restore the route and its protected view")
+	}
+	rollbackStart := strings.Index(source, "restore_caddy_route_after_failed_delete() {")
+	if rollbackStart < 0 {
+		t.Fatal("Caddy route delete rollback helper is missing")
+	}
+	rollbackEnd := strings.Index(source[rollbackStart:], "\n}\n")
+	if rollbackEnd < 0 {
+		t.Fatal("Caddy route delete rollback helper is unterminated")
+	}
+	rollback := source[rollbackStart : rollbackStart+rollbackEnd]
+	if !strings.Contains(rollback, `mv -fT -- "$backup" "$path"`) ||
+		!strings.Contains(rollback, `ensure_view "$site" "$site_home"`) ||
+		!strings.Contains(rollback, `verify_caddy_view_visible "$view" "$site_home"`) {
+		t.Fatal("Caddy route delete rollback must atomically restore, verify, and reactivate the protected route")
 	}
 
 	cleanupStart := strings.Index(source, "remove_mount_unit() {")
