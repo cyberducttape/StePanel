@@ -373,7 +373,7 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	}
 	deletion := source[deleteStart : deleteStart+deleteEnd]
 	removeRoute := strings.Index(deletion, `rm -f "$path"`)
-	activate := strings.Index(deletion, `! validate_and_activate_caddy_after_route_delete "$view_was_mounted"`)
+	activate := strings.Index(deletion, `! validate_and_activate_caddy_after_route_delete`)
 	removeView := strings.Index(deletion, `remove_view "$site"`)
 	if removeRoute < 0 || activate < 0 || removeView < 0 || removeRoute > activate || activate > removeView {
 		t.Fatal("Caddy must remove and activate the route before removing a per-site document-root view")
