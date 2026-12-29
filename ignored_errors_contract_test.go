@@ -124,11 +124,14 @@ func durableGoSourcePaths(root string) ([]string, error) {
 			}
 			fullPath := filepath.Join(root, filepath.FromSlash(path))
 			if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
-				continue
+				return nil, fmt.Errorf("tracked production Go source is missing from checkout: %s", fullPath)
 			} else if statErr != nil {
 				return nil, fmt.Errorf("inspect tracked Go source %s: %w", fullPath, statErr)
 			}
 			paths = append(paths, fullPath)
+		}
+		if len(paths) == 0 {
+			return nil, fmt.Errorf("no tracked production Go sources found in checkout %s", root)
 		}
 		return paths, nil
 	} else if !os.IsNotExist(err) {
@@ -151,6 +154,9 @@ func durableGoSourcePaths(root string) ([]string, error) {
 		}
 		return nil
 	})
+	if err == nil && len(paths) == 0 {
+		return nil, fmt.Errorf("no production Go sources found in source archive %s", root)
+	}
 	return paths, err
 }
 
@@ -223,11 +229,103 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths, err = durableGoSourcePaths(root)
+	if err == nil || !strings.Contains(err.Error(), "tracked production Go source is missing") {
+		t.Fatalf("missing tracked source did not fail closed: paths=%v err=%v", paths, err)
+	}
+}
+
+func TestDurableGoSourcePathsSupportLinkedWorktreesAndUnusualNames(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the linked-worktree fixture")
+	}
+	parent := t.TempDir()
+	if _, err := runDurableAuditGit(parent, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(parent, "config", "user.name", "Fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(parent, "config", "user.email", "fixture@example.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"space name.go", "line\nbreak.go"} {
+		path := filepath.Join(parent, name)
+		if err := os.WriteFile(path, []byte("package fixture\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runDurableAuditGit(parent, "add", "--", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runDurableAuditGit(parent, "commit", "-qm", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(t.TempDir(), "linked worktree")
+	if _, err := runDurableAuditGit(parent, "worktree", "add", "--detach", worktree, "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(worktree, ".git"))
+	if err != nil || info.IsDir() {
+		t.Fatalf("worktree fixture must use a .git file: info=%v err=%v", info, err)
+	}
+	paths, err := durableGoSourcePaths(worktree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 0 {
-		t.Fatalf("deleted tracked source was passed to audit: %v", paths)
+	want := map[string]bool{
+		filepath.Join(worktree, "space name.go"):  true,
+		filepath.Join(worktree, "line\nbreak.go"): true,
+	}
+	if len(paths) != len(want) {
+		t.Fatalf("linked worktree source paths = %#v, want %#v", paths, want)
+	}
+	for _, path := range paths {
+		if !want[path] {
+			t.Fatalf("unexpected linked worktree path %q", path)
+		}
+		delete(want, path)
+	}
+	if len(want) != 0 {
+		t.Fatalf("linked worktree omitted paths: %#v", want)
+	}
+}
+
+func TestDurableGoSourcePathsRejectEmptyCheckout(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the empty-checkout fixture")
+	}
+	root := t.TempDir()
+	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := durableGoSourcePaths(root)
+	if err == nil || !strings.Contains(err.Error(), "no tracked production Go sources") {
+		t.Fatalf("empty checkout did not fail closed: paths=%v err=%v", paths, err)
+	}
+}
+
+func TestDurableGoSourcePathsWalkArchiveInsideUnrelatedRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the unrelated-repository fixture")
+	}
+	parent := t.TempDir()
+	if _, err := runDurableAuditGit(parent, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(parent, "extracted source archive")
+	if err := os.Mkdir(archive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(archive, "production.go")
+	if err := os.WriteFile(want, []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := durableGoSourcePaths(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || paths[0] != want {
+		t.Fatalf("archive inside unrelated repository = %v, want %s", paths, want)
 	}
 }
 
