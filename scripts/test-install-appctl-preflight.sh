@@ -54,9 +54,10 @@ grep -Fq 'missing or unsafe' <<< "$diagnostic" || fail 'unsafe helper was not id
 pass 'symbolic-link helper paths fail closed'
 
 copy_line=$(grep -nF 'install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-appctl" /usr/local/sbin/stepanel-appctl' "$ROOT_DIR/install.sh" | cut -d: -f1)
+location_line=$(grep -nF 'install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-site-location.sh" /usr/local/lib/stepanel/site-location.sh' "$ROOT_DIR/install.sh" | cut -d: -f1)
 preflight_line=$(grep -nF 'install_preflight_appctl_task_inventory /usr/local/sbin/stepanel-appctl' "$ROOT_DIR/install.sh" | cut -d: -f1)
 broker_start_line=$(grep -nF 'systemctl enable --now stepanel-root-broker.service' "$ROOT_DIR/install.sh" | cut -d: -f1)
-[[ $copy_line =~ ^[0-9]+$ && $preflight_line =~ ^[0-9]+$ && $broker_start_line =~ ^[0-9]+$ &&
-   $copy_line -lt $preflight_line && $preflight_line -lt $broker_start_line ]] ||
-  fail 'helper contract check does not run after publication and before service activation'
-pass 'helper contract check precedes broker and panel activation'
+[[ $location_line =~ ^[0-9]+$ && $copy_line =~ ^[0-9]+$ && $preflight_line =~ ^[0-9]+$ && $broker_start_line =~ ^[0-9]+$ &&
+   $copy_line -lt $location_line && $location_line -lt $preflight_line && $preflight_line -lt $broker_start_line ]] ||
+  fail 'site-location dependency and helper contract are not published before service activation in dependency order'
+pass 'site-location dependency is published before the helper contract check and broker activation'
