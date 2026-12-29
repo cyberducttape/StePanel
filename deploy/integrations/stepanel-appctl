@@ -627,6 +627,16 @@ EOF
   exit 0
 fi
 
+# This inventory is host-wide and deliberately has no site argument. Handle it
+# before loading the site-location helper or constructing per-site unit state;
+# the later dispatcher assumes a site and would otherwise fail with an empty
+# site even though the action was exempted from the initial identity check.
+if [[ $action == task-pending-list ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-appctl task-pending-list' >&2; exit 64; }
+  list_pending_task_disables || exit 1
+  exit 0
+fi
+
 # All other actions require the persisted site user as argv[3]. Normalize it
 # out of the legacy action argument positions after retaining it in the
 # variable used to render every service and runuser invocation.
@@ -1691,10 +1701,6 @@ EOF
       fi
     fi
     printf 'OOMEvents=%s\nOOMKillEvents=%s\nOOMEvidence=%s\n' "$oom_events" "$oom_kill" "$oom_evidence" ;;
-  task-pending-list)
-    (( $# == 1 )) || { echo 'usage: stepanel-appctl task-pending-list' >&2; exit 64; }
-    list_pending_task_disables || exit 1
-    exit 0 ;;
   task-reconcile-pending)
     (( $# == 3 )) || { echo 'usage: stepanel-appctl task-reconcile-pending SITE NAME' >&2; exit 64; }
     [[ $2 =~ ^[a-z0-9_-]{1,32}$ && $3 =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo 'invalid scheduled task identity' >&2; exit 1; }
