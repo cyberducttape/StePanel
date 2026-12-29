@@ -594,6 +594,48 @@ restore_caddy_route_after_failed_apply() {
   fi
 }
 
+restore_caddy_route_after_failed_delete() {
+  local site=$1 path=$2 backup=$3 view=$4 site_home=$5
+  mv -fT -- "$backup" "$path" || {
+    echo "route deletion failed and the previous Caddy route could not be restored at $path; rollback snapshot retained at $backup" >&2
+    return 1
+  }
+  sync -- "$(dirname -- "$path")" || {
+    echo "previous Caddy route was restored on disk, but directory durability is unconfirmed for $path" >&2
+    return 1
+  }
+  ensure_view "$site" "$site_home" || {
+    echo "previous route was restored on disk, but its Caddy view could not be restored; route activation remains pending for $site" >&2
+    return 1
+  }
+  verify_caddy_view_visible "$view" "$site_home" || {
+    echo "previous route was restored on disk, but its live Caddy view could not be verified; route activation remains pending for $site" >&2
+    return 1
+  }
+  caddy validate --config /etc/caddy/Caddyfile >/dev/null || {
+    echo 'previous route was restored, but Caddy configuration validation failed; route activation remains pending' >&2
+    return 1
+  }
+  activate_caddy || {
+    echo 'previous route and view were restored, but Caddy activation failed; retry route reconciliation' >&2
+    return 1
+  }
+}
+
+stage_caddy_route_delete_snapshot() {
+  local path=$1 backup=$2 directory=$3
+  if ! cp -p -- "$path" "$backup"; then
+    rm -f -- "$backup"
+    echo 'could not create Caddy route deletion snapshot' >&2
+    return 1
+  fi
+  if ! sync -- "$backup" || ! sync -- "$directory"; then
+    rm -f -- "$backup"
+    echo 'could not make the Caddy route deletion snapshot durable' >&2
+    return 1
+  fi
+}
+
 activate_caddy_after_route_delete() {
   systemctl reload "$service"
 }
@@ -1006,29 +1048,35 @@ if [[ $action == delete ]]; then
   view=$(view_path "$site")
   [[ $configured_root == "$view/$site_directory" ]] || { echo 'managed route document root does not match the site location' >&2; exit 1; }
   [[ -d $public_root && ! -L $public_root ]] || { echo 'site document root is unavailable or unsafe' >&2; exit 1; }
-  backup=$(mktemp)
-  trap 'rm -f "$backup"' EXIT
-  cp -p "$path" "$backup"
-  rm -f "$path"
+  backup=$(mktemp "$root/.stepanel-delete.XXXXXX") || { echo 'could not stage Caddy route deletion snapshot' >&2; exit 1; }
+  keep_backup=1
+  cleanup_delete() {
+    if (( ! keep_backup )) && ! rm -f -- "$backup"; then
+      echo "Caddy route deletion completed, but its rollback snapshot could not be removed: $backup" >&2
+      return 1
+    fi
+  }
+  trap cleanup_delete EXIT
+  stage_caddy_route_delete_snapshot "$path" "$backup" "$root" || exit 1
+  rm -f -- "$path" || { echo "could not remove Caddy route $path; rollback snapshot retained at $backup" >&2; exit 1; }
+  if ! sync -- "$root"; then
+    echo "Caddy route was removed on disk, but directory durability is unconfirmed; attempting rollback from $backup" >&2
+    restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home" || exit 1
+    exit 1
+  fi
   if ! validate_and_activate_caddy_after_route_delete; then
-    mv -f "$backup" "$path" || { echo 'route deletion failed and the previous Caddy route could not be restored' >&2; exit 1; }
-    ensure_view "$site" "$site_home" || { echo 'previous route was restored on disk, but its Caddy view could not be restored; route activation remains pending' >&2; exit 1; }
-    verify_caddy_view_visible "$view" "$site_home" || { echo 'previous route was restored on disk, but its live Caddy view could not be verified; route activation remains pending' >&2; exit 1; }
-    caddy validate --config /etc/caddy/Caddyfile >/dev/null || { echo 'previous route was restored, but Caddy configuration validation failed; route activation remains pending' >&2; exit 1; }
-    activate_caddy || { echo 'previous route and view were restored, but Caddy activation failed; retry route reconciliation' >&2; exit 1; }
+    restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home" || exit 1
     exit 1
   fi
   # Keep the view mounted while Caddy validates and activates the config
   # without this route. Removing it first can make a reload fail while the
   # active configuration still references its document root.
   if ! remove_view "$site"; then
-    mv -f "$backup" "$path" || { echo 'view cleanup failed and the previous Caddy route could not be restored' >&2; exit 1; }
-    ensure_view "$site" "$site_home" || { echo 'previous route was restored on disk, but its Caddy view could not be restored; route activation remains pending' >&2; exit 1; }
-    verify_caddy_view_visible "$view" "$site_home" || { echo 'previous route was restored on disk, but its live Caddy view could not be verified; route activation remains pending' >&2; exit 1; }
-    caddy validate --config /etc/caddy/Caddyfile >/dev/null || { echo 'previous route was restored, but Caddy configuration validation failed; route activation remains pending' >&2; exit 1; }
-    activate_caddy || { echo 'previous route and view were restored, but Caddy activation failed; retry route reconciliation' >&2; exit 1; }
+    restore_caddy_route_after_failed_delete "$site" "$path" "$backup" "$view" "$site_home" || exit 1
     exit 1
   fi
+  keep_backup=0
+  sync -- "$root" || { echo 'Caddy route deletion completed, but snapshot cleanup durability is unconfirmed' >&2; exit 1; }
   exit 0
 fi
 
