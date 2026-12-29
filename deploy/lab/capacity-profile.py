@@ -682,6 +682,8 @@ def new_route_provision_metrics():
         "apply_elapsed_s": 0.0,
         "preview_failed": 0,
         "apply_failed": 0,
+        "_preview_samples_s": [],
+        "_apply_samples_s": [],
     }
 
 
@@ -716,6 +718,8 @@ def add_route(panel, name, domain, metrics=None):
             metrics["elapsed_s"] += time.monotonic() - started
             metrics["preview_elapsed_s"] += preview_elapsed
             metrics["apply_elapsed_s"] += apply_elapsed
+            metrics["_preview_samples_s"].append(preview_elapsed)
+            metrics["_apply_samples_s"].append(apply_elapsed)
             if not succeeded:
                 metrics[f"{phase}_failed"] += 1
 
@@ -1781,9 +1785,14 @@ def main():
         "customer_probes": len(customer_sessions), "duration_s": DURATION, "site_clients": CLIENTS,
         "heavy_mib": HEAVY_MIB, "started_utc": started_at, "setup_s": setup_seconds,
         "route_provisioning": {
-            **route_metrics,
+            **{key: value for key, value in route_metrics.items()
+               if not key.startswith("_")},
             "elapsed_s": route_elapsed,
             "routes_per_second": round(route_metrics["completed"] / route_elapsed, 2) if route_elapsed > 0 else None,
+            "phase_latency_s": {
+                "preview": summarize_seconds(route_metrics["_preview_samples_s"]),
+                "apply": summarize_seconds(route_metrics["_apply_samples_s"]),
+            },
             "continuity_probe": {
                 "domain": domains[0],
                 "path": continuity_probe_path,
