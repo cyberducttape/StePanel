@@ -86,8 +86,8 @@ func TestCPMoveMigrationEvidenceReportsDomainPlacementFailure(t *testing.T) {
 		if item.Category != "domains" {
 			continue
 		}
-		if item.Status != "completed" || !slices.Contains(item.SkippedItems, result.DomainErrors[0]) {
-			t.Fatalf("domain placement evidence = %#v", item)
+		if item.Status != "partial" || !slices.Contains(item.SkippedItems, result.DomainErrors[0]) {
+			t.Fatalf("domain placement evidence = %#v, want partial with the unresolved conflict", item)
 		}
 		return
 	}
