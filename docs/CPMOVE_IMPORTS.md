@@ -40,7 +40,9 @@ Each restored domain is created and cleaned up as a unit. A domain that cannot
 be restored, for example because another site already serves that directory,
 is reported in the job's `domain_errors` and leaves nothing behind. Routes are
 not published automatically; publish each domain once its DNS points at this
-server.
+server. A completed import operation does not mean every source domain was
+placed: the post-import report marks partial domain work and lists conflicts
+or missing placements that need review before cutover.
 
 The cPanel username must be usable as a Unix account name: it starts with a
 lowercase letter and is not a system or reserved name. An account that
