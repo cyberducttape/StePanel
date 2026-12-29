@@ -147,6 +147,13 @@ if ! ./install.sh "${install_args[@]}"; then
   journalctl -u stepanel.service -u stepanel-worker.service --no-pager -n 100 || true
   exit 1
 fi
+runuser -u stepanel -- test -x /opt/stepanel &&
+  runuser -u stepanel -- test -x /opt/stepanel/stepanel || {
+    echo 'installed service account cannot traverse /opt/stepanel and execute the panel binary' >&2
+    namei -l -- /opt/stepanel/stepanel >&2 || true
+    stat -c '%n mode=%a uid=%u gid=%g' /opt/stepanel /opt/stepanel/stepanel >&2 || true
+    exit 1
+  }
 if [[ $STEPANEL_WEBSERVER == apache ]]; then
   apache_service=apache2
   [[ ! -x /usr/sbin/httpd ]] || apache_service=httpd

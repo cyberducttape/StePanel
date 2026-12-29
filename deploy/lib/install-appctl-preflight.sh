@@ -38,5 +38,23 @@ install_preflight_appctl_task_inventory() {
   printf 'The installed application helper failed its site-less scheduled-task inventory check (exit %s): %s\n' \
     "$status" "${output:-no diagnostic output}" >&2
   printf 'Expected helper: %s\n' "$helper" >&2
+  if [[ -n $expected_source ]]; then
+    printf 'Installer helper SHA-256: ' >&2
+    sha256sum -- "$expected_source" >&2 || true
+    printf 'Installed helper SHA-256: ' >&2
+    sha256sum -- "$helper" >&2 || true
+  fi
+  if [[ ${output:-} == *'invalid site'* ]]; then
+    local trace trace_status
+    if trace=$(bash -x "$helper" task-pending-list 2>&1 >/dev/null); then
+      trace_status=0
+    else
+      trace_status=$?
+    fi
+    printf 'Helper argument-validation trace (exit %s):\n' "$trace_status" >&2
+    # The failing branch exits during global argument validation. Keep only
+    # that prefix and remove printf trace lines, which may contain tenant IDs.
+    sed -n '1,30{/^[[:space:]]*+[[:space:]]*printf /d;p;}' <<<"$trace" >&2
+  fi
   return 1
 }

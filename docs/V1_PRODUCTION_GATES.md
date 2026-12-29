@@ -9,44 +9,46 @@ All release approval decisions must use this document. `PRODUCTION_READINESS.md`
 is a deployment-status summary; `archive/PRODUCTION_SCORECARD.md` (archived) and prior audits are
 historical and must not be treated as current approval.
 
+**Stabilization update (2026-12-29):** Main is `28faa304` (PR #203). PR #203
+merged after its normal CI, race, UI, CodeQL, documentation, and review checks
+passed, and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption
+scenarios passed in [run 52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
+PR #202 adds Caddy route isolation and rollback verification at `c8734718`;
+its Go CI, race, UI, and documentation jobs are queued while CodeQL passed.
+The latest focused Apache test verifies delayed service exit after eight route
+observations and successful rollback recovery. Focused Caddy tests inject
+mount-table errors and verify that route cleanup refuses to proceed. Exact-
+source install, N-1, quota, and 500-site capacity workflows are being rerun
+against the combined source after PR #203 merged. Production remains **NO-GO**
+until those gates and the unexplained Apache exit under capacity are resolved.
+
 ## Current release status
 
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 12:41 UTC, `main` is `2d9003e4` (PR #204). PRs #190, #191,
-#195, #198, #199, #200, #201, and #204 are merged. PR #203's Go CI, race,
-analysis, UI, documentation, CodeQL, and CodeRabbit checks passed on its
-current source-equivalent head; its fresh installed-host and N-1 runs are
-still pending. PR #202 is still open. Its current CI, race, documentation,
-CodeQL, and CodeRabbit checks have not yet completed after the latest
-diagnostic/test follow-up, and the previous `CHANGES_REQUESTED` review is on
-the previous head. That review identified installer migration rejecting a
-stopped Caddy service and cleanup rejecting an already-absent legacy
-mountpoint. The latest branch changes now defer namespace verification until
-after installer startup, verify managed views after restart, and propagate
-unsafe or failed cleanup; focused tests pass locally, with hosted checks still
-pending. Neither PR is merged.
+As of 2026-12-29 13:41 UTC, main is `28faa304` (PR #203). PR #203 merged
+after all CI, race, UI, CodeQL, documentation, and review checks passed and
+all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption scenarios
+passed in run [52514944433](https://github.com/cyberducttape/StePanel/actions/runs/52514944433).
+PR #202 is open at `c8734718`. Its CodeQL check passed; CI, race, UI, and
+documentation checks are queued. Fresh exact-source runs were dispatched for
+the six-host install matrix (52532628402), N-1 upgrade matrix (52532694488),
+ext4 and XFS quota installs (52532646866, 52532652165), and 500-site Caddy
+and Apache capacity profiles (52532572956, 52532587086). These runs are
+pending or queued and provide no results yet. Focused local Apache and Caddy
+regressions pass, including the Apache delayed-exit-at-eight-polls scenario
+and injected Caddy mount-inspection failures. Production remains **NO-GO**
+until the exact-source host and capacity gates complete and all other P0
+gates close.
 
-The latest available 500-site Apache KVM profile [52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
-failed on source `358114444040a42d00e1221256a2373b87fc3803` while applying the
-first heavy-backup site's route, before the measured workload. The report
-records Apache's clean MainPID exit two seconds after `SIGUSR1`, the API's
-correct retryable 503, and successful rollback of the prior route and service.
-The collected evidence does not explain why Apache exited. The failure and
-limitations are recorded in
+The latest 500-site Apache KVM failure
+[52505291176](https://github.com/cyberducttape/StePanel/actions/runs/52505291176)
+was on source `358114444040a42d00e1221256a2373b87fc3803`, before the measured
+workload. Apache exited cleanly two seconds after `SIGUSR1`; the API returned
+a retryable 503 and rollback restored the previous route and service. The
+collected evidence does not explain why Apache exited. See
 [`2026-12-29-apache-capacity-clean-exit-3581144440.md`](./lab-results/2026-12-29-apache-capacity-clean-exit-3581144440.md).
-On PR #202's product-code source `06729bed`, the six-host install
-[52517656820](https://github.com/cyberducttape/StePanel/actions/runs/52517656820)
-is pending, N-1 [52517661712](https://github.com/cyberducttape/StePanel/actions/runs/52517661712)
-is in progress, and the ext4/XFS quota and Apache/Caddy capacity runs
-([52517680479](https://github.com/cyberducttape/StePanel/actions/runs/52517680479),
-[52517675870](https://github.com/cyberducttape/StePanel/actions/runs/52517675870),
-[52517666353](https://github.com/cyberducttape/StePanel/actions/runs/52517666353),
-[52517670560](https://github.com/cyberducttape/StePanel/actions/runs/52517670560))
-are pending. The latest PR commits add failure diagnostics and deterministic
-coverage, so installed-host evidence for those exact commits is still needed.
-The failed older-source profile is not a result for the current PR head.
 
 The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
 N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),

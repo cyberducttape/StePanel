@@ -159,11 +159,23 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(script)
-	stop := strings.Index(text, "if (( STEPANEL_BROKER_WAS_ACTIVE )); then systemctl stop stepanel-root-broker.service; fi")
+	stop := strings.Index(text, "install_stop_services_quiescent stepanel.service stepanel-worker.service stepanel-root-broker.service")
 	begin := strings.Index(text, `control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"`)
-	start := strings.Index(text, "systemctl enable --now stepanel.service stepanel-worker.service")
+	start := strings.Index(text, `install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"`)
 	if stop < 0 || begin < 0 || start < 0 || !(stop < begin && begin < start) {
 		t.Fatal("install.sh must snapshot the control-plane database after stopping services and before starting the candidate")
+	}
+	appDirSetup := strings.Index(text, `install -d -m 0755 "$APP_DIR"`)
+	appCtlPreflight := strings.Index(text, "install_preflight_appctl_task_inventory \\")
+	appCtlCandidate := -1
+	if appCtlPreflight >= 0 {
+		candidateOffset := strings.Index(text[appCtlPreflight:], `"$ROOT_DIR/deploy/integrations/stepanel-appctl"`)
+		if candidateOffset >= 0 {
+			appCtlCandidate = appCtlPreflight + candidateOffset
+		}
+	}
+	if appDirSetup < 0 || appCtlPreflight < 0 || appCtlCandidate < appCtlPreflight || appDirSetup >= appCtlPreflight {
+		t.Fatal("install.sh must keep the panel WorkingDirectory traversable before an early preflight can trigger rollback")
 	}
 	// rollback_install lives in deploy/lib/install-rollback.sh; install.sh
 	// must source it before installing it as the ERR and EXIT trap.
@@ -312,7 +324,7 @@ func TestPanelServicesStartAfterRootBroker(t *testing.T) {
 	text := string(script)
 	brokerStart := strings.Index(text, "systemctl enable --now stepanel-root-broker.service")
 	brokerProbe := strings.Index(text, "/usr/local/sbin/stepanel-root health")
-	panelStart := strings.Index(text, "systemctl enable --now stepanel.service stepanel-worker.service")
+	panelStart := strings.Index(text, `install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"`)
 	if brokerStart < 0 || brokerProbe < 0 || panelStart < 0 || !(brokerStart < brokerProbe && brokerProbe < panelStart) {
 		t.Fatal("installer must wait for an accepting root-broker socket before starting panel and worker")
 	}

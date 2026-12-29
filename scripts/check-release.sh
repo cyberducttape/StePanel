@@ -145,7 +145,7 @@ if ! grep -Fq 'if ! rm -f "$temporary"; then POST_COMMIT_CLEANUP_PENDING+=' inst
   echo "post-commit transaction cleanup can still turn a committed install into a failed exit or hide leftovers" >&2
   exit 1
 fi
-core_activation_line=$(grep -nFx 'systemctl enable --now stepanel.service stepanel-worker.service' install.sh | cut -d: -f1 || true)
+core_activation_line=$(grep -nFx 'install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"' install.sh | cut -d: -f1 || true)
 readiness_gate_line=$(grep -nFx 'if (( health_ready != 1 )); then' install.sh | cut -d: -f1 || true)
 commit_line=$(grep -nFx 'INSTALL_COMMITTED=1' install.sh | cut -d: -f1 || true)
 post_commit_plan_line=$(grep -nFx 'install_journal_record post_install planned retained "actions=$POST_INSTALL_PLAN_TEXT"' install.sh | cut -d: -f1 || true)
@@ -153,6 +153,20 @@ post_commit_action_line=$(grep -nF 'install_optional_postcommit_action stepanel-
 if [[ -z $core_activation_line || -z $readiness_gate_line || -z $post_commit_plan_line || -z $commit_line || -z $post_commit_action_line ]] ||
    (( core_activation_line >= readiness_gate_line || readiness_gate_line >= post_commit_plan_line || post_commit_plan_line >= commit_line || commit_line >= post_commit_action_line )); then
   echo "installer must activate core services and pass readiness before commit; optional actions must be planned before and attempted after commit" >&2
+  exit 1
+fi
+if ! grep -Fq 'systemctl start --no-block stepanel.service stepanel-worker.service' deploy/lib/install-service-activation.sh ||
+   ! grep -Fq 'systemctl is-active --quiet stepanel.service &&' deploy/lib/install-service-activation.sh ||
+   ! grep -Fq 'systemctl is-active --quiet stepanel-worker.service &&' deploy/lib/install-service-activation.sh ||
+   ! grep -Fq 'curl --noproxy ' deploy/lib/install-service-activation.sh; then
+  echo "installer service activation must avoid an unbounded systemd start wait and require both units plus the panel readiness endpoint" >&2
+  exit 1
+fi
+if ! grep -Fq 'install -d -m 0755 "$APP_DIR"' install.sh ||
+   ! grep -Fq 'install_preflight_appctl_task_inventory \' install.sh ||
+   ! grep -Fq '  "$ROOT_DIR/deploy/integrations/stepanel-appctl"' install.sh ||
+   ! grep -Fq 'does not match the installer candidate' deploy/lib/install-appctl-preflight.sh; then
+  echo "installer rollback must preserve panel WorkingDirectory access, and the app helper preflight must verify the exact published helper" >&2
   exit 1
 fi
 if ! grep -Fqx 'install -m 0644 "$ROOT_DIR/deploy/stepanel-root-broker.service" /etc/systemd/system/stepanel-root-broker.service' install.sh; then

@@ -138,6 +138,8 @@ done
 . "$ROOT_DIR/deploy/lib/install-optional-stacks.sh"
 # shellcheck source=deploy/lib/install-rollback.sh
 . "$ROOT_DIR/deploy/lib/install-rollback.sh"
+# shellcheck source=deploy/lib/install-service-activation.sh
+. "$ROOT_DIR/deploy/lib/install-service-activation.sh"
 
 # Serialize authoritative state discovery and guided secret generation across
 # separate source checkouts. Plain host-plan previews stay read-only; guided
@@ -791,12 +793,17 @@ upgrade_cli() {
 # Refuse a busy upgrade before package scripts or service changes can run.
 # Always clear the temporary drain; the transactional phase drains again
 # immediately before stopping the services to close the admission race.
-if [[ -f "$DATA_DIR/stepanel-control.db" ]] && systemctl is-active --quiet stepanel.service stepanel-worker.service; then
-  upgrade_cli upgrade-preflight "$DATA_DIR/stepanel-control.db" || exit 1
-  admission_status=0
-  upgrade_cli upgrade-drain begin "$DATA_DIR/stepanel-control.db" "${STEPANEL_UPGRADE_DRAIN_SECONDS:-900}" || admission_status=$?
-  upgrade_cli upgrade-drain end "$DATA_DIR/stepanel-control.db" || exit 1
-  (( admission_status == 0 )) || exit "$admission_status"
+if [[ -f "$DATA_DIR/stepanel-control.db" ]]; then
+  if install_any_service_active_or_starting stepanel.service stepanel-worker.service; then
+    upgrade_cli upgrade-preflight "$DATA_DIR/stepanel-control.db" || exit 1
+    admission_status=0
+    upgrade_cli upgrade-drain begin "$DATA_DIR/stepanel-control.db" "${STEPANEL_UPGRADE_DRAIN_SECONDS:-900}" || admission_status=$?
+    upgrade_cli upgrade-drain end "$DATA_DIR/stepanel-control.db" || exit 1
+    (( admission_status == 0 )) || exit "$admission_status"
+  else
+    service_state_status=$?
+    (( service_state_status == 1 )) || exit 1
+  fi
 fi
 INSTALL_JOURNAL_DIR=/var/lib/stepanel/install-journal
 if [[ -L /var/lib/stepanel || -L "$INSTALL_JOURNAL_DIR" ]]; then
@@ -1176,11 +1183,26 @@ STEPANEL_WORKER_WAS_ACTIVE=0
 STEPANEL_WORKER_WAS_ENABLED=0
 STEPANEL_BROKER_WAS_ACTIVE=0
 STEPANEL_BROKER_WAS_ENABLED=0
-systemctl is-active --quiet stepanel.service 2>/dev/null && STEPANEL_WAS_ACTIVE=1
+if install_service_is_active_or_starting stepanel.service; then
+  STEPANEL_WAS_ACTIVE=1
+else
+  service_state_status=$?
+  (( service_state_status == 1 )) || exit 1
+fi
 systemctl is-enabled --quiet stepanel.service 2>/dev/null && STEPANEL_WAS_ENABLED=1
-systemctl is-active --quiet stepanel-worker.service 2>/dev/null && STEPANEL_WORKER_WAS_ACTIVE=1
+if install_service_is_active_or_starting stepanel-worker.service; then
+  STEPANEL_WORKER_WAS_ACTIVE=1
+else
+  service_state_status=$?
+  (( service_state_status == 1 )) || exit 1
+fi
 systemctl is-enabled --quiet stepanel-worker.service 2>/dev/null && STEPANEL_WORKER_WAS_ENABLED=1
-systemctl is-active --quiet stepanel-root-broker.service 2>/dev/null && STEPANEL_BROKER_WAS_ACTIVE=1
+if install_service_is_active_or_starting stepanel-root-broker.service; then
+  STEPANEL_BROKER_WAS_ACTIVE=1
+else
+  service_state_status=$?
+  (( service_state_status == 1 )) || exit 1
+fi
 systemctl is-enabled --quiet stepanel-root-broker.service 2>/dev/null && STEPANEL_BROKER_WAS_ENABLED=1
 UPGRADE_DRAIN_ACTIVE=0
 # Set when this upgrade introduces per-site backup directories.
@@ -1351,9 +1373,7 @@ if [[ -f "$DATA_DIR/stepanel-control.db" ]] && (( STEPANEL_WAS_ACTIVE || STEPANE
   install_journal_record configuration upgrade_drain_complete reversible "no jobs running; claims and changes paused"
 fi
 STEPANEL_SERVICES_STOPPED=1
-if (( STEPANEL_WAS_ACTIVE )); then systemctl stop stepanel.service; fi
-if (( STEPANEL_WORKER_WAS_ACTIVE )); then systemctl stop stepanel-worker.service; fi
-if (( STEPANEL_BROKER_WAS_ACTIVE )); then systemctl stop stepanel-root-broker.service; fi
+install_stop_services_quiescent stepanel.service stepanel-worker.service stepanel-root-broker.service || exit 1
 # With every StePanel process stopped, snapshot the control-plane database so
 # a failed upgrade restores binary and database together.
 control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"
@@ -1408,7 +1428,11 @@ for link_protection in fs.protected_hardlinks fs.protected_symlinks; do
   [[ $(sysctl -n "$link_protection" 2>/dev/null) == 1 ]] || { echo "$link_protection must be 1: site sealing depends on it, and it could not be enabled on this host." >&2; exit 1; }
 done
 
-install -d -m 0750 "$APP_DIR" "$DATA_DIR/imports" "$DATA_DIR/mail" "$DATA_DIR/apps" /var/www/sites
+# The panel and worker use this directory as WorkingDirectory. Keep it
+# traversable by the service identity from the first mutation onward so an
+# early installer failure can restart the previous release during rollback.
+install -d -m 0755 "$APP_DIR"
+install -d -m 0750 "$DATA_DIR/imports" "$DATA_DIR/mail" "$DATA_DIR/apps" /var/www/sites
 install -d -m 0755 -o root -g root /usr/local/bin
 install -d -m 0755 -o root -g root "$PROXY_ROOT" "$VHOST_ROOT"
 install -d -m 0700 -o root -g root /var/lib/stepanel-privileged
@@ -2149,16 +2173,13 @@ if (( root_broker_ready != 1 )); then
   journalctl -u stepanel-root-broker.service --no-pager -n 40 >&2 || true
   exit 1
 fi
-systemctl enable --now stepanel.service stepanel-worker.service
+install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"
 # Application port routing (stepanel-appctl ports-sync) at every boot.
 systemctl enable --now stepanel-app-ports.service
 install_journal_record activation complete partial "core web, database, PHP-FPM, broker, panel and worker activation attempted; prior service state is restored on handled failure"
 install_journal_record verification started partial "waiting for the installed panel readiness endpoint"
 health_ready=0
-for _ in {1..120}; do
-  if curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:8090/readyz >/dev/null; then health_ready=1; break; fi
-  sleep 1
-done
+install_service_activation_wait_ready 120 && health_ready=1
 if (( health_ready != 1 )); then
   echo 'StePanel failed its post-install health check.' >&2
   # /readyz hides failure details from the network, so name each failing

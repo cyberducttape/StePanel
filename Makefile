@@ -97,6 +97,8 @@ shell-contract-check:
 	bash scripts/test-install-doctor.sh
 	bash scripts/test-install-offsite-preflight.sh
 	bash scripts/test-install-host-inventory.sh
+	bash scripts/test-install-service-activation.sh
+	bash scripts/test-install-service-quiescence.sh
 	bash scripts/test-install-tenant-egress.sh
 	bash scripts/test-driftctl.sh
 	bash scripts/test-publish-slice.sh

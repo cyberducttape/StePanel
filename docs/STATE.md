@@ -84,9 +84,17 @@ database by earlier releases, are removed at the next migration.
 ## Upgrade rollback
 
 `install.sh` treats the binary and the control-plane database as one
-transaction. After stopping every StePanel service it copies the database
-file set (database, `-wal`, `-shm`) into the install transaction; this needs
-no StePanel binary and runs no migration. If the candidate then fails its
+transaction. It treats systemd `activating` and other transitional live
+states as running, drains the panel and worker, then stops and verifies the
+panel, worker, and root broker have no live process before copying the
+database file set (database, `-wal`, `-shm`) into the install transaction.
+`LoadState=not-found` alone does not prove that no runtime process remains.
+For an absent unit, the installer also verifies `ActiveState` and `MainPID`;
+it stops a live orphaned service and will not snapshot until the service is
+inactive or failed with PID 0. Query failures and ambiguous states abort the
+snapshot.
+If a stop or state check fails, the transaction does not take a SQLite file
+snapshot. This needs no StePanel binary and runs no migration. If the candidate then fails its
 post-install health check, the installer stops it, moves the candidate's
 database aside as `stepanel-control.db.failed-upgrade-<UTC time>` for
 diagnosis, restores the copied files exactly, and restarts the previous
