@@ -47,11 +47,11 @@ PY
 # admission for identical host fixtures. Smoke-test coverage is advisory, not
 # a second installer admission rule.
 support_lib="$ROOT_DIR/deploy/lib/install-support-tier.sh"
-for fixture in 'ubuntu 24.04 PASS' 'debian 12 PASS' 'ubuntu 22.04 UNVALIDATED' 'customlinux 1 UNVALIDATED'; do
+for fixture in 'ubuntu 24.04 PASS' 'debian 12 PASS' 'ubuntu 22.04 UNVALIDATED'; do
   read -r fixture_id fixture_version expected <<<"$fixture"
   release="$tmp/os-release-$fixture_id-$fixture_version"
   printf 'ID=%s\nVERSION_ID=%s\nPRETTY_NAME="%s %s"\n' "$fixture_id" "$fixture_version" "$fixture_id" "$fixture_version" >"$release"
-  if ! bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/admission.out" 2>&1; then
+  if ! PATH="$doctor_stubs:$PATH" bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/admission.out" 2>&1; then
     echo "guided installer rejected package-manager fixture $fixture_id $fixture_version" >&2
     exit 1
   fi
@@ -69,6 +69,28 @@ if sys.argv[2] == "UNVALIDATED":
     assert report["support_status"] == "UNVALIDATED"
     assert report["status"] != "READY"
 PY
+done
+
+# Guided and native installers use the same recognized distro family and its
+# matching package manager. A random manager must not make an unknown host
+# appear installable or rescue a mismatched family.
+for fixture in 'ubuntu apt apt' 'debian apt apt' 'rocky dnf dnf' 'ubuntu dnf reject' 'rocky apt reject' 'unknownlinux apt reject'; do
+  read -r fixture_id expected_manager result <<<"$fixture"
+  release="$tmp/policy-$fixture_id"
+  printf 'ID=%s\nVERSION_ID=1\nPRETTY_NAME="%s fixture"\n' "$fixture_id" "$fixture_id" >"$release"
+  manager_path="$tmp/managers-$expected_manager"
+  mkdir -p "$manager_path"
+  case $expected_manager in
+    apt) ln -sf "$doctor_stubs/apt-get" "$manager_path/apt-get" ;;
+    dnf) ln -sf "$doctor_stubs/dnf" "$manager_path/dnf" ;;
+  esac
+  rc=0
+  PATH="$manager_path" /bin/bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/policy.out" 2>&1 || rc=$?
+  if [[ $result == reject ]]; then
+    [[ $rc != 0 ]] || { echo "guided installer accepted unknown distribution $fixture_id" >&2; exit 1; }
+  else
+    [[ $rc == 0 ]] || { echo "guided installer rejected supported family $fixture_id" >&2; exit 1; }
+  fi
 done
 reject_mode_pair() {
   local first=$1 second=$2 rc=0

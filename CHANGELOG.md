@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Bootstrap host support and quota diagnostics.** The doctor, guided installer,
+  bootstrap, and native installer now require a recognized distribution family
+  and its matching package manager. Unknown distributions no longer receive
+  staging-install guidance that the bootstrap cannot honor. Quota inspection
+  failures and unrecognized output are reported as incomplete; confirmed
+  inactive quota enforcement remains an action item.
+
 ### Added
 
 - **Staging-only host setup.** `get-stepanel.sh --staging-only` skips backup

@@ -23,8 +23,8 @@ done
 write_stub uname 'case ${1:-} in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 2 ;; esac'
 write_stub stat '[[ $1 == -f && $2 == -c && $3 == %T ]] || exit 2; echo ext4'
 write_stub findmnt 'case ${2:-} in TARGET) echo / ;; OPTIONS) echo rw,usrquota ;; SOURCE) echo /dev/fixture ;; FSTYPE) echo "${DOCTOR_FIXTURE_FS:-ext4}" ;; *) exit 2 ;; esac'
-write_stub quotaon 'source=${@: -1}; printf "user quota on %s (%s) is on\\n" "$source" "$source"'
-write_stub xfs_quota 'printf "User quota state on %s (/dev/fixture)\nAccounting: ON\nEnforcement: ON\n" "${@: -1}"'
+write_stub quotaon 'source=${@: -1}; case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "quotaon: permission denied" >&2; exit 1 ;; off) printf "user quota on %s (%s) is off\\n" "$source" "$source" ;; unknown) printf "localized quota status\\n" ;; *) printf "user quota on %s (%s) is on\\n" "$source" "$source" ;; esac'
+write_stub xfs_quota 'case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "xfs_quota: permission denied" >&2; exit 1 ;; off) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: OFF\\n" "${@: -1}" ;; unknown) printf "localized quota status\\n" ;; *) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: ON\\n" "${@: -1}" ;; esac'
 write_stub df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/fixture 20000000 100 19999900 1%% /\\n"'
 write_stub ss 'exit 0'
 write_stub apt-get 'printf "apt-get\\n" >>"$DOCTOR_FORBIDDEN_CALLS"; exit 97'
@@ -43,8 +43,9 @@ MEMINFO
 
 run_case() {
   local id=$1 version=$2 manager=$3 expected_check=$4 expected_overall=$5 expected_rc=$6 mode=$7
-  local case_dir="$tmp/$id-$version-$manager-$mode" casebin="$tmp/bin-$id-$version-$manager-$mode" release="$tmp/os-$id-$version"
-  local rc=0 before after output="$tmp/report-$id-$version-$manager-$mode"
+  local quota_mode=${8:-on} expected_quota=${9:-PASS} filesystem=${10:-ext4}
+  local case_dir="$tmp/$id-$version-$manager-$mode-$quota_mode-$filesystem" casebin="$tmp/bin-$id-$version-$manager-$mode-$quota_mode-$filesystem" release="$tmp/os-$id-$version"
+  local rc=0 before after output="$tmp/report-$id-$version-$manager-$mode-$quota_mode-$filesystem"
   mkdir -p "$case_dir" "$casebin"
   printf 'ID=%s\nVERSION_ID=%s\nPRETTY_NAME="%s %s"\n' "$id" "$version" "$id" "$version" >"$release"
 
@@ -62,12 +63,12 @@ run_case() {
   before=$(find "$tmp/host" "$tmp/home" -printf '%P %y %s\\n' | LC_ALL=C sort)
   if [[ $mode == json ]]; then
     rc=0
-    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" \
-      DOCTOR_FIXTURE_FS=ext4 STEPANEL_GET_OS_RELEASE="$release" \
+    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" DOCTOR_QUOTA_MODE="$quota_mode" \
+      DOCTOR_FIXTURE_FS="$filesystem" STEPANEL_GET_OS_RELEASE="$release" \
       STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_ROOT="$tmp/host" \
       STEPANEL_GET_VIRT=none STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
       /bin/bash "$doctor" --doctor --json >"$output" || rc=$?
-    python3 - "$output" "$id" "$version" "$expected_check" "$expected_overall" "$expected_rc" <<'PY'
+    python3 - "$output" "$id" "$version" "$expected_check" "$expected_overall" "$expected_rc" "$expected_quota" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     report = json.load(handle)
@@ -82,14 +83,17 @@ if sys.argv[1].find("debian") >= 0:
 if sys.argv[4] == "UNSUPPORTED":
     assert check["remediation"], check
 assert int(sys.argv[6]) == {"READY": 0, "NEEDS_ATTENTION": 1, "INCOMPLETE": 2, "UNSUPPORTED": 3, "UNVALIDATED": 4}[report["status"]]
+quota = next(item for item in report["checks"] if item["name"] == "User quotas for /var/www")
+assert quota["status"] == sys.argv[7], (quota, sys.argv[7])
 PY
   else
-    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" \
-      DOCTOR_FIXTURE_FS=ext4 STEPANEL_GET_OS_RELEASE="$release" \
+    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" DOCTOR_QUOTA_MODE="$quota_mode" \
+      DOCTOR_FIXTURE_FS="$filesystem" STEPANEL_GET_OS_RELEASE="$release" \
       STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_ROOT="$tmp/host" \
       STEPANEL_GET_VIRT=none STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
       /bin/bash "$doctor" --doctor >"$output" || rc=$?
     grep -Eq "^${expected_check}[[:space:]]+Linux distribution and package manager:" "$output"
+    grep -Eq "^${expected_quota}[[:space:]]+User quotas for /var/www:" "$output"
     grep -Fq 'StePanel bootstrap doctor (read-only)' "$output"
     case $expected_overall in
       READY) grep -Fq 'Host checks passed.' "$output" ;;
@@ -117,5 +121,12 @@ for mode in json text; do
   run_case rocky 9 dnf PASS READY 0 "$mode"
   run_case rocky 9 apt UNSUPPORTED UNSUPPORTED 3 "$mode"
   run_case unknownlinux 1 none UNSUPPORTED UNSUPPORTED 3 "$mode"
+  run_case unknownlinux 1 apt UNSUPPORTED UNSUPPORTED 3 "$mode"
+  run_case ubuntu 24.04 apt PASS INCOMPLETE 2 "$mode" fail INCOMPLETE ext4
+  run_case ubuntu 24.04 apt PASS NEEDS_ATTENTION 1 "$mode" off ACTION_REQUIRED ext4
+  run_case ubuntu 24.04 apt PASS INCOMPLETE 2 "$mode" unknown INCOMPLETE ext4
+  run_case almalinux 9 dnf PASS INCOMPLETE 2 "$mode" fail INCOMPLETE xfs
+  run_case almalinux 9 dnf PASS NEEDS_ATTENTION 1 "$mode" off ACTION_REQUIRED xfs
+  run_case almalinux 9 dnf PASS INCOMPLETE 2 "$mode" unknown INCOMPLETE xfs
 done
 echo 'bootstrap package-manager distribution contract passed'

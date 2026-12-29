@@ -2,6 +2,23 @@
 
 # Print the evidence tier for a requested install tuple. This is intentionally
 # advisory: package-manager support does not imply installed-host certification.
+install_host_package_family() {
+  local os_id=${1,,} id_like=${2,,}
+  case " $os_id $id_like " in
+    *' ubuntu '*|*' debian '*) printf '%s\n' apt ;;
+    *' rhel '*|*' fedora '*|*' centos '*|*' rocky '*|*' almalinux '*) printf '%s\n' dnf ;;
+    *) return 1 ;;
+  esac
+}
+
+install_host_package_manager_available() {
+  case ${1:-} in
+    apt) command -v apt-get >/dev/null 2>&1 ;;
+    dnf) command -v dnf >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
 install_support_tier() {
   local os_id=${1,,} os_version=$2 web_server=${3,,} db_engine=${4,,}
   local matrix_version=$os_version
@@ -33,7 +50,7 @@ install_support_tier() {
 # web/database combination is still checked again during the normal preflight.
 install_guided_host_support() {
   local os_release=${1:-/etc/os-release}
-  local ID='' VERSION_ID='' PRETTY_NAME=''
+  local ID='' ID_LIKE='' VERSION_ID='' PRETTY_NAME='' family
   if [[ ! -r $os_release ]]; then
     echo "Cannot identify the operating system: $os_release is unreadable." >&2
     return 1
@@ -47,8 +64,14 @@ install_guided_host_support() {
     echo "Operating-system identity in $os_release must define ID and VERSION_ID." >&2
     return 1
   fi
-  if ! command -v apt-get >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; then
-    echo "Unsupported package manager on $PRETTY_NAME ($ID $VERSION_ID); guided install supports apt-get or dnf hosts." >&2
+  family=$(install_host_package_family "$ID" "$ID_LIKE") || {
+    echo "Unsupported distribution: $PRETTY_NAME ($ID $VERSION_ID). Automated installation is limited to Ubuntu/Debian-family and RHEL-family hosts; use --preview for local evaluation or follow the documented manual source-install path." >&2
+    return 1
+  }
+  if ! install_host_package_manager_available "$family"; then
+    local manager=apt-get
+    [[ $family == dnf ]] && manager=dnf
+    echo "Required package manager $manager is unavailable on $PRETTY_NAME ($ID $VERSION_ID); restore it and rerun setup." >&2
     return 1
   fi
   printf 'HOST DETECTED: %s (%s %s)\n' "${PRETTY_NAME:-Linux}" "$ID" "$VERSION_ID"
