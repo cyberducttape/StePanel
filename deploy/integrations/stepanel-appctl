@@ -221,15 +221,114 @@ task_disable_pending() {
     return 1
   fi
 }
+task_systemd_property() {
+  local snapshot=$1 property=$2
+  awk -F= -v property="$property" '$1 == property { print substr($0, index($0, "=") + 1); exit }' <<< "$snapshot"
+}
+task_stop_verified_unit() {
+  local unit=$1 description=$2 path="$task_systemd_unit_dir/$1"
+  local snapshot load_state active_state fragment_path unit_description
+
+  if [[ -e $path || -L $path ]]; then
+    [[ -f $path && ! -L $path ]] && unit_owned "$path" "$description" || {
+      echo "systemd unit ownership could not be verified; preserving $path" >&2
+      return 1
+    }
+  fi
+
+  snapshot=$(systemctl show "$unit" --no-pager \
+    --property=LoadState --property=ActiveState \
+    --property=FragmentPath --property=Description) || {
+      echo "could not inspect systemd unit $unit before stopping it" >&2
+      return 1
+    }
+  load_state=$(task_systemd_property "$snapshot" LoadState)
+  active_state=$(task_systemd_property "$snapshot" ActiveState)
+  fragment_path=$(task_systemd_property "$snapshot" FragmentPath)
+  unit_description=$(task_systemd_property "$snapshot" Description)
+
+  if [[ ! -e $path && ! -L $path && $load_state == not-found && $active_state == inactive ]]; then
+    return 0
+  fi
+  [[ $load_state == loaded && $fragment_path == "$path" && $unit_description == "$description" ]] || {
+    printf 'systemd unit %s is not the expected StePanel unit (LoadState: %s, FragmentPath: %s, Description: %s); preserving task data\n' \
+      "$unit" "${load_state:-unavailable}" "${fragment_path:-unavailable}" "${unit_description:-unavailable}" >&2
+    return 1
+  }
+  [[ $active_state == inactive ]] && return 0
+
+  if ! systemctl stop "$unit"; then
+    echo "could not stop scheduled-task unit $unit; its files were preserved" >&2
+    return 1
+  fi
+  snapshot=$(systemctl show "$unit" --no-pager \
+    --property=LoadState --property=ActiveState \
+    --property=FragmentPath --property=Description) || {
+      echo "could not verify scheduled-task unit $unit stopped; its files were preserved" >&2
+      return 1
+    }
+  load_state=$(task_systemd_property "$snapshot" LoadState)
+  active_state=$(task_systemd_property "$snapshot" ActiveState)
+  fragment_path=$(task_systemd_property "$snapshot" FragmentPath)
+  unit_description=$(task_systemd_property "$snapshot" Description)
+  if [[ ! -e $path && ! -L $path && $load_state == not-found && $active_state == inactive ]]; then
+    return 0
+  fi
+  [[ $load_state == loaded && $fragment_path == "$path" &&
+     $unit_description == "$description" && $active_state == inactive ]] || {
+    printf 'scheduled-task unit %s did not reach inactive under its verified identity (LoadState: %s, ActiveState: %s); its files were preserved\n' \
+      "$unit" "${load_state:-unavailable}" "${active_state:-unavailable}" >&2
+    return 1
+  }
+}
 disable_task_timer() {
-  local timer active_state enabled_state rc task_root
+  local timer active_state enabled_state rc task_root unit_description snapshot load_state fragment_path
   timer="stepanel-task-$1-$2.timer"
   task_root=$(task_state_dir "$1")
-  # A missing unit is already disabled. For an installed unit, retain
-  # systemd's diagnostics and verify the requested state instead of treating
-  # every stop/disable error as success.
+  # A missing file does not prove that systemd unloaded the unit: the manager
+  # can retain a deleted unit while its timer remains active. Verify manager
+  # state and identity before clearing a disable journal. For an installed
+  # unit, retain systemd's diagnostics and verify the requested state instead
+  # of treating every stop/disable error as success.
   if [[ ! -e "$task_systemd_unit_dir/$timer" && ! -L "$task_systemd_unit_dir/$timer" ]]; then
-    rm -f -- "$task_root/$2.disable-pending" || {
+    unit_description="StePanel scheduled task timer $1/$2"
+    task_disable_pending "$task_root" "$2" || {
+      echo "could not persist pending disable for scheduled task timer $timer" >&2
+      return 1
+    }
+    task_stop_verified_unit "$timer" "$unit_description" || {
+      echo "could not confirm absent scheduled task timer $timer is stopped" >&2
+      return 1
+    }
+    snapshot=$(systemctl show "$timer" --no-pager \
+      --property=LoadState --property=ActiveState \
+      --property=FragmentPath --property=Description) || {
+        echo "could not verify absent scheduled task timer $timer" >&2
+        return 1
+      }
+    load_state=$(task_systemd_property "$snapshot" LoadState)
+    active_state=$(task_systemd_property "$snapshot" ActiveState)
+    fragment_path=$(task_systemd_property "$snapshot" FragmentPath)
+    if [[ $load_state == loaded && $active_state == inactive &&
+          $fragment_path == "$task_systemd_unit_dir/$timer" &&
+          $(task_systemd_property "$snapshot" Description) == "$unit_description" ]]; then
+      systemd_lock
+      if ! systemctl --no-reload disable "$timer" || ! systemctl daemon-reload; then
+        systemd_unlock
+        echo "could not disable the loaded scheduled-task timer $timer" >&2
+        return 1
+      fi
+      systemd_unlock
+    elif [[ $load_state != not-found || $active_state != inactive ]]; then
+      echo "absent scheduled task timer $timer has an unexpected loaded systemd identity" >&2
+      return 1
+    fi
+    enabled_state=$(systemctl is-enabled "$timer" 2>&1) && rc=0 || rc=$?
+    if (( rc == 0 )) || [[ $enabled_state != disabled && $enabled_state != not-found ]]; then
+      printf 'absent scheduled task timer %s is not confirmed disabled (state: %s, status: %s)\n' "$timer" "$enabled_state" "$rc" >&2
+      return 1
+    fi
+    rm -f -- "$task_root/$2.disable-pending" && sync -- "$task_root" || {
       echo "timer $timer is absent, but its pending journal could not be cleared" >&2
       return 1
     }
@@ -2050,16 +2149,11 @@ EOF
       { [[ -e /etc/systemd/system/$timer ]] && ! unit_owned "/etc/systemd/system/$timer" "StePanel scheduled task timer $site/$name"; }; then
       echo "task $name belongs to another site" >&2; exit 1
     fi
-    task_delete_units=()
-    [[ ! -e /etc/systemd/system/$timer ]] || task_delete_units+=("$timer")
-    [[ ! -e /etc/systemd/system/$unit ]] || task_delete_units+=("$unit")
-    if ((${#task_delete_units[@]})); then
-      if ! systemctl stop "${task_delete_units[@]}"; then
-        echo "could not stop scheduled task $site/$name; its files were preserved" >&2
-        exit 1
-      fi
-    fi
     task_root=$(task_state_dir "$site")
+    if ! task_stop_verified_unit "$unit" "StePanel scheduled task $site/$name" ||
+       ! task_stop_verified_unit "$timer" "StePanel scheduled task timer $site/$name"; then
+      exit 1
+    fi
     if [[ -e /etc/systemd/system/$unit ]]; then
       task_service_state=$(systemctl show "$unit" --property=ActiveState --value) || {
         echo "could not verify scheduled task service $unit is stopped; its files were preserved" >&2
@@ -2087,6 +2181,14 @@ EOF
         exit 1
       fi
     else
+      # The timer helper already verified that an absent unit is either
+      # genuinely not loaded or a previously managed unit that systemd has
+      # confirmed stopped and disabled. Keep deletion under the same lock.
+      disable_task_timer "$site" "$name" || exit 1
+      task_disable_pending "$task_root" "$name" || {
+        echo "could not persist pending deletion for scheduled task $site/$name" >&2
+        exit 1
+      }
       systemd_lock
     fi
     task_delete_paths=(
