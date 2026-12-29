@@ -195,16 +195,16 @@ if reset_failed_python_unit test-python.service 1 2>"$work/forced-reset.err"; th
   exit 1
 fi
 calls=$(paste -sd, "$work/systemctl.calls")
-[[ $calls == show,reset-failed,show,reset-failed,show ]] || {
+[[ $calls == show,reset-failed,show ]] || {
   echo "failed forced reset did not recheck systemd state: $calls" >&2
   exit 1
 }
 
-# If the unit unloaded between show and reset-failed, reloading it and trying
-# once more clears the counter rather than spuriously rejecting the start.
+# If an inactive unit unloads between show and reset-failed, the exact
+# "not loaded" response is an idempotent success: systemd has no loaded failed
+# state to clear. Other reset errors remain failures above.
 printf 'inactive\ninactive\n' >"$states_file"
 : >"$work/systemctl.calls"
-rm -f -- "$work/reset-failed-once"
 systemctl() {
   case $1 in
     show)
@@ -216,19 +216,30 @@ systemctl() {
       ;;
     reset-failed)
       printf 'reset-failed\n' >>"$work/systemctl.calls"
-      if [[ ! -e $work/reset-failed-once ]]; then
-        touch "$work/reset-failed-once"
-        printf 'Unit not loaded.\n' >&2
-        return 1
-      fi
+      printf 'Failed to reset failed state of unit %s: Unit %s not loaded.\n' \
+        test-python.service test-python.service >&2
+      return 1
       ;;
     *) return 1 ;;
   esac
 }
 reset_failed_python_unit test-python.service 1
 calls=$(paste -sd, "$work/systemctl.calls")
-[[ $calls == show,reset-failed,show,reset-failed ]] || {
-  echo "inactive start-limit reset did not recover from the systemd unload race: $calls" >&2
+[[ $calls == show,reset-failed,show ]] || {
+  echo "inactive unloaded-unit state was not handled idempotently: $calls" >&2
+  exit 1
+}
+
+# The same message must not be accepted if the unit still reports failed.
+printf 'failed\nfailed\n' >"$states_file"
+: >"$work/systemctl.calls"
+if reset_failed_python_unit test-python.service 1 2>"$work/unloaded-failed.err"; then
+  echo 'reset-failed accepted an unloaded unit that still reported failed' >&2
+  exit 1
+fi
+calls=$(paste -sd, "$work/systemctl.calls")
+[[ $calls == show,reset-failed,show ]] || {
+  echo "failed unit state was not preserved for operator recovery: $calls" >&2
   exit 1
 }
 

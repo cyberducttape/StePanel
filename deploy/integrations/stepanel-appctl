@@ -902,15 +902,15 @@ wait_python_listener() {
 
 # Systemd keeps a failed unit loaded until it is reset. A stopped, disabled
 # unit is instead unloaded as soon as nothing references it: `systemctl show`
-# loads it to answer (so LoadState always reads "loaded"), and it can be
-# unloaded again before reset-failed runs, which then fails with "Unit ... not
-# loaded". Rollback normally resets only an explicitly failed unit; a
-# user-requested start also resets an inactive unit because its start-limit
-# counter can survive a failed candidate after ActiveState returns to inactive.
-# Inspection errors, unknown states, and an unverified forced reset remain
-# failures.
+# loads it to answer, and systemd can unload it again before reset-failed runs.
+# When an explicit recovery sees inactive both before and after reset-failed,
+# the exact "Unit ... not loaded" response means there is no loaded failed
+# unit state left to clear. Other reset errors remain failures. Rollback
+# normally resets only an explicitly failed unit; a user-requested start also
+# checks an inactive unit because its start-limit counter can survive a failed
+# candidate after ActiveState returns to inactive.
 reset_failed_python_unit() {
-  local unit=$1 reset_inactive=${2:-0} active_state reset_output reset_status reset_attempt=0
+  local unit=$1 reset_inactive=${2:-0} active_state reset_output reset_status
   active_state=$(systemctl show "$unit" --property=ActiveState --value) || {
     echo "could not inspect the restored Python unit $unit state" >&2
     return 1
@@ -930,7 +930,7 @@ reset_failed_python_unit() {
       ;;
   esac
   while :; do
-    if reset_output=$(systemctl reset-failed "$unit" 2>&1); then
+    if reset_output=$(LC_ALL=C systemctl reset-failed "$unit" 2>&1); then
       return 0
     else
       reset_status=$?
@@ -946,12 +946,11 @@ reset_failed_python_unit() {
       active|activating|deactivating|reloading|refreshing|maintenance) return 0 ;;
       inactive)
         if [[ $reset_inactive != 1 ]]; then return 0; fi
-        # systemd can unload a stopped, disabled unit between show and
-        # reset-failed. show loads it again; retry once, then fail closed.
-        if (( reset_attempt == 0 )); then
-          reset_attempt=1
-          continue
-        fi
+        # A disabled, inactive unit can be unloaded between show and
+        # reset-failed. Treat only that exact systemd response as an already
+        # clear state; do not retry a generic reset failure or hide a retained
+        # start-limit counter.
+        if [[ $reset_output == *"Unit $unit not loaded."* ]]; then return 0; fi
         ;;
     esac
     printf 'could not reset failed Python unit %s (exit %s, state %s): %s\n' \
