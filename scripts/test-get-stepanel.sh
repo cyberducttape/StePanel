@@ -7,6 +7,7 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 get="$ROOT_DIR/scripts/get-stepanel.sh"
+"$ROOT_DIR/scripts/test-bootstrap-package-managers.sh"
 
 # A failed root-only account bootstrap must not leave its downloaded temporary
 # checkout consuming space on the host.

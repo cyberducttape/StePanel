@@ -4,6 +4,7 @@ set -Eeuo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+"$root/scripts/test-bootstrap-package-managers.sh"
 stubs="$tmp/stubs"
 mkdir -p "$stubs"
 for tool in apt-get dnf git go make; do

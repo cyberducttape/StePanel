@@ -320,6 +320,14 @@ bootstrap_plan_only() {
 # it is available before Git, Python, stepanelctl, or the panel is installed.
 # It shares the same host facts and policy used by the installer admission
 # checks, and never installs packages or downloads/builds application code.
+bootstrap_package_manager_available() {
+  case ${1:-} in
+    apt) command -v apt-get >/dev/null 2>&1 ;;
+    dnf) command -v dnf >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
 bootstrap_doctor() {
   local json=$1 os_release=${STEPANEL_GET_OS_RELEASE:-/etc/os-release}
   local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state
@@ -346,14 +354,21 @@ bootstrap_doctor() {
     esac
     if [[ -n $family ]]; then
       case "$id:$version" in
-        ubuntu:24.04|debian:12|almalinux:9*|rocky:9*)
-          if [[ $family == apt ]] && command -v apt-get >/dev/null 2>&1 || [[ $family == dnf ]] && command -v dnf >/dev/null 2>&1; then
+        ubuntu:24.04|almalinux:9*|rocky:9*)
+          if bootstrap_package_manager_available "$family"; then
             doctor_add 'Linux distribution and package manager' PASS "$id $version has the package manager used by the installer ($family). The selected stack's smoke-test coverage is shown during setup." ''
           else
             doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version is recognized, but its package manager is unavailable." 'Restore apt-get (Ubuntu/Debian) or dnf (RHEL family), then rerun the doctor.'
           fi ;;
+        debian:12)
+          if bootstrap_package_manager_available "$family"; then
+            doctor_add 'Linux distribution and package manager' PASS 'Debian 12 has the required apt-get package manager; Debian remains an experimental, unvalidated platform.' 'Use a documented baseline for production or continue only on a disposable staging host.'
+            unvalidated=$((unvalidated + 1))
+          else
+            doctor_add 'Linux distribution and package manager' UNSUPPORTED 'Debian 12 is recognized, but apt-get is unavailable.' 'Restore apt-get, then rerun the doctor.'
+          fi ;;
         *)
-          if [[ $family == apt ]] && command -v apt-get >/dev/null 2>&1 || [[ $family == dnf ]] && command -v dnf >/dev/null 2>&1; then
+          if bootstrap_package_manager_available "$family"; then
             doctor_add 'Linux distribution and package manager' UNVALIDATED "$id $version has an installer-supported package manager ($family) but is outside the documented host baseline." 'Use a baseline distribution or proceed only on a disposable staging host after reviewing package and feature compatibility.'
           else
             doctor_add 'Linux distribution and package manager' UNSUPPORTED "$id $version package manager is unavailable." 'Use a Linux host with apt-get or dnf.'
