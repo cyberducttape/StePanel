@@ -16,7 +16,7 @@ apache_policy_apply_line=$(grep -nF 'install_apache_restart_policy \' "$ROOT_DIR
   exit 1
 }
 grep -Fq 'install_apache_restart_policy /etc/systemd/system "$APACHE_SERVICE" ensure >/dev/null; then' "$ROOT_DIR/install.sh"
-grep -Fq 'install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE"' "$ROOT_DIR/install.sh"
+grep -Fq 'install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE" >/dev/null; then' "$ROOT_DIR/install.sh"
 grep -Fq '"$migration_service" remove); then' "$ROOT_DIR/install.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -2086,7 +2086,7 @@ if [[ "$WEB_SERVER" == "apache" ]]; then
     echo "Could not install the managed restart policy for $APACHE_SERVICE." >&2
     exit 1
   fi
-  if ! apache_loaded_limit_result=$(install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE"); then
+  if ! install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE" >/dev/null; then
     echo "Could not load or verify the managed Apache recovery and descriptor-limit policy for $APACHE_SERVICE." >&2
     exit 1
   fi
