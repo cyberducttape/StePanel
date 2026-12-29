@@ -14,6 +14,103 @@ apache_lifecycle_value() {
   awk -F= -v property="$property" '$1 == property { print substr($0, index($0, "=") + 1); exit }' <<< "$snapshot"
 }
 
+# A successful systemctl reload or signal delivery only acknowledges that the
+# request was sent. Apache's graceful restart is asynchronous. Capture both
+# supported completion channels before signalling so a route cannot be
+# reported active until Apache has logged that it loaded a new configuration.
+apache_lifecycle_reload_ack_prepare() {
+  local output error_log cursor metadata
+  apache_lifecycle_ack_log=''
+  apache_lifecycle_ack_dev=''
+  apache_lifecycle_ack_inode=''
+  apache_lifecycle_ack_size=''
+  apache_lifecycle_ack_cursor=''
+
+  if command -v apachectl >/dev/null 2>&1; then
+    output=$(apachectl -t -D DUMP_RUN_CFG 2>&1) || output=''
+  elif command -v httpd >/dev/null 2>&1; then
+    output=$(httpd -t -D DUMP_RUN_CFG 2>&1) || output=''
+  else
+    output=''
+  fi
+  error_log=$(sed -n 's/^[[:space:]]*Main ErrorLog: "\([^"|]*\)".*/\1/p' <<< "$output" | head -n 1)
+  if [[ $error_log == /* && -f $error_log && ! -L $error_log && -r $error_log ]]; then
+    metadata=$(stat -c '%d %i %s' -- "$error_log") || return 1
+    read -r apache_lifecycle_ack_dev apache_lifecycle_ack_inode apache_lifecycle_ack_size <<< "$metadata"
+    apache_lifecycle_ack_log=$error_log
+  fi
+
+  if command -v journalctl >/dev/null 2>&1; then
+    cursor=$(journalctl -u "$apache_service" --no-pager --lines=0 --show-cursor 2>/dev/null |
+      sed -n 's/^-- cursor: //p' | tail -n 1)
+    apache_lifecycle_ack_cursor=$cursor
+  fi
+
+  if [[ -z $apache_lifecycle_ack_log && -z $apache_lifecycle_ack_cursor ]]; then
+    echo 'Cannot capture an Apache error-log or systemd-journal cursor to verify graceful-reload completion' >&2
+    return 1
+  fi
+}
+
+apache_lifecycle_reload_ack_seen() {
+  local output metadata dev inode size
+  if [[ -n $apache_lifecycle_ack_log && -f $apache_lifecycle_ack_log && ! -L $apache_lifecycle_ack_log ]]; then
+    metadata=$(stat -c '%d %i %s' -- "$apache_lifecycle_ack_log") || metadata=''
+    if [[ -n $metadata ]]; then
+      read -r dev inode size <<< "$metadata"
+      if [[ $dev == "$apache_lifecycle_ack_dev" && $inode == "$apache_lifecycle_ack_inode" &&
+            $size =~ ^[0-9]+$ && $apache_lifecycle_ack_size =~ ^[0-9]+$ &&
+            $size -gt $apache_lifecycle_ack_size ]]; then
+        output=$(tail -c "+$((apache_lifecycle_ack_size + 1))" -- "$apache_lifecycle_ack_log") || output=''
+        if grep -Eq 'AH00163: .*configured -- resuming normal operations|Server configured, listening on:' <<< "$output"; then
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  if [[ -n $apache_lifecycle_ack_cursor ]] && output=$(journalctl -u "$apache_service" \
+    --no-pager --after-cursor="$apache_lifecycle_ack_cursor" -o cat 2>/dev/null); then
+    if grep -Eq 'AH00163: .*configured -- resuming normal operations|Server configured, listening on:' <<< "$output"; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+apache_lifecycle_wait_reload_ack() {
+  local deadline=$((SECONDS + 12)) snapshot state pid restarts
+  while (( SECONDS < deadline )); do
+    snapshot=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache systemd state while waiting for graceful-reload completion'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$snapshot" ActiveState)
+    pid=$(apache_lifecycle_value "$snapshot" MainPID)
+    restarts=$(apache_lifecycle_value "$snapshot" NRestarts)
+    case $state in
+      active|reloading) ;;
+      deactivating)
+        apache_lifecycle_recovery_allowed=0
+        apache_lifecycle_diagnostics "Apache left service state $state before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts)"
+        return 1
+        ;;
+      inactive|failed|activating) ;;
+      *)
+        apache_lifecycle_diagnostics "Apache reported an unexpected service state before graceful-reload completion (state: $state, MainPID: $pid, NRestarts: $restarts)"
+        return 1
+        ;;
+    esac
+    if [[ $state == active ]] && apache_lifecycle_reload_ack_seen; then
+      printf 'Apache acknowledged graceful configuration load (MainPID %s, NRestarts %s)\n' "$pid" "$restarts" >&2
+      return 0
+    fi
+    sleep 0.2
+  done
+  apache_lifecycle_diagnostics 'Apache did not acknowledge loading the graceful-reload configuration before the deadline'
+  return 1
+}
+
 apache_lifecycle_report_config_access() {
   local output=$1 denied_path
   denied_path=$(sed -n 's/.*Could not open configuration file \(.*\): Permission denied.*/\1/p' <<< "$output" | head -n 1)
@@ -180,6 +277,11 @@ apache_lifecycle_reload() {
     return 1
   }
 
+  apache_lifecycle_reload_ack_prepare || {
+    apache_lifecycle_diagnostics 'could not establish an Apache graceful-reload completion cursor'
+    return 1
+  }
+
   # `systemctl reload` invokes the distribution unit's ExecReload. On EL that
   # is `httpd -k graceful`, which can spawn an unmanaged daemon if Apache's
   # main process exits between our state check and ExecReload's PID-file
@@ -189,6 +291,31 @@ apache_lifecycle_reload() {
   if ! systemctl kill --kill-whom=main --signal=SIGUSR1 "$apache_service"; then
     apache_lifecycle_diagnostics 'systemd could not deliver Apache graceful-reload signal to the tracked main process'
     return 1
+  fi
+
+  # SIGUSR1 delivery and systemctl success are not completion acknowledgments.
+  # In particular, systemd can still report active while Apache has not loaded
+  # the changed configuration. Wait for Apache's post-signal configuration
+  # event, while rejecting unit exits and restart failures immediately.
+  if ! apache_lifecycle_wait_reload_ack; then
+    after=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not read Apache state after graceful-reload acknowledgement failed'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$after" ActiveState)
+    if [[ ( $state == inactive || $state == failed ) && ${apache_lifecycle_recovery_allowed:-1} != 0 ]]; then
+      echo 'Apache exited before acknowledging its graceful reload; attempting service recovery' >&2
+      if ! systemctl start "$apache_service"; then
+        apache_lifecycle_diagnostics 'systemd could not recover Apache after an unacknowledged graceful reload'
+        return 1
+      fi
+      if ! apache_lifecycle_wait_reload_ack; then
+        apache_lifecycle_diagnostics 'Apache service recovery did not acknowledge loading the changed configuration'
+        return 1
+      fi
+    else
+      return 1
+    fi
   fi
 
   # Observe unit transitions rather than assuming reload completion means the
