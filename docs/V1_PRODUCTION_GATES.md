@@ -14,29 +14,35 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29 02:30 UTC, `main` is `2f70d86a` (PR #199). PR #190 merged
+As of 2026-12-29 03:30 UTC, `main` is `2b9e3a87` (PR #201). PR #190 merged
 crash-safe scheduled-task publication and verified timer disable/recovery;
 PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
 activation reconciliation; PR #198 fixed installer preflight ordering; and
 PR #199 fixed Python rollback recovery after systemd's start limit, passing
-required CI, sharded race, UI, analysis, and CodeQL checks. PR #200
-(`9e203ad9`) and PR #201 (`2168ffcc`) are open with auto-merge enabled and
-required checks pending. PR #201 adds per-route phase-latency reporting; its
-47 local capacity-profile tests pass.
+required CI, sharded race, UI, analysis, and CodeQL checks. PR #201
+(`2168ffcc`) added per-route phase-latency reporting, passed required checks,
+and merged. PR #200 is open at `bc15ca75` with auto-merge enabled; its required
+checks are pending.
 
-The six-host install, N-1 upgrade, ext4, XFS, and current Apache capacity
-runs dispatched for this stabilization pass have not completed. Recent ext4
-quota [52424360199](https://github.com/cyberducttape/StePanel/actions/runs/52424360199),
-XFS quota [52424363568](https://github.com/cyberducttape/StePanel/actions/runs/52424363568),
-and Apache capacity [52424349962](https://github.com/cyberducttape/StePanel/actions/runs/52424349962)
-install phases all failed before service activation because the installed
-`stepanel-appctl task-pending-list` reported `invalid site`. The helper source
-at those run SHAs accepts that site-less action, leaving a helper/version
-handoff issue with root cause unconfirmed. PR #200 now compares the installed
-helper's SHA-256 with the exact installer candidate before executing it and
-reports both hashes on mismatch. The local preflight contract passes; hosted
-validation and the current-source host run remain pending. These failures are
-not evidence of an ext4 or XFS quota defect.
+The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
+N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
+ext4 quota [52441073723](https://github.com/cyberducttape/StePanel/actions/runs/52441073723),
+XFS quota [52441076881](https://github.com/cyberducttape/StePanel/actions/runs/52441076881),
+small Caddy KVM [52441093992](https://github.com/cyberducttape/StePanel/actions/runs/52441093992),
+and 500-site Apache KVM [52441063874](https://github.com/cyberducttape/StePanel/actions/runs/52441063874)
+all target PR #200's current source. The prior small Apache KVM run
+[52433892357](https://github.com/cyberducttape/StePanel/actions/runs/52433892357)
+completed and reproduced the scheduled-task helper failure during install.
+Its VM log showed that the candidate and installed helper matched, then the
+real `task-pending-list` action still returned `invalid site`: the action
+passed the initial site-argument exemption but continued into later
+site-placement and site-unit initialization, which requires a site. This is
+a confirmed product defect, not an image or quota failure. PR #200 now handles
+the global task inventory before site-specific setup and adds an isolated
+regression that executes the actual helper. The targeted contract and full
+shell-contract suite passed locally on the updated branch. The six-host,
+upgrade, quota, and capacity runs remain necessary; the earlier ext4/XFS
+failures are not evidence of quota defects.
 
 The 500-site Caddy result on older product-equivalent source `3c0ec4c7`
 remains 2,002 active routes in 7,021.6 seconds (0.29 routes/second), a
