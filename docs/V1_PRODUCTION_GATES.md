@@ -76,6 +76,15 @@ scope until the broker has equivalent multi-tenant fencing. Route batching and
 an exact-source 500-site result remain open; the historical 0.29 routes/s
 measurement is the only comparable baseline.
 
+**Caddy mount-policy failure (2026-12-29):** The exact-source Rocky 9 large
+capacity install on `2d8f44f1` failed the installed smoke when Caddy returned
+HTTP 200 with the contents of a symlink inside the document root. The host
+mount showed `nosymfollow`, but the running Caddy process has a private mount
+namespace and the smoke had not verified that mount attribute there. Route
+publication now applies and checks `nosymfollow` inside Caddy's live mount
+namespace before activating the route. The source-level contract test passes;
+an installed-host rerun is required before this is considered fixed.
+
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
 found that a clean exit on route probe 8 could occur just after the prior
 seven-sample probe returned success. The follow-up now verifies the route and

@@ -394,6 +394,10 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	if !strings.Contains(source, `verify_caddy_view_visible "$view_root_path" || exit 1`) {
 		t.Fatal("Caddy must verify the isolated mount through its live process namespace before route publication")
 	}
+	if !strings.Contains(source, `nsenter --target "$pid" --mount -- mount -o remount,bind,nosymfollow "$view"`) ||
+		!strings.Contains(source, `nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS`) {
+		t.Fatal("Caddy must apply and verify nosymfollow inside the live service mount namespace")
+	}
 	if !strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
 		strings.Contains(source, `RequiredBy=caddy.service`) {
 		t.Fatal("per-site mount policy units must not create a Caddy lifecycle dependency")

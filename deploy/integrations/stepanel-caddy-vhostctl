@@ -33,7 +33,7 @@ fi
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 
 verify_caddy_view_visible() {
-  local view=$1 pid namespace_path host_identity service_identity
+  local view=$1 pid namespace_path host_identity service_identity service_options
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
@@ -47,6 +47,28 @@ verify_caddy_view_visible() {
   }
   [[ $host_identity == "$service_identity" ]] || {
     echo "Caddy's mount namespace sees a different object at isolated view $view" >&2
+    return 1
+  }
+  # Caddy uses a private, slave mount namespace. Host-side remount flag
+  # changes do not reliably update mount attributes on an already-running
+  # namespace, even when the bind mount itself propagated. Apply and verify
+  # nosymfollow in the exact namespace that serves customer requests.
+  service_options=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS) || {
+    echo "could not inspect Caddy's mount options for isolated view $view" >&2
+    return 1
+  }
+  if [[ ,$service_options, != *,nosymfollow,* ]]; then
+    nsenter --target "$pid" --mount -- mount -o remount,bind,nosymfollow "$view" || {
+      echo "could not apply nosymfollow to isolated view $view in Caddy's mount namespace" >&2
+      return 1
+    }
+    service_options=$(nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS) || {
+      echo "could not recheck Caddy's mount options for isolated view $view" >&2
+      return 1
+    }
+  fi
+  [[ ,$service_options, == *,nosymfollow,* ]] || {
+    echo "Caddy's mount namespace does not enforce nosymfollow for isolated view $view (options: ${service_options:-unavailable})" >&2
     return 1
   }
 }
