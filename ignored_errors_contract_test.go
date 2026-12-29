@@ -154,18 +154,28 @@ func durableGoSourcePaths(root string) ([]string, error) {
 		if filepath.Clean(repoRootPath) != filepath.Clean(absRoot) {
 			return nil, fmt.Errorf("refusing Git source audit for %s: Git selected ancestor repository %s", absRoot, repoRootPath)
 		}
-		output, err := runDurableAuditGit(root, "ls-files", "-z", "--", "*.go")
+		output, err := runDurableAuditGit(root, "ls-files", "-t", "-z", "--", "*.go")
 		if err != nil {
 			return nil, err
 		}
 		var paths []string
-		for _, path := range strings.Split(string(output), "\x00") {
-			if path == "" || strings.HasSuffix(path, "_test.go") || excludedDurableSourcePath(path) {
+		for _, entry := range strings.Split(string(output), "\x00") {
+			if entry == "" {
+				continue
+			}
+			if len(entry) < 3 || entry[1] != ' ' {
+				return nil, fmt.Errorf("unexpected git ls-files record in %s", root)
+			}
+			tag, path := entry[0], entry[2:]
+			if strings.HasSuffix(path, "_test.go") || excludedDurableSourcePath(path) {
 				continue
 			}
 			fullPath := filepath.Join(root, filepath.FromSlash(path))
 			if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
-				return nil, fmt.Errorf("tracked production Go source is missing from checkout: %s", fullPath)
+				if tag == 'S' {
+					return nil, fmt.Errorf("tracked production Go source is omitted by sparse checkout: %s", fullPath)
+				}
+				continue
 			} else if statErr != nil {
 				return nil, fmt.Errorf("inspect tracked Go source %s: %w", fullPath, statErr)
 			}
@@ -256,6 +266,13 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	if _, err := runDurableAuditGit(root, "add", "tracked.go"); err != nil {
 		t.Fatal(err)
 	}
+	kept := filepath.Join(root, "kept.go")
+	if err := os.WriteFile(kept, []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(root, "add", "kept.go"); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "untracked.go"), []byte("not valid Go"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -263,15 +280,42 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 1 || paths[0] != tracked {
-		t.Fatalf("durable source audit paths = %v, want only tracked source %s", paths, tracked)
+	if len(paths) != 2 || !(paths[0] == tracked || paths[1] == tracked) {
+		t.Fatalf("durable source audit paths = %v, want tracked production sources including %s", paths, tracked)
 	}
 	if err := os.Remove(tracked); err != nil {
 		t.Fatal(err)
 	}
 	paths, err = durableGoSourcePaths(root)
-	if err == nil || !strings.Contains(err.Error(), "tracked production Go source is missing") {
-		t.Fatalf("missing tracked source did not fail closed: paths=%v err=%v", paths, err)
+	if err != nil || len(paths) != 1 || paths[0] != kept {
+		t.Fatalf("unstaged deleted source should be excluded: paths=%v err=%v", paths, err)
+	}
+}
+
+func TestDurableGoSourcePathsRejectSparseProductionSource(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the sparse-checkout fixture")
+	}
+	root := t.TempDir()
+	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "production.go")
+	if err := os.WriteFile(path, []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(root, "add", "production.go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(root, "update-index", "--skip-worktree", "production.go"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := durableGoSourcePaths(root)
+	if err == nil || !strings.Contains(err.Error(), "omitted by sparse checkout") {
+		t.Fatalf("sparse production source did not fail closed: paths=%v err=%v", paths, err)
 	}
 }
 
