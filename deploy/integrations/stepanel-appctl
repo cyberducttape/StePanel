@@ -274,6 +274,23 @@ task_stop_verified_unit() {
   if [[ ! -e $path && ! -L $path && $load_state == not-found && $active_state == inactive ]]; then
     return 0
   fi
+  if [[ $load_state == loaded && $fragment_path == "$path" &&
+        $unit_description == "$description" && $active_state == failed ]]; then
+    if ! systemctl reset-failed "$unit"; then
+      echo "could not clear failed state for verified scheduled-task unit $unit; its files were preserved" >&2
+      return 1
+    fi
+    snapshot=$(systemctl show "$unit" --no-pager \
+      --property=LoadState --property=ActiveState \
+      --property=FragmentPath --property=Description) || {
+        echo "could not verify failed scheduled-task unit $unit was reset; its files were preserved" >&2
+        return 1
+      }
+    load_state=$(task_systemd_property "$snapshot" LoadState)
+    active_state=$(task_systemd_property "$snapshot" ActiveState)
+    fragment_path=$(task_systemd_property "$snapshot" FragmentPath)
+    unit_description=$(task_systemd_property "$snapshot" Description)
+  fi
   [[ $load_state == loaded && $fragment_path == "$path" &&
      $unit_description == "$description" && $active_state == inactive ]] || {
     printf 'scheduled-task unit %s did not reach inactive under its verified identity (LoadState: %s, ActiveState: %s); its files were preserved\n' \

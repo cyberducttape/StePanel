@@ -176,7 +176,7 @@ task_site_user=$(sed -n 's/^User=//p' "/etc/systemd/system/$unit" | head -n 1)
 grep -Fq "task-notify $site $task_site_user $name " "/etc/systemd/system/$unit"
 notify_generation=$(sed -n "s#^ExecStopPost=.*task-notify $site $task_site_user $name \([0-9][0-9-]*\) .*#\1#p" "/etc/systemd/system/$unit" | head -n 1)
 [[ $notify_generation =~ ^[0-9]{1,20}-[0-9]+$ && -f "/var/lib/stepanel/tasks/$site/$name.$notify_generation.env" ]]
-apply_task dHJ1ZQ==
+apply_task dHJ1ZQ== run_once '' 1
 
 for phase in units-stage-sync generation-sync publication-intent-sync publication-intent script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
   # Start each attempt from a live enabled timer. Before disable is durable,
@@ -321,6 +321,10 @@ rm -f -- "/etc/systemd/system/$timer"
   echo 'task deletion left unit files or a pending-disable journal after missing-file recovery' >&2
   exit 1
 }
+
+# Deletion above deliberately removed the unit needed by the history and
+# failure-threshold checks. Recreate the same task before exercising them.
+apply_task dHJ1ZQ==
 
 if "$appctl" task-validate "$site" '*-*-* *:00/1:00' 120 >/dev/null 2>&1; then
   echo 'task schedule below the minimum interval was accepted' >&2

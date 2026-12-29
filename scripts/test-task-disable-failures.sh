@@ -45,12 +45,19 @@ mock_load_state=loaded
 mock_show_snapshot_rc=0
 stop_changes_state=0
 stop_calls=0
+reset_failed_rc=0
+reset_failed_calls=0
 systemctl() {
   case "$1" in
     stop)
       stop_calls=$((stop_calls + 1))
       if (( stop_rc == 0 && stop_changes_state )); then mock_active_state=inactive; fi
       return "$stop_rc" ;;
+    reset-failed)
+      reset_failed_calls=$((reset_failed_calls + 1))
+      (( reset_failed_rc == 0 )) || return "$reset_failed_rc"
+      mock_active_state=inactive
+      return 0 ;;
     start) return "$start_rc" ;;
     show)
       if [[ " $* " == *' --property=LoadState '* ]]; then
@@ -187,6 +194,25 @@ task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci
 [[ $stop_calls == $((stop_calls_before + 1)) && $mock_active_state == inactive ]] ||
   fail 'an absent loaded task service was not verified inactive'
 pass 'task deletion can stop an absent but loaded StePanel service before removing task data'
+
+mock_active_state=failed
+stop_changes_state=0
+reset_failed_rc=0
+reset_failed_before=$reset_failed_calls
+task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job' ||
+  fail 'an identity-verified failed task service did not reset to inactive'
+[[ $reset_failed_calls == $((reset_failed_before + 1)) && $mock_active_state == inactive ]] ||
+  fail 'failed task service was not reset and verified inactive'
+pass 'task deletion resets a failed but identity-verified loaded service before cleanup'
+
+mock_active_state=failed
+reset_failed_rc=1
+if task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job'; then
+  fail 'failed-state reset failure was reported as successful task stop'
+fi
+[[ $mock_active_state == failed ]] || fail 'failed-state reset error changed the fixture state'
+pass 'task deletion preserves artifacts when failed-state reset fails'
+reset_failed_rc=0
 
 mock_fragment_path="$task_systemd_unit_dir/stepanel-task-other-job.service"
 mock_description='StePanel scheduled task other/job'
