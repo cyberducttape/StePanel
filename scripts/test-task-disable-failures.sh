@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 
-sed -n '/^task_state_dir() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
+sed -n '/^task_state_dir() {$/,/^}$/p; /^task_systemd_property() {$/,/^}$/p; /^task_stop_verified_unit() {$/,/^}$/p; /^task_stop_timer_and_service() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
   "$root/deploy/integrations/stepanel-appctl" > "$tmp/functions.sh"
 # shellcheck disable=SC1091
 source "$tmp/functions.sh"
@@ -41,11 +41,45 @@ reload_rc=0
 mock_enabled_state=disabled
 enabled_rc=1
 start_rc=0
+mock_load_state=loaded
+mock_show_snapshot_rc=0
+stop_changes_state=0
+stop_calls=0
+reset_failed_rc=0
+reset_failed_calls=0
+reset_failed_unloads=0
 systemctl() {
   case "$1" in
-    stop) return "$stop_rc" ;;
+    stop)
+      stop_calls=$((stop_calls + 1))
+      if (( stop_rc == 0 && stop_changes_state )); then mock_active_state=inactive; fi
+      return "$stop_rc" ;;
+    reset-failed)
+      reset_failed_calls=$((reset_failed_calls + 1))
+      (( reset_failed_rc == 0 )) || return "$reset_failed_rc"
+      mock_active_state=inactive
+      if (( reset_failed_unloads )); then
+        mock_load_state=not-found
+        mock_fragment_path=''
+        mock_description=''
+      fi
+      return 0 ;;
     start) return "$start_rc" ;;
-    show) printf '%s\n' "$mock_active_state"; return "$show_rc" ;;
+    show)
+      if [[ " $* " == *' --property=LoadState '* ]]; then
+        (( mock_show_snapshot_rc == 0 )) || return "$mock_show_snapshot_rc"
+        mock_fragment_path=${mock_fragment_path:-$task_systemd_unit_dir/$2}
+        if [[ $2 == *.timer ]]; then
+          mock_description=${mock_description:-'StePanel scheduled task timer ci/job'}
+        else
+          mock_description=${mock_description:-'StePanel scheduled task ci/job'}
+        fi
+        printf 'LoadState=%s\nActiveState=%s\nFragmentPath=%s\nDescription=%s\n' \
+          "$mock_load_state" "$mock_active_state" "$mock_fragment_path" "$mock_description"
+      else
+        printf '%s\n' "$mock_active_state"
+      fi
+      return "$show_rc" ;;
     --no-reload) return "$disable_rc" ;;
     daemon-reload) return "$reload_rc" ;;
     is-enabled) printf '%s\n' "$mock_enabled_state"; return "$enabled_rc" ;;
@@ -107,8 +141,130 @@ disable_task_timer ci job || fail 'successful disable was rejected'
 pass 'verified disable clears pending state'
 
 rm -f -- "$task_systemd_unit_dir/stepanel-task-ci-job.timer"
+mock_load_state=not-found
+mock_fragment_path=''
+mock_description=''
+mock_enabled_state=not-found
+enabled_rc=4
 disable_task_timer ci job || fail 'already absent timer was rejected'
 pass 'absent timer is idempotently disabled'
+
+touch "$pending"
+mock_show_snapshot_rc=1
+if disable_task_timer ci job; then fail 'systemd inspection failure for an absent timer was reported as disabled'; fi
+[[ -f $pending ]] || fail 'systemd inspection failure cleared the absent timer journal'
+mock_show_snapshot_rc=0
+pass 'an unavailable systemd inventory keeps absent timer disable pending'
+
+touch "$pending"
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.timer"
+mock_description='StePanel scheduled task timer ci/job'
+mock_active_state=active
+stop_changes_state=1
+mock_enabled_state=disabled
+enabled_rc=1
+stop_calls_before=$stop_calls
+disable_task_timer ci job || fail 'an absent but loaded managed timer did not recover to disabled'
+[[ $stop_calls == $((stop_calls_before + 1)) && ! -e $pending ]] || fail 'a loaded managed timer was not stopped and reconciled'
+mock_load_state=not-found
+mock_fragment_path=''
+mock_description=''
+mock_active_state=inactive
+stop_changes_state=0
+pass 'an absent but loaded StePanel timer is stopped and disabled before clearing recovery state'
+
+touch "$pending"
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-foreign.timer"
+mock_description='Foreign scheduled task'
+mock_active_state=active
+stop_calls_before=$stop_calls
+if disable_task_timer ci job; then fail 'a foreign loaded timer was treated as an absent StePanel timer'; fi
+[[ -f $pending && $stop_calls == "$stop_calls_before" ]] || fail 'foreign loaded timer was stopped or its journal was cleared'
+mock_load_state=not-found
+mock_fragment_path=''
+mock_description=''
+mock_active_state=inactive
+rm -f -- "$pending"
+pass 'a foreign loaded timer is preserved with its pending marker'
+
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.service"
+mock_description='StePanel scheduled task ci/job'
+mock_active_state=active
+stop_changes_state=1
+stop_calls_before=$stop_calls
+task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job' ||
+  fail 'an absent but loaded managed task service did not stop'
+[[ $stop_calls == $((stop_calls_before + 1)) && $mock_active_state == inactive ]] ||
+  fail 'an absent loaded task service was not verified inactive'
+pass 'task deletion can stop an absent but loaded StePanel service before removing task data'
+
+mock_active_state=failed
+stop_changes_state=0
+reset_failed_rc=0
+reset_failed_before=$reset_failed_calls
+task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job' ||
+  fail 'an identity-verified failed task service did not reset to inactive'
+[[ $reset_failed_calls == $((reset_failed_before + 1)) && $mock_active_state == inactive ]] ||
+  fail 'failed task service was not reset and verified inactive'
+pass 'task deletion resets a failed but identity-verified loaded service before cleanup'
+
+mock_active_state=failed
+reset_failed_unloads=1
+task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job' ||
+  fail 'a failed but identity-verified unit that unloaded after reset was not accepted as stopped'
+[[ $mock_load_state == not-found && $mock_active_state == inactive ]] ||
+  fail 'post-reset unloaded unit did not remain not-found and inactive'
+pass 'task deletion accepts a verified failed unit unloaded by reset-failed'
+reset_failed_unloads=0
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.service"
+mock_description='StePanel scheduled task ci/job'
+
+mock_active_state=failed
+reset_failed_rc=1
+if task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job'; then
+  fail 'failed-state reset failure was reported as successful task stop'
+fi
+[[ $mock_active_state == failed ]] || fail 'failed-state reset error changed the fixture state'
+pass 'task deletion preserves artifacts when failed-state reset fails'
+reset_failed_rc=0
+
+(
+  timer_active=1
+  stop_order=()
+  task_stop_verified_unit() {
+    stop_order+=("$1")
+    if [[ $1 == *.timer ]]; then
+      timer_active=0
+      return 0
+    fi
+    [[ $timer_active == 0 ]] || return 1
+    return 0
+  }
+  task_stop_timer_and_service ci job || fail 'timer-first task shutdown failed'
+  [[ ${stop_order[*]} == 'stepanel-task-ci-job.timer stepanel-task-ci-job.service' ]] ||
+    fail "task units were stopped in the wrong order: ${stop_order[*]}"
+) || fail 'scheduled task service was not protected from timer reactivation'
+pass 'task deletion stops the timer before the service to prevent expiry races'
+
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-other-job.service"
+mock_description='StePanel scheduled task other/job'
+mock_active_state=active
+stop_calls_before=$stop_calls
+if task_stop_verified_unit stepanel-task-ci-job.service 'StePanel scheduled task ci/job'; then
+  fail 'task deletion accepted another task service loaded under the requested unit name'
+fi
+[[ $stop_calls == "$stop_calls_before" && $mock_active_state == active ]] ||
+  fail 'task deletion stopped a service with an identity mismatch'
+pass 'task deletion preserves a loaded service whose unit identity does not match'
+mock_load_state=not-found
+mock_fragment_path=''
+mock_description=''
+mock_active_state=inactive
+stop_changes_state=0
 
 touch "$task_systemd_unit_dir/stepanel-task-ci-job.timer" "$task_state_root/ci/job.disable-pending"
 stop_rc=1
@@ -166,3 +322,16 @@ mock_enabled_state=disabled; enabled_rc=1
 reconcile_pending_task_disables ci job || fail 'scoped marker reconciliation failed'
 [[ ! -e "$task_state_root/ci/job.disable-pending" && -e "$task_state_root/other/backup.disable-pending" ]] || fail 'scoped reconciliation changed another site marker'
 pass 'pending marker inventory is read-only and reconciliation is site scoped'
+
+grep -Fq 'task_stop_verified_unit "$unit" "StePanel scheduled task $site/$name"' "$root/deploy/integrations/stepanel-appctl" ||
+  fail 'task deletion does not verify a missing-but-loaded service unit before removing artifacts'
+grep -Fq 'task_stop_verified_unit "$timer" "StePanel scheduled task timer $site/$name"' "$root/deploy/integrations/stepanel-appctl" ||
+  fail 'task deletion does not verify a missing-but-loaded timer unit before removing artifacts'
+pass 'task deletion checks loaded systemd service and timer identity even when unit files disappeared'
+
+missing_file_recovery=$(sed -n '/# Keep the timer active while its file is removed/,/# Deletion above deliberately removed/p' "$root/deploy/lab/task-safeguards-smoke.sh")
+grep -Fq "apply_task dHJ1ZQ== run_once '' 1" <<< "$missing_file_recovery" ||
+  fail 'missing-file smoke does not create an active timer before removing its unit file'
+grep -Fq 'apply_task dHJ1ZQ==' <(sed -n '/# Deletion above deliberately removed/,/if "\$appctl" task-validate/p' "$root/deploy/lab/task-safeguards-smoke.sh") ||
+  fail 'missing-file smoke does not recreate the task before subsequent history checks'
+pass 'missing-file smoke exercises an active timer and recreates the deleted task'

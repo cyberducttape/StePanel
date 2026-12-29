@@ -33,6 +33,15 @@ unexplained Apache exit under capacity are resolved.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
+Task deletion follow-up for PR #205: the timer-removal smoke now explicitly
+re-enables the timer before its active-state assertion and recreates the task
+after deletion before later execution/history checks. The helper also resets
+an identity-verified loaded task unit from `failed` to `inactive` after stop,
+then re-reads and verifies its systemd identity and state before deleting
+artifacts. A failed reset preserves task files. Unit regressions cover both
+successful and failed reset paths. Installed-host task smoke remains required
+before this behavior is certified.
+
 As of 2026-12-29 14:59 UTC, main is `28faa304` (PR #203). PR #203 merged
 after its normal CI, race, UI, CodeQL, documentation, and review checks passed,
 and all eight v0.6/v0.7 container and QEMU N-1 upgrade/interruption scenarios

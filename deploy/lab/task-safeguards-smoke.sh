@@ -176,7 +176,7 @@ task_site_user=$(sed -n 's/^User=//p' "/etc/systemd/system/$unit" | head -n 1)
 grep -Fq "task-notify $site $task_site_user $name " "/etc/systemd/system/$unit"
 notify_generation=$(sed -n "s#^ExecStopPost=.*task-notify $site $task_site_user $name \([0-9][0-9-]*\) .*#\1#p" "/etc/systemd/system/$unit" | head -n 1)
 [[ $notify_generation =~ ^[0-9]{1,20}-[0-9]+$ && -f "/var/lib/stepanel/tasks/$site/$name.$notify_generation.env" ]]
-apply_task dHJ1ZQ==
+apply_task dHJ1ZQ== run_once '' 1
 
 for phase in units-stage-sync generation-sync publication-intent-sync publication-intent script task-root-sync notify disable-intent disable-stop disable-link disable-reload journal service timer unit-dir-sync publication-reload enable-link enable-reload enable-start; do
   # Start each attempt from a live enabled timer. Before disable is durable,
@@ -291,6 +291,41 @@ grep -Fq "task-result $site $task_site_user $name" "/etc/systemd/system/$unit"
 grep -Fq "/var/lib/stepanel/tasks/$site/$name." "/etc/systemd/system/$unit"
 apply_task dHJ1ZQ== skip
 grep -Fxq 'Persistent=false' "/etc/systemd/system/$timer"
+# Keep the timer active while its file is removed below. The far-future
+# schedule avoids running the task during the smoke test.
+apply_task dHJ1ZQ== run_once '' 1
+
+# Deleting a unit file does not unload an active timer from systemd. Exercise
+# the real manager state that the disable/delete paths must reconcile instead
+# of assuming an absent file means the timer is stopped.
+[[ $(systemctl show "$timer" --property=LoadState --value) == loaded &&
+   $(systemctl show "$timer" --property=ActiveState --value) == active ]] || {
+  echo 'scheduled-task timer was not loaded and active before the missing-file recovery test' >&2
+  exit 1
+}
+grep -Fxq "Description=StePanel scheduled task timer $site/$name" "/etc/systemd/system/$timer" || {
+  echo 'scheduled-task timer identity changed before the missing-file recovery test' >&2
+  exit 1
+}
+rm -f -- "/etc/systemd/system/$timer"
+[[ $(systemctl show "$timer" --property=LoadState --value) == loaded &&
+   $(systemctl show "$timer" --property=ActiveState --value) == active ]] || {
+  echo 'systemd unloaded or stopped the timer before the missing-file recovery test' >&2
+  exit 1
+}
+"$appctl" task-delete "$site" "$name"
+[[ $(systemctl show "$timer" --property=ActiveState --value) == inactive ]] || {
+  echo 'task deletion left a loaded timer active after its unit file disappeared' >&2
+  exit 1
+}
+[[ ! -e "/etc/systemd/system/$unit" && ! -e "/etc/systemd/system/$timer" &&
+   ! -e "/var/lib/stepanel/tasks/$site/$name.disable-pending" ]] || {
+  echo 'task deletion left unit files or a pending-disable journal after missing-file recovery' >&2
+  exit 1
+}
+
+# Deletion above deliberately removed the unit needed by the history and
+# failure-threshold checks. Recreate the same task before exercising them.
 apply_task dHJ1ZQ==
 
 if "$appctl" task-validate "$site" '*-*-* *:00/1:00' 120 >/dev/null 2>&1; then
