@@ -203,15 +203,51 @@ apache_lifecycle_report_error_log() {
   tail -n 120 -- "$error_log" >&2 || printf 'Could not read Apache error log: %s\n' "$error_log" >&2
 }
 
+apache_lifecycle_report_service_state() {
+  local output
+  output=$(systemctl show "$apache_service" --no-pager \
+    --property=ActiveState --property=SubState --property=MainPID \
+    --property=NRestarts --property=Result --property=ExecMainCode \
+    --property=ExecMainStatus --property=ExecMainStartTimestamp \
+    --property=InvocationID --property=ControlGroup \
+    --property=TasksCurrent --property=TasksMax \
+    --property=MemoryCurrent --property=MemoryPeak \
+    --property=LimitNOFILE 2>&1) || {
+      printf 'Could not collect Apache systemd exit and resource state: %s\n' "$output" >&2
+      return 0
+    }
+  printf 'Apache systemd process and resource state:\n%s\n' "$output" >&2
+}
+
+apache_lifecycle_report_host_resources() {
+  local pressure
+  if command -v free >/dev/null 2>&1; then free -h >&2 || true; fi
+  if command -v df >/dev/null 2>&1; then df -hP / /run >&2 || true; fi
+  if command -v ps >/dev/null 2>&1; then
+    printf 'Apache processes (including worker count and resident memory):\n' >&2
+    ps -eo pid,ppid,state,etime,nlwp,rss,comm --sort=-rss 2>&1 |
+      awk 'NR == 1 || $7 == "httpd" || $7 == "apache2" { print; shown++; if (shown >= 41) exit }' >&2 || true
+  fi
+  for pressure in cpu memory io; do
+    if [[ -r /proc/pressure/$pressure ]]; then
+      printf 'Linux %s pressure:\n' "$pressure" >&2
+      cat "/proc/pressure/$pressure" >&2 || true
+    fi
+  done
+}
+
 apache_lifecycle_diagnostics() {
   local reason=${1:-Apache lifecycle operation failed} output
   printf '%s\n' "$reason" >&2
+  apache_lifecycle_report_service_state
+  apache_lifecycle_report_host_resources
   output=$(apache_lifecycle_dump_run_config 2>&1) || true
   [[ -z $output ]] || printf 'Apache configuration validation output:\n%s\n' "$output" >&2
   apache_lifecycle_report_config_access "$output"
   apache_lifecycle_report_error_log "$output"
   systemctl status "$apache_service" --no-pager >&2 || true
   journalctl -u "$apache_service" --no-pager -n 80 >&2 || true
+  journalctl -k --no-pager -n 80 >&2 || true
   if command -v ausearch >/dev/null 2>&1; then
     ausearch -m AVC,USER_AVC -ts recent -c httpd 2>&1 | tail -n 80 >&2 || true
   fi

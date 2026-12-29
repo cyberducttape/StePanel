@@ -435,3 +435,8 @@ pass 'suspension follows only the explicitly local HTTPS route and verifies 503'
 state_set live_tls_status 200
 apache_lifecycle_probe example.test current non-503 || fail 'HTTPS resume behind an HTTP redirect was not verified'
 pass 'resume verifies the HTTPS route is no longer suspended'
+
+diagnostic_state=$(apache_lifecycle_report_service_state 2>&1) || fail 'Apache systemd diagnostics failed'
+[[ $diagnostic_state == *'Apache systemd process and resource state:'* &&
+   $diagnostic_state == *'Result=success'* ]] || fail 'Apache diagnostics omitted systemd process exit state'
+pass 'Apache failure diagnostics include systemd process exit and resource properties'
