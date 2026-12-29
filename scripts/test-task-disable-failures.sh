@@ -144,10 +144,10 @@ rm -f -- "$task_systemd_unit_dir/stepanel-task-ci-job.timer"
 mock_load_state=not-found
 mock_fragment_path=''
 mock_description=''
-mock_enabled_state=not-found
-enabled_rc=4
+mock_enabled_state='Failed to get unit file state: No such file or directory'
+enabled_rc=1
 disable_task_timer ci job || fail 'already absent timer was rejected'
-pass 'absent timer is idempotently disabled'
+pass 'absent timer is idempotently disabled when systemd reports its unloaded state'
 
 touch "$pending"
 mock_show_snapshot_rc=1
