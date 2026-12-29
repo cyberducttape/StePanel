@@ -14,35 +14,100 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-**Current hosted stabilization update (2026-12-28):** live `main` is
-`fc90cd12` (PR #187). PR #188 fixes a scheduled-task
-reconciliation regression found by N-1 run
-[52271275390](https://github.com/cyberducttape/StePanel/actions/runs/52271275390):
-startup sent a host-wide mutating task-reconciliation request without a site
-fencing lease, so the broker rejected it and readiness remained degraded. All
-eight jobs failed with this error, including the v0.6.0 QEMU guest-loss/
-filesystem-migration case. That QEMU log also records a worker startup exit after
-SQLite `SQLITE_BUSY`; the later explicit readiness failure is the missing
-fencing token, and the SQLite event needs separate confirmation. The fix
-enumerates pending markers read-only, then reconciles each under its site's
-mutation lock and fencing lease, with a 32-marker per-pass bound. Current-head
-N-1 workflow [52293661513](https://github.com/cyberducttape/StePanel/actions/runs/52293661513)
-is queued, as are the required PR checks. The N-1 run was dispatched before
-this status-documentation update. Main CI run
-[52279280418](https://github.com/cyberducttape/StePanel/actions/runs/52279280418)
-also failed ShellCheck `SC2034` for the Apache liveness test's service fixture,
-which is consumed by a sourced lifecycle script. PR #188 exports the fixture
-variable; the Apache regression test passed locally after that change. PR #188
-has auto-merge enabled but is blocked until required checks pass.
+As of 2026-12-28 23:01 UTC, `main` is `0912dced` (PR #196). PR #190 merged
+crash-safe scheduled-task publication and verified timer disable/recovery;
+PR #191 merged the shared Apache lifecycle fix; PR #193 added Python
+deployment/restart overlap coverage; PR #194 fixed recovery of a partially
+normalized site-placement stage after broker interruption. Apache's earlier
+clean MainPID exit under load remains unexplained. See the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
-The repository production gate passed locally on the PR's product code: full
-Go tests, `go vet`, package coverage floors, all race shards, interruption and
-recovery drills, benchmarks, documentation checks, and Apache lifecycle
-regressions. The 200-site mixed-load run had 180 HTTP requests and 20 backup
-jobs, with p95 31.9 ms and maximum 152.8 ms. Control-plane microbenchmarks
-recorded 0.72–0.81 ms per operation across 10–500 benchmark sites and 36.1 ms
-for a batch of 50 backup/restore jobs. These local tests do not replace
-installed-host capacity evidence.
+PR #195 runtime activation reconciliation and PR #196 task-inventory installer
+preflight are merged after required CI, race, UI, and CodeQL checks passed.
+PR #197's Python restart fixture correction and PR #192's gate-document update
+are rebased on `0912dced`; their required checks are running. The current-main
+Ubuntu/Caddy installation smoke [52402737199](https://github.com/cyberducttape/StePanel/actions/runs/52402737199)
+failed because the task-inventory preflight ran before its required
+`deploy/integrations/stepanel-site-location.sh` library was installed. PR #198 moves the check after that
+dependency is published and adds an ordering regression assertion. Its direct
+preflight test and full shell-contract suite pass locally; hosted checks are
+pending.
+
+Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
+six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
+had a confirmed Ubuntu/Caddy failure: broker interruption left a valid,
+root-owned staged placement record at mode 0660; account recovery rejected
+that safe intermediate mode. PR #194 merged after all required test, race,
+UI, analysis, and CodeQL checks passed. The main push smoke
+[52389424497](https://github.com/cyberducttape/StePanel/actions/runs/52389424497)
+on `835454cc` failed in the Python deployment/restart overlap fixture because
+it omitted the persisted site account argument; `stepanel-appctl` correctly
+rejected the request. In six-host run
+[52391069291](https://github.com/cyberducttape/StePanel/actions/runs/52391069291),
+both Ubuntu jobs failed at the installed-host step; both AlmaLinux jobs and
+both Rocky Linux jobs passed. The Ubuntu logs show the same test-harness
+failure: the Python overlap smoke invoked `python-restart` without the
+required `site_user`, and the helper correctly rejected it with
+`site belongs to account ci-app-smoke, not`. PR #197 fixes that invocation
+and adds a shell-contract assertion. The six-host rerun on the corrected
+fixture branch is running in [52401843327](https://github.com/cyberducttape/StePanel/actions/runs/52401843327);
+it was dispatched before #196 merged. A post-merge six-host rerun is still
+required before the exact-main installation matrix is green.
+
+The N-1 upgrade/rollback run [52379536328](https://github.com/cyberducttape/StePanel/actions/runs/52379536328)
+finished with all eight cases failed. Their logs show post-upgrade reconciliation returning
+`task pending inventory failed: exit status 1: invalid site`, holding
+`/readyz` at 503 and triggering rollback. The current helper source exempts
+`task-pending-list` from site-argument validation, so this points to an
+unresolved helper/version handoff during upgrade; it is not yet root-caused.
+Do not treat this as the same defect as PR #194. PR #195 adds automatic
+runtime recovery for durable application activation journals. PR #196 adds a
+site-less task-inventory preflight before activation, plus diagnostics for the
+installed helper and running broker binary. Full N-1 run
+[52400751916](https://github.com/cyberducttape/StePanel/actions/runs/52400751916)
+on the exact PR #196 source is still running; its v0.7.0 QEMU filesystem
+migration case failed, and the run has not exposed failure logs yet. The helper
+handoff is not considered resolved until the complete matrix and diagnostics
+are reviewed.
+
+XFS quota [52379536366](https://github.com/cyberducttape/StePanel/actions/runs/52379536366)
+and 500-site Caddy capacity [52379536138](https://github.com/cyberducttape/StePanel/actions/runs/52379536138)
+remain in progress on `1d068d2e`. Apache capacity
+[52379712460](https://github.com/cyberducttape/StePanel/actions/runs/52379712460)
+failed during setup after 500 base sites: Apache's parent exited cleanly
+after repeated graceful reloads, systemd restarted it, and the operation
+restored the prior route. The failure cause is not established; see the
+[run report](./lab-results/2026-12-28-capacity-large-apache-52379712460.md).
+A post-PR-191 Apache capacity rerun on `835454cc`
+[52398199363](https://github.com/cyberducttape/StePanel/actions/runs/52398199363)
+is running; it predates PRs #195 and #196. None of these runs is production
+certification.
+
+Main branch protection now requires `test`, `Race tests (sharded)`, `ui-e2e`,
+and `CodeQL`, with strict up-to-date checks enforced for administrators too.
+Open auto-merge PRs are #192 (this gate snapshot), #197 (Python restart smoke
+fixture correction), and #198 (task-inventory preflight dependency order),
+targeting `0912dced`. PRs #193, #194, #195, and #196 are merged. Required
+checks for #192, #197, and #198 are queued or running.
+Production remains **NO-GO** pending the exact-source
+installation, N-1, quota, capacity, external connectivity, and recovery gates.
+
+The XFS workflow failure
+[52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
+was not a failed quota assertion. Its scheduled-task smoke failed because
+`systemctl daemon-reload` reported that the message-bus recipient disconnected;
+the guest journal shows systemd reexecution during `apt-daily-upgrade` shortly
+beforehand. The filesystem had project quota enforcement enabled and substantial
+free space. This is evidence of a transient systemd/D-Bus interruption, not an
+XFS quota product defect. PR #190 adds durable task-publication recovery, but
+its hosted checks and installation smoke remain pending.
+
+The repository production gate and 200-site mixed-load evidence cited below
+were run on earlier product-equivalent code, not `62cc9c85`; they do not replace
+current-head hosted CI or installed-host release evidence. Full install, quota,
+N-1, capacity, external connectivity, and exact-source release evidence remain
+incomplete. Local results on a PR branch are reported with that PR and must not
+be treated as merged-main validation.
 
 The six-host install matrix
 [52254259908](https://github.com/cyberducttape/StePanel/actions/runs/52254259908)
@@ -61,8 +126,13 @@ admin/customer probes to fail within the restart window; no failures were
 recorded outside it. All 2,002 routes activated, but route provisioning took
 7,021.637 seconds (0.29 routes/second), making bulk provisioning a measured
 scalability problem. This is one older-source Caddy run, not repeat or exact-
-head evidence and not Apache capacity evidence. The earlier delayed clean
-Apache exit after a graceful reload remains unexplained. Production remains
+head evidence and not Apache capacity evidence. The new Apache run
+`52313906070` identified a separate false failure: systemd's transient
+`reloading` state is treated as fatal during route verification. It did not
+show an Apache process exit; the unit stayed active at the same MainPID with
+zero restarts. PR #191 merged with the reload-state fix after hosted required
+checks passed; its exact-head full scale rerun is now in progress. The earlier
+clean exit during a graceful reload remains unexplained. Production remains
 **NO-GO**. See the [run report](./lab-results/2026-12-28-capacity-large-3c0ec4c7.md).
 
 **Previous hosted snapshot (2026-12-27 02:21 UTC):** `main` was
@@ -234,10 +304,16 @@ failed before measurement on `13fac8c6`. The repeat 500-site Caddy run
 [52009968394](https://github.com/cyberducttape/StePanel/actions/runs/52009968394)
 is active on `6076deb0`; and the 500-site Apache run
 [52013737607](https://github.com/cyberducttape/StePanel/actions/runs/52013737607)
-failed before measurement on documentation branch `docs/dec26-capacity-runs`
-at `1484a5ff` (product code `de5f7015`). Both Apache logs show `httpd.service`
-becoming inactive during a graceful reload that systemd reported successful;
-the next route failed with HTTP 503. The 500-site Caddy repeat is still active.
+created all 500 sites but failed before workload measurement on documentation
+branch `docs/dec26-capacity-runs` at `1484a5ff` (product code `de5f7015`). Its
+host state shows `httpd.service` inactive after a clean MainPID exit, with
+`NRestarts=0`; the old unit had no StePanel clean-exit restart policy. This
+artifact predates PR #170, which added `Restart=on-success` and an installed-
+host policy check. The collected journal starts too late to establish why the
+master exited. The old graceful reload then reported success despite the
+inactive service, and the next route failed with HTTP 503. PR #191 separately
+removes the `ExecReload` fallback that could spawn an untracked daemon after
+such an exit. Its current-source hosted capacity rerun remains pending.
 
 PR [#170](https://github.com/cyberducttape/StePanel/pull/170) adds an
 `httpd.service` clean-exit restart policy with installer transaction support,
@@ -371,9 +447,16 @@ open.
   metric overcounts shared mappings and is not unique memory use. This is one
   run on source `4079019e`, not repeated evidence or a current-head run. The
   100-site Apache profile `52006258895` passed with zero site errors; 250-site
-  Apache `52009590239` and repeat 500-site Caddy `52009968394` are active.
-  500-site Apache `52013737607` is active. Repeat evidence and the full Apache
-  scale profile are still required before closing this gate.
+  Apache `52009590239` and repeat 500-site Caddy `52009968394` are historical
+  completed runs described above. Apache 500-site run `52013737607` created
+  the sites but failed before workload measurement as described above. The
+  newer route-phase Apache run `52313906070` failed at route 176 because the
+  probe treated systemd's transient `reloading` state as an immediate service
+  failure. Apache remained active and the prior route set was still present;
+  this is a confirmed false-negative in route activation, not evidence of an
+  Apache outage. PR #191 is merged with deterministic state-transition
+  coverage. Its exact-head KVM capacity rerun is active; repeat evidence and a
+  complete Apache scale workload are still required before closing this gate.
 - **SP-004, conditional file replacement — mitigated and bounded.** PR #149
   added a final inode/metadata recheck; PR #154 injects an external write at
   that boundary and proves it is rejected. The API documentation explicitly
@@ -400,6 +483,26 @@ minutes. Those changes do not close capacity evidence: maximum lock waits of
 24.5–26.9 seconds on older ext4/XFS runs still warrant monitoring under load.
 The 500-site Apache clean-exit failure remains under investigation as
 described above.
+
+**XFS installed-host failure review (2026-12-27):** The XFS quota checks in
+[run 52061670121](https://github.com/cyberducttape/StePanel/actions/runs/52061670121)
+verified a 1 MiB project hard limit, rejected the aggregate write with the
+expected XFS `ENOSPC`, and reported about 24 GiB of free filesystem space. The
+full install smoke later failed in scheduled-task setup when
+`systemctl daemon-reload` returned “Message recipient disconnected from
+message bus without replying.” The run is not a successful full XFS smoke and
+does not establish a quota defect. Its diagnostics did not preserve enough
+PID 1, D-Bus, systemd-manager, kernel, or resource state to determine the
+disconnect cause. A later full XFS smoke
+[52254609877](https://github.com/cyberducttape/StePanel/actions/runs/52254609877)
+passed on `0e637cb6`; its task smoke and `task-apply` publication path match
+the failed run, while the `stepanel-appctl` source difference is limited to
+pending-disable inventory and filtering. This is evidence that the disconnect
+did not reproduce and was not a deterministic XFS failure, but it does not
+identify the original cause or certify the release-candidate source. The
+[reviewed failure report](./lab-results/2026-12-27-xfs-task-dbus-disconnect-52061670121.md)
+records these limits. PR #190 adds manager diagnostics for a future
+occurrence; exact-source full XFS evidence remains required.
 
 **Hosted evidence reconciliation (2026-12-25; supersedes the queued and
 pending wording in the entries below):** The runs that the 2026-12-21
