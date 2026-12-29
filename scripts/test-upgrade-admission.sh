@@ -10,16 +10,24 @@ awk '/^# Refuse a busy upgrade/{copy=1} copy && /^INSTALL_JOURNAL_DIR=/{exit} co
 cat > "$work/test" <<'SH'
 set -Eeuo pipefail
 DATA_DIR=$1
-systemctl() { return 0; }
+ROOT_DIR=$2
+systemctl() {
+  case "$*" in
+    *LoadState*) printf 'loaded\n' ;;
+    *ActiveState*) printf 'active\n' ;;
+  esac
+  return 0
+}
 upgrade_cli() {
   printf '%s\n' "$*" >> "$DATA_DIR/calls"
   if [[ $1 == upgrade-drain && $2 == begin ]]; then return 19; fi
 }
+. "$ROOT_DIR/deploy/lib/install-service-state.sh"
 . "$DATA_DIR/gate"
 echo mutation > "$DATA_DIR/mutated"
 SH
 status=0
-bash "$work/test" "$work" || status=$?
+bash "$work/test" "$work" "$root" || status=$?
 [[ $status == 19 && ! -e $work/mutated ]] || { echo 'busy upgrade reached mutations' >&2; exit 1; }
 [[ $(wc -l < "$work/calls") == 3 ]] || exit 1
 grep -Fq 'upgrade-drain end ' "$work/calls"
