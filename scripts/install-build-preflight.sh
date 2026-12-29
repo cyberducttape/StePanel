@@ -28,9 +28,9 @@ cache_root=${XDG_CACHE_HOME:-${HOME:-/}/.cache}
 # Resolve persisted `go env -w` settings when Go is already installed. Before
 # installing Go, use its documented defaults and any explicit environment.
 if command -v go >/dev/null 2>&1; then
-  gocache_root=${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}
-  gopath_root=${GOPATH:-$(go env GOPATH 2>/dev/null || true)}
-  gomodcache_root=${GOMODCACHE:-$(go env GOMODCACHE 2>/dev/null || true)}
+  gocache_root=${GOCACHE:-$(GOTOOLCHAIN=local go env GOCACHE 2>/dev/null || true)}
+  gopath_root=${GOPATH:-$(GOTOOLCHAIN=local go env GOPATH 2>/dev/null || true)}
+  gomodcache_root=${GOMODCACHE:-$(GOTOOLCHAIN=local go env GOMODCACHE 2>/dev/null || true)}
 else
   gocache_root=${GOCACHE:-$cache_root/go-build}
   gopath_root=${GOPATH:-${HOME:-/}/go}
@@ -79,8 +79,14 @@ elif [[ -n $cgroup_path ]]; then
   current_cgroup=${STEPANEL_BUILD_CGROUP_DIR:-/sys/fs/cgroup$cgroup_path}
   cgroup_file_name=memory.max
 fi
+while [[ ${cgroup_root:-} != / && ${cgroup_root:-} == */ ]]; do cgroup_root=${cgroup_root%/}; done
+while [[ ${current_cgroup:-} != / && ${current_cgroup:-} == */ ]]; do current_cgroup=${current_cgroup%/}; done
 if [[ -n ${current_cgroup:-} ]]; then
   while :; do
+    if [[ ! -d $current_cgroup ]]; then
+      cgroup_problem="could not inspect cgroup directory $current_cgroup"
+      break
+    fi
     limit_file=$current_cgroup/$cgroup_file_name
     if [[ ! -e $limit_file && $cgroup_file_name == memory.max ]]; then
       # In cgroup v2 an unenabled memory controller omits memory.max from a
@@ -139,7 +145,7 @@ disk_requirement_for() {
     missing+=("could not inspect free space for $label at $path")
     return
   fi
-  device_id=$(stat -c '%d' -- "$existing" 2>/dev/null) || {
+  device_id=$(stat -L -c '%d' -- "$existing" 2>/dev/null) || {
     missing+=("could not inspect filesystem identity for $label at $path")
     return
   }

@@ -176,7 +176,7 @@ chmod 0755 "$stubs/df"
 real_stat=$(command -v stat)
 cat >"$stubs/stat" <<'STAT'
 #!/usr/bin/env bash
-if [[ ${1:-} != -c || ${2:-} != %d || -z ${STEPANEL_GET_DF_FIXTURE:-} ]]; then
+if [[ ${1:-} != -L || ${2:-} != -c || ${3:-} != %d || -z ${STEPANEL_GET_DF_FIXTURE:-} ]]; then
   exec "$STEPANEL_REAL_STAT" "$@"
 fi
 path=${@: -1}
@@ -701,6 +701,43 @@ expect_source_refused cgroup-ancestor 'source build cgroup memory limit' \
   STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-v2" STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-parent" \
   STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-parent/leaf"
 
+# A root membership path with a trailing slash is the same cgroup mount root.
+mkdir -p "$tmp/cgroup-root-empty"
+printf '0::/\n' >"$tmp/cgroup-root-membership"
+root_cgroup_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-root-membership" \
+  STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-root-empty/" \
+  STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-root-empty/" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-default" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_REAL_DF="$real_df" \
+  STEPANEL_REAL_STAT="$real_stat" HOME="$tmp/home" TMPDIR="$tmp/tmp" \
+  PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
+  STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null)
+grep -Fq 'Compatible.' <<<"$root_cgroup_out" || { echo "root cgroup path with trailing slash was rejected: $root_cgroup_out" >&2; exit 1; }
+
+mkdir -p "$tmp/cgroup-v1-root"
+echo 9223372036854771712 >"$tmp/cgroup-v1-root/memory.limit_in_bytes"
+printf '5:memory:/\n' >"$tmp/cgroup-v1-root-membership"
+v1_root_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-v1-root-membership" \
+  STEPANEL_GET_CGROUP_V1_ROOT="$tmp/cgroup-v1-root/" \
+  STEPANEL_GET_CGROUP_V1_DIR="$tmp/cgroup-v1-root/" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-default" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_REAL_DF="$real_df" \
+  STEPANEL_REAL_STAT="$real_stat" HOME="$tmp/home" TMPDIR="$tmp/tmp" \
+  PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
+  STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null)
+grep -Fq 'Compatible.' <<<"$v1_root_out" || { echo "cgroup v1 root path with trailing slash was rejected: $v1_root_out" >&2; exit 1; }
+
+# A missing membership directory is not an unlimited cgroup.
+mkdir -p "$tmp/cgroup-missing-root"
+printf '0::/missing\n' >"$tmp/cgroup-missing-membership"
+expect_source_refused cgroup-missing-directory 'could not inspect cgroup directory' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-missing-membership" \
+  STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-missing-root" \
+  STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-missing-root/missing"
+
 # A selected cgroup v1 memory controller with a missing leaf limit is not an
 # unlimited host; the bootstrap must report incomplete inspection.
 mkdir -p "$tmp/cgroup-v1-parent/leaf"
@@ -844,5 +881,59 @@ account_usable LK '    (ALL) NOPASSWD: ALL' || { echo 'a passwordless-sudo accou
 # Replacing an existing account's password always needs its own confirmation.
 grep -Fq 'Set a new password for $username now? This replaces its current login password. [y/N]: ' "$ROOT_DIR/scripts/bootstrap-root-user.sh"
 grep -Fq "[[ \$password_status != P && \$password_status != PS ]]" "$ROOT_DIR/scripts/bootstrap-root-user.sh"
+
+# Root handoff must keep the target user's saved Go environment unless the
+# caller explicitly overrides one of those settings for this invocation.
+handoff_bin="$tmp/handoff-bin"
+mkdir -p "$handoff_bin"
+cat >"$handoff_bin/getent" <<'GETENT'
+#!/usr/bin/env bash
+[[ ${1:-} == passwd && ${2:-} == operator ]] || exit 2
+printf 'operator:x:1000:1000::%s/home:/bin/bash\n' "$HANDOFF_ROOT"
+GETENT
+cat >"$handoff_bin/runuser" <<'RUNUSER'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$HANDOFF_ARGS"
+RUNUSER
+cat >"$handoff_bin/git" <<'GIT'
+#!/usr/bin/env bash
+exit 0
+GIT
+chmod 0755 "$handoff_bin/getent" "$handoff_bin/runuser" "$handoff_bin/git"
+sed -n '/^root_handoff() {$/,/^}$/p' "$get" >"$tmp/root-handoff-function.sh"
+cat >>"$tmp/root-handoff-function.sh" <<'HANDOFF'
+step() { :; }
+note() { :; }
+fail() { echo "$*" >&2; return 1; }
+show_bootstrap_plan() { :; }
+confirm_bootstrap_plan() { :; }
+sudo_account_usable() { return 0; }
+need_commands() { :; }
+canonical_repo_url() { :; }
+verify_checkout_identity() { :; }
+checkout_edge_revision() { :; }
+fetch_checkout() { :; }
+offer_quotas() { :; }
+tty=/dev/null
+root_handoff apt https://github.com/cyberducttape/StePanel main operator "$HANDOFF_ROOT/home/StePanel" 1 source '' --dry-run
+HANDOFF
+handoff_root="$tmp/handoff-home"
+mkdir -p "$handoff_root/home"
+env -u GOCACHE -u GOPATH -u GOMODCACHE HOME="$handoff_root/home" HANDOFF_ROOT="$handoff_root" \
+  HANDOFF_ARGS="$tmp/handoff-default.args" PATH="$handoff_bin:$base" \
+  bash "$tmp/root-handoff-function.sh"
+if grep -Eq '^(GOCACHE|GOPATH|GOMODCACHE)=' "$tmp/handoff-default.args"; then
+  echo 'root handoff overrode the target account Go environment with defaults' >&2
+  exit 1
+fi
+grep -Fxq 'GOTOOLCHAIN=local' "$tmp/handoff-default.args" || {
+  echo 'root handoff did not disable toolchain auto-download before the preflight' >&2; exit 1;
+}
+env -u GOCACHE -u GOMODCACHE GOPATH=/mnt/go-data HOME="$handoff_root/home" \
+  HANDOFF_ROOT="$handoff_root" HANDOFF_ARGS="$tmp/handoff-explicit.args" PATH="$handoff_bin:$base" \
+  bash "$tmp/root-handoff-function.sh"
+grep -Fxq 'GOPATH=/mnt/go-data' "$tmp/handoff-explicit.args" || {
+  echo 'root handoff dropped an explicit GOPATH override' >&2; exit 1;
+}
 
 echo 'one-command bootstrap contract passed'

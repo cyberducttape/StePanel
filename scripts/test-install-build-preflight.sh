@@ -34,7 +34,7 @@ chmod 0755 "$tmp/bin/df"
 cat >"$tmp/bin/stat" <<'STAT'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ ${1:-} == -c && ${2:-} == %d ]] || exit 2
+[[ ${1:-} == -L && ${2:-} == -c && ${3:-} == %d ]] || exit 2
 path=${@: -1}
 while IFS='|' read -r fixture_path filesystem available device_id; do
   [[ $path == "$fixture_path" ]] || continue
@@ -46,7 +46,7 @@ STAT
 chmod 0755 "$tmp/bin/stat"
 cat >"$tmp/bin/go" <<'GO'
 #!/usr/bin/env bash
-[[ ${1:-} == env ]] || exit 2
+[[ ${GOTOOLCHAIN:-} == local && ${1:-} == env ]] || exit 2
 case ${2:-} in
   GOCACHE) printf '%s\n' "${STEPANEL_EFFECTIVE_GOCACHE:-$HOME/.cache/go-build}" ;;
   GOPATH) printf '%s\n' "${STEPANEL_EFFECTIVE_GOPATH:-$HOME/go}" ;;
@@ -178,6 +178,37 @@ grep -Fq 'could not inspect cgroup membership' <<<"$out" || fail "membership rea
 : >"$tmp/proc-cgroup-empty"
 out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-open" STEPANEL_BUILD_PROC_CGROUP="$tmp/proc-cgroup-empty") ||
   fail "readable empty cgroup membership was rejected: $out"
+
+# A root cgroup path with a trailing slash is the same mount root and must
+# not cause the ancestor walk to escape above that mount.
+mkdir -p "$tmp/cgroup-root-empty"
+printf '0::/\n' >"$tmp/proc-cgroup-root"
+out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-root-empty/" \
+  STEPANEL_BUILD_PROC_CGROUP="$tmp/proc-cgroup-root" \
+  STEPANEL_BUILD_CGROUP_ROOT="$tmp/cgroup-root-empty/" \
+  STEPANEL_BUILD_CGROUP_DIR="$tmp/cgroup-root-empty/") ||
+  fail "root cgroup path with trailing slash was rejected: $out"
+
+# cgroup v1 root membership follows the same trailing-slash normalization.
+mkdir -p "$tmp/cgroup-v1-root"
+echo 9223372036854771712 >"$tmp/cgroup-v1-root/memory.limit_in_bytes"
+printf '5:memory:/\n' >"$tmp/proc-cgroup-v1-root"
+out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-v1-root/" \
+  STEPANEL_BUILD_PROC_CGROUP="$tmp/proc-cgroup-v1-root" \
+  STEPANEL_BUILD_CGROUP_V1_ROOT="$tmp/cgroup-v1-root/" \
+  STEPANEL_BUILD_CGROUP_V1_DIR="$tmp/cgroup-v1-root/") ||
+  fail "cgroup v1 root path with trailing slash was rejected: $out"
+
+# A cgroup membership path that is not visible on the filesystem cannot be
+# treated as an unlimited, unenabled controller.
+printf '0::/missing\n' >"$tmp/proc-cgroup-missing"
+if out=$(run "$preflight" "$tmp/enough" "$tmp/cgroup-root-empty/missing" \
+  STEPANEL_BUILD_PROC_CGROUP="$tmp/proc-cgroup-missing" \
+  STEPANEL_BUILD_CGROUP_ROOT="$tmp/cgroup-root-empty" \
+  STEPANEL_BUILD_CGROUP_DIR="$tmp/cgroup-root-empty/missing"); then
+  fail 'a missing cgroup directory was accepted as unlimited'
+fi
+grep -Fq 'could not inspect cgroup directory' <<<"$out" || fail "missing cgroup directory not explained: $out"
 
 # Device IDs group actual filesystems even when their df source labels differ.
 printf '%s|mount-tmp|%s|device-1\n%s|mount-home|%s|device-1\n%s|cache|%s|device-1\n%s|modules|%s|device-1\n' \

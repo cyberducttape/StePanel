@@ -734,9 +734,9 @@ bootstrap_source_build_resource_issues() {
   if [[ $EUID == 0 && -n $build_user ]]; then
     if command -v go >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1 &&
       [[ $(id -u "$build_user" 2>/dev/null || true) =~ ^[0-9]+$ ]]; then
-      go_cache=${GOCACHE:-$(runuser -u "$build_user" -- env HOME="$build_home" go env GOCACHE 2>/dev/null || true)}
-      go_path=${GOPATH:-$(runuser -u "$build_user" -- env HOME="$build_home" go env GOPATH 2>/dev/null || true)}
-      module_cache=${GOMODCACHE:-$(runuser -u "$build_user" -- env HOME="$build_home" go env GOMODCACHE 2>/dev/null || true)}
+      go_cache=${GOCACHE:-$(runuser -u "$build_user" -- env HOME="$build_home" GOTOOLCHAIN=local bash -c 'cd "$HOME" && exec go env GOCACHE' 2>/dev/null || true)}
+      go_path=${GOPATH:-$(runuser -u "$build_user" -- env HOME="$build_home" GOTOOLCHAIN=local bash -c 'cd "$HOME" && exec go env GOPATH' 2>/dev/null || true)}
+      module_cache=${GOMODCACHE:-$(runuser -u "$build_user" -- env HOME="$build_home" GOTOOLCHAIN=local bash -c 'cd "$HOME" && exec go env GOMODCACHE' 2>/dev/null || true)}
     else
       # The target account may not exist yet; do not use root's persisted Go
       # settings to predict its eventual source-build paths.
@@ -746,9 +746,9 @@ bootstrap_source_build_resource_issues() {
       module_cache=${GOMODCACHE:-$go_path_first/pkg/mod}
     fi
   elif command -v go >/dev/null 2>&1; then
-    go_cache=${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}
-    go_path=${GOPATH:-$(go env GOPATH 2>/dev/null || true)}
-    module_cache=${GOMODCACHE:-$(go env GOMODCACHE 2>/dev/null || true)}
+    go_cache=${GOCACHE:-$(GOTOOLCHAIN=local go env GOCACHE 2>/dev/null || true)}
+    go_path=${GOPATH:-$(GOTOOLCHAIN=local go env GOPATH 2>/dev/null || true)}
+    module_cache=${GOMODCACHE:-$(GOTOOLCHAIN=local go env GOMODCACHE 2>/dev/null || true)}
   else
     go_cache=${GOCACHE:-$cache_root/go-build}
     go_path=${GOPATH:-$build_home/go}
@@ -792,8 +792,14 @@ bootstrap_source_build_resource_issues() {
     current_cgroup=$cgroup_dir
     cgroup_file_name=memory.max
   fi
+  while [[ ${cgroup_root:-} != / && ${cgroup_root:-} == */ ]]; do cgroup_root=${cgroup_root%/}; done
+  while [[ ${current_cgroup:-} != / && ${current_cgroup:-} == */ ]]; do current_cgroup=${current_cgroup%/}; done
   if [[ -n ${current_cgroup:-} ]]; then
     while :; do
+      if [[ ! -d $current_cgroup ]]; then
+        cgroup_problem="could not inspect cgroup directory $current_cgroup"
+        break
+      fi
       limit_file=$current_cgroup/$cgroup_file_name
       if [[ ! -e $limit_file && $cgroup_file_name == memory.max ]]; then
         # cgroup v2 omits memory.max where its memory controller is not
@@ -849,7 +855,7 @@ bootstrap_source_build_resource_issues() {
       missing+=("could not inspect free space for ${labels[index]} at $path")
       continue
     fi
-    device_id=$(stat -c '%d' -- "$existing" 2>/dev/null) || {
+    device_id=$(stat -L -c '%d' -- "$existing" 2>/dev/null) || {
       missing+=("could not inspect filesystem identity for ${labels[index]} at $path")
       continue
     }
@@ -1360,6 +1366,10 @@ root_handoff() {
   [[ -n $home && -d $home ]] || fail "Could not find the home directory of $admin_user."
   [[ $dir_set == 1 ]] || dir="$home/StePanel"
   local quoted_args='' arg
+  local -a go_environment=(GOTOOLCHAIN=local)
+  [[ -n ${GOCACHE:-} ]] && go_environment+=("GOCACHE=$GOCACHE")
+  [[ -n ${GOPATH:-} ]] && go_environment+=("GOPATH=$GOPATH")
+  [[ -n ${GOMODCACHE:-} ]] && go_environment+=("GOMODCACHE=$GOMODCACHE")
   for arg in "${passthrough[@]}"; do quoted_args+=" $(printf '%q' "$arg")"; done
   step "Continuing as $admin_user"
   note "sudo will ask for the password you set for $admin_user."
@@ -1372,7 +1382,7 @@ root_handoff() {
   cd "$home"
   # Stop at the first failure (for example a failed clone) instead of
   # running later steps from the wrong directory.
-  exec runuser -u "$admin_user" -- env HOME="$home" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-$home/.cache}" GOCACHE="${GOCACHE:-}" GOPATH="${GOPATH:-$home/go}" GOMODCACHE="${GOMODCACHE:-}" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_ORIGINAL_SSH_USER="$original_ssh_user" STEPANEL_ORIGINAL_SSH_CONNECTION="$original_ssh_connection" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
+  exec runuser -u "$admin_user" -- env HOME="$home" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-$home/.cache}" "${go_environment[@]}" USER="$admin_user" LOGNAME="$admin_user" STEPANEL_ORIGINAL_SSH_USER="$original_ssh_user" STEPANEL_ORIGINAL_SSH_CONNECTION="$original_ssh_connection" STEPANEL_BUILD_FROM_SOURCE="$build_from_source" STEPANEL_REQUIRE_PREBUILT="$require_prebuilt" STEPANEL_PREBUILT_BASE_URL="${STEPANEL_PREBUILT_BASE_URL:-}" bash -c "set -Eeuo pipefail
 $(declare -f step note fail need_commands canonical_repo_url verify_checkout_identity checkout_edge_revision fetch_checkout offer_quotas)
 fetch_checkout $(printf '%q' "$repo_url") $(printf '%q' "$branch") $(printf '%q' "$dir") $(printf '%q' "$edge_commit")
 cd $(printf '%q' "$dir")
