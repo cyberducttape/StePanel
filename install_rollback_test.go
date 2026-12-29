@@ -284,6 +284,12 @@ install_restore_service_state exim4
 	if !strings.Contains(rollback, "HOST_SERVICE_RESTORE_FAILURES") || !strings.Contains(rollback, "pre-install web/mail/core service active-enabled state restored") {
 		t.Fatal("rollback journal must make web-service restoration failures visible")
 	}
+	caddyMigration := strings.Index(rollback, `migrate-legacy --defer-stopped`)
+	serviceRestore := strings.Index(rollback, `install_restore_service_state "$host_service"`)
+	caddyVerify := strings.Index(rollback, `stepanel-caddy-vhostctl" verify-views`)
+	if caddyMigration < 0 || serviceRestore < 0 || caddyVerify < 0 || !(caddyMigration < serviceRestore && serviceRestore < caddyVerify) {
+		t.Fatal("Caddy rollback must stage legacy migration while stopped, restore host service state, then verify live managed views")
+	}
 }
 
 func TestPanelServicesStartAfterRootBroker(t *testing.T) {

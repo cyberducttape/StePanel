@@ -13,6 +13,7 @@ sed -n \
   -e '/^remove_legacy_view() {/,/^}/p' \
   -e '/^remove_empty_view_directory() {/,/^}/p' \
   -e '/^remove_view() {/,/^}/p' \
+  -e '/^host_mount_target() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/functions.sh"
 [[ -s $work/functions.sh ]] || { echo 'could not extract Caddy migration and cleanup helpers' >&2; exit 1; }
 # shellcheck disable=SC1091
@@ -27,6 +28,7 @@ runtime_load_state=loaded
 reload_calls=0
 mount_remove_fails=0
 detach_calls=0
+mount_inspection_fails=0
 
 systemctl() {
   if [[ $1 == show && $2 == "$service" && $3 == --property=LoadState &&
@@ -46,7 +48,10 @@ verify_caddy_view_visible() { verify_calls=$((verify_calls + 1)); }
 stepanel_site_location() { site_directory=$1; site_home="$work/source"; }
 remove_mount_unit() { [[ $mount_remove_fails == 0 ]]; }
 detach_caddy_view() { detach_calls=$((detach_calls + 1)); }
-host_findmnt() { printf '/some/other/mount\n'; }
+host_findmnt() {
+  (( mount_inspection_fails == 0 )) || { echo 'injected mount table read failure' >&2; return 1; }
+  printf '/some/other/mount\n'
+}
 pass() { printf 'ok: %s\n' "$1"; }
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
@@ -117,6 +122,15 @@ mkdir -p "$view/public"
 touch "$view/public/retained"
 if remove_legacy_view site-a; then fail 'nonempty legacy mountpoint cleanup was reported as success'; fi
 pass 'nonempty legacy mountpoint cleanup remains a failure'
+
+rm -f "$view/public/retained"
+rmdir "$view/public"
+mkdir "$view/public"
+mount_inspection_fails=1
+if remove_legacy_view site-a; then fail 'mount inspection failure was treated as an absent Caddy view'; fi
+[[ -d $view/public ]] || fail 'legacy cleanup removed a directory after mount inspection failed'
+mount_inspection_fails=0
+pass 'mount inspection failure blocks legacy directory removal'
 
 mount_remove_fails=1
 if remove_view site-a; then fail 'failed mount removal was reported as successful view cleanup'; fi

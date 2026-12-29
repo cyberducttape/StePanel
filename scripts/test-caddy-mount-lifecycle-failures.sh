@@ -5,6 +5,7 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 sed -n -e '/^start_managed_mount() {/,/^}/p' \
+  -e '/^host_mount_target() {/,/^}/p' \
   -e '/^prepare_managed_mount_policy() {/,/^}/p' \
   -e '/^activate_managed_mount_policy() {/,/^}/p' \
   -e '/^ensure_managed_mount_policy() {/,/^}/p' \
@@ -17,6 +18,7 @@ sed -n -e '/^start_managed_mount() {/,/^}/p' \
 failure=
 flags_active=0
 host_mount_visible=1
+host_mount_inspection_fails=0
 mount_active=0
 calls=()
 
@@ -29,8 +31,8 @@ require_caddy_unit() { calls+=(require-caddy-policy); [[ $failure != require-cad
 unrequire_caddy_unit() { calls+=(unrequire-caddy-policy); [[ $failure != unrequire-caddy-policy ]]; }
 host_findmnt() {
   [[ $1 == -no && $2 == TARGET && $3 == -T ]] || return 97
-  (( host_mount_visible )) || return 1
-  printf '%s\n' "$4"
+  (( host_mount_inspection_fails == 0 )) || { echo 'injected findmnt failure' >&2; return 1; }
+  if (( host_mount_visible )); then printf '/view\n'; else printf '/\n'; fi
 }
 systemctl() {
   calls+=("$*")
@@ -100,6 +102,21 @@ if start_managed_mount /view /home/site; then
   exit 1
 fi
 host_mount_visible=1
+
+failure=
+flags_active=0
+mount_active=0
+host_mount_inspection_fails=1
+calls=()
+if stop_managed_mount /view; then
+  echo 'mount inspection failure was treated as proof that the view was unmounted' >&2
+  exit 1
+fi
+[[ " ${calls[*]} " != *' stop stepanel-test.mount '* ]] || {
+  echo "mount stop continued after topology inspection failed: ${calls[*]}" >&2
+  exit 1
+}
+host_mount_inspection_fails=0
 
 failure=
 flags_active=1
@@ -176,4 +193,4 @@ fi
   exit 1
 }
 
-echo 'PASS: Caddy mount publication, systemd enable/start/reload, and mount visibility failures remain failures'
+echo 'PASS: Caddy mount publication, systemd enable/start/reload, mount visibility, and inspection failures remain failures'
