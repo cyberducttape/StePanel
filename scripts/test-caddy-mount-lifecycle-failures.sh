@@ -119,6 +119,25 @@ done
   exit 1
 }
 
+# Existing mounts from older installs need the same required policy migration
+# even when their host source identity is already correct.
+failure=
+flags_active=1
+calls=()
+ensure_managed_mount_policy /existing-view
+require_index=-1
+reload_policy_index=-1
+for index in "${!calls[@]}"; do
+  case ${calls[$index]} in
+    require-caddy-policy) require_index=$index ;;
+    'reload stepanel-test-nosymfollow.service') reload_policy_index=$index ;;
+  esac
+done
+[[ $require_index -ge 0 && $reload_policy_index -gt $require_index ]] || {
+  echo "existing Caddy view policy was not required before reapplication: ${calls[*]}" >&2
+  exit 1
+}
+
 failure=
 flags_active=1
 mount_active=1
