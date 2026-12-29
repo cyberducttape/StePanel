@@ -28,7 +28,10 @@ STUB
 cat >"$tmp/bin/mount" <<'STUB'
 #!/usr/bin/env bash
 target=$3; name=$(basename "$target")
-[[ ${Q_FAIL_REMOUNT:-} != "$name" ]] || exit 32
+if [[ ${Q_FAIL_REMOUNT:-} == "$name" && ! -e $Q_STATE/failed.remount.$name ]]; then
+  : >"$Q_STATE/failed.remount.$name"
+  exit 32
+fi
 awk -v t="$target" '$2 == t { print $4 }' "$STEPANEL_QUOTA_FSTAB" >"$Q_STATE/opts.$name"
 STUB
 cat >"$tmp/bin/quotacheck" <<'STUB'
