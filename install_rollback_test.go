@@ -159,7 +159,7 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(script)
-	stop := strings.Index(text, "if (( STEPANEL_BROKER_WAS_ACTIVE )); then systemctl stop stepanel-root-broker.service; fi")
+	stop := strings.Index(text, "install_stop_services_quiescent stepanel.service stepanel-worker.service stepanel-root-broker.service")
 	begin := strings.Index(text, `control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"`)
 	start := strings.Index(text, `install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"`)
 	if stop < 0 || begin < 0 || start < 0 || !(stop < begin && begin < start) {
