@@ -133,7 +133,9 @@ func mutate(path string) {
 
 // durableGoSourcePaths limits the contract to repository source. In a Git
 // checkout, untracked scratch files must not change the result of a source
-// audit. Source archives without repository metadata use a filesystem walk.
+// audit. Missing tracked production files fail the audit so a sparse or
+// incomplete checkout cannot silently skip code. Source archives without
+// repository metadata use a filesystem walk.
 func durableGoSourcePaths(root string) ([]string, error) {
 	metadata := filepath.Join(root, ".git")
 	if _, err := os.Lstat(metadata); err == nil {
@@ -299,7 +301,7 @@ func TestDurableGoSourcePathsSupportLinkedWorktreesAndUnusualNames(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	if _, err := runDurableAuditGit(parent, "commit", "-qm", "fixture"); err != nil {
+	if _, err := runDurableAuditGit(parent, "-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-qm", "fixture"); err != nil {
 		t.Fatal(err)
 	}
 	worktree := filepath.Join(t.TempDir(), "linked worktree")
