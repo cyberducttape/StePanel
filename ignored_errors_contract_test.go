@@ -303,14 +303,14 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	if err := os.WriteFile(tracked, []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runDurableAuditGit(root, "add", "tracked.go"); err != nil {
+	if _, err := runDurableAuditGit(root, "add", "-f", "--", "tracked.go"); err != nil {
 		t.Fatal(err)
 	}
 	kept := filepath.Join(root, "kept.go")
 	if err := os.WriteFile(kept, []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runDurableAuditGit(root, "add", "kept.go"); err != nil {
+	if _, err := runDurableAuditGit(root, "add", "-f", "--", "kept.go"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "untracked.go"), []byte("not valid Go"), 0o600); err != nil {
@@ -334,7 +334,7 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	if err := os.Symlink("missing-target.go", dangling); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runDurableAuditGit(root, "add", "--", "dangling.go"); err != nil {
+	if _, err := runDurableAuditGit(root, "add", "-f", "--", "dangling.go"); err != nil {
 		t.Fatal(err)
 	}
 	paths, err = durableGoSourcePaths(root)
@@ -362,7 +362,7 @@ func TestDurableGoSourcePathsRejectSparseProductionSource(t *testing.T) {
 	if err := os.WriteFile(path, []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runDurableAuditGit(root, "add", "production.go"); err != nil {
+	if _, err := runDurableAuditGit(root, "add", "-f", "--", "production.go"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runDurableAuditGit(root, "update-index", "--skip-worktree", "production.go"); err != nil {
@@ -392,6 +392,13 @@ func TestDurableGoSourcePathsSupportLinkedWorktreesAndUnusualNames(t *testing.T)
 	if _, err := runDurableAuditGit(parent, "config", "core.hooksPath", hooks); err != nil {
 		t.Fatal(err)
 	}
+	excludes := filepath.Join(parent, "fixture-excludes")
+	if err := os.WriteFile(excludes, []byte("vendor/\ntestdata/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(parent, "config", "core.excludesFile", excludes); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := runDurableAuditGit(parent, "config", "user.name", "Fixture"); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +413,7 @@ func TestDurableGoSourcePathsSupportLinkedWorktreesAndUnusualNames(t *testing.T)
 		if err := os.WriteFile(path, []byte("package fixture\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runDurableAuditGit(parent, "add", "--", name); err != nil {
+		if _, err := runDurableAuditGit(parent, "add", "-f", "--", name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -513,7 +520,7 @@ func TestDurableAuditGitIgnoresInheritedRepositoryOverridesAndReportsStderr(t *t
 	if err := os.WriteFile(tracked, []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runDurableAuditGit(root, "add", "tracked.go"); err != nil {
+	if _, err := runDurableAuditGit(root, "add", "-f", "--", "tracked.go"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "other.git"))
@@ -582,7 +589,7 @@ func TestDurableGoSourcePathsRejectAncestorRepository(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(child, "parent-only.go"), []byte("package fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runDurableAuditGit(parent, "add", "checkout/parent-only.go"); err != nil {
+	if _, err := runDurableAuditGit(parent, "add", "-f", "--", "checkout/parent-only.go"); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := durableGoSourcePaths(child)
