@@ -171,7 +171,7 @@ func durableAuditGitEnvironment() []string {
 	clean := make([]string, 0, len(env))
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(key, "GIT_") {
+		if strings.HasPrefix(key, "GIT_") || key == "LC_ALL" {
 			continue
 		}
 		clean = append(clean, entry)
@@ -246,6 +246,7 @@ func TestDurableAuditGitIgnoresInheritedRepositoryOverridesAndReportsStderr(t *t
 	t.Setenv("GIT_WORK_TREE", t.TempDir())
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "other.index"))
 	t.Setenv("GIT_NOGLOB_PATHSPECS", "1")
+	t.Setenv("LC_ALL", "fr_FR.UTF-8")
 	paths, err := durableGoSourcePaths(root)
 	if err != nil {
 		t.Fatal(err)
