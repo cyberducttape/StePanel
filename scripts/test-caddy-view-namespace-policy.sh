@@ -29,6 +29,8 @@ inspect_fails=0
 remount_fails=0
 remount_ignored=0
 identity_mismatch=0
+host_mismatch=0
+attach_calls=0
 view_unavailable=0
 namespace_mount_present=0
 attach_fails=0
@@ -43,7 +45,11 @@ stat() {
   local path=${*: -1}
   [[ $1 == -Lc && $2 == '%d:%i' && $3 == -- ]] || return 97
   if [[ $path == "/proc/1/root$view" || $path == "/proc/1/root$source" ]]; then
-    printf '10:20\n'
+    if [[ $path == "/proc/1/root$view" ]] && (( host_mismatch )); then
+      printf '10:21\n'
+    else
+      printf '10:20\n'
+    fi
   elif [[ $path == "$source" ]]; then
     printf '10:20\n'
   elif [[ $path == "$view" ]]; then
@@ -59,6 +65,7 @@ stat() {
 
 attach_caddy_view() {
   [[ $1 == "$$" && $2 == "$source" && $3 == "$view" ]] || return 97
+  attach_calls=$((attach_calls + 1))
   (( attach_fails == 0 )) || return 1
   identity_mismatch=0
   namespace_mount_present=1
@@ -109,6 +116,16 @@ remount_count=0
 verify_caddy_view_visible "$view" "$source" || fail 'an already protected service mount was rejected'
 [[ $remount_count == 0 ]] || fail 'an already protected mount was needlessly remounted'
 pass 'an existing Caddy namespace symlink policy is accepted without mutation'
+
+host_mismatch=1
+attach_calls=0
+if output=$(verify_caddy_view_visible "$view" "$source" 2>&1); then
+  fail 'a host mount that differs from the authoritative source was accepted'
+fi
+[[ $output == *'host Caddy view'* && $attach_calls == 0 ]] ||
+  fail 'a mismatched host mount was not rejected before namespace attachment'
+host_mismatch=0
+pass 'a mismatched authoritative host mount fails closed before namespace attachment'
 
 ns_service_options=rw,relatime
 remount_count=0
