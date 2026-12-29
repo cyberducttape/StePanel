@@ -413,8 +413,15 @@ Measured on 2026-12-06 with two compile jobs and cold build caches, as a
 The peaks are cgroup totals, including reclaimable page cache, so they are an
 upper bound. The one-command bootstrap and `scripts/install-build-preflight.sh`
 therefore require at least **2 GiB of RAM plus swap**, with no tighter cgroup
-memory limit on the session; 2 GiB free in the temporary directory; and 2 GiB
-free for the Go caches in your home directory. A 1 GB VPS can build after
+memory limit on the session; 2 GiB free in the active temporary directory;
+512 MiB free on the checkout filesystem; and 2 GiB across the Go build and
+module cache filesystems. The bootstrap staging directory uses `TMPDIR`; Go's
+temporary compilation files use `GOTMPDIR`, which defaults to `TMPDIR`. Each
+temporary filesystem must have the 2 GiB temporary-space budget. If both paths
+share a filesystem, that budget is counted once. The preflight also reads
+`GOCACHE`, `GOMODCACHE`, `GOPATH`, and `XDG_CACHE_HOME`, so separate `/tmp`,
+checkout, and cache mounts are checked where they will actually be used. A
+1 GB VPS can build after
 adding swap:
 
 ```bash

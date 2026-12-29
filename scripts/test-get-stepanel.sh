@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+unset GOTMPDIR
 
 # Exercises the one-command bootstrap (scripts/get-stepanel.sh) with stub
 # git, sudo, and package managers. It never touches the real host.
@@ -171,14 +172,51 @@ fi
 # check sees rclone and friends as missing.
 base="$tmp/base"
 mkdir -p "$base"
-for tool in bash env grep cut tr mktemp rm cat dirname uname id getent printf sed mkdir chmod; do
+for tool in bash env grep cut tr mktemp rm cat dirname uname id getent printf sed mkdir chmod df awk; do
   resolved=$(command -v "$tool") || continue
   [[ $resolved == /* ]] || continue
   ln -s "$resolved" "$base/$tool"
 done
 
 stubs="$tmp/stubs"
-mkdir -p "$stubs"
+mkdir -p "$stubs" "$tmp/tmp" "$tmp/home" "$tmp/cgroup-open"
+echo max >"$tmp/cgroup-open/memory.max"
+printf '0::/\n' >"$tmp/cgroup-membership"
+real_df=$(command -v df)
+cat >"$stubs/df" <<'DF'
+#!/usr/bin/env bash
+if [[ -z ${STEPANEL_GET_DF_FIXTURE:-} ]]; then exec "$STEPANEL_REAL_DF" "$@"; fi
+path=${@: -1}
+while IFS='|' read -r fixture_path filesystem available device_id; do
+  [[ $path == "$fixture_path" || $path == "$fixture_path/"* ]] || continue
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+  printf '%s 10000000 100 %s 1%% /fixture\n' "$filesystem" "$available"
+  exit 0
+done <"$STEPANEL_GET_DF_FIXTURE"
+exit 1
+DF
+chmod 0755 "$stubs/df"
+real_stat=$(command -v stat)
+cat >"$stubs/stat" <<'STAT'
+#!/usr/bin/env bash
+if [[ ${1:-} != -L || ${2:-} != -c || ${3:-} != %d || -z ${STEPANEL_GET_DF_FIXTURE:-} ]]; then
+  exec "$STEPANEL_REAL_STAT" "$@"
+fi
+path=${@: -1}
+while IFS='|' read -r fixture_path filesystem available device_id; do
+  [[ $path == "$fixture_path" || $path == "$fixture_path/"* ]] || continue
+  printf '%s\n' "${device_id:-$filesystem}"
+  exit 0
+done <"$STEPANEL_GET_DF_FIXTURE"
+exit 1
+STAT
+chmod 0755 "$stubs/stat"
+printf '%s|%s|%s\n%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * 1024 * 1024))" "$tmp/home" homefs "$((10 * 1024 * 1024))" \
+  "$tmp" homefs "$((10 * 1024 * 1024))" >"$tmp/df-default"
+export STEPANEL_GET_DF_FIXTURE="$tmp/df-default" STEPANEL_REAL_DF="$real_df" STEPANEL_REAL_STAT="$real_stat" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-membership" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" \
+  STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-open"
 cat > "$stubs/git" <<'GIT'
 #!/usr/bin/env bash
 printf 'git %s\n' "$*" >> "$GET_TEST_LOG"
@@ -234,7 +272,18 @@ cat > "$stubs/gh" <<'GH'
 #!/usr/bin/env bash
 [[ $1 == attestation && $2 == verify && $3 == --help ]]
 GH
+cat >"$stubs/go" <<'GO'
+#!/usr/bin/env bash
+[[ ${1:-} == env ]] || exit 2
+case ${2:-} in
+  GOCACHE) printf '%s\n' "${STEPANEL_TEST_GO_CACHE:-$HOME/.cache/go-build}" ;;
+  GOPATH) printf '%s\n' "${STEPANEL_TEST_GO_PATH:-$HOME/go}" ;;
+  GOMODCACHE) printf '%s\n' "${STEPANEL_TEST_GO_MODCACHE:-$HOME/go/pkg/mod}" ;;
+  *) exit 2 ;;
+esac
+GO
 chmod 0755 "$stubs/gh"
+chmod 0755 "$stubs/go"
 
 ubuntu="$tmp/os-ubuntu"
 printf 'ID=ubuntu\nID_LIKE=debian\nVERSION_ID="24.04"\n' > "$ubuntu"
@@ -256,16 +305,16 @@ run_get() {
   local log=$1 os=$2
   shift 2
   : > "$log"
-  HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
-    STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
+  HOME="$tmp/home" TMPDIR="$tmp/tmp" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_REAL_DF="$real_df" \
+    STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-open" STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
     bash "$get" --edge "$@"
 }
 run_source_get() {
   local log=$1 os=$2
   shift 2
   : > "$log"
-  HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
-    STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
+  HOME="$tmp/home" TMPDIR="$tmp/tmp" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_REAL_DF="$real_df" \
+    STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-open" STEPANEL_GET_OS_RELEASE="$os" STEPANEL_GET_TTY="$tmp/answers" \
     bash "$get" --source --staging-only "$@"
 }
 mkdir -p "$tmp/home"
@@ -601,7 +650,7 @@ grep -Fq "$command_line -s -- --edge --staging-only" "$get"
 expect_refused() {
   local label=$1 message=$2; shift 2
   local out
-  if out=$(env "$@" HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --edge 2>&1 </dev/null); then
+  if out=$(env HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_REAL_DF="$real_df" STEPANEL_REAL_STAT="$real_stat" TMPDIR="$tmp/tmp" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-open" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" "$@" bash "$get" --edge 2>&1 </dev/null); then
     echo "$label: incompatible server accepted" >&2; exit 1
   fi
   grep -Fq -- "$message" <<<"$out" || { echo "$label: missing '$message' in: $out" >&2; exit 1; }
@@ -615,7 +664,8 @@ expect_refused() {
 expect_source_refused() {
   local label=$1 message=$2; shift 2
   local out
-  if out=$(env "$@" HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null); then
+  : > "$log"
+  if out=$(env HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_REAL_DF="$real_df" STEPANEL_REAL_STAT="$real_stat" TMPDIR="$tmp/tmp" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-open" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" "$@" bash "$get" --source --staging-only 2>&1 </dev/null); then
     echo "$label: incompatible source-build server accepted" >&2; exit 1
   fi
   grep -Fq -- "$message" <<<"$out" || { echo "$label: missing '$message' in: $out" >&2; exit 1; }
@@ -635,8 +685,168 @@ expect_refused panel 'Another hosting control panel is installed (/usr/local/cpa
 rm -rf "$tmp/root/usr/local/cpanel"
 expect_refused filesystem '/home is on a btrfs filesystem' STEPANEL_GET_FSTYPE__home=btrfs
 printf 'MemTotal:        1000000 kB\nSwapTotal:              0 kB\n' > "$tmp/lowmem"
-expect_source_refused memory 'needs at least 2 GiB of RAM plus swap' STEPANEL_GET_MEMINFO="$tmp/lowmem"
-expect_source_refused disk 'needs about 3 GiB free' STEPANEL_GET_FREE_KIB=1000000
+expect_source_refused memory 'source build needs 2097152 KiB of RAM plus swap' STEPANEL_GET_MEMINFO="$tmp/lowmem"
+# Bootstrap and guided build preflight use the same path-specific thresholds.
+# A tiny TMPDIR is rejected before package preparation even with a large HOME.
+printf '%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((1024 * 1024))" "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-low-tmp"
+expect_source_refused temp-space 'temporary build' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-low-tmp" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" \
+  STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
+
+mkdir -p "$tmp/go-tmp"
+printf '%s|%s|%s\n%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * 1024 * 1024))" \
+  "$tmp/go-tmp" gotmpfs "$((1024 * 1024))" \
+  "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-gotmp"
+expect_source_refused gotmp-space 'temporary Go build files' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-gotmp" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" GOTMPDIR="$tmp/go-tmp" \
+  STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
+
+printf '%s|%s|%s\n%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((1024 * 1024))" \
+  "$tmp/go-tmp" gotmpfs "$((3 * 1024 * 1024))" \
+  "$tmp/home" homefs "$((10 * 1024 * 1024))" >"$tmp/df-tmp-staging"
+expect_source_refused tmp-staging-space 'temporary build staging (TMPDIR)' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-tmp-staging" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" GOTMPDIR="$tmp/go-tmp" \
+  STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
+
+# Separate mounts are accepted when each has its own required space, even if
+# HOME is below the former 3 GiB aggregate threshold.
+printf '%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * 1024 * 1024))" "$tmp/home" homefs "$((2600 * 1024))" >"$tmp/df-split"
+: >"$log"
+if ! split_space_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-split" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_REAL_DF="$real_df" \
+  STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open" TMPDIR="$tmp/tmp" HOME="$tmp/home" \
+  PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
+  STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null); then
+  echo "source-build host with split sufficient filesystems did not reach setup: $split_space_out" >&2; exit 1
+fi
+if ! grep -Fq 'Compatible.' <<<"$split_space_out" || grep -Fq 'Prepare this before installing' <<<"$split_space_out"; then
+  echo "split source-build filesystems were misclassified: $split_space_out" >&2; exit 1
+fi
+grep -Fq 'install-guided ' "$log" || { echo 'low-HOME source-build run did not reach the guided installer' >&2; exit 1; }
+
+# An ancestor cgroup cap applies even when the process leaf says unlimited.
+mkdir -p "$tmp/cgroup-parent/leaf"
+echo max >"$tmp/cgroup-parent/leaf/memory.max"
+echo $((1024 * 1024 * 1024)) >"$tmp/cgroup-parent/memory.max"
+printf '0::/leaf\n' >"$tmp/cgroup-v2"
+expect_source_refused cgroup-ancestor 'source build cgroup memory limit' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-v2" STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-parent" \
+  STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-parent/leaf"
+
+# A root membership path with a trailing slash is the same cgroup mount root.
+mkdir -p "$tmp/cgroup-root-empty"
+printf '0::/\n' >"$tmp/cgroup-root-membership"
+root_cgroup_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-root-membership" \
+  STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-root-empty/" \
+  STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-root-empty/" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-default" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_REAL_DF="$real_df" \
+  STEPANEL_REAL_STAT="$real_stat" HOME="$tmp/home" TMPDIR="$tmp/tmp" \
+  PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
+  STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null)
+grep -Fq 'Compatible.' <<<"$root_cgroup_out" || { echo "root cgroup path with trailing slash was rejected: $root_cgroup_out" >&2; exit 1; }
+
+mkdir -p "$tmp/cgroup-v1-root"
+echo 9223372036854771712 >"$tmp/cgroup-v1-root/memory.limit_in_bytes"
+printf '5:memory:/\n' >"$tmp/cgroup-v1-root-membership"
+v1_root_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-v1-root-membership" \
+  STEPANEL_GET_CGROUP_V1_ROOT="$tmp/cgroup-v1-root/" \
+  STEPANEL_GET_CGROUP_V1_DIR="$tmp/cgroup-v1-root/" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-default" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_REAL_DF="$real_df" \
+  STEPANEL_REAL_STAT="$real_stat" HOME="$tmp/home" TMPDIR="$tmp/tmp" \
+  PATH="$stubs:$base" GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" \
+  STEPANEL_GET_TTY="$tmp/answers" bash "$get" --source --staging-only 2>&1 </dev/null)
+grep -Fq 'Compatible.' <<<"$v1_root_out" || { echo "cgroup v1 root path with trailing slash was rejected: $v1_root_out" >&2; exit 1; }
+
+# A missing membership directory is not an unlimited cgroup.
+mkdir -p "$tmp/cgroup-missing-root"
+printf '0::/missing\n' >"$tmp/cgroup-missing-membership"
+expect_source_refused cgroup-missing-directory 'could not inspect cgroup directory' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-missing-membership" \
+  STEPANEL_GET_CGROUP_ROOT="$tmp/cgroup-missing-root" \
+  STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-missing-root/missing"
+
+# A selected cgroup v1 memory controller with a missing leaf limit is not an
+# unlimited host; the bootstrap must report incomplete inspection.
+mkdir -p "$tmp/cgroup-v1-parent/leaf"
+echo 9223372036854771712 >"$tmp/cgroup-v1-parent/memory.limit_in_bytes"
+printf '5:memory:/leaf\n' >"$tmp/cgroup-v1"
+expect_source_refused cgroup-v1-inspection 'could not inspect cgroup memory limit' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-v1" STEPANEL_GET_CGROUP_V1_ROOT="$tmp/cgroup-v1-parent" \
+  STEPANEL_GET_CGROUP_V1_DIR="$tmp/cgroup-v1-parent/leaf"
+
+mkdir -p "$tmp/cgroup-hybrid-v1/leaf"
+echo 9223372036854771712 >"$tmp/cgroup-hybrid-v1/leaf/memory.limit_in_bytes"
+echo $((1024 * 1024 * 1024)) >"$tmp/cgroup-hybrid-v1/memory.limit_in_bytes"
+printf '0::/leaf\n5:memory:/leaf\n' >"$tmp/cgroup-hybrid"
+expect_source_refused cgroup-hybrid-v1 'source build cgroup memory limit' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-hybrid" \
+  STEPANEL_GET_CGROUP_V1_ROOT="$tmp/cgroup-hybrid-v1" \
+  STEPANEL_GET_CGROUP_V1_DIR="$tmp/cgroup-hybrid-v1/leaf"
+
+expect_source_refused cgroup-membership-unreadable 'could not inspect cgroup membership' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/missing-cgroup-membership"
+: >"$tmp/cgroup-membership-empty"
+empty_cgroup_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_CGROUP_FILE="$tmp/cgroup-membership-empty" STEPANEL_GET_DF_FIXTURE="$tmp/df-default" \
+  STEPANEL_GET_BUILD_HOME="$tmp/home" STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" \
+  STEPANEL_REAL_DF="$real_df" HOME="$tmp/home" TMPDIR="$tmp/tmp" PATH="$stubs:$base" \
+  GET_TEST_LOG="$log" STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+  bash "$get" --source --staging-only 2>&1 </dev/null)
+grep -Fq 'Compatible.' <<<"$empty_cgroup_out" || { echo 'readable empty cgroup membership was rejected' >&2; exit 1; }
+
+# A source label shared by bind mounts is split by device identity.
+printf '%s|%s|%s|device-tmp\n%s|%s|%s|device-home\n' \
+  "$tmp/tmp" common-source "$((3 * 1024 * 1024))" \
+  "$tmp/home" common-source "$((3 * 1024 * 1024))" >"$tmp/df-distinct-devices"
+split_devices_out=$(env STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-distinct-devices" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_REAL_DF="$real_df" TMPDIR="$tmp/tmp" \
+  HOME="$tmp/home" PATH="$stubs:$base" GET_TEST_LOG="$log" \
+  STEPANEL_GET_OS_RELEASE="$ubuntu" STEPANEL_GET_TTY="$tmp/answers" \
+  bash "$get" --source --staging-only 2>&1 </dev/null) || {
+  echo "distinct filesystems with a shared source label were combined: $split_devices_out" >&2; exit 1
+}
+
+# Persisted Go cache settings must be inspected even without environment overrides.
+mkdir -p "$tmp/persisted-go-build" "$tmp/home/go/pkg/mod"
+printf '%s|%s|%s\n%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" tmpfs "$((3 * 1024 * 1024))" \
+  "$tmp/home" homefs "$((10 * 1024 * 1024))" \
+  "$tmp/persisted-go-build" cachefs 512 >"$tmp/df-persisted-go"
+expect_source_refused persisted-go-cache 'Go build cache' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-persisted-go" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" STEPANEL_TEST_GO_CACHE="$tmp/persisted-go-build" \
+  STEPANEL_TEST_GO_PATH="$tmp/home/go" STEPANEL_TEST_GO_MODCACHE="$tmp/home/go/pkg/mod"
+
+# Requirements that share a filesystem are added before comparing free space.
+printf '%s|%s|%s\n%s|%s|%s\n' \
+  "$tmp/tmp" shared "$((4 * 1024 * 1024))" "$tmp/home" shared "$((4 * 1024 * 1024))" >"$tmp/df-shared"
+expect_source_refused shared-space 'combined build storage on shared' \
+  STEPANEL_GET_PREBUILT=0 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
+  STEPANEL_GET_DF_FIXTURE="$tmp/df-shared" STEPANEL_GET_BUILD_HOME="$tmp/home" \
+  STEPANEL_GET_BUILD_DIR="$tmp/home/StePanel" TMPDIR="$tmp/tmp" \
+  STEPANEL_REAL_DF="$real_df" STEPANEL_GET_CGROUP_DIR="$tmp/cgroup-open"
 
 # With this commit's verified binaries published nothing is compiled, so a
 # small server is not asked for build memory or build disk space.
@@ -715,5 +925,59 @@ account_usable LK '    (ALL) NOPASSWD: ALL' || { echo 'a passwordless-sudo accou
 # Replacing an existing account's password always needs its own confirmation.
 grep -Fq 'Set a new password for $username now? This replaces its current login password. [y/N]: ' "$ROOT_DIR/scripts/bootstrap-root-user.sh"
 grep -Fq "[[ \$password_status != P && \$password_status != PS ]]" "$ROOT_DIR/scripts/bootstrap-root-user.sh"
+
+# Root handoff must keep the target user's saved Go environment unless the
+# caller explicitly overrides one of those settings for this invocation.
+handoff_bin="$tmp/handoff-bin"
+mkdir -p "$handoff_bin"
+cat >"$handoff_bin/getent" <<'GETENT'
+#!/usr/bin/env bash
+[[ ${1:-} == passwd && ${2:-} == operator ]] || exit 2
+printf 'operator:x:1000:1000::%s/home:/bin/bash\n' "$HANDOFF_ROOT"
+GETENT
+cat >"$handoff_bin/runuser" <<'RUNUSER'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$HANDOFF_ARGS"
+RUNUSER
+cat >"$handoff_bin/git" <<'GIT'
+#!/usr/bin/env bash
+exit 0
+GIT
+chmod 0755 "$handoff_bin/getent" "$handoff_bin/runuser" "$handoff_bin/git"
+sed -n '/^root_handoff() {$/,/^}$/p' "$get" >"$tmp/root-handoff-function.sh"
+cat >>"$tmp/root-handoff-function.sh" <<'HANDOFF'
+step() { :; }
+note() { :; }
+fail() { echo "$*" >&2; return 1; }
+show_bootstrap_plan() { :; }
+confirm_bootstrap_plan() { :; }
+sudo_account_usable() { return 0; }
+need_commands() { :; }
+canonical_repo_url() { :; }
+verify_checkout_identity() { :; }
+checkout_edge_revision() { :; }
+fetch_checkout() { :; }
+offer_quotas() { :; }
+tty=/dev/null
+root_handoff apt https://github.com/cyberducttape/StePanel main operator "$HANDOFF_ROOT/home/StePanel" 1 source '' --dry-run
+HANDOFF
+handoff_root="$tmp/handoff-home"
+mkdir -p "$handoff_root/home"
+env -u GOCACHE -u GOPATH -u GOMODCACHE HOME="$handoff_root/home" HANDOFF_ROOT="$handoff_root" \
+  HANDOFF_ARGS="$tmp/handoff-default.args" PATH="$handoff_bin:$base" \
+  bash "$tmp/root-handoff-function.sh"
+if grep -Eq '^(GOCACHE|GOPATH|GOMODCACHE)=' "$tmp/handoff-default.args"; then
+  echo 'root handoff overrode the target account Go environment with defaults' >&2
+  exit 1
+fi
+grep -Fxq 'GOTOOLCHAIN=local' "$tmp/handoff-default.args" || {
+  echo 'root handoff did not disable toolchain auto-download before the preflight' >&2; exit 1;
+}
+env -u GOCACHE -u GOMODCACHE GOPATH=/mnt/go-data HOME="$handoff_root/home" \
+  HANDOFF_ROOT="$handoff_root" HANDOFF_ARGS="$tmp/handoff-explicit.args" PATH="$handoff_bin:$base" \
+  bash "$tmp/root-handoff-function.sh"
+grep -Fxq 'GOPATH=/mnt/go-data' "$tmp/handoff-explicit.args" || {
+  echo 'root handoff dropped an explicit GOPATH override' >&2; exit 1;
+}
 
 echo 'one-command bootstrap contract passed'
