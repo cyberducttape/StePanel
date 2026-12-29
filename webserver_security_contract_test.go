@@ -391,8 +391,15 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		strings.Contains(source, `/var/www/.stepanel-caddy-home`) {
 		t.Fatal("route provisioning must preserve the running Caddy process and per-site filesystem isolation")
 	}
-	if !strings.Contains(source, `verify_caddy_view_visible "$view_root_path" || exit 1`) {
+	if !strings.Contains(source, `verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1`) {
 		t.Fatal("Caddy must verify the isolated mount through its live process namespace before route publication")
+	}
+	if !strings.Contains(source, `source_namespace_path="/proc/1/root$source"`) ||
+		!strings.Contains(source, `mount --bind "$source_namespace_path" "$view"`) {
+		t.Fatal("Caddy must bind the broker-verified source through the host root when ProtectHome hides it")
+	}
+	if !strings.Contains(source, `detach_caddy_view "$view" "$view" || return 1`) {
+		t.Fatal("Caddy must detach only its verified live namespace view before removing the host mount")
 	}
 	if !strings.Contains(source, `nsenter --target "$pid" --mount -- mount -o remount,bind,nosymfollow "$view"`) ||
 		!strings.Contains(source, `nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS`) {
