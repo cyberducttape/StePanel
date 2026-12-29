@@ -98,6 +98,20 @@ func TestDurableMutationErrorsAreChecked(t *testing.T) {
 func durableGoSourcePaths(root string) ([]string, error) {
 	metadata := filepath.Join(root, ".git")
 	if _, err := os.Lstat(metadata); err == nil {
+		repoRoot, err := runDurableAuditGit(root, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return nil, err
+		}
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			return nil, err
+		}
+		if resolved, resolveErr := filepath.EvalSymlinks(absRoot); resolveErr == nil {
+			absRoot = resolved
+		}
+		if filepath.Clean(strings.TrimSpace(string(repoRoot))) != filepath.Clean(absRoot) {
+			return nil, fmt.Errorf("refusing Git source audit for %s: Git selected ancestor repository %s", absRoot, strings.TrimSpace(string(repoRoot)))
+		}
 		output, err := runDurableAuditGit(root, "ls-files", "-z", "--", "*.go")
 		if err != nil {
 			return nil, err
@@ -162,6 +176,7 @@ func durableAuditGitEnvironment() []string {
 		}
 		clean = append(clean, entry)
 	}
+	clean = append(clean, "LC_ALL=C")
 	return clean
 }
 
@@ -176,6 +191,9 @@ func excludedDurableSourcePath(path string) bool {
 }
 
 func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the tracked-source fixture")
+	}
 	root := t.TempDir()
 	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
 		t.Fatal(err)
@@ -210,6 +228,9 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 }
 
 func TestDurableAuditGitIgnoresInheritedRepositoryOverridesAndReportsStderr(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the repository-isolation fixture")
+	}
 	root := t.TempDir()
 	if _, err := runDurableAuditGit(root, "init", "-q"); err != nil {
 		t.Fatal(err)
@@ -263,6 +284,33 @@ func TestDurableGoSourcePathsWalkSourceArchivesWithoutGit(t *testing.T) {
 	want := filepath.Join(root, "nested", "source.go")
 	if len(paths) != 1 || paths[0] != want {
 		t.Fatalf("source archive paths = %v, want %s", paths, want)
+	}
+}
+
+func TestDurableGoSourcePathsRejectAncestorRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for the ancestor-repository fixture")
+	}
+	parent := t.TempDir()
+	if _, err := runDurableAuditGit(parent, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "checkout")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "missing-gitdir"), filepath.Join(child, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(child, "parent-only.go"), []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(parent, "add", "checkout/parent-only.go"); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := durableGoSourcePaths(child)
+	if err == nil || !strings.Contains(err.Error(), "ancestor repository") {
+		t.Fatalf("ancestor repository was not rejected: paths=%v err=%v", paths, err)
 	}
 }
 
