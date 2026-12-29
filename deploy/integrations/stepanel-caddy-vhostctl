@@ -33,7 +33,7 @@ fi
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 
 verify_caddy_view_visible() {
-  local view=$1 source=$2 pid namespace_path host_identity source_identity service_identity service_options service_mount
+  local view=$1 source=$2 pid current_pid namespace_path host_identity source_identity service_identity service_options service_mount
   pid=$(systemctl show "$service" -p MainPID --value) || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && -d /proc/$pid/root ]] || {
     echo 'Caddy is not running; refusing to publish a route before its view can be verified' >&2
@@ -92,6 +92,11 @@ verify_caddy_view_visible() {
   fi
   [[ ,$service_options, == *,nosymfollow,* ]] || {
     echo "Caddy's mount namespace does not enforce nosymfollow for isolated view $view (options: ${service_options:-unavailable})" >&2
+    return 1
+  }
+  current_pid=$(systemctl show "$service" -p MainPID --value) || return 1
+  [[ $current_pid == "$pid" ]] || {
+    echo 'Caddy restarted while its isolated site view was being verified; retry the route operation' >&2
     return 1
   }
 }
