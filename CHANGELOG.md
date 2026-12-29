@@ -14,6 +14,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   staging-install guidance that the bootstrap cannot honor. Quota inspection
   failures and unrecognized output are reported as incomplete; confirmed
   inactive quota enforcement remains an action item.
+- **Absent scheduled-task timer reconciliation.** When systemd confirms an
+  absent timer is unloaded and inactive, disable reconciliation no longer
+  treats the localized `systemctl is-enabled` missing-unit diagnostic as an
+  operational failure. Active, loaded, foreign, or uninspectable unit states
+  still remain pending for recovery.
 
 ### Added
 
