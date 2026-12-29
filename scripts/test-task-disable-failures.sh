@@ -38,6 +38,9 @@ show_rc=0
 mock_active_state=inactive
 disable_rc=0
 reload_rc=0
+mock_absent_disable_fails=0
+mock_reload_unloads_absent=0
+reload_calls=0
 mock_enabled_state=disabled
 enabled_rc=1
 start_rc=0
@@ -80,8 +83,21 @@ systemctl() {
         printf '%s\n' "$mock_active_state"
       fi
       return "$show_rc" ;;
-    --no-reload) return "$disable_rc" ;;
-    daemon-reload) return "$reload_rc" ;;
+    --no-reload)
+      if (( mock_absent_disable_fails )) && [[ ! -e $task_systemd_unit_dir/stepanel-task-ci-job.timer ]]; then
+        echo 'Failed to disable unit: Unit file stepanel-task-ci-job.timer does not exist.' >&2
+        return 1
+      fi
+      return "$disable_rc" ;;
+    daemon-reload)
+      reload_calls=$((reload_calls + 1))
+      if (( mock_reload_unloads_absent )) && [[ ! -e $task_systemd_unit_dir/stepanel-task-ci-job.timer ]]; then
+        mock_load_state=not-found
+        mock_active_state=inactive
+        mock_fragment_path=''
+        mock_description=''
+      fi
+      return "$reload_rc" ;;
     is-enabled) printf '%s\n' "$mock_enabled_state"; return "$enabled_rc" ;;
     *) echo "unexpected systemctl call: $*" >&2; return 99 ;;
   esac
@@ -164,15 +180,43 @@ mock_active_state=active
 stop_changes_state=1
 mock_enabled_state=disabled
 enabled_rc=1
+mkdir -p "$task_systemd_unit_dir/timers.target.wants"
+ln -s ../stepanel-task-ci-job.timer "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
 stop_calls_before=$stop_calls
+mock_absent_disable_fails=1
+mock_reload_unloads_absent=1
+reloads_before=$reload_calls
 disable_task_timer ci job || fail 'an absent but loaded managed timer did not recover to disabled'
-[[ $stop_calls == $((stop_calls_before + 1)) && ! -e $pending ]] || fail 'a loaded managed timer was not stopped and reconciled'
+[[ $stop_calls == $((stop_calls_before + 1)) && $reload_calls == $((reloads_before + 1)) && ! -e $pending ]] ||
+  fail 'a loaded managed timer was not stopped, unloaded, and reconciled'
+[[ ! -e $task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer &&
+   ! -L $task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer ]] ||
+  fail 'verified stale timer enable link survived recovery'
+mock_absent_disable_fails=0
+mock_reload_unloads_absent=0
 mock_load_state=not-found
 mock_fragment_path=''
 mock_description=''
 mock_active_state=inactive
 stop_changes_state=0
 pass 'an absent but loaded StePanel timer is stopped and disabled before clearing recovery state'
+
+touch "$pending"
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.timer"
+mock_description='StePanel scheduled task timer ci/job'
+mock_active_state=inactive
+ln -s ../stepanel-task-ci-other.timer "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+if disable_task_timer ci job; then fail 'an unexpected enable link target was removed for an absent timer'; fi
+[[ -L $task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer && -f $pending ]] ||
+  fail 'unexpected enable link was not preserved with pending reconciliation'
+rm -f -- "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+mock_load_state=not-found
+mock_fragment_path=''
+mock_description=''
+mock_active_state=inactive
+rm -f -- "$pending"
+pass 'an unexpected enable link for an absent timer is preserved for operator review'
 
 touch "$pending"
 mock_load_state=loaded

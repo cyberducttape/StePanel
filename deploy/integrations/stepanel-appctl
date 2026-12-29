@@ -315,6 +315,7 @@ task_stop_timer_and_service() {
 }
 disable_task_timer() {
   local timer active_state enabled_state rc task_root unit_description snapshot load_state fragment_path
+  local enable_root enable_link enable_target expected_target
   timer="stepanel-task-$1-$2.timer"
   task_root=$(task_state_dir "$1")
   # A missing file does not prove that systemd unloaded the unit: the manager
@@ -345,12 +346,59 @@ disable_task_timer() {
           $fragment_path == "$task_systemd_unit_dir/$timer" &&
           $(task_systemd_property "$snapshot" Description) == "$unit_description" ]]; then
       systemd_lock
-      if ! systemctl --no-reload disable "$timer" || ! systemctl daemon-reload; then
+      # systemd can retain an inactive unit after its unit file has already
+      # disappeared. `systemctl disable` then fails because it cannot load
+      # that file, even though the unit identity was verified above. Remove
+      # only the exact enable links for this timer, then ask systemd to unload
+      # the stale in-memory unit and verify the resulting state.
+      expected_target=$(readlink -m -- "$task_systemd_unit_dir/$timer") || {
         systemd_unlock
-        echo "could not disable the loaded scheduled-task timer $timer" >&2
+        echo "could not resolve the expected unit path for absent timer $timer" >&2
+        return 1
+      }
+      for enable_root in "$task_systemd_unit_dir" /run/systemd/system; do
+        enable_link="$enable_root/timers.target.wants/$timer"
+        [[ -e $enable_link || -L $enable_link ]] || continue
+        [[ -L $enable_link ]] || {
+          systemd_unlock
+          echo "unexpected non-symlink enable entry for absent timer: $enable_link" >&2
+          return 1
+        }
+        enable_target=$(readlink -m -- "$enable_link") || {
+          systemd_unlock
+          echo "could not inspect enable link for absent timer: $enable_link" >&2
+          return 1
+        }
+        [[ $enable_target == "$expected_target" ]] || {
+          systemd_unlock
+          echo "enable link for absent timer points to an unexpected unit; preserving $enable_link" >&2
+          return 1
+        }
+        if ! rm -f -- "$enable_link" || ! sync -- "$(dirname -- "$enable_link")"; then
+          systemd_unlock
+          echo "could not remove the verified enable link for absent timer: $enable_link" >&2
+          return 1
+        fi
+      done
+      if ! systemctl daemon-reload; then
+        systemd_unlock
+        echo "systemd could not reload after removing the verified enable link for absent timer $timer" >&2
         return 1
       fi
       systemd_unlock
+      snapshot=$(systemctl show "$timer" --no-pager \
+        --property=LoadState --property=ActiveState \
+        --property=FragmentPath --property=Description) || {
+          echo "could not verify systemd unloaded absent timer $timer" >&2
+          return 1
+        }
+      load_state=$(task_systemd_property "$snapshot" LoadState)
+      active_state=$(task_systemd_property "$snapshot" ActiveState)
+      if [[ $load_state != not-found || $active_state != inactive ]]; then
+        printf 'absent timer %s remained loaded after systemd reload (LoadState: %s, ActiveState: %s); reconciliation is required\n' \
+          "$timer" "${load_state:-unavailable}" "${active_state:-unavailable}" >&2
+        return 1
+      fi
     elif [[ $load_state != not-found || $active_state != inactive ]]; then
       echo "absent scheduled task timer $timer has an unexpected loaded systemd identity" >&2
       return 1
