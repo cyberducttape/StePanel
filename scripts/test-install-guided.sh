@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# This suite verifies guided-installer control flow. Resource threshold and
+# disk-topology behavior are asserted with deterministic fixtures in
+# test-install-build-preflight.sh, so keep this contract independent of the
+# runner's real /tmp size and cgroup ceiling.
+export STEPANEL_MIN_BUILD_TMP_KIB=1 STEPANEL_MIN_BUILD_REPO_KIB=1 \
+  STEPANEL_MIN_BUILD_CACHE_KIB=1 STEPANEL_MIN_BUILD_MEMORY_KIB=1
+
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
+mkdir -p "$tmp/cgroup-fixture"
+echo max >"$tmp/cgroup-fixture/memory.max"
+printf '0::/\n' >"$tmp/proc-cgroup-fixture"
+export STEPANEL_BUILD_PROC_CGROUP="$tmp/proc-cgroup-fixture" \
+  STEPANEL_BUILD_CGROUP_DIR="$tmp/cgroup-fixture" STEPANEL_BUILD_CGROUP_ROOT="$tmp/cgroup-fixture"
 cleanup() {
   if [[ ${KEEP_GUIDED_TEST_TMP:-0} == 1 ]]; then
     printf 'Preserved guided installer test artifacts in %s\n' "$tmp" >&2
@@ -57,6 +69,15 @@ cat > "$fake_bin/go" <<'SH'
 set -Eeuo pipefail
 if [[ ${1:-} == version ]]; then
   printf 'go version %s linux/amd64\n' "${GO_TEST_VERSION:-go1.26.12}"
+  exit 0
+fi
+if [[ ${1:-} == env ]]; then
+  case ${2:-} in
+    GOCACHE) printf '%s/.cache/go-build\n' "$HOME" ;;
+    GOPATH) printf '%s/go\n' "$HOME" ;;
+    GOMODCACHE) printf '%s/go/pkg/mod\n' "$HOME" ;;
+    *) exit 2 ;;
+  esac
   exit 0
 fi
 if [[ ${VERIFY_RECOVERED_SET:-0} == 1 && " $* " == *' build '* ]]; then
