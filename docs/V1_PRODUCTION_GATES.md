@@ -14,22 +14,34 @@ historical and must not be treated as current approval.
 Production is **NO-GO**. The [P0 table](#p0--required-before-10) is the
 record of each gate's status and remaining work.
 
-As of 2026-12-29, `main` is `bdd533fd` (PR #198). PR #190 merged crash-safe
-scheduled-task publication and verified timer disable/recovery; PR #191 merged
-the shared Apache lifecycle fix; PR #195 merged runtime activation
-reconciliation; and PR #198 fixed installer preflight ordering. PRs #199 and
-#200 are open with auto-merge enabled; their current required checks are
-queued. PR #201 adds capacity phase-latency reporting and is also waiting on
-required checks.
+As of 2026-12-29 02:30 UTC, `main` is `2f70d86a` (PR #199). PR #190 merged
+crash-safe scheduled-task publication and verified timer disable/recovery;
+PR #191 merged the shared Apache lifecycle fix; PR #195 merged runtime
+activation reconciliation; PR #198 fixed installer preflight ordering; and
+PR #199 fixed Python rollback recovery after systemd's start limit, passing
+required CI, sharded race, UI, analysis, and CodeQL checks. PR #200
+(`9e203ad9`) and PR #201 (`2168ffcc`) are open with auto-merge enabled and
+required checks pending. PR #201 adds per-route phase-latency reporting; its
+47 local capacity-profile tests pass.
 
 The six-host install, N-1 upgrade, ext4, XFS, and current Apache capacity
-runs dispatched for this stabilization pass have not completed. The three
-host-based runs currently in progress are the ext4 quota smoke, XFS quota
-smoke, and KVM capacity profile; the install and N-1 runs are queued. The
-500-site Caddy result on older product-equivalent source `3c0ec4c7` remains
-2,002 active routes in 7,021.6 seconds (0.29 routes/second), a confirmed
-provisioning scalability concern. Apache's clean MainPID exit under load also
-remains unexplained; see the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
+runs dispatched for this stabilization pass have not completed. Recent ext4
+quota [52424360199](https://github.com/cyberducttape/StePanel/actions/runs/52424360199),
+XFS quota [52424363568](https://github.com/cyberducttape/StePanel/actions/runs/52424363568),
+and Apache capacity [52424349962](https://github.com/cyberducttape/StePanel/actions/runs/52424349962)
+install phases all failed before service activation because the installed
+`stepanel-appctl task-pending-list` reported `invalid site`. The helper source
+at those run SHAs accepts that site-less action, leaving a helper/version
+handoff issue with root cause unconfirmed. PR #200 now compares the installed
+helper's SHA-256 with the exact installer candidate before executing it and
+reports both hashes on mismatch. The local preflight contract passes; hosted
+validation and the current-source host run remain pending. These failures are
+not evidence of an ext4 or XFS quota defect.
+
+The 500-site Caddy result on older product-equivalent source `3c0ec4c7`
+remains 2,002 active routes in 7,021.6 seconds (0.29 routes/second), a
+confirmed provisioning scalability concern. Apache's clean MainPID exit under
+load also remains unexplained; see the [reload failure analysis](./lab-results/2026-12-28-capacity-large-apache-52313906070.md)
 and [clean-exit report](./lab-results/2026-12-26-capacity-large-apache-52013737607.md).
 
 **Apache reload follow-up (2026-12-29):** A deterministic PR #200 branch test
@@ -39,9 +51,11 @@ unchanged systemd process through the effective `RestartUSec` interval plus
 polling headroom, and refuses success if the managed clean-exit restart policy
 is missing. The delayed-exit-at-probe-8 and rollback contracts pass locally.
 This adds one 200 ms liveness observation under StePanel's current one-second
-Apache restart policy. PR #200's hosted checks and exact-source Apache capacity
-run remain pending; this does not identify why Apache exits during repeated
-graceful reloads.
+Apache restart policy. The follow-up also shares the lifecycle implementation
+with manual Apache reload and requires installed-helper candidate identity
+before scheduled-task inventory. PR #200's hosted checks and exact-source
+Apache capacity run remain pending; this does not identify why Apache exits
+during repeated graceful reloads.
 
 Exact-source installed-host evidence on `1d068d2e` remains incomplete. The
 six-host install [52379536054](https://github.com/cyberducttape/StePanel/actions/runs/52379536054)
