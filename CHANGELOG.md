@@ -202,6 +202,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The bootstrap doctor now checks only the package manager for the detected
+  distribution. Debian 12 reports apt availability while retaining its
+  experimental support status; hermetic distribution fixtures cover human and
+  JSON readiness output without invoking package managers or network tools.
 - Audit verification and event reads now hold the same cross-process lock as
   appends, so they validate a stable chain and do not race the panel or worker.
   Checkpoint creation uses the already-locked verifier to avoid nested locking.
