@@ -88,9 +88,11 @@ transaction. It treats systemd `activating` and other transitional live
 states as running, drains the panel and worker, then stops and verifies the
 panel, worker, and root broker have no live process before copying the
 database file set (database, `-wal`, `-shm`) into the install transaction.
-On a clean first install, a successful `LoadState=not-found` check means the
-unit is absent and needs no stop request; systemd query errors and unexpected
-load states still abort the snapshot.
+`LoadState=not-found` alone does not prove that no runtime process remains.
+For an absent unit, the installer also verifies `ActiveState` and `MainPID`;
+it stops a live orphaned service and will not snapshot until the service is
+inactive or failed with PID 0. Query failures and ambiguous states abort the
+snapshot.
 If a stop or state check fails, the transaction does not take a SQLite file
 snapshot. This needs no StePanel binary and runs no migration. If the candidate then fails its
 post-install health check, the installer stops it, moves the candidate's
