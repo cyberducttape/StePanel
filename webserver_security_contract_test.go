@@ -394,7 +394,7 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	if !strings.Contains(source, `verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1`) {
 		t.Fatal("Caddy must verify the isolated mount through its live process namespace before route publication")
 	}
-	if !strings.Contains(source, `attach_caddy_view "$pid" "$source" "$view"`) ||
+	if !strings.Contains(source, `attach_caddy_view "$pid" "$start_time" "$source" "$view"`) ||
 		!strings.Contains(source, `/usr/local/sbin/stepanel-root caddy-view-attach`) {
 		t.Fatal("Caddy must attach a verified source with the root broker's mount namespace helper")
 	}
