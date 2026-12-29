@@ -121,7 +121,7 @@ main() {
     ((${#bootstrap_menu_args[@]})) || return 0
     set -- "${bootstrap_menu_args[@]}"
   fi
-  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0 doctor_json=0
+  local mode=install channel=stable channel_selected=0 dir='' dir_set=0 edge_commit='' edge_pending=0 doctor_json=0 caddy_cache_option=''
   local mode_selected=0
   local -a passthrough=()
 
@@ -150,7 +150,17 @@ main() {
         dir=$2; dir_set=1; shift
         ;;
       --dir=*) dir=${1#--dir=}; [[ -n $dir ]] || usage_error; dir_set=1 ;;
-      --dry-run|--take-over-host|--caddy-cache|--no-caddy-cache|--staging-only) passthrough+=("$1") ;;
+      --caddy-cache)
+        [[ $caddy_cache_option != 0 ]] || usage_error '--caddy-cache and --no-caddy-cache cannot be combined'
+        caddy_cache_option=1
+        passthrough+=("$1")
+        ;;
+      --no-caddy-cache)
+        [[ $caddy_cache_option != 1 ]] || usage_error '--caddy-cache and --no-caddy-cache cannot be combined'
+        caddy_cache_option=0
+        passthrough+=("$1")
+        ;;
+      --dry-run|--take-over-host|--staging-only) passthrough+=("$1") ;;
       -h|--help) usage; return 0 ;;
       *) usage_error ;;
     esac
@@ -242,6 +252,10 @@ main() {
     fi
   elif [[ $channel == source ]]; then
     export STEPANEL_BUILD_FROM_SOURCE=1
+  fi
+
+  if [[ $channel == edge && $edge_pending == 1 && $dry_run == 1 ]]; then
+    fail 'An Edge dry-run needs curl to resolve the tested commit. Install curl yourself and retry, or use a valid STEPANEL_GET_PINNED_COMMIT from a verified Edge bootstrap; the dry-run will not install dependencies or choose mutable main.'
   fi
 
   # Read-only: refuse a host StePanel cannot run on before installing a
@@ -589,6 +603,7 @@ doctor_json_escape() {
 }
 
 usage_error() {
+  [[ $# == 0 ]] || printf '%s\n' "$*" >&2
   usage >&2
   exit 64
 }
@@ -738,12 +753,16 @@ check_host_compatibility() {
   # commit's verified binaries are published, nothing is compiled here; if
   # they turn out to be unusable later, the guided installer repeats the
   # build checks before downloading a compiler.
-  if prebuilt_bundle_published "$repo_url" "$branch" "$arch" "$expected_commit"; then
+  if [[ -n $expected_commit || $edge_pending == 1 ]]; then
+    # Edge is binary-only. A resolved commit came from the publication
+    # manifest/artifact check or a verified bootstrap pin; a deferred commit
+    # is resolved after the operator confirms and curl is installed. Neither
+    # state may turn into a source-build resource prerequisite.
+    prebuilt=1
+    note 'Edge is binary-only; source-build memory and disk requirements do not apply.'
+  elif prebuilt_bundle_published "$repo_url" "$branch" "$arch"; then
     prebuilt=1
     note 'Pre-built binaries are published for this version, so nothing is compiled on this server.'
-  elif [[ $edge_pending == 1 && -z $expected_commit ]]; then
-    prebuilt=1
-    note 'Edge binary and resource checks will finish after the confirmed bootstrap tools are installed; source compilation is not planned.'
   fi
 
   while IFS=': ' read -r key value _; do
