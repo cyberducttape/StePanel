@@ -40,6 +40,11 @@ const bestEffortMarker = "best-effort:"
 // already-failing path must say why with a "// best-effort: <reason>" comment
 // on the same or the preceding line, so every exception is reviewable.
 func TestDurableMutationErrorsAreChecked(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		if _, metadataErr := os.Lstat(".git"); metadataErr == nil {
+			t.Skip("git is required to audit tracked Go sources in this checkout")
+		}
+	}
 	paths, err := durableGoSourcePaths(".")
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +176,7 @@ func durableGoSourcePaths(root string) ([]string, error) {
 				continue
 			}
 			fullPath := filepath.Join(root, filepath.FromSlash(path))
-			if _, statErr := os.Stat(fullPath); os.IsNotExist(statErr) {
+			if _, statErr := os.Lstat(fullPath); os.IsNotExist(statErr) {
 				if tag == 'S' {
 					return nil, fmt.Errorf("tracked production Go source is omitted by sparse checkout: %s", fullPath)
 				}
@@ -214,7 +219,7 @@ func durableGoSourcePaths(root string) ([]string, error) {
 func runDurableAuditGit(root string, args ...string) ([]byte, error) {
 	cleanArgs := append([]string{"-C", root}, args...)
 	command := exec.Command("git", cleanArgs...)
-	command.Env = durableAuditGitEnvironment()
+	command.Env = durableAuditGitEnvironment(root)
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	output, err := command.Output()
@@ -224,7 +229,7 @@ func runDurableAuditGit(root string, args ...string) ([]byte, error) {
 	return output, nil
 }
 
-func durableAuditGitEnvironment() []string {
+func durableAuditGitEnvironment(root string) []string {
 	env := os.Environ()
 	clean := make([]string, 0, len(env))
 	for _, entry := range env {
@@ -234,8 +239,43 @@ func durableAuditGitEnvironment() []string {
 		}
 		clean = append(clean, entry)
 	}
+	absRoot, err := filepath.Abs(root)
+	if err == nil {
+		if resolved, resolveErr := filepath.EvalSymlinks(absRoot); resolveErr == nil {
+			absRoot = resolved
+		}
+		clean = append(clean,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=safe.directory",
+			"GIT_CONFIG_VALUE_0="+absRoot,
+		)
+	}
 	clean = append(clean, "LC_ALL=C")
 	return clean
+}
+
+func TestDurableAuditGitEnvironmentAddsOnlyCheckoutSafeDirectory(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "safe checkout")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.worktree")
+	t.Setenv("GIT_CONFIG_VALUE_0", "/tmp/foreign")
+	env := durableAuditGitEnvironment(root)
+	want := "GIT_CONFIG_VALUE_0=" + root
+	seen := map[string]bool{}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "GIT_CONFIG_") {
+			seen[entry] = true
+		}
+	}
+	if !seen["GIT_CONFIG_COUNT=1"] || !seen["GIT_CONFIG_KEY_0=safe.directory"] || !seen[want] {
+		t.Fatalf("safe-directory Git config missing: %v", env)
+	}
+	if seen["GIT_CONFIG_KEY_1=core.worktree"] {
+		t.Fatalf("inherited repository-selection config was retained: %v", env)
+	}
 }
 
 func excludedDurableSourcePath(path string) bool {
@@ -290,6 +330,24 @@ func TestDurableGoSourcePathsIgnoreUntrackedGoFiles(t *testing.T) {
 	if err != nil || len(paths) != 1 || paths[0] != kept {
 		t.Fatalf("unstaged deleted source should be excluded: paths=%v err=%v", paths, err)
 	}
+	dangling := filepath.Join(root, "dangling.go")
+	if err := os.Symlink("missing-target.go", dangling); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(root, "add", "--", "dangling.go"); err != nil {
+		t.Fatal(err)
+	}
+	paths, err = durableGoSourcePaths(root)
+	if err != nil || len(paths) != 2 || !(paths[0] == dangling || paths[1] == dangling) {
+		t.Fatalf("dangling tracked source was skipped instead of being audited: paths=%v err=%v", paths, err)
+	}
+	for _, path := range paths {
+		if path == dangling {
+			if _, err := os.ReadFile(path); !os.IsNotExist(err) {
+				t.Fatalf("dangling tracked source read error = %v, want not-exist", err)
+			}
+		}
+	}
 }
 
 func TestDurableGoSourcePathsRejectSparseProductionSource(t *testing.T) {
@@ -325,6 +383,13 @@ func TestDurableGoSourcePathsSupportLinkedWorktreesAndUnusualNames(t *testing.T)
 	}
 	parent := t.TempDir()
 	if _, err := runDurableAuditGit(parent, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	hooks := filepath.Join(parent, "empty-hooks")
+	if err := os.Mkdir(hooks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDurableAuditGit(parent, "config", "core.hooksPath", hooks); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runDurableAuditGit(parent, "config", "user.name", "Fixture"); err != nil {
