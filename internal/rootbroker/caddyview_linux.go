@@ -76,6 +76,13 @@ func AttachCaddySiteView(pid int, source, target string) (resultErr error) {
 		}
 		runtime.UnlockOSThread()
 	}()
+	// Go's runtime threads share CLONE_FS state. Linux rejects joining a
+	// different mount namespace while filesystem state is shared, reporting
+	// EINVAL. Detach this locked OS thread's fs_struct before setns; all path
+	// operations below are absolute, and the thread is restored before reuse.
+	if err := unix.Unshare(unix.CLONE_FS); err != nil {
+		return fmt.Errorf("isolate broker filesystem state before entering Caddy mount namespace: %w", err)
+	}
 	if err := unix.Setns(namespaceFD, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter Caddy mount namespace: %w", err)
 	}
