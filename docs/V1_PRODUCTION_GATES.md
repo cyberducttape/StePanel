@@ -31,9 +31,17 @@ correct retryable 503, and successful rollback of the prior route and service.
 The collected evidence does not explain why Apache exited. The failure and
 limitations are recorded in
 [`2026-12-29-apache-capacity-clean-exit-3581144440.md`](./lab-results/2026-12-29-apache-capacity-clean-exit-3581144440.md).
-The exact-source install, N-1, quota, and current Caddy/Apache capacity runs
-remain pending; this failed older-source capacity run is not a result for the
-current PR head.
+On PR #202's product-code source `06729bed`, the six-host install
+[52517656820](https://github.com/cyberducttape/StePanel/actions/runs/52517656820)
+is pending, N-1 [52517661712](https://github.com/cyberducttape/StePanel/actions/runs/52517661712)
+is in progress, and the ext4/XFS quota and Apache/Caddy capacity runs
+([52517680479](https://github.com/cyberducttape/StePanel/actions/runs/52517680479),
+[52517675870](https://github.com/cyberducttape/StePanel/actions/runs/52517675870),
+[52517666353](https://github.com/cyberducttape/StePanel/actions/runs/52517666353),
+[52517670560](https://github.com/cyberducttape/StePanel/actions/runs/52517670560))
+are pending. The latest PR commits add failure diagnostics and deterministic
+coverage, so installed-host evidence for those exact commits is still needed.
+The failed older-source profile is not a result for the current PR head.
 
 The current-source six-host install [52441066837](https://github.com/cyberducttape/StePanel/actions/runs/52441066837),
 N-1 upgrade/rollback [52441070458](https://github.com/cyberducttape/StePanel/actions/runs/52441070458),
