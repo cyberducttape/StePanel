@@ -57,8 +57,11 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`Where=%s`,
 		`Options=bind`,
 		`ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s`,
-		`WantedBy=multi-user.target caddy.service`,
-		`remove_legacy_caddy_required_by`,
+		`[Install]\nWantedBy=multi-user.target\n`,
+		`systemctl add-requires caddy.service "$unit"`,
+		`caddy.service.requires`,
+		`prepare_managed_mount_policy`,
+		`ensure_managed_mount_policy`,
 		`verify_caddy_view_visible`,
 		`NoNewPrivileges=yes`,
 		`CapabilityBoundingSet=CAP_SYS_ADMIN`,
@@ -405,9 +408,10 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		!strings.Contains(source, `nsenter --target "$pid" --mount -- findmnt --mountpoint "$view" -no OPTIONS`) {
 		t.Fatal("Caddy must apply and verify nosymfollow inside the live service mount namespace")
 	}
-	if !strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
-		strings.Contains(source, `RequiredBy=caddy.service`) {
-		t.Fatal("per-site mount policy units must not create a Caddy lifecycle dependency")
+	if strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
+		!strings.Contains(source, `systemctl add-requires caddy.service "$unit"`) ||
+		!strings.Contains(source, `unrequire_caddy_unit "$flags_unit"`) {
+		t.Fatal("Caddy must require each view policy and remove that dependency before per-site cleanup")
 	}
 	if !strings.Contains(deletion[removeView:], `mv -f "$backup" "$path"`) ||
 		!strings.Contains(deletion[removeView:], `ensure_view "$site" "$site_home"`) {
@@ -424,10 +428,23 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 	}
 	cleanup := source[cleanupStart : cleanupStart+cleanupEnd]
 	disable := strings.Index(cleanup, `systemctl disable "$flags_unit"`)
-	reload := strings.Index(cleanup, "reload_mount_units")
 	stop := strings.Index(cleanup, `stop_managed_mount "$target"`)
-	if disable < 0 || reload < 0 || stop < 0 || disable > reload || reload > stop {
-		t.Fatal("Caddy must remove and reload the RequiredBy edge before stopping its policy unit")
+	unrequire := strings.Index(cleanup, `unrequire_caddy_unit "$flags_unit"`)
+	reloadBeforeDisable := -1
+	reloadAfterDisable := -1
+	if unrequire >= 0 {
+		if relative := strings.Index(cleanup[unrequire:], "reload_mount_units"); relative >= 0 {
+			reloadBeforeDisable = unrequire + relative
+		}
+	}
+	if disable >= 0 {
+		if relative := strings.Index(cleanup[disable:], "reload_mount_units"); relative >= 0 {
+			reloadAfterDisable = disable + relative
+		}
+	}
+	if disable < 0 || reloadBeforeDisable < 0 || reloadAfterDisable < 0 || stop < 0 || unrequire < 0 ||
+		unrequire > reloadBeforeDisable || reloadBeforeDisable > disable || disable > reloadAfterDisable || reloadAfterDisable > stop {
+		t.Fatal("Caddy must remove and reload the required policy edge before stopping its policy unit")
 	}
 }
 
