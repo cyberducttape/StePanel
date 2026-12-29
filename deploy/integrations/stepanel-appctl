@@ -931,6 +931,16 @@ reset_failed_python_unit() {
   return 1
 }
 
+# A failed candidate can consume systemd's start limit. Before restarting a
+# previously active generation during rollback, clear only that failed state;
+# otherwise the restored unit may be rejected with start-limit-hit even after
+# its original unit file and virtualenv have been put back.
+restart_restored_python_unit() {
+  local unit=$1
+  reset_failed_python_unit "$unit" || return 1
+  systemctl restart "$unit"
+}
+
 diagnose_python_start_failure() {
   local unit=$1 port=$2
   echo "Python application failed to start on port $port in $unit; inspecting the failed generation before rollback." >&2
@@ -1375,7 +1385,7 @@ EOF
         if [[ ! $previous_port =~ ^[0-9]{1,5}$ ]]; then
           echo "the previous Python unit for $unit has no verifiable listening port" >&2
           rollback_failed=1
-        elif ! systemctl restart "$unit"; then
+        elif ! restart_restored_python_unit "$unit"; then
           rollback_failed=1
         elif ! wait_python_listener "$unit" "$previous_port"; then
           rollback_failed=1
