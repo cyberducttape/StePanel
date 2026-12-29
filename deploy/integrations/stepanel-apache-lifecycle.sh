@@ -26,14 +26,18 @@ apache_lifecycle_reload_ack_prepare() {
   apache_lifecycle_ack_size=''
   apache_lifecycle_ack_cursor=''
 
-  if command -v apachectl >/dev/null 2>&1; then
-    output=$(apachectl -t -D DUMP_RUN_CFG 2>&1) || output=''
-  elif command -v httpd >/dev/null 2>&1; then
-    output=$(httpd -t -D DUMP_RUN_CFG 2>&1) || output=''
+  if [[ ${apache_lifecycle_config_dump_valid:-0} == 1 ]]; then
+    error_log=${apache_lifecycle_main_error_log:-}
   else
-    output=''
+    if command -v apachectl >/dev/null 2>&1; then
+      output=$(apachectl -t -D DUMP_RUN_CFG 2>&1) || output=''
+    elif command -v httpd >/dev/null 2>&1; then
+      output=$(httpd -t -D DUMP_RUN_CFG 2>&1) || output=''
+    else
+      output=''
+    fi
+    error_log=$(apache_lifecycle_error_log_from_dump "$output")
   fi
-  error_log=$(sed -n 's/^[[:space:]]*Main ErrorLog: "\([^"|]*\)".*/\1/p' <<< "$output" | head -n 1)
   if [[ $error_log == /* && -f $error_log && ! -L $error_log && -r $error_log ]]; then
     metadata=$(stat -c '%d %i %s' -- "$error_log") || return 1
     read -r apache_lifecycle_ack_dev apache_lifecycle_ack_inode apache_lifecycle_ack_size <<< "$metadata"
@@ -76,6 +80,10 @@ apache_lifecycle_reload_ack_seen() {
     fi
   fi
   return 1
+}
+
+apache_lifecycle_error_log_from_dump() {
+  sed -n 's/^[[:space:]]*Main ErrorLog: "\([^"|]*\)".*/\1/p' <<< "$1" | head -n 1
 }
 
 apache_lifecycle_wait_reload_ack() {
@@ -201,10 +209,21 @@ apache_lifecycle_restore_file() {
 
 apache_lifecycle_config_test() {
   local output
+  apache_lifecycle_config_dump_valid=0
   if command -v apachectl >/dev/null 2>&1; then
-    if output=$(apachectl -t 2>&1); then printf '%s\n' "$output"; return 0; fi
+    if output=$(apachectl -t -D DUMP_RUN_CFG 2>&1); then
+      apache_lifecycle_config_dump_valid=1
+      apache_lifecycle_main_error_log=$(apache_lifecycle_error_log_from_dump "$output")
+      printf '%s\n' "$output"
+      return 0
+    fi
   elif command -v httpd >/dev/null 2>&1; then
-    if output=$(httpd -t 2>&1); then printf '%s\n' "$output"; return 0; fi
+    if output=$(httpd -t -D DUMP_RUN_CFG 2>&1); then
+      apache_lifecycle_config_dump_valid=1
+      apache_lifecycle_main_error_log=$(apache_lifecycle_error_log_from_dump "$output")
+      printf '%s\n' "$output"
+      return 0
+    fi
   else
     echo 'neither apachectl nor httpd is available' >&2
     return 1
