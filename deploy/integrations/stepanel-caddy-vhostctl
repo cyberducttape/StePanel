@@ -588,7 +588,7 @@ restore_caddy_route_after_failed_apply() {
     echo "previous Caddy route was restored on disk, but Caddy could not reload it; the current view was preserved and reconciliation is required for $site" >&2
     return 1
   fi
-  if (( ! view_was_mounted )) && ! remove_view "$site"; then
+  if (( ! existed && ! view_was_mounted )) && ! remove_view "$site"; then
     echo "previous Caddy route and live configuration were restored, but the newly-created view could not be removed for $site" >&2
     return 1
   fi

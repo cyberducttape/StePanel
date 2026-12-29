@@ -59,6 +59,17 @@ restore_caddy_route_after_failed_apply existing "$route" "$backup" 1 1 || fail '
 pass 'existing route is restored before Caddy reload and keeps its view'
 
 reset_case
+site_root="$work/existing-route-unmounted-view"
+mkdir -p "$site_root"
+route="$site_root/route.caddy"
+backup="$site_root/backup"
+printf 'candidate route\n' > "$route"
+printf 'previous route\n' > "$backup"
+restore_caddy_route_after_failed_apply existing-site "$route" "$backup" 1 0 || fail 'existing route with a newly established view rollback failed'
+[[ ${events[*]} == 'validate reload' && $view_removed == 0 ]] || fail "existing route lost its newly established view: ${events[*]}"
+pass 'existing route retains a newly established view during rollback'
+
+reset_case
 site_root="$work/new-route"
 mkdir -p "$site_root"
 route="$site_root/route.caddy"
