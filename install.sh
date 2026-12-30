@@ -1716,7 +1716,7 @@ EOF
   fi
   echo 'Migrating historical StePanel Caddy site routes before service restart.'
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
-  stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile || exit 1
+  stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py" || exit 1
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
   caddy_protect_home=$(systemctl show caddy.service -p ProtectHome --value) || {

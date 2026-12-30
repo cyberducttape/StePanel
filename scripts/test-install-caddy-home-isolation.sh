@@ -18,23 +18,34 @@ export PATH="$work/bin:$PATH"
 . "$root/deploy/lib/install-caddy-home-isolation.sh"
 config="$work/Caddyfile"
 : > "$config"
+checker="$root/deploy/lib/caddy-home-isolation-check.py"
 
 export MOCK_CADDY_OUTPUT='{"apps":{"http":{"servers":{}}}}'
-stepanel_caddy_home_isolation_preflight "$config"
+stepanel_caddy_home_isolation_preflight "$config" "$checker"
 
 export MOCK_CADDY_OUTPUT='{"handler":"file_server","root":"/home/customer/public_html"}'
-if stepanel_caddy_home_isolation_preflight "$config" >"$work/out" 2>&1; then
+if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
   echo 'Caddy home route was not rejected before ProtectHome migration' >&2
   exit 1
 fi
-grep -Fq 'contains a path under /home' "$work/out"
+grep -Fq '/home/customer/public_html' "$work/out"
 
 export MOCK_CADDY_OUTPUT='{"handler":"file_server","root":"/homepage/site"}'
-stepanel_caddy_home_isolation_preflight "$config"
+stepanel_caddy_home_isolation_preflight "$config" "$checker"
+
+export MOCK_CADDY_OUTPUT='{"handler":"reverse_proxy","transport":{"protocol":"fastcgi","root":"/var/www/views/site/public_html","env":{"SCRIPT_FILENAME":"/home/customer/public_html/{http.matchers.file.relative}","DOCUMENT_ROOT":"/home/customer/public_html"}}}'
+stepanel_caddy_home_isolation_preflight "$config" "$checker"
+
+export MOCK_CADDY_OUTPUT='{"handler":"reverse_proxy","upstreams":[{"dial":"unix//home/customer/.stepanel/app.sock"}]}'
+if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
+  echo 'Caddy Unix socket under /home was not rejected before ProtectHome migration' >&2
+  exit 1
+fi
+grep -Fq 'unix//home/customer/.stepanel/app.sock' "$work/out"
 
 export MOCK_CADDY_OUTPUT='parse failed'
 export MOCK_CADDY_STATUS=1
-if stepanel_caddy_home_isolation_preflight "$config" >"$work/out" 2>&1; then
+if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
   echo 'Caddy adaptation failure was not rejected before ProtectHome migration' >&2
   exit 1
 fi

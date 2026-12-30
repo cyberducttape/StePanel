@@ -51,7 +51,7 @@ func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
 	if !strings.Contains(source, `. "$ROOT_DIR/deploy/lib/install-caddy-home-isolation.sh"`) {
 		t.Fatal("installer must load the Caddy home-isolation compatibility preflight")
 	}
-	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile`)
+	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py"`)
 	loadedPolicy, daemonReload, restart := -1, -1, -1
 	if preflight >= 0 {
 		remainder := source[preflight:]
