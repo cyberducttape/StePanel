@@ -35,6 +35,27 @@ fi
 view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 host_namespace_path() { printf '/proc/1/root%s\n' "$1"; }
 
+# The route marker is added with Caddy's deferred response-header operation so
+# an upstream application cannot spoof it. Refuse ambiguous output rather than
+# trusting whichever duplicate happened to appear last.
+caddy_response_route_domain() {
+  local response=$1
+  awk '
+    BEGIN { count = 0 }
+    tolower($1) == "x-stepanel-route-domain:" {
+      value = $2
+      for (i = 3; i <= NF; i++) value = value " " $i
+      sub(/\r$/, "", value)
+      value = tolower(value)
+      count++
+    }
+    END {
+      if (count != 1) exit 1
+      print value
+    }
+  ' <<< "$response"
+}
+
 attach_caddy_view() {
   /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3" "$4"
 }
@@ -1215,7 +1236,7 @@ if [[ $action == apply-batch ]]; then
         exit 1
       }
     status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
-    route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); value=tolower($2) } END { print value }' <<< "$response")
+    route_domain=$(caddy_response_route_domain "$response") || route_domain=''
     if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
       echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
       rollback_caddy_batch
@@ -1297,7 +1318,7 @@ case "$action" in
     if [[ $action == apply-auth ]]; then [[ $auth_user =~ ^[A-Za-z0-9._-]{1,64}$ && $auth_hash =~ $bcrypt_pattern ]] || { echo 'invalid Basic Auth credentials' >&2; exit 1; }; fi
     if [[ $action == apply-staged && ${STEPANEL_CADDY_BATCH_STAGE:-0} != 1 ]]; then echo 'staged route application is restricted to an active batch helper' >&2; exit 1; fi
     {
-      printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n\troot * %s\n\tencode zstd gzip\n\theader X-StePanel-Route-Domain "%s"\n' "$domain" "$document_root" "$domain"
+      printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n\troot * %s\n\tencode zstd gzip\n\theader >X-StePanel-Route-Domain "%s"\n' "$domain" "$document_root" "$domain"
       if [[ ! -e /etc/caddy/stepanel-cache-disabled ]]; then
         write_static_cache_block
       fi

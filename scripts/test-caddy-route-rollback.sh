@@ -10,9 +10,31 @@ sed -n '/^restore_caddy_route_after_failed_delete() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^stage_caddy_route_delete_snapshot() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_response_route_domain() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
+
+route_domain=$(caddy_response_route_domain $'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: expected.example\r\n\r\n') || {
+  echo 'single Caddy route marker was rejected' >&2
+  exit 1
+}
+[[ $route_domain == expected.example ]] || { echo 'Caddy route marker was parsed incorrectly' >&2; exit 1; }
+if caddy_response_route_domain $'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: expected.example\r\nX-StePanel-Route-Domain: attacker.example\r\n\r\n' >/dev/null; then
+  echo 'duplicate Caddy route markers must be rejected' >&2
+  exit 1
+fi
+if caddy_response_route_domain $'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n' >/dev/null; then
+  echo 'missing Caddy route marker must be rejected' >&2
+  exit 1
+fi
+grep -Fq 'header >X-StePanel-Route-Domain' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" || {
+    echo 'Caddy route marker must be deferred until after upstream response headers' >&2
+    exit 1
+  }
+printf 'ok: Caddy route verification rejects spoofable and ambiguous markers\n'
 
 events=()
 validation_fails=0
