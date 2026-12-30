@@ -33,6 +33,24 @@ if ! (( validate < journal && journal < script_generation && script_generation <
 fi
 
 smoke="$root/deploy/lab/task-safeguards-smoke.sh"
+grep -Fq 'trap '\''diagnose "$?" "$BASH_COMMAND" "$LINENO"'\'' ERR' "$smoke" || {
+  echo 'installed-host task smoke does not preserve the failing command and line in diagnostics' >&2
+  exit 1
+}
+grep -Fq 'scheduled task smoke failed at line $failed_line (exit $status): $failed_command' "$smoke" || {
+  echo 'installed-host task smoke does not report its failing assertion' >&2
+  exit 1
+}
+failure_trap=$(sed -n "s/^trap '\(.*\)' ERR$/\1/p" "$smoke")
+failure_context=$(bash -c '
+diagnose() { printf "line=%s command=%s\\n" "$3" "$2"; }
+trap "$1" ERR
+false
+' _ "$failure_trap" 2>&1 || true)
+grep -Fxq 'line=4 command=false' <<< "$failure_context" || {
+  echo "failure trap did not preserve command and source line: $failure_context" >&2
+  exit 1
+}
 grep -Fq 'STEPANEL_TASK_TEST_KILL_PHASE="$phase"' "$smoke" || {
   echo 'installed-host task smoke no longer interrupts scheduled-task publication' >&2
   exit 1
