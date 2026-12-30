@@ -1409,24 +1409,107 @@ site_unit_description() {
   esac
 }
 
-# remove_site_slice SYSTEMD_ROOT SITE SLICE refuses to report a successful
-# site deletion when the expected resource-boundary unit cannot be removed.
-remove_site_slice() {
-  local systemd_root=$1 site_name=$2 slice_name=$3 path
-  path="$systemd_root/$slice_name"
-  [[ -e $path || -L $path ]] || return 0
-  unit_owned "$path" "StePanel resource boundary for $site_name" || {
-    printf 'cannot safely remove site resource boundary %s; its ownership is unclear\n' "$path" >&2
-    return 1
-  }
-  if ! rm -f -- "$path"; then
-    printf 'could not remove site resource boundary %s\n' "$path" >&2
-    return 1
+# delete_site_unit_files ROOT SITE SYSTEMCTL UNITS RUNNING ENABLED SLICE stages
+# every verified unit and drop-in on the systemd filesystem before publishing
+# their removal. A failed rename or daemon-reload restores the original paths
+# and service state instead of leaving a half-deleted site.
+delete_site_unit_files() {
+  local systemd_root=$1 site_name=$2 systemctl_cmd=$3 units_ref=$4 running_ref=$5 enabled_ref=$6 slice_name=$7
+  local -n unit_list=$units_ref
+  local -a paths=() moved_paths=() staged_paths=()
+  local unit path description stage='' staged reason='' output index restore_failed=0
+
+  systemd_lock
+  for unit in "${unit_list[@]}"; do
+    path="$systemd_root/$unit"
+    description=$(site_unit_description "$site_name" "$unit") || {
+      reason="unrecognized unit name during site deletion: $unit"
+      break
+    }
+    if ! unit_owned "$path" "$description"; then
+      reason="unit ownership changed before deletion: $path"
+      break
+    fi
+    if ! delete_site_dropins_are_managed "$systemd_root" "$site_name" "$unit" "$systemctl_cmd"; then
+      reason="drop-in ownership changed before deletion: $unit"
+      break
+    fi
+    paths+=("$path")
+    if [[ -e $path.d || -L $path.d ]]; then
+      if [[ ! -d $path.d || -L $path.d ]]; then
+        reason="unit drop-in directory changed before deletion: $path.d"
+        break
+      fi
+      paths+=("$path.d")
+    fi
+  done
+  if [[ -z ${reason:-} ]]; then
+    path="$systemd_root/$slice_name"
+    if [[ -e $path || -L $path ]]; then
+      if ! unit_owned "$path" "StePanel resource boundary for $site_name"; then
+        reason="site resource boundary ownership changed before deletion: $path"
+      else
+        paths+=("$path")
+      fi
+    fi
   fi
-  [[ ! -e $path && ! -L $path ]] || {
-    printf 'site resource boundary %s remains after removal\n' "$path" >&2
-    return 1
-  }
+  if [[ -z ${reason:-} ]]; then
+    if [[ ! -d $systemd_root || -L $systemd_root ]]; then
+      reason="systemd unit directory is unavailable or unsafe: $systemd_root"
+    elif ! stage=$(mktemp -d "$systemd_root/.stepanel-delete-$site_name.XXXXXX"); then
+      reason='could not create a same-filesystem site deletion transaction directory'
+    fi
+  fi
+  if [[ -z ${reason:-} ]]; then
+    for path in "${paths[@]}"; do
+      staged="$stage/item.${#moved_paths[@]}"
+      if ! mv -T -- "$path" "$staged"; then
+        reason="could not stage $path for transactional removal"
+        break
+      fi
+      moved_paths+=("$path")
+      staged_paths+=("$staged")
+    done
+  fi
+  if [[ -z ${reason:-} ]] && ! sync -- "$systemd_root" "$stage"; then
+    reason='could not make staged site unit removal durable'
+  fi
+  if [[ -z ${reason:-} ]] && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
+    reason="systemd daemon-reload failed after staging site units: $output"
+  fi
+  if [[ -z ${reason:-} ]]; then
+    systemd_unlock
+    if ! rm -rf --one-file-system -- "$stage"; then
+      printf 'site units were removed, but private transaction remnants remain at %s; inspect and remove them after confirming the site is deleted\n' "$stage" >&2
+    fi
+    return 0
+  fi
+
+  for ((index=${#moved_paths[@]}-1; index>=0; index--)); do
+    path=${moved_paths[index]}
+    staged=${staged_paths[index]}
+    if [[ -e $path || -L $path ]]; then
+      printf 'cannot restore staged site unit over a new path; preserving %s at %s\n' "$path" "$staged" >&2
+      restore_failed=1
+    elif ! mv -T -- "$staged" "$path"; then
+      printf 'could not restore site unit path %s from %s\n' "$path" "$staged" >&2
+      restore_failed=1
+    fi
+  done
+  if (( ${#moved_paths[@]} > 0 )) && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
+    printf 'systemd could not reload restored site units: %s\n' "$output" >&2
+    restore_failed=1
+  fi
+  systemd_unlock
+  rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "$reason" || :
+  if (( restore_failed == 0 )); then
+    if [[ -n $stage ]]; then rm -rf --one-file-system -- "$stage" || {
+      printf 'site unit rollback completed, but transaction remnants remain at %s\n' "$stage" >&2
+      restore_failed=1
+    }; fi
+  fi
+  (( restore_failed == 0 )) || echo 'site unit rollback is incomplete; inspect the transaction directory and systemd before retrying' >&2
+  return 1
 }
 
 # rollback_site_units SYSTEMCTL RUNNING_ARRAY ENABLED_ARRAY RESTORE_ENABLE REASON
@@ -1599,6 +1682,8 @@ if [[ $action == delete ]]; then
   stop_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}")
   # shellcheck disable=SC2034
   disable_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}")
+  # shellcheck disable=SC2034
+  delete_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}")
   for unit in "${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}"; do
     unit_file="/etc/systemd/system/$unit"
     expected_description=$(site_unit_description "$site" "$unit") || {
@@ -1619,35 +1704,7 @@ if [[ $action == delete ]]; then
     }
   fi
   delete_site_unit_services systemctl stop_units disable_units task_service_units previously_running previously_enabled || exit 1
-  systemd_lock
-  # Recheck ownership and drop-ins while holding the manager publication lock.
-  for unit in "${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}"; do
-    unit_file="/etc/systemd/system/$unit"
-    expected_description=$(site_unit_description "$site" "$unit") && unit_owned "$unit_file" "$expected_description" || {
-      systemd_unlock; echo "unit ownership changed before deletion: $unit_file" >&2; exit 1;
-    }
-    delete_site_dropins_are_managed /etc/systemd/system "$site" "$unit" systemctl || { systemd_unlock; exit 1; }
-  done
-  for unit in "${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}"; do
-    unit_file="/etc/systemd/system/$unit"
-    if [[ $unit != *.timer && ( -e $unit_file.d || -L $unit_file.d ) ]]; then
-      [[ -d $unit_file.d && ! -L $unit_file.d ]] || {
-        systemd_unlock; echo "unit drop-in directory changed during deletion: $unit_file.d" >&2; exit 1;
-      }
-      rm -f -- "$unit_file.d/40-stepanel-env.conf" "$unit_file.d/50-stepanel-slice.conf" || {
-        systemd_unlock; echo "could not remove verified StePanel drop-ins for $unit" >&2; exit 1;
-      }
-      rmdir -- "$unit_file.d" || { systemd_unlock; echo "unit drop-in directory changed during deletion: $unit_file.d" >&2; exit 1; }
-    fi
-    rm -f -- "$unit_file" || { systemd_unlock; echo "could not remove owned unit $unit_file" >&2; exit 1; }
-  done
-  remove_site_slice /etc/systemd/system "$site" "$site_slice" || { systemd_unlock; exit 1; }
-  if ! unit_reload_output=$(systemctl daemon-reload 2>&1); then
-    systemd_unlock
-    printf 'site units were removed but systemd did not reload them: %s\n' "$unit_reload_output" >&2
-    exit 1
-  fi
-  systemd_unlock
+  delete_site_unit_files /etc/systemd/system "$site" systemctl delete_units previously_running previously_enabled "$site_slice" || exit 1
   rm -f -- "$resource_record_root/$site.account"
   rm -rf "/var/lib/stepanel/tasks/$site"
   rm -f -- "$suspension_units"
