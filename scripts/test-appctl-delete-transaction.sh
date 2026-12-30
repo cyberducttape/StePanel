@@ -153,6 +153,23 @@ if compgen -G "$unit_root/.stepanel-delete-demo.*" >/dev/null; then
   fail 'staging rename rollback left transaction files behind'
 fi
 
+sync() {
+  if [[ ${DELETE_TEST_FAIL_STAGE_SYNC_ONCE:-} && ! -e $work/sync-failed ]]; then
+    : >"$work/sync-failed"
+    return 1
+  fi
+  command sync "$@"
+}
+if DELETE_TEST_FAIL_STAGE_SYNC_ONCE=1 delete_site_unit_files "$unit_root" demo "$work/systemctl" units_for_delete transaction_running transaction_enabled stepanel-site-demo.slice; then
+  fail 'staged-directory sync failure returned success'
+fi
+unset -f sync
+[[ -f $unit_root/stepanel-app-demo.service && -f $unit_root/stepanel-app-demo.service.d/40-stepanel-env.conf && -f $unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf && -f $slice_path ]] || fail 'paths were not restored after staged-directory sync failure'
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-app-demo.service.enabled") == enabled ]] || fail 'service availability was not restored after staged-directory sync failure'
+if compgen -G "$unit_root/.stepanel-delete-demo.*" >/dev/null; then
+  fail 'staged-directory sync rollback left transaction files behind'
+fi
+
 if DELETE_TEST_FAIL_FILE_RELOAD_ONCE=1 delete_site_unit_files "$unit_root" demo "$work/systemctl" units_for_delete transaction_running transaction_enabled stepanel-site-demo.slice; then
   fail 'post-removal daemon-reload failure returned success'
 fi
