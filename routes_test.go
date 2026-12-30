@@ -1,10 +1,35 @@
 package stepanel
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestRouteFileMissingDistinguishesInspectionFailure(t *testing.T) {
+	root := t.TempDir()
+	missing, err := routeFileMissing(filepath.Join(root, "missing.conf"))
+	if err != nil || !missing {
+		t.Fatalf("missing route file = %t, %v; want absent without error", missing, err)
+	}
+	existingPath := filepath.Join(root, "existing.conf")
+	if err := os.WriteFile(existingPath, []byte("route"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	missing, err = routeFileMissing(existingPath)
+	if err != nil || missing {
+		t.Fatalf("existing route file = %t, %v; want present without error", missing, err)
+	}
+	parentFile := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(parentFile, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	missing, err = routeFileMissing(filepath.Join(parentFile, "route.conf"))
+	if err == nil || missing {
+		t.Fatalf("uninspectable route path = %t, %v; want an inspection error", missing, err)
+	}
+}
 
 func TestRouteStorePersistsDesiredLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "routes.json")
