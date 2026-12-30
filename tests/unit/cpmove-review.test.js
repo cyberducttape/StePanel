@@ -18,6 +18,7 @@ test('cPanel migration review state remains clear only when nothing needs operat
   assert.equal(requiresReview('failed', {}), true);
   assert.equal(requiresReview('completed', { migration_evidence: [{ status: 'partial' }] }), true);
   assert.equal(requiresReview('completed', { migration_evidence: [{ status: 'not_inspected' }] }), true);
+  assert.equal(requiresReview('completed', { migration_evidence: [{ status: 'completed', disposition: 'staged' }] }), true);
   assert.equal(requiresReview('completed', { application_rehearsal: { status: 'failed' } }), true);
   assert.equal(requiresReview('completed', { application_rehearsal: { status: 'passed' } }), false);
 });
