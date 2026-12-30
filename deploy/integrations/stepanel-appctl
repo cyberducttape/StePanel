@@ -359,25 +359,34 @@ disable_task_timer() {
       }
       for enable_root in "$task_systemd_unit_dir" "$task_systemd_runtime_unit_dir"; do
         enable_link="$enable_root/timers.target.wants/$timer"
-        [[ -e $enable_link || -L $enable_link ]] || continue
-        [[ -L $enable_link ]] || {
+        if [[ -e $enable_link || -L $enable_link ]]; then
+          [[ -L $enable_link ]] || {
+            systemd_unlock
+            echo "unexpected non-symlink enable entry for absent timer: $enable_link" >&2
+            return 1
+          }
+          enable_target=$(readlink -m -- "$enable_link") || {
+            systemd_unlock
+            echo "could not inspect enable link for absent timer: $enable_link" >&2
+            return 1
+          }
+          [[ $enable_target == "$expected_target" ]] || {
+            systemd_unlock
+            echo "enable link for absent timer points to an unexpected unit; preserving $enable_link" >&2
+            return 1
+          }
+          if ! rm -f -- "$enable_link"; then
+            systemd_unlock
+            echo "could not remove the verified enable link for absent timer: $enable_link" >&2
+            return 1
+          fi
+        fi
+        # A retry must sync the directory even if an earlier attempt removed
+        # the link but failed to make that removal durable.
+        if [[ -d $enable_root/timers.target.wants ]] &&
+           ! sync -- "$enable_root/timers.target.wants"; then
           systemd_unlock
-          echo "unexpected non-symlink enable entry for absent timer: $enable_link" >&2
-          return 1
-        }
-        enable_target=$(readlink -m -- "$enable_link") || {
-          systemd_unlock
-          echo "could not inspect enable link for absent timer: $enable_link" >&2
-          return 1
-        }
-        [[ $enable_target == "$expected_target" ]] || {
-          systemd_unlock
-          echo "enable link for absent timer points to an unexpected unit; preserving $enable_link" >&2
-          return 1
-        }
-        if ! rm -f -- "$enable_link" || ! sync -- "$(dirname -- "$enable_link")"; then
-          systemd_unlock
-          echo "could not remove the verified enable link for absent timer: $enable_link" >&2
+          echo "could not make the absent timer enable state durable: $enable_link" >&2
           return 1
         fi
       done

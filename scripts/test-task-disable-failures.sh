@@ -37,12 +37,17 @@ systemd_lock() { lock_depth=$((lock_depth + 1)); }
 systemd_unlock() { lock_depth=$((lock_depth - 1)); }
 fail_enable_link_remove=0
 fail_enable_link_sync=0
+enable_link_sync_calls=0
 sync() {
   local path
   for path in "$@"; do
-    if (( fail_enable_link_sync )) && [[ $path == "$task_systemd_unit_dir/timers.target.wants" ]]; then
-      fail_enable_link_sync=0
-      return 73
+    if [[ $path == "$task_systemd_unit_dir/timers.target.wants" ||
+          $path == "$task_systemd_runtime_unit_dir/timers.target.wants" ]]; then
+      enable_link_sync_calls=$((enable_link_sync_calls + 1))
+      if (( fail_enable_link_sync )); then
+        fail_enable_link_sync=0
+        return 73
+      fi
     fi
   done
   command sync "$@"
@@ -50,7 +55,9 @@ sync() {
 rm() {
   local path
   for path in "$@"; do
-    if (( fail_enable_link_remove )) && [[ $path == "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer" ]]; then
+    if (( fail_enable_link_remove )) &&
+       [[ $path == "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer" ||
+          $path == "$task_systemd_runtime_unit_dir/timers.target.wants/stepanel-task-ci-job.timer" ]]; then
       fail_enable_link_remove=0
       return 73
     fi
@@ -245,7 +252,7 @@ prepare_absent_loaded_timer() {
   ln -s ../stepanel-task-ci-job.timer "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
 }
 assert_absent_loaded_failure_recovers() {
-  local failure=$1
+  local failure=$1 syncs_before_retry
   prepare_absent_loaded_timer
   case "$failure" in
     remove) fail_enable_link_remove=1 ;;
@@ -256,6 +263,7 @@ assert_absent_loaded_failure_recovers() {
   if disable_task_timer ci job; then fail "absent timer $failure failure was reported as success"; fi
   [[ -f $pending ]] || fail "absent timer $failure failure cleared its journal"
   [[ $lock_depth == 0 ]] || fail "absent timer $failure failure left the systemd lock held"
+  syncs_before_retry=$enable_link_sync_calls
   fail_enable_link_remove=0
   fail_enable_link_sync=0
   reload_rc=0
@@ -263,12 +271,27 @@ assert_absent_loaded_failure_recovers() {
   disable_task_timer ci job || fail "absent timer did not recover after $failure failure"
   [[ ! -e $pending && ! -L $pending && $lock_depth == 0 ]] ||
     fail "absent timer retry after $failure failure did not clear state and release the lock"
+  if [[ $failure == sync ]]; then
+    [[ $enable_link_sync_calls -gt $syncs_before_retry ]] ||
+      fail 'absent timer retry did not sync the link directory after the link was already removed'
+  fi
   pass "absent timer cleanup recovers after injected $failure failure"
 }
 assert_absent_loaded_failure_recovers remove
 assert_absent_loaded_failure_recovers sync
 assert_absent_loaded_failure_recovers reload
 assert_absent_loaded_failure_recovers inspect
+
+prepare_absent_loaded_timer
+rm -f -- "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+mkdir -p "$task_systemd_runtime_unit_dir/timers.target.wants"
+ln -s "$task_systemd_unit_dir/stepanel-task-ci-job.timer" \
+  "$task_systemd_runtime_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+disable_task_timer ci job || fail 'runtime-only absent timer enable link did not recover'
+[[ ! -e $task_systemd_runtime_unit_dir/timers.target.wants/stepanel-task-ci-job.timer &&
+   ! -L $task_systemd_runtime_unit_dir/timers.target.wants/stepanel-task-ci-job.timer &&
+   ! -e $pending && $lock_depth == 0 ]] || fail 'runtime-only enable link or recovery journal survived disable'
+pass 'runtime-only enable link for absent timer is removed and reconciled'
 
 touch "$pending"
 mock_load_state=loaded
