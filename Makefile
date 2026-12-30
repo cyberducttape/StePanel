@@ -81,6 +81,7 @@ shell-contract-check:
 	bash scripts/test-task-apply-publication-order.sh
 	bash scripts/test-task-disable-failures.sh
 	bash scripts/test-install-appctl-preflight.sh
+	bash scripts/test-appctl-delete-transaction.sh
 	bash scripts/test-install-caddy-home-isolation.sh
 	bash scripts/test-caddy-service-run.sh
 	bash scripts/test-upgrade-login-diagnostics.sh

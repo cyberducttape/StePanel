@@ -1331,43 +1331,608 @@ if [[ -f $suspension_units ]]; then
   esac
 fi
 
+# delete_site_dropins_are_managed ROOT SITE UNIT SYSTEMCTL refuses to remove
+# an administrator drop-in or a modified StePanel drop-in during site teardown.
+delete_site_dropins_are_managed() {
+  local systemd_root=$1 site_name=$2 unit_name=$3 systemctl_cmd=$4
+  local dir="$systemd_root/$unit_name.d" file name owner unit_owner mode content prefix slice
+  [[ -e $dir || -L $dir ]] || return 0
+  [[ -d $dir && ! -L $dir ]] || {
+    printf 'cannot safely remove %s: its drop-in path is not a real directory\n' "$unit_name" >&2
+    return 1
+  }
+  owner=$(stat -c '%u' -- "$systemd_root/$unit_name") && unit_owner=$(stat -c '%u' -- "$dir") && mode=$(stat -c '%a' -- "$dir") || return 1
+  [[ $owner == "$unit_owner" && $(( 8#$mode & 022 )) == 0 ]] || {
+    printf 'cannot safely remove %s: its drop-in directory has unexpected ownership or permissions\n' "$unit_name" >&2
+    return 1
+  }
+  for file in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [[ -e $file || -L $file ]] || continue
+    name=${file##*/}
+    [[ -f $file && ! -L $file ]] || {
+      printf 'cannot safely remove %s: unrecognized drop-in entry %s\n' "$unit_name" "$name" >&2
+      return 1
+    }
+    owner=$(stat -c '%u' -- "$file") && mode=$(stat -c '%a' -- "$file") || return 1
+    [[ $owner == "$unit_owner" && $(( 8#$mode & 022 )) == 0 ]] || {
+      printf 'cannot safely remove %s: drop-in %s has unexpected ownership or permissions\n' "$unit_name" "$name" >&2
+      return 1
+    }
+    content=$(<"$file")
+    case $name in
+      40-stepanel-env.conf)
+        prefix=$'[Service]\nEnvironmentFile=\nExecStart=\nExecStart=/usr/local/lib/stepanel/env-exec /etc/stepanel/environment/'"$site_name"'.env '
+        [[ $content == "$prefix"* && ${content#"$prefix"} != *$'\n'* ]] || {
+          printf 'cannot safely remove %s: StePanel environment drop-in %s was modified\n' "$unit_name" "$name" >&2
+          return 1
+        }
+        ;;
+      50-stepanel-slice.conf)
+        if ! slice=$("$systemctl_cmd" show "$unit_name" --property=Slice --value --no-pager 2>&1); then
+          printf 'cannot verify StePanel slice drop-in for %s: %s\n' "$unit_name" "$slice" >&2
+          return 1
+        fi
+        [[ $slice =~ ^stepanel-(site|account)-[A-Za-z0-9\\x2d-]+\.slice$ && $content == $'[Service]\nSlice='"$slice" ]] || {
+          printf 'cannot safely remove %s: StePanel slice drop-in %s does not match the loaded service slice\n' "$unit_name" "$name" >&2
+          return 1
+        }
+        ;;
+      *)
+        printf 'cannot remove %s while unrecognized drop-in %s exists; inspect it and retry site deletion\n' "$unit_name" "$name" >&2
+        return 1
+        ;;
+    esac
+  done
+}
+
+site_unit_description() {
+  local site_name=$1 unit_name=$2 suffix
+  case $unit_name in
+    "stepanel-app-$site_name.service") printf 'StePanel Node app %s' "$site_name" ;;
+    "stepanel-app-$site_name-python.service") printf 'StePanel Python app %s' "$site_name" ;;
+    "stepanel-worker-$site_name-"*.service)
+      suffix=${unit_name#stepanel-worker-$site_name-}; suffix=${suffix%.service}
+      [[ $suffix =~ ^[A-Za-z0-9_-]{1,32}$ ]] || return 1
+      printf 'StePanel worker %s/%s' "$site_name" "$suffix"
+      ;;
+    "stepanel-task-$site_name-"*.timer)
+      suffix=${unit_name#stepanel-task-$site_name-}; suffix=${suffix%.timer}
+      [[ $suffix =~ ^[A-Za-z0-9_-]{1,32}$ ]] || return 1
+      printf 'StePanel scheduled task timer %s/%s' "$site_name" "$suffix"
+      ;;
+    "stepanel-task-$site_name-"*.service)
+      suffix=${unit_name#stepanel-task-$site_name-}; suffix=${suffix%.service}
+      [[ $suffix =~ ^[A-Za-z0-9_-]{1,32}$ ]] || return 1
+      printf 'StePanel scheduled task %s/%s' "$site_name" "$suffix"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# delete_site_unit_files ROOT SITE SYSTEMCTL UNITS RUNNING ENABLED SLICE stages
+# every verified unit and drop-in on the systemd filesystem before publishing
+# their removal. A failed rename or daemon-reload restores the original paths
+# and service state instead of leaving a half-deleted site.
+delete_site_unit_files() {
+  local systemd_root=$1 site_name=$2 systemctl_cmd=$3 units_ref=$4 running_ref=$5 enabled_ref=$6 slice_name=$7
+  local -n unit_list=$units_ref running_list=$running_ref enabled_list=$enabled_ref
+  local -a paths=() moved_paths=() staged_paths=()
+  local unit path description stage='' staged reason='' output index restore_failed=0 journal_tmp
+
+  systemd_lock
+  for unit in "${unit_list[@]}"; do
+    path="$systemd_root/$unit"
+    description=$(site_unit_description "$site_name" "$unit") || {
+      reason="unrecognized unit name during site deletion: $unit"
+      break
+    }
+    if ! unit_owned "$path" "$description"; then
+      reason="unit ownership changed before deletion: $path"
+      break
+    fi
+    if ! delete_site_dropins_are_managed "$systemd_root" "$site_name" "$unit" "$systemctl_cmd"; then
+      reason="drop-in ownership changed before deletion: $unit"
+      break
+    fi
+    paths+=("$path")
+    if [[ -e $path.d || -L $path.d ]]; then
+      if [[ ! -d $path.d || -L $path.d ]]; then
+        reason="unit drop-in directory changed before deletion: $path.d"
+        break
+      fi
+      paths+=("$path.d")
+    fi
+  done
+  if [[ -z ${reason:-} ]]; then
+    path="$systemd_root/$slice_name"
+    if [[ -e $path || -L $path ]]; then
+      if ! unit_owned "$path" "StePanel resource boundary for $site_name"; then
+        reason="site resource boundary ownership changed before deletion: $path"
+      else
+        paths+=("$path")
+      fi
+    fi
+  fi
+  if [[ -z ${reason:-} ]]; then
+    if [[ ! -d $systemd_root || -L $systemd_root ]]; then
+      reason="systemd unit directory is unavailable or unsafe: $systemd_root"
+    elif ! stage=$(mktemp -d "$systemd_root/.stepanel-delete-$site_name.XXXXXX"); then
+      reason='could not create a same-filesystem site deletion transaction directory'
+    fi
+  fi
+  if [[ -z ${reason:-} ]]; then
+    journal_tmp="$stage/manifest.tmp"
+    if ! {
+      printf 'version=1\nsite=%s\n' "$site_name"
+      for path in "${paths[@]}"; do printf 'path=%s\n' "$path"; done
+      for unit in "${running_list[@]}"; do printf 'running=%s\n' "$unit"; done
+      for unit in "${enabled_list[@]}"; do printf 'enabled=%s\n' "$unit"; done
+    } >"$journal_tmp" || ! chmod 0600 -- "$journal_tmp" ||
+       ! mv -T -- "$journal_tmp" "$stage/manifest" || ! sync -- "$systemd_root" "$stage"; then
+      reason='could not persist the site unit removal recovery journal'
+    fi
+  fi
+  if [[ -z ${reason:-} ]]; then
+    for path in "${paths[@]}"; do
+      staged="$stage/item.${#moved_paths[@]}"
+      if ! mv -T -- "$path" "$staged"; then
+        reason="could not stage $path for transactional removal"
+        break
+      fi
+      moved_paths+=("$path")
+      staged_paths+=("$staged")
+    done
+  fi
+  if [[ -z ${reason:-} ]] && ! sync -- "$systemd_root" "$stage"; then
+    reason='could not make staged site unit removal durable'
+  fi
+  if [[ -z ${reason:-} ]] && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
+    reason="systemd daemon-reload failed after staging site units: $output"
+  fi
+  if [[ -z ${reason:-} ]]; then
+    journal_tmp="$stage/committed.tmp"
+    if ! printf 'committed\n' >"$journal_tmp" || ! chmod 0600 -- "$journal_tmp" ||
+       ! mv -T -- "$journal_tmp" "$stage/committed" ||
+       ! sync -- "$stage" "$systemd_root"; then
+      systemd_unlock
+      printf 'site unit removal was applied but its commit journal could not be made durable; retry site deletion to recover %s\n' "$stage" >&2
+      return 1
+    fi
+    systemd_unlock
+    if ! cleanup_committed_site_unit_stage "$systemd_root" "$stage"; then
+      printf 'site unit removal committed, but transaction cleanup remains pending at %s; retry site deletion\n' "$stage" >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  for ((index=${#moved_paths[@]}-1; index>=0; index--)); do
+    path=${moved_paths[index]}
+    staged=${staged_paths[index]}
+    if [[ -e $path || -L $path ]]; then
+      printf 'cannot restore staged site unit over a new path; preserving %s at %s\n' "$path" "$staged" >&2
+      restore_failed=1
+    elif ! mv -T -- "$staged" "$path"; then
+      printf 'could not restore site unit path %s from %s\n' "$path" "$staged" >&2
+      restore_failed=1
+    fi
+  done
+  if (( ${#moved_paths[@]} > 0 )) && ! sync -- "$systemd_root" "$stage"; then
+    printf 'could not make restored site unit paths durable; preserving the recovery journal at %s\n' "$stage" >&2
+    restore_failed=1
+  fi
+  if (( ${#moved_paths[@]} > 0 )) && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
+    printf 'systemd could not reload restored site units: %s\n' "$output" >&2
+    restore_failed=1
+  fi
+  systemd_unlock
+  if ! rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "$reason"; then
+    restore_failed=1
+  fi
+  if (( restore_failed == 0 )); then
+    if [[ -n $stage ]]; then
+      if ! rm -rf --one-file-system -- "$stage" || ! sync -- "$systemd_root"; then
+        printf 'site unit rollback completed, but transaction cleanup durability is unconfirmed at %s\n' "$stage" >&2
+        restore_failed=1
+      fi
+    fi
+  fi
+  (( restore_failed == 0 )) || echo 'site unit rollback is incomplete; inspect the transaction directory and systemd before retrying' >&2
+  return 1
+}
+
+# rollback_site_units SYSTEMCTL RUNNING_ARRAY ENABLED_ARRAY RESTORE_ENABLE REASON
+# restores the state captured before a failed site teardown.
+rollback_site_units() {
+  local systemctl_cmd=$1 running_ref=$2 enabled_ref=$3 restore_enable=$4 reason=$5
+  local restore_failed=0 restore_output unit state
+  local -n running_list=$running_ref enabled_list=$enabled_ref
+  if [[ $restore_enable == 1 && ${#enabled_list[@]} -gt 0 ]]; then
+    if ! restore_output=$("$systemctl_cmd" --no-reload enable "${enabled_list[@]}" 2>&1); then
+      printf 'could not restore site unit enablement: %s\n' "$restore_output" >&2
+      restore_failed=1
+    fi
+    if ! restore_output=$("$systemctl_cmd" daemon-reload 2>&1); then
+      printf 'could not reload systemd while restoring site unit enablement: %s\n' "$restore_output" >&2
+      restore_failed=1
+    fi
+  fi
+  if (( ${#running_list[@]} > 0 )); then
+    if ! restore_output=$("$systemctl_cmd" start "${running_list[@]}" 2>&1); then
+      printf 'could not restart previously active site services: %s\n' "$restore_output" >&2
+      restore_failed=1
+    fi
+    for unit in "${running_list[@]}"; do
+      if ! restore_output=$("$systemctl_cmd" show "$unit" --property=ActiveState --no-pager 2>&1); then
+        printf 'could not verify restored site service %s: %s\n' "$unit" "$restore_output" >&2
+        restore_failed=1
+        continue
+      fi
+      state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<<"$restore_output")
+      if [[ $state != active ]]; then
+        printf 'previously active site service %s remains %s after rollback\n' "$unit" "${state:-unknown}" >&2
+        restore_failed=1
+      fi
+    done
+  fi
+  printf 'site deletion stopped before unit files were removed: %s\n' "$reason" >&2
+  (( restore_failed == 0 )) || echo 'site service rollback is incomplete; inspect systemd before retrying' >&2
+  return "$restore_failed"
+}
+
+# Validate a journal path against the exact managed unit names for one site.
+site_deletion_path_is_valid() {
+  local systemd_root=$1 site_name=$2 path=$3 name unit site_component account_component
+  [[ ${path%/*} == "$systemd_root" ]] || return 1
+  name=${path##*/}
+  if site_unit_description "$site_name" "$name" >/dev/null 2>&1; then return 0; fi
+  if [[ $name == *.service.d ]]; then
+    unit=${name%.d}
+    site_unit_description "$site_name" "$unit" >/dev/null 2>&1 && return 0
+  fi
+  site_component=$(slice_component "$site_name")
+  [[ $name == "stepanel-site-$site_component.slice" ]] && return 0
+  if [[ $name == stepanel-account-*-site-"$site_component".slice ]]; then
+    account_component=${name#stepanel-account-}
+    account_component=${account_component%-site-"$site_component".slice}
+    [[ -n $account_component && $account_component != *[!a-z0-9_\\x-]* ]] && return 0
+  fi
+  return 1
+}
+
+remove_empty_site_unit_stage() {
+  local systemd_root=$1 stage=$2 entry owner mode committed=0 journal_tmp=0
+  [[ -d $stage && ! -L $stage ]] || return 1
+  owner=$(stat -c '%u' -- "$stage") && mode=$(stat -c '%a' -- "$stage") || return 1
+  [[ $owner == "$EUID" && $mode == 700 ]] || return 1
+  for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+    [[ -e $entry || -L $entry ]] || continue
+    case ${entry##*/} in
+      manifest.tmp)
+        [[ -f $entry && ! -L $entry ]] || return 1
+        journal_tmp=1
+        ;;
+      committed)
+        [[ -f $entry && ! -L $entry ]] || return 1
+        owner=$(stat -c '%u' -- "$entry") && mode=$(stat -c '%a' -- "$entry") || return 1
+        [[ $owner == "$EUID" && $mode == 600 && $(<"$entry") == committed ]] || return 1
+        committed=1
+        ;;
+      *) return 1 ;;
+    esac
+    owner=$(stat -c '%u' -- "$entry") && mode=$(stat -c '%a' -- "$entry") || return 1
+    [[ $owner == "$EUID" && $(( 8#$mode & 077 )) == 0 ]] || return 1
+  done
+  (( journal_tmp == 0 || committed == 0 )) || return 1
+  if (( committed )); then sync -- "$stage" "$systemd_root" || return 1; fi
+  rm -f -- "$stage/manifest.tmp" "$stage/committed" || return 1
+  sync -- "$stage" "$systemd_root" || return 1
+  rmdir -- "$stage" || return 1
+  sync -- "$systemd_root"
+}
+
+cleanup_committed_site_unit_stage() {
+  local systemd_root=$1 stage=$2 entry name owner mode
+  local -a items=()
+  [[ -d $stage && ! -L $stage ]] || return 1
+  owner=$(stat -c '%u' -- "$stage") && mode=$(stat -c '%a' -- "$stage") || return 1
+  [[ $owner == "$EUID" && $mode == 700 ]] || return 1
+  [[ -f $stage/manifest && ! -L $stage/manifest && -f $stage/committed && ! -L $stage/committed ]] || return 1
+  owner=$(stat -c '%u' -- "$stage/manifest") && mode=$(stat -c '%a' -- "$stage/manifest") || return 1
+  [[ $owner == "$EUID" && $mode == 600 ]] || return 1
+  owner=$(stat -c '%u' -- "$stage/committed") && mode=$(stat -c '%a' -- "$stage/committed") || return 1
+  [[ $owner == "$EUID" && $mode == 600 && $(<"$stage/committed") == committed ]] || return 1
+  for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+    [[ -e $entry || -L $entry ]] || continue
+    name=${entry##*/}
+    case $name in
+      manifest|committed) ;;
+      item.*)
+        [[ ${name#item.} =~ ^[0-9]+$ && ! -L $entry && ( -f $entry || -d $entry ) ]] || return 1
+        owner=$(stat -c '%u' -- "$entry") || return 1
+        [[ $owner == "$EUID" ]] || return 1
+        items+=("$entry")
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  for entry in "${items[@]}"; do rm -rf --one-file-system -- "$entry" || return 1; done
+  rm -f -- "$stage/manifest" || return 1
+  sync -- "$stage" "$systemd_root" || return 1
+  rm -f -- "$stage/committed" || return 1
+  sync -- "$stage" "$systemd_root" || return 1
+  rmdir -- "$stage" || return 1
+  sync -- "$systemd_root"
+}
+
+recover_site_unit_deletion() {
+  local systemd_root=$1 site_name=$2 systemctl_cmd=$3 stage owner mode line path name unit
+  local version_seen site_seen committed index item output restore_error journal_site
+  local -a stages=() paths=() recovery_running_units=() recovery_enabled_units=() staged_items=()
+  local -A seen_paths=() seen_running=() seen_enabled=()
+  stages=("$systemd_root/.stepanel-delete-$site_name."*)
+  for stage in "${stages[@]}"; do
+    [[ -e $stage || -L $stage ]] || continue
+    [[ -d $stage && ! -L $stage ]] || { echo "unsafe site deletion staging path; preserving $stage" >&2; return 1; }
+    owner=$(stat -c '%u' -- "$stage") && mode=$(stat -c '%a' -- "$stage") || return 1
+    [[ $owner == "$EUID" && $mode == 700 ]] || { echo "unsafe site deletion stage ownership or mode; preserving $stage" >&2; return 1; }
+    if [[ ! -e $stage/manifest && ! -L $stage/manifest ]]; then
+      remove_empty_site_unit_stage "$systemd_root" "$stage" || { echo "incomplete site deletion journal; preserving $stage" >&2; return 1; }
+      continue
+    fi
+    [[ -f $stage/manifest && ! -L $stage/manifest ]] || { echo "unsafe site deletion journal; preserving $stage" >&2; return 1; }
+    owner=$(stat -c '%u' -- "$stage/manifest") && mode=$(stat -c '%a' -- "$stage/manifest") || return 1
+    [[ $owner == "$EUID" && $mode == 600 ]] || { echo "unsafe site deletion journal ownership or mode; preserving $stage" >&2; return 1; }
+    version_seen=0; site_seen=0; committed=0; restore_error=0
+    paths=(); recovery_running_units=(); recovery_enabled_units=(); staged_items=(); seen_paths=(); seen_running=(); seen_enabled=()
+    while IFS= read -r line || [[ -n $line ]]; do
+      case $line in
+        version=1) (( version_seen == 0 )) || { echo "duplicate journal version; preserving $stage" >&2; return 1; }; version_seen=1 ;;
+        site=*) journal_site=${line#site=}; [[ $journal_site == "$site_name" && $site_seen == 0 ]] || { echo "site deletion journal identity mismatch; preserving $stage" >&2; return 1; }; site_seen=1 ;;
+        path=*)
+          path=${line#path=}
+          site_deletion_path_is_valid "$systemd_root" "$site_name" "$path" && [[ -z ${seen_paths[$path]+present} ]] || { echo "invalid or duplicate path in site deletion journal; preserving $stage" >&2; return 1; }
+          seen_paths[$path]=1; paths+=("$path") ;;
+        running=*|enabled=*)
+          unit=${line#*=}
+          site_unit_description "$site_name" "$unit" >/dev/null 2>&1 || { echo "invalid unit in site deletion journal; preserving $stage" >&2; return 1; }
+          if [[ $line == running=* ]]; then
+            [[ -z ${seen_running[$unit]+present} ]] || { echo "duplicate running unit in site deletion journal; preserving $stage" >&2; return 1; }
+            seen_running[$unit]=1; recovery_running_units+=("$unit")
+          else
+            [[ -z ${seen_enabled[$unit]+present} ]] || { echo "duplicate enabled unit in site deletion journal; preserving $stage" >&2; return 1; }
+            seen_enabled[$unit]=1; recovery_enabled_units+=("$unit")
+          fi
+          ;;
+        *) echo "unrecognized site deletion journal entry; preserving $stage" >&2; return 1 ;;
+      esac
+    done < "$stage/manifest"
+    (( version_seen == 1 && site_seen == 1 )) || { echo "incomplete site deletion journal; preserving $stage" >&2; return 1; }
+    if [[ -e $stage/committed || -L $stage/committed ]]; then
+      [[ -f $stage/committed && ! -L $stage/committed ]] || { echo "unsafe site deletion commit marker; preserving $stage" >&2; return 1; }
+      owner=$(stat -c '%u' -- "$stage/committed") && mode=$(stat -c '%a' -- "$stage/committed") || return 1
+      [[ $owner == "$EUID" && $mode == 600 && $(<"$stage/committed") == committed ]] || { echo "invalid site deletion commit marker; preserving $stage" >&2; return 1; }
+      committed=1
+    fi
+    for ((index=0; index<${#paths[@]}; index++)); do
+      path=${paths[index]}; item="$stage/item.$index"; staged_items+=("$item")
+      if [[ -e $item || -L $item ]]; then
+        [[ ! -L $item && ( -f $item || -d $item ) ]] || { echo "unsafe staged site unit; preserving $stage" >&2; return 1; }
+        owner=$(stat -c '%u' -- "$item") || return 1
+        [[ $owner == "$EUID" ]] || { echo "staged site unit has unexpected ownership; preserving $stage" >&2; return 1; }
+      fi
+    done
+    for item in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+      [[ -e $item || -L $item ]] || continue
+      name=${item##*/}
+      case $name in
+        manifest|committed) ;;
+        item.*)
+          [[ ${name#item.} =~ ^[0-9]+$ ]] || { echo "invalid staged site unit name; preserving $stage" >&2; return 1; }
+          index=${name#item.}; (( index < ${#paths[@]} )) || { echo "out-of-range staged site unit; preserving $stage" >&2; return 1; }
+          ;;
+        *) echo "unexpected site deletion staging entry; preserving $stage" >&2; return 1 ;;
+      esac
+    done
+    if (( committed )); then
+      cleanup_committed_site_unit_stage "$systemd_root" "$stage" || { echo "committed site deletion cleanup failed at $stage" >&2; return 1; }
+      continue
+    fi
+    systemd_lock
+    for ((index=${#paths[@]}-1; index>=0; index--)); do
+      path=${paths[index]}; item=${staged_items[index]}
+      if [[ -e $item || -L $item ]]; then
+        if [[ -e $path || -L $path ]]; then
+          printf 'cannot restore staged site unit over a new path; preserving %s and %s\n' "$path" "$item" >&2
+          restore_error=1; break
+        fi
+        if [[ $path == *.d ]]; then
+          [[ -d $item && ! -L $item ]] || { restore_error=1; break; }
+        else
+          [[ -f $item && ! -L $item ]] || { restore_error=1; break; }
+        fi
+        if ! mv -T -- "$item" "$path"; then restore_error=1; break; fi
+      elif [[ ! -e $path && ! -L $path ]]; then
+        printf 'site unit is missing from both its managed path and transaction stage: %s\n' "$path" >&2
+        restore_error=1; break
+      fi
+    done
+    if (( restore_error == 0 )) && ! sync -- "$systemd_root" "$stage"; then
+      echo 'could not make restored site unit paths durable' >&2
+      restore_error=1
+    fi
+    if (( restore_error == 0 )) && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
+      printf 'systemd could not reload restored site units: %s\n' "$output" >&2
+      restore_error=1
+    fi
+    systemd_unlock
+    (( restore_error == 0 )) || { echo "site unit recovery is incomplete; preserving $stage" >&2; return 1; }
+    rollback_site_units "$systemctl_cmd" recovery_running_units recovery_enabled_units 1 'recovering an interrupted site deletion' || { echo "site service recovery remains incomplete; preserving $stage" >&2; return 1; }
+    rm -f -- "$stage/manifest" || { echo "could not remove recovered site deletion journal $stage/manifest" >&2; return 1; }
+    sync -- "$stage" || { echo "could not make recovered site deletion journal removal durable; preserving $stage" >&2; return 1; }
+    rmdir -- "$stage" || { echo "could not remove recovered site deletion stage $stage" >&2; return 1; }
+    sync -- "$systemd_root" || { echo "could not make recovered site units durable; retry deletion" >&2; return 1; }
+  done
+}
+
+# delete_site_unit_services SYSTEMCTL STOP_ARRAY DISABLE_ARRAY TASK_ARRAY
+# RUNNING_ARRAY ENABLED_ARRAY stops only after inventorying the prior runtime
+# state. Failures restore the prior active services and enablement before the
+# caller removes any unit file or application state.
+delete_site_unit_services() {
+  local systemctl_cmd=$1 stop_ref=$2 disable_ref=$3 task_ref=$4 running_ref=$5 enabled_ref=$6
+  local unit state main_pid output enabled_state rc
+  local -n stop_list=$stop_ref disable_list=$disable_ref task_list=$task_ref
+  local -n running_list=$running_ref enabled_list=$enabled_ref
+  running_list=(); enabled_list=()
+
+  for unit in "${stop_list[@]}"; do
+    if ! output=$("$systemctl_cmd" show "$unit" --property=ActiveState --property=MainPID --no-pager 2>&1); then
+      printf 'could not inspect %s before site deletion: %s\n' "$unit" "$output" >&2
+      return 1
+    fi
+    state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<<"$output")
+    main_pid=$(awk -F= '$1 == "MainPID" { print $2; exit }' <<<"$output")
+    [[ $main_pid =~ ^[0-9]+$ ]] || { printf 'invalid MainPID for %s: %s\n' "$unit" "$main_pid" >&2; return 1; }
+    case $state in
+      active|activating|reloading|deactivating)
+        if [[ " ${task_list[*]} " == *" $unit "* ]]; then
+          printf 'scheduled task %s is still running; wait for it to finish, then retry site deletion\n' "$unit" >&2
+          return 1
+        fi
+        running_list+=("$unit")
+        ;;
+      inactive|failed) ;;
+      *) printf 'unexpected systemd state for %s before site deletion: %s\n' "$unit" "${state:-missing}" >&2; return 1 ;;
+    esac
+  done
+  for unit in "${disable_list[@]}"; do
+    if enabled_state=$("$systemctl_cmd" is-enabled "$unit" 2>&1); then
+      case $enabled_state in
+        enabled|enabled-runtime|linked|linked-runtime) enabled_list+=("$unit") ;;
+        *) printf 'unexpected enabled state for %s: %s\n' "$unit" "$enabled_state" >&2; return 1 ;;
+      esac
+    else
+      rc=$?
+      case "$rc:$enabled_state" in
+        1:disabled|1:static|1:indirect) ;;
+        *) printf 'could not establish whether %s is enabled (status %s, state %s); site deletion did not start\n' "$unit" "$rc" "${enabled_state:-missing}" >&2; return 1 ;;
+      esac
+    fi
+  done
+
+  if (( ${#stop_list[@]} > 0 )); then
+    if ! output=$("$systemctl_cmd" stop "${stop_list[@]}" 2>&1); then
+      rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 0 "systemctl stop failed: $output"
+      return 1
+    fi
+    for unit in "${stop_list[@]}"; do
+      if ! output=$("$systemctl_cmd" show "$unit" --property=ActiveState --property=MainPID --no-pager 2>&1); then
+        rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 0 "could not verify $unit stopped: $output"
+        return 1
+      fi
+      state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<<"$output")
+      main_pid=$(awk -F= '$1 == "MainPID" { print $2; exit }' <<<"$output")
+      [[ $main_pid == 0 && ( $state == inactive || $state == failed ) ]] || {
+        rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 0 "$unit remains ${state:-unknown} (MainPID=${main_pid:-missing}) after stop"
+        return 1
+      }
+    done
+  fi
+
+  systemd_lock
+  if (( ${#enabled_list[@]} > 0 )); then
+    if ! output=$("$systemctl_cmd" --no-reload disable "${enabled_list[@]}" 2>&1); then
+      systemd_unlock
+      rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "systemctl disable failed: $output"
+      return 1
+    fi
+    for unit in "${enabled_list[@]}"; do
+      if enabled_state=$("$systemctl_cmd" is-enabled "$unit" 2>&1); then
+        systemd_unlock
+        rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "$unit is still enabled after disable"
+        return 1
+      else
+        rc=$?
+      fi
+      if [[ $rc != 1 || $enabled_state != disabled ]]; then
+        systemd_unlock
+        rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "could not verify $unit disabled (status $rc, state ${enabled_state:-missing})"
+        return 1
+      fi
+    done
+  fi
+  if ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
+    systemd_unlock
+    rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "systemd daemon-reload failed: $output"
+    return 1
+  fi
+  systemd_unlock
+}
+
 # Deletion still requires the persisted identity even though the account is
 # not used to render units. Normalization removes it from positional
 # arguments after validating it, so the dispatch branch sees two arguments.
 if [[ $action == delete ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl delete SITE SITE_USER' >&2; exit 64; }
+  recover_site_unit_deletion /etc/systemd/system "$site" systemctl || exit 1
   # Only this site's units: the name patterns also match other sites.
   mapfile -t owned < <(site_units)
-  app_units=(); worker_units=(); task_timer_units=()
+  app_units=(); worker_units=(); task_timer_units=(); task_service_units=(); stop_units=(); disable_units=()
+  # These arrays are consumed through nameref parameters in
+  # delete_site_unit_services; ShellCheck cannot follow that indirection.
+  # shellcheck disable=SC2034
+  previously_running=()
+  # shellcheck disable=SC2034
+  previously_enabled=()
   for unit in "${owned[@]}"; do
     case $unit in
       stepanel-app-*) app_units+=("$unit") ;;
       stepanel-worker-*) worker_units+=("$unit") ;;
-      stepanel-task-*.timer) task_timer_units+=("$unit") ;;
+      stepanel-task-*.timer)
+        task_timer_units+=("$unit")
+        task_service="${unit%.timer}.service"
+        if [[ -e /etc/systemd/system/$task_service || -L /etc/systemd/system/$task_service ]]; then
+          task_description=$(site_unit_description "$site" "$task_service") &&
+            unit_owned "/etc/systemd/system/$task_service" "$task_description" || {
+            echo "scheduled task service ownership is unclear; preserving /etc/systemd/system/$task_service" >&2
+            exit 1
+          }
+          task_service_units+=("$task_service")
+        fi
+        ;;
     esac
   done
-  if (( ${#app_units[@]} > 0 )); then systemctl stop "${app_units[@]}" 2>/dev/null || true; fi
-  if (( ${#worker_units[@]} > 0 )); then systemctl stop "${worker_units[@]}" 2>/dev/null || true; fi
-  task_service_units=()
-  for timer_unit in "${task_timer_units[@]}"; do task_service_units+=("${timer_unit%.timer}.service"); done
-  if (( ${#task_timer_units[@]} > 0 )); then systemctl stop "${task_timer_units[@]}" "${task_service_units[@]}" 2>/dev/null || true; fi
-  systemd_lock
-  if (( ${#app_units[@]} > 0 )); then systemctl --no-reload disable "${app_units[@]}" 2>/dev/null || true; fi
-  if (( ${#worker_units[@]} > 0 )); then
-    systemctl --no-reload disable "${worker_units[@]}" 2>/dev/null || true
+  # shellcheck disable=SC2034
+  stop_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}")
+  # shellcheck disable=SC2034
+  disable_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}")
+  # shellcheck disable=SC2034
+  delete_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}")
+  for unit in "${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}"; do
+    unit_file="/etc/systemd/system/$unit"
+    expected_description=$(site_unit_description "$site" "$unit") || {
+      echo "unrecognized unit name during site deletion: $unit" >&2
+      exit 1
+    }
+    unit_owned "$unit_file" "$expected_description" || {
+      echo "unit ownership changed before site deletion; preserving $unit_file" >&2
+      exit 1
+    }
+    delete_site_dropins_are_managed /etc/systemd/system "$site" "$unit" systemctl || exit 1
+  done
+  site_slice_file="/etc/systemd/system/$site_slice"
+  if [[ -e $site_slice_file || -L $site_slice_file ]]; then
+    unit_owned "$site_slice_file" "StePanel resource boundary for $site" || {
+      echo "site resource boundary ownership is unclear; preserving $site_slice_file" >&2
+      exit 1
+    }
   fi
-  if (( ${#task_timer_units[@]} > 0 )); then
-    systemctl --no-reload disable "${task_timer_units[@]}" 2>/dev/null || true
-    for timer_unit in "${task_timer_units[@]}"; do rm -f "/etc/systemd/system/$timer_unit" "/etc/systemd/system/${timer_unit%.timer}.service"; done
-  fi
-  for unit in "${app_units[@]}" "${worker_units[@]}"; do rm -f "/etc/systemd/system/$unit"; done
-  for unit in "${app_units[@]}" "${worker_units[@]}" "${task_service_units[@]}"; do rm -rf -- "/etc/systemd/system/$unit.d"; done
-  unit_owned "/etc/systemd/system/$site_slice" "StePanel resource boundary for $site" && rm -f -- "/etc/systemd/system/$site_slice"
+  delete_site_unit_services systemctl stop_units disable_units task_service_units previously_running previously_enabled || exit 1
+  delete_site_unit_files /etc/systemd/system "$site" systemctl delete_units previously_running previously_enabled "$site_slice" || exit 1
   rm -f -- "$resource_record_root/$site.account"
   rm -rf "/var/lib/stepanel/tasks/$site"
   rm -f -- "$suspension_units"
-  systemctl daemon-reload
-  systemd_unlock
   exit 0
 fi
 # BEGIN resolve_node_runtime

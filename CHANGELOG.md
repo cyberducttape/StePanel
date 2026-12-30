@@ -19,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   treats the localized `systemctl is-enabled` missing-unit diagnostic as an
   operational failure. Active, loaded, foreign, or uninspectable unit states
   still remain pending for recovery.
+- **Application deletion rollback recovery.** Site unit deletion journals now
+  retain the prior running and enabled state. If restoring unit files or
+  restarting a site service fails, the journal remains available for an
+  idempotent retry; restored unit paths are synced before recovery state is
+  cleared.
 
 ### Added
 
