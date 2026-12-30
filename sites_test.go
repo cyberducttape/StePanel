@@ -66,6 +66,133 @@ func TestSiteDeployUsesValidatedVHostHelper(t *testing.T) {
 	assertTestFile(t, argsPath, "apply account www.example.com\n")
 }
 
+func TestSiteDeployBatchUsesOneHelperActivationAndCommitsRoutesTogether(t *testing.T) {
+	root := t.TempDir()
+	webRoot := filepath.Join(root, "www")
+	if err := os.MkdirAll(filepath.Join(webRoot, "sites", "account", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	vhostRoot := filepath.Join(root, "vhosts")
+	if err := os.MkdirAll(vhostRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	inputPath := filepath.Join(root, "domains")
+	callsPath := filepath.Join(root, "calls")
+	helper := filepath.Join(root, "vhostctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n[ \"$1\" = apply-batch ] || exit 1\nprintf 'apply-batch %s\\n' \"$2\" >> \"$TEST_VHOST_BATCH_CALLS\"\ncat > \"$TEST_VHOST_BATCH_INPUT\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_VHOST_BATCH_CALLS", callsPath)
+	t.Setenv("TEST_VHOST_BATCH_INPUT", inputPath)
+	routes, err := OpenRouteStore(filepath.Join(root, "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, VHostCtl: helper, WebServer: "caddy"}, Routes: routes}
+	request := `{"site":"account","domains":["one.example.com","two.example.com"]}`
+	previewResponse := httptest.NewRecorder()
+	app.siteDeploy(previewResponse, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(request)))
+	if previewResponse.Code != http.StatusOK {
+		t.Fatalf("batch preview status = %d, body = %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	var preview ChangePreview
+	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil || preview.PreviewToken == "" {
+		t.Fatalf("invalid batch preview %#v: %v", preview, err)
+	}
+	applyResponse := httptest.NewRecorder()
+	applyBody := `{"site":"account","domains":["one.example.com","two.example.com"],"preview_token":"` + preview.PreviewToken + `"}`
+	app.siteDeploy(applyResponse, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(applyBody)))
+	if applyResponse.Code != http.StatusAccepted {
+		t.Fatalf("batch apply status = %d, body = %s", applyResponse.Code, applyResponse.Body.String())
+	}
+	assertTestFile(t, callsPath, "apply-batch account\n")
+	assertTestFile(t, inputPath, "one.example.com\ntwo.example.com\n")
+	for _, name := range []string{"site-account-one_example_com.caddy", "site-account-two_example_com.caddy"} {
+		route, ok := routes.get(name)
+		if !ok || route.State != "applied" {
+			t.Fatalf("batch route %q = %#v, present=%t", name, route, ok)
+		}
+	}
+}
+
+func TestSiteDeployBatchRejectsDuplicateAndExistingRoutesBeforeMutation(t *testing.T) {
+	root := t.TempDir()
+	webRoot := filepath.Join(root, "www")
+	if err := os.MkdirAll(filepath.Join(webRoot, "sites", "account", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	vhostRoot := filepath.Join(root, "vhosts")
+	if err := os.MkdirAll(vhostRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	callsPath := filepath.Join(root, "calls")
+	helper := filepath.Join(root, "vhostctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\necho called >> \"$TEST_VHOST_BATCH_CALLS\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_VHOST_BATCH_CALLS", callsPath)
+	app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, VHostCtl: helper, WebServer: "caddy"}}
+	for _, body := range []string{
+		`{"site":"account","domains":["one.example.com","ONE.example.com"]}`,
+		`{"site":"account","domains":["one.example.com","two.example.com"],"domain":"other.example.com"}`,
+	} {
+		response := httptest.NewRecorder()
+		app.siteDeploy(response, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(body)))
+		if response.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid batch %s status = %d, body = %s", body, response.Code, response.Body.String())
+		}
+	}
+	writeTestFile(t, filepath.Join(vhostRoot, "site-account-two_example_com.caddy"), "managed-by-other-state")
+	response := httptest.NewRecorder()
+	app.siteDeploy(response, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(`{"site":"account","domains":["one.example.com","two.example.com"]}`)))
+	if response.Code != http.StatusConflict {
+		t.Fatalf("existing route batch status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if _, err := os.Stat(callsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("helper was called before rejecting existing route: stat error = %v", err)
+	}
+}
+
+func TestSiteDeployBatchFailureKeepsEveryRoutePendingWithDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	webRoot := filepath.Join(root, "www")
+	if err := os.MkdirAll(filepath.Join(webRoot, "sites", "account", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	vhostRoot := filepath.Join(root, "vhosts")
+	if err := os.MkdirAll(vhostRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(root, "vhostctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\necho 'combined activation failed' >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := OpenRouteStore(filepath.Join(root, "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, VHostCtl: helper, WebServer: "apache"}, Routes: routes}
+	body := `{"site":"account","domains":["one.example.com","two.example.com"]}`
+	previewResponse := httptest.NewRecorder()
+	app.siteDeploy(previewResponse, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(body)))
+	var preview ChangePreview
+	if previewResponse.Code != http.StatusOK || json.Unmarshal(previewResponse.Body.Bytes(), &preview) != nil {
+		t.Fatalf("batch preview status = %d, body = %s", previewResponse.Code, previewResponse.Body.String())
+	}
+	applyResponse := httptest.NewRecorder()
+	applyBody := `{"site":"account","domains":["one.example.com","two.example.com"],"preview_token":"` + preview.PreviewToken + `"}`
+	app.siteDeploy(applyResponse, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(applyBody)))
+	if applyResponse.Code != http.StatusServiceUnavailable || !strings.Contains(applyResponse.Body.String(), "pending reconciliation") {
+		t.Fatalf("batch activation failure status = %d, body = %s", applyResponse.Code, applyResponse.Body.String())
+	}
+	for _, name := range []string{"site-account-one_example_com.conf", "site-account-two_example_com.conf"} {
+		route, ok := routes.get(name)
+		if !ok || route.State != "pending" || !strings.Contains(route.LastError, "combined activation failed") {
+			t.Fatalf("failed batch route %q = %#v, present=%t", name, route, ok)
+		}
+	}
+}
+
 func TestSiteDeployRejectsMissingDocumentRoot(t *testing.T) {
 	app := &App{Config: Config{WebRoot: t.TempDir(), VHostCtl: "/not-run"}}
 	req := httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(`{"site":"missing","domain":"example.com"}`))

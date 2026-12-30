@@ -41,7 +41,9 @@ fi
 install -d -m 0755 -o root -g root "$config_root" "$proxy_root"
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for Apache configuration locking' >&2; exit 1; }
 exec 9>/run/lock/stepanel-apache.lock
-flock -x 9
+if [[ ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]]; then
+  flock -x 9
+fi
 
 apache_test() {
   apache_lifecycle_config_test
@@ -57,7 +59,7 @@ apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
 . "$apache_lifecycle_file"
 
 case "$action" in
-  apply|apply-auth|delete|suspend|resume)
+  apply|apply-batch|apply-auth|delete|suspend|resume)
     apache_lifecycle_active || {
       apache_lifecycle_diagnostics 'Apache was not active before the requested StePanel route operation; no service was started'
       exit 1
@@ -80,8 +82,86 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 . "$location_lib"
 
 case "$action" in
-  apply|apply-auth)
-    [[ ( $action == "apply-auth" && $# -eq 5 ) || ( $action == "apply" && $# -eq 3 ) ]] || { echo 'invalid vhost arguments' >&2; exit 64; }
+  apply-batch)
+    (( $# == 2 )) || { echo 'usage: stepanel-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
+    batch_site=$2
+    [[ $batch_site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+    [[ ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]] || { echo 'nested Apache route batches are not allowed' >&2; exit 1; }
+    declare -a batch_domains=() batch_paths=() batch_revisions=()
+    declare -A batch_seen=()
+    batch_failed=0
+    while IFS= read -r batch_domain || [[ -n $batch_domain ]]; do
+      batch_domain=${batch_domain,,}
+      [[ $batch_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Apache route batch' >&2; batch_failed=1; break; }
+      (( ${#batch_site} + ${#batch_domain} <= 220 )) || { echo 'site and domain combination is too long' >&2; batch_failed=1; break; }
+      [[ -z ${batch_seen[$batch_domain]+x} ]] || { echo 'duplicate domain in Apache route batch' >&2; batch_failed=1; break; }
+      batch_seen[$batch_domain]=1
+      batch_path="$config_root/site-${batch_site}-${batch_domain//./_}.conf"
+      [[ ! -e $batch_path && ! -L $batch_path ]] || { echo "Apache route batch refuses existing configuration $batch_path" >&2; batch_failed=1; break; }
+      batch_domains+=("$batch_domain")
+      batch_paths+=("$batch_path")
+    done
+    (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
+    batch_activation_started=0
+    rollback_apache_batch() {
+      local path domain revision index
+      for path in "${batch_paths[@]}"; do
+        if [[ -e $path || -L $path ]]; then rm -f -- "$path" || { echo "could not remove staged Apache route $path" >&2; batch_failed=1; }; fi
+      done
+      if (( batch_activation_started )); then
+        if ! apache_test || ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
+          apache_lifecycle_diagnostics 'Apache route batch rollback restored files but could not restore service availability'
+          batch_failed=1
+        else
+          for index in "${!batch_domains[@]}"; do
+            domain=${batch_domains[$index]}
+            if ! apache_lifecycle_probe "$domain" absent; then
+              apache_lifecycle_diagnostics "Apache route batch rollback did not verify absence of $domain"
+              batch_failed=1
+            fi
+          done
+        fi
+      fi
+    }
+    if (( batch_failed )); then rollback_apache_batch; exit 1; fi
+    for batch_index in "${!batch_domains[@]}"; do
+      batch_domain=${batch_domains[$batch_index]}
+      if ! STEPANEL_APACHE_BATCH_STAGE=1 "$0" apply-staged "$batch_site" "$batch_domain"; then
+        echo "could not stage Apache route $batch_domain; removing the incomplete batch" >&2
+        rollback_apache_batch
+        exit 1
+      fi
+      batch_revisions[$batch_index]=$(apache_lifecycle_read_revision "${batch_paths[$batch_index]}") || {
+        echo "could not read staged Apache route revision for $batch_domain" >&2
+        rollback_apache_batch
+        exit 1
+      }
+    done
+    if ! apache_test; then
+      echo 'combined Apache route configuration failed validation; removing staged routes' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    batch_activation_started=1
+    if ! apache_lifecycle_reload; then
+      echo 'Apache did not complete the single route-batch graceful reload; rolling back the whole batch' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    batch_probe_args=()
+    for batch_index in "${!batch_domains[@]}"; do
+      batch_probe_args+=("${batch_domains[$batch_index]}" "${batch_revisions[$batch_index]}")
+    done
+    if ! apache_lifecycle_probe_batch "${batch_probe_args[@]}"; then
+      echo 'Apache did not verify every route in the batch; restoring the previous route set' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    printf 'Applied %s Apache routes with one validated graceful reload.\n' "${#batch_domains[@]}"
+    ;;
+  apply|apply-auth|apply-staged)
+    [[ ( $action == "apply-auth" && $# -eq 5 ) || ( ( $action == "apply" || $action == "apply-staged" ) && $# -eq 3 ) ]] || { echo 'invalid vhost arguments' >&2; exit 64; }
+    if [[ $action == apply-staged && ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]]; then echo 'staged route application is restricted to an active batch helper' >&2; exit 1; fi
     site=$2; domain=${3,,}
     auth_user=${4:-}; auth_hash=${5:-}
     bcrypt_pattern='^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
@@ -199,6 +279,9 @@ EOF
       fi
       apache_lifecycle_diagnostics 'could not safely label the new Apache virtual host configuration'
       exit 1
+    fi
+    if [[ $action == apply-staged ]]; then
+      exit 0
     fi
     if ! apache_test; then
       apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior configuration'; exit 1; }

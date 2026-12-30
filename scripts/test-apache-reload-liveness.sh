@@ -56,6 +56,10 @@ systemctl() {
         "$(state_get unit_restart)" "$(state_get restart_usec)" "$(state_get unit_result)"
       ;;
     list-jobs)
+      (( $(state_get list_jobs_fails) == 0 )) || {
+        echo 'temporary systemd manager failure' >&2
+        return 1
+      }
       if (( $(state_get stop_job_pending) )); then
         printf '123 %s stop running\n' "$apache_service"
       fi
@@ -134,7 +138,7 @@ systemd-analyze() {
 }
 
 curl() {
-  local probe_calls delayed_probe_stop recover_at_probe
+  local probe_calls delayed_probe_stop recover_at_probe requested_domain route_revision route_domain
   probe_calls=$(($(state_get probe_calls) + 1))
   state_set probe_calls "$probe_calls"
   delayed_probe_stop=$(state_get delayed_probe_stop)
@@ -152,11 +156,18 @@ curl() {
     state_set recover_at_probe 0
   fi
   [[ $(state_get unit_state) == active ]] || return 7
+  requested_domain=${*: -1}
+  requested_domain=${requested_domain#*://}
+  requested_domain=${requested_domain%%/*}
+  route_revision=$(state_get "live_revision_$requested_domain")
+  route_domain=$(state_get "live_domain_$requested_domain")
+  [[ -n $route_revision ]] || route_revision=$(state_get live_revision)
+  [[ -n $route_domain ]] || route_domain=$(state_get live_domain)
   if [[ $* == *https://* ]]; then
     printf 'HTTP/1.1 %s Mock\r\n\r\n\nSTEPANEL_STATUS=%s' "$(state_get live_tls_status)" "$(state_get live_tls_status)"
   else
     printf 'HTTP/1.1 %s Mock\r\nX-StePanel-Route-Revision: %s\r\nX-StePanel-Route-Domain: %s\r\n\r\n\nSTEPANEL_STATUS=%s' \
-      "$(state_get live_http_status)" "$(state_get live_revision)" "$(state_get live_domain)" "$(state_get live_http_status)"
+      "$(state_get live_http_status)" "$route_revision" "$route_domain" "$(state_get live_http_status)"
   fi
 }
 
@@ -210,6 +221,7 @@ reloading_from_snapshot=0
 reloading_through_snapshot=0
 stop_at_snapshot=0
 stop_job_pending=0
+list_jobs_fails=0
 probe_calls=0
 delayed_probe_stop=0
 recover_at_probe=0
@@ -234,6 +246,24 @@ reset_case
 apache_lifecycle_relabel "$state_file" || fail 'SELinux configuration relabel was rejected'
 [[ $restorecon_called == 1 ]] || fail 'new configuration did not receive an explicit restorecon'
 pass 'SELinux-managed Apache configurations are explicitly relabeled after publication'
+
+reset_case
+state_set live_revision_one.example.test 11111111111111111111111111111111
+state_set live_domain_one.example.test one.example.test
+state_set live_revision_two.example.test 22222222222222222222222222222222
+state_set live_domain_two.example.test two.example.test
+apache_lifecycle_probe_batch one.example.test 11111111111111111111111111111111 two.example.test 22222222222222222222222222222222 || fail 'valid route batch did not verify within one shared stability window'
+pass 'all Apache batch routes are verified together against one stable systemd process and restart horizon'
+
+reset_case
+state_set live_revision_one.example.test 11111111111111111111111111111111
+state_set live_domain_one.example.test one.example.test
+state_set live_revision_two.example.test 99999999999999999999999999999999
+state_set live_domain_two.example.test wrong.example.test
+if apache_lifecycle_probe_batch one.example.test 11111111111111111111111111111111 two.example.test 22222222222222222222222222222222 >/dev/null 2>&1; then
+  fail 'route batch with a misrouted second domain was accepted'
+fi
+pass 'route batch verification rejects a failed or misrouted member'
 
 reset_case
 restore_target=$(mktemp)
@@ -364,6 +394,14 @@ if apache_lifecycle_reload; then fail 'an intentional stop transition during the
 apache_lifecycle_recover || fail 'rollback rejected the intentional stop transition'
 [[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 ]] || fail 'rollback restarted Apache after observing an intentional stop transition'
 pass 'an observed intentional stop transition stays stopped through rollback'
+
+reset_case
+state_set stop_at_snapshot 2
+state_set list_jobs_fails 1
+if apache_lifecycle_reload; then fail 'Apache reload was accepted after stop-job inspection failed'; fi
+apache_lifecycle_recover || fail 'rollback could not preserve Apache while stop intent was unknown'
+[[ $(state_get reload_calls) == 1 && $(state_get start_calls) == 0 ]] || fail 'Apache was restarted after systemd stop-job inspection failed'
+pass 'systemd stop-job inspection failure preserves the stopped service and blocks false recovery'
 
 reset_case
 state_set stop_at_snapshot 2

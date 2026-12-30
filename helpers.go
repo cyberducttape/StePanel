@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -361,6 +362,22 @@ func runVhostMutation(ctx context.Context, cfg Config, action string, args ...st
 		return runTypedVhostOperation(ctx, cfg, request)
 	}
 	return runHelperCommandWithTimeout(ctx, cfg, helperConfigMutationTimeout, cfg.VHostCtl, append([]string{action}, args...)...)
+}
+
+func runVhostBatchMutation(ctx context.Context, cfg Config, site string, domains []string) error {
+	if len(domains) < 2 || len(domains) > maxRouteBatchDomains {
+		return errors.New("invalid route batch size")
+	}
+	if cfg.Production {
+		return runTypedVhostOperation(ctx, cfg, rootbroker.VhostRequest{Action: "apply-batch", Site: site, Domains: append([]string(nil), domains...), WebServer: cfg.WebServer})
+	}
+	cmd := helperCommandContext(ctx, cfg, cfg.VHostCtl, "apply-batch", site)
+	input := strings.Join(domains, "\n") + "\n"
+	output, err := runBoundedCommandInput(ctx, cmd, strings.NewReader(input))
+	if err != nil {
+		return fmt.Errorf("vhost batch helper failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func runProxyMutation(ctx context.Context, cfg Config, action string, args ...string) error {

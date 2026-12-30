@@ -19,7 +19,7 @@ apache_lifecycle_stop_job_pending() {
   local jobs
   jobs=$(LC_ALL=C systemctl list-jobs --no-legend --no-pager "$apache_service" 2>&1) || {
     printf 'Could not inspect pending systemd jobs while Apache was deactivating: %s\n' "$jobs" >&2
-    return 1
+    return 2
   }
   awk -v unit="$apache_service" '$2 == unit && $3 == "stop" { found=1 } END { exit !found }' <<< "$jobs"
 }
@@ -145,7 +145,7 @@ apache_lifecycle_timespan_usec() {
 }
 
 apache_lifecycle_wait_reload_ack() {
-  local deadline=$((SECONDS + 12)) snapshot state pid restarts
+  local deadline=$((SECONDS + 12)) snapshot state pid restarts stop_job_status
   while (( SECONDS < deadline )); do
     snapshot=$(apache_lifecycle_snapshot) || {
       apache_lifecycle_diagnostics 'could not read Apache systemd state while waiting for graceful-reload completion'
@@ -161,7 +161,13 @@ apache_lifecycle_wait_reload_ack() {
           apache_lifecycle_recovery_allowed=0
           apache_lifecycle_diagnostics "Apache has an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts); preserving the requested stopped state"
         else
-          apache_lifecycle_diagnostics "Apache entered deactivating without an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts)"
+          stop_job_status=$?
+          if (( stop_job_status == 2 )); then
+            apache_lifecycle_recovery_allowed=0
+            apache_lifecycle_diagnostics 'could not establish whether Apache deactivation was operator-requested; preserving the stopped state'
+          else
+            apache_lifecycle_diagnostics "Apache entered deactivating without an explicit systemd stop job before acknowledging graceful-reload completion (MainPID: $pid, NRestarts: $restarts)"
+          fi
         fi
         return 1
         ;;
@@ -352,7 +358,7 @@ apache_lifecycle_recover() {
 }
 
 apache_lifecycle_reload() {
-  local before after before_pid before_restarts state pid restarts deadline
+  local before after before_pid before_restarts state pid restarts deadline stop_job_status
   before=$(apache_lifecycle_snapshot) || {
     apache_lifecycle_diagnostics 'could not read Apache systemd state before reload'
     return 1
@@ -434,7 +440,13 @@ apache_lifecycle_reload() {
         apache_lifecycle_recovery_allowed=0
         echo 'Apache has an explicit systemd stop job during the StePanel operation; preserving the requested stopped state' >&2
       else
-        echo 'Apache entered deactivating without an explicit systemd stop job during the StePanel operation; rollback may recover the service' >&2
+        stop_job_status=$?
+        if (( stop_job_status == 2 )); then
+          apache_lifecycle_recovery_allowed=0
+          apache_lifecycle_diagnostics 'could not establish whether Apache deactivation was operator-requested; preserving the stopped state'
+        else
+          echo 'Apache entered deactivating without an explicit systemd stop job during the StePanel operation; rollback may recover the service' >&2
+        fi
       fi
       return 1
     fi
@@ -669,5 +681,147 @@ apache_lifecycle_probe() {
     sleep 0.2
   done
   apache_lifecycle_diagnostics "live route verification did not remain stable for $domain (expected revision: $expected_revision, status policy: $expected_status, stable observations: $stable_samples/$required_stable_samples, MainPID: $pid, NRestarts: $restarts)"
+  return 1
+}
+
+# apache_lifecycle_probe_batch verifies every newly published domain during
+# one process-stability window. Calling apache_lifecycle_probe once per route
+# would repeat the full systemd RestartUSec horizon for every domain and erase
+# the time saved by a single batched reload.
+apache_lifecycle_probe_batch() {
+  local deadline=$((SECONDS + 20)) before after state pid restarts before_pid before_restarts
+  local stop_job_status
+  local restart_policy restart_usec after_restart_policy after_restart_usec configured_restart_usec='' stable_samples=0 stable_pid='' stable_restarts=''
+  local stable_since='' stable_now stable_horizon stable_elapsed response status headers revision route_domain
+  local index domain expected_revision route_ok
+  local -a domains=() revisions=()
+  (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache route batch probe requires 2 to 32 domain/revision pairs' >&2; return 1; }
+  while (($#)); do
+    domain=${1,,}; expected_revision=$2; shift 2
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && $expected_revision =~ ^[0-9a-f]{32}$ ]] || {
+      echo 'invalid Apache route batch probe identity' >&2
+      return 1
+    }
+    domains+=("$domain")
+    revisions+=("$expected_revision")
+  done
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify live Apache routes' >&2; return 1; }
+
+  while (( SECONDS < deadline )); do
+    before=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not inspect Apache before batch route verification'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$before" ActiveState)
+    before_pid=$(apache_lifecycle_value "$before" MainPID)
+    before_restarts=$(apache_lifecycle_value "$before" NRestarts)
+    restart_policy=$(apache_lifecycle_value "$before" Restart)
+    restart_usec=$(apache_lifecycle_value "$before" RestartUSec)
+    if [[ $state == deactivating ]]; then
+      if apache_lifecycle_stop_job_pending; then
+        apache_lifecycle_recovery_allowed=0
+        apache_lifecycle_diagnostics 'Apache has an explicit systemd stop job during batch route verification; preserving the requested stopped state'
+      else
+        stop_job_status=$?
+        if (( stop_job_status == 2 )); then
+          apache_lifecycle_recovery_allowed=0
+          apache_lifecycle_diagnostics 'could not establish whether Apache deactivation was operator-requested during batch route verification; preserving the stopped state'
+        else
+          apache_lifecycle_diagnostics 'Apache entered deactivating during batch route verification without an explicit stop job'
+        fi
+      fi
+      return 1
+    fi
+    if [[ $state == reloading ]]; then
+      stable_samples=0; stable_pid=''; stable_restarts=''; stable_since=''
+      sleep 0.2
+      continue
+    fi
+    if [[ $state != active || ! $before_pid =~ ^[1-9][0-9]*$ || ! $before_restarts =~ ^[0-9]+$ ]]; then
+      apache_lifecycle_diagnostics "Apache left its active process state during route batch verification (state: $state, MainPID: $before_pid, NRestarts: $before_restarts)"
+      return 1
+    fi
+    if [[ $restart_policy != on-success && $restart_policy != always ]]; then
+      apache_lifecycle_diagnostics "Apache lacks a bounded clean-exit recovery policy (Restart: ${restart_policy:-unavailable}, RestartUSec: ${restart_usec:-unavailable})"
+      return 1
+    fi
+    if [[ -z $configured_restart_usec ]]; then
+      configured_restart_usec=$(apache_lifecycle_timespan_usec "$restart_usec") || {
+        apache_lifecycle_diagnostics "Apache restart interval could not be normalized (RestartUSec: ${restart_usec:-unavailable})"
+        return 1
+      }
+      [[ $configured_restart_usec =~ ^[1-9][0-9]*$ ]] && (( configured_restart_usec <= 16000000 )) || {
+        apache_lifecycle_diagnostics "Apache restart interval is outside the safe bound (RestartUSec: ${restart_usec:-unavailable})"
+        return 1
+      }
+    elif [[ $(apache_lifecycle_timespan_usec "$restart_usec") != "$configured_restart_usec" ]]; then
+      apache_lifecycle_diagnostics 'Apache restart interval changed during route batch verification'
+      return 1
+    fi
+
+    route_ok=1
+    for index in "${!domains[@]}"; do
+      domain=${domains[$index]}
+      if ! response=$(curl --noproxy '*' --silent --show-error --connect-timeout 1 --max-time 2 \
+        --resolve "$domain:80:127.0.0.1" --dump-header - --output /dev/null \
+        --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" 2>/dev/null); then
+        route_ok=0
+        break
+      fi
+      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+      headers=$(sed '/^STEPANEL_STATUS=/d' <<< "$response")
+      revision=$(awk -F: 'tolower($1) == "x-stepanel-route-revision" { gsub(/[[:space:]]/, "", $2); print $2; exit }' <<< "$headers")
+      route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print tolower($2); exit }' <<< "$headers")
+      if [[ $route_domain != "$domain" || $revision != "${revisions[$index]}" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+        route_ok=0
+        break
+      fi
+    done
+
+    after=$(apache_lifecycle_snapshot) || {
+      apache_lifecycle_diagnostics 'could not inspect Apache after batch route responses'
+      return 1
+    }
+    state=$(apache_lifecycle_value "$after" ActiveState)
+    pid=$(apache_lifecycle_value "$after" MainPID)
+    restarts=$(apache_lifecycle_value "$after" NRestarts)
+    after_restart_policy=$(apache_lifecycle_value "$after" Restart)
+    after_restart_usec=$(apache_lifecycle_value "$after" RestartUSec)
+    if [[ $state == reloading ]]; then
+      stable_samples=0; stable_pid=''; stable_restarts=''; stable_since=''
+      sleep 0.2
+      continue
+    fi
+    if [[ $state != active || ! $pid =~ ^[1-9][0-9]*$ || ! $restarts =~ ^[0-9]+$ ]]; then
+      apache_lifecycle_diagnostics "Apache stopped during route batch verification (state: $state, MainPID: $pid, NRestarts: $restarts)"
+      return 1
+    fi
+    if [[ $restart_policy != "$after_restart_policy" || $restart_usec != "$after_restart_usec" ]]; then
+      apache_lifecycle_diagnostics 'Apache systemd restart policy changed during batch route verification'
+      return 1
+    fi
+    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" ]]; then
+      if [[ $stable_pid == "$pid" && $stable_restarts == "$restarts" ]]; then
+        stable_samples=$((stable_samples + 1))
+      else
+        stable_pid=$pid; stable_restarts=$restarts; stable_samples=1
+        stable_since=$(apache_lifecycle_monotonic_seconds) || return 1
+      fi
+      if (( stable_samples >= 7 )); then
+        stable_now=$(apache_lifecycle_monotonic_seconds) || return 1
+        stable_horizon=$(awk -v usec="$configured_restart_usec" 'BEGIN { printf "%.3f", (usec + 300000) / 1000000 }') || return 1
+        stable_elapsed=$(awk -v start="$stable_since" -v now="$stable_now" 'BEGIN { printf "%.3f", now - start }') || return 1
+        if awk -v elapsed="$stable_elapsed" -v horizon="$stable_horizon" 'BEGIN { exit !(elapsed >= horizon) }'; then
+          printf 'Apache route batch verified %s domain(s) across %s stable observations for %ss (MainPID %s, NRestarts %s)\n' \
+            "${#domains[@]}" "$stable_samples" "$stable_elapsed" "$pid" "$restarts" >&2
+          return 0
+        fi
+      fi
+    else
+      stable_samples=0; stable_pid=''; stable_restarts=''; stable_since=''
+    fi
+    sleep 0.2
+  done
+  apache_lifecycle_diagnostics 'not every affected Apache route remained correctly served across the systemd restart horizon'
   return 1
 }

@@ -1703,6 +1703,8 @@ func (b *Broker) handleVhostRequest(ctx context.Context, req *VhostRequest) (*Re
 	switch req.Action {
 	case "apply":
 		return b.vhostApply(ctx, req)
+	case "apply-batch":
+		return b.vhostApplyBatch(ctx, req)
 	case "apply-auth":
 		return b.vhostApplyAuth(ctx, req)
 	case "import-htaccess":
@@ -1716,6 +1718,11 @@ func (b *Broker) handleVhostRequest(ctx context.Context, req *VhostRequest) (*Re
 	default:
 		return &Response{OK: false, Error: fmt.Sprintf("unknown vhost action: %s", req.Action)}, nil
 	}
+}
+
+func (b *Broker) vhostApplyBatch(ctx context.Context, req *VhostRequest) (*Response, error) {
+	input := strings.Join(req.Domains, "\n") + "\n"
+	return b.runVhostCommandInput(ctx, []string{"apply-batch", req.Site}, []byte(input), VhostResponse{Applied: true, Domains: append([]string(nil), req.Domains...)})
 }
 
 func (b *Broker) vhostApply(ctx context.Context, req *VhostRequest) (*Response, error) {

@@ -87,7 +87,7 @@ var typedTimeouts = map[string]map[string]time.Duration{
 	// isolated view) when a mounted view changes, which can take longer than
 	// a config write. A deadline that fires mid-restart SIGKILLs the helper
 	// before its rollback runs.
-	"vhost":       {"apply": timeoutLifecycle, "apply-auth": timeoutLifecycle, "delete": timeoutLifecycle, "import-htaccess": timeoutLifecycle, "suspend": timeoutLifecycle, "resume": timeoutLifecycle},
+	"vhost":       {"apply": timeoutLifecycle, "apply-batch": timeoutLifecycle, "apply-auth": timeoutLifecycle, "delete": timeoutLifecycle, "import-htaccess": timeoutLifecycle, "suspend": timeoutLifecycle, "resume": timeoutLifecycle},
 	"proxy":       {"apply": timeoutLifecycle, "reload": timeoutLifecycle, "delete": timeoutLifecycle, "cache-clear": timeoutConfig, "cache-clear-site": timeoutConfig},
 	"certificate": {"issue": 15 * time.Minute},
 }

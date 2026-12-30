@@ -70,3 +70,29 @@ func TestVhostDeleteRouteNameMatchesWebServer(t *testing.T) {
 		}
 	}
 }
+
+func TestVhostApplyBatchIsBoundedAndRejectsAmbiguousInput(t *testing.T) {
+	v := NewValidator("/var/www")
+	cases := []struct {
+		name string
+		req  VhostRequest
+		ok   bool
+	}{
+		{name: "valid caddy batch", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "caddy"}, ok: true},
+		{name: "valid apache batch", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "apache"}, ok: true},
+		{name: "too few", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com"}, WebServer: "caddy"}},
+		{name: "too many", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: make([]string, 33), WebServer: "caddy"}},
+		{name: "duplicate", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "SHOP.example.com"}, WebServer: "caddy"}},
+		{name: "mixed single and batch", req: VhostRequest{Action: "apply-batch", Site: "shop", Domain: "shop.example.com", Domains: []string{"www.shop.example.com", "static.shop.example.com"}, WebServer: "caddy"}},
+		{name: "invalid domain", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "-bad.example.com"}, WebServer: "caddy"}},
+		{name: "unknown server", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "unknown"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := v.validateVhostRequest(&tc.req)
+			if (err == nil) != tc.ok {
+				t.Fatalf("batch validation error = %v, want accepted=%t", err, tc.ok)
+			}
+		})
+	}
+}

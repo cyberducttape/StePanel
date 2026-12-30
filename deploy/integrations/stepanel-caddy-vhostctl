@@ -13,7 +13,9 @@ install -d -m 0755 -o root -g root "$root"
 view_root=/var/www/.stepanel-caddy-views
 install -d -m 0755 -o root -g root "$view_root"
 exec 9>/run/lock/stepanel-caddy.lock
-flock -x 9
+if [[ ${STEPANEL_CADDY_BATCH_STAGE:-0} != 1 ]]; then
+  flock -x 9
+fi
 location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
 # shellcheck source=stepanel-site-location.sh
@@ -1142,6 +1144,88 @@ if [[ $action == cache-sync ]]; then
   exit 0
 fi
 
+if [[ $action == apply-batch ]]; then
+  (( $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
+  site=$2
+  [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+  [[ ${STEPANEL_CADDY_BATCH_STAGE:-0} != 1 ]] || { echo 'nested Caddy route batches are not allowed' >&2; exit 1; }
+  systemctl is-active --quiet "$service" || { echo 'Caddy must already be active; route batching does not start a stopped web server' >&2; exit 1; }
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the activated Caddy route batch' >&2; exit 1; }
+  stepanel_site_location "$site" || exit 1
+  view=$(view_path "$site")
+  declare -a batch_domains=() batch_paths=()
+  declare -A batch_seen=()
+  batch_failed=0
+  while IFS= read -r domain || [[ -n $domain ]]; do
+    domain=${domain,,}
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Caddy route batch' >&2; batch_failed=1; break; }
+    (( ${#site} + ${#domain} <= 220 )) || { echo 'site and domain combination is too long' >&2; batch_failed=1; break; }
+    [[ -z ${batch_seen[$domain]+x} ]] || { echo 'duplicate domain in Caddy route batch' >&2; batch_failed=1; break; }
+    batch_seen[$domain]=1
+    path="$root/site-${site}-${domain//./_}.caddy"
+    [[ ! -e $path && ! -L $path ]] || { echo "Caddy route batch refuses existing configuration $path" >&2; batch_failed=1; break; }
+    for candidate in "$root"/site-*.caddy; do
+      [[ -e $candidate || -L $candidate ]] || continue
+      [[ -f $candidate && ! -L $candidate ]] || { echo "refusing unsafe existing Caddy route $candidate" >&2; batch_failed=1; break; }
+      candidate_domain=$(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$candidate") || { batch_failed=1; break; }
+      if [[ $candidate_domain == "$domain" ]]; then
+        echo "domain $domain already appears in Caddy route $candidate" >&2
+        batch_failed=1
+        break
+      fi
+    done
+    (( batch_failed )) && break
+    batch_domains+=("$domain")
+    batch_paths+=("$path")
+  done
+  (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
+  batch_activation_started=0
+  rollback_caddy_batch() {
+    local route
+    for route in "${batch_paths[@]}"; do
+      if [[ -e $route || -L $route ]]; then rm -f -- "$route" || { echo "could not remove staged Caddy route $route" >&2; batch_failed=1; }; fi
+    done
+    if (( batch_activation_started )); then
+      if ! validate_and_activate_caddy; then
+        echo 'Caddy route batch rollback restored files but Caddy could not adopt the previous configuration; keep the site view in place and reconcile' >&2
+        batch_failed=1
+      fi
+    fi
+  }
+  if (( batch_failed )); then rollback_caddy_batch; exit 1; fi
+  for domain in "${batch_domains[@]}"; do
+    if ! STEPANEL_CADDY_BATCH_STAGE=1 "$0" apply-staged "$site" "$domain"; then
+      echo "could not stage Caddy route $domain; removing the incomplete batch" >&2
+      rollback_caddy_batch
+      exit 1
+    fi
+  done
+  batch_activation_started=1
+  if ! validate_and_activate_caddy; then
+    echo 'Caddy rejected the combined route configuration; rolling back the batch' >&2
+    rollback_caddy_batch
+    exit 1
+  fi
+  for domain in "${batch_domains[@]}"; do
+    response=$(curl --noproxy '*' --silent --show-error --insecure --location --connect-timeout 1 --max-time 5 \
+      --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
+      --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" 2>&1) || {
+        echo "Caddy did not return a response for affected route $domain" >&2
+        rollback_caddy_batch
+        exit 1
+      }
+    status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+    route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); value=tolower($2) } END { print value }' <<< "$response")
+    if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+      echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
+      rollback_caddy_batch
+      exit 1
+    fi
+  done
+  printf 'Applied and verified %s Caddy routes with one configuration reload.\n' "${#batch_domains[@]}"
+  exit 0
+fi
+
 site=${2:-}
 domain=${3,,}
 [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
@@ -1205,14 +1289,15 @@ cleanup() { rm -f "$backup" "$staged"; }
 trap cleanup EXIT
 
 case "$action" in
-  apply|apply-auth|import-htaccess|resume)
+  apply|apply-auth|apply-staged|import-htaccess|resume)
     # resume ends a site suspension (ADR-0008) by writing the normal route.
     [[ ( $action == "apply-auth" && $# -eq 5 ) || ( $action != "apply-auth" && $# -eq 3 ) ]] || { echo "invalid vhost arguments" >&2; exit 64; }
     auth_user=${4:-}; auth_hash=${5:-}
     bcrypt_pattern='^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
     if [[ $action == apply-auth ]]; then [[ $auth_user =~ ^[A-Za-z0-9._-]{1,64}$ && $auth_hash =~ $bcrypt_pattern ]] || { echo 'invalid Basic Auth credentials' >&2; exit 1; }; fi
+    if [[ $action == apply-staged && ${STEPANEL_CADDY_BATCH_STAGE:-0} != 1 ]]; then echo 'staged route application is restricted to an active batch helper' >&2; exit 1; fi
     {
-      printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n\troot * %s\n\tencode zstd gzip\n' "$domain" "$document_root"
+      printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n\troot * %s\n\tencode zstd gzip\n\theader X-StePanel-Route-Domain "%s"\n' "$domain" "$document_root" "$domain"
       if [[ ! -e /etc/caddy/stepanel-cache-disabled ]]; then
         write_static_cache_block
       fi
@@ -1267,6 +1352,7 @@ EOF
     chmod 0644 "$staged"
     chown root:root "$staged"
     mv -f "$staged" "$path"
+    if [[ $action == apply-staged ]]; then exit 0; fi
     if ! validate_and_activate_caddy; then
       if ! restore_caddy_route_after_failed_apply "$site" "$path" "$backup" "$existed" "$view_was_mounted"; then
         echo 'Caddy route activation failed and rollback is incomplete; the site view was preserved where needed and reconciliation is required' >&2

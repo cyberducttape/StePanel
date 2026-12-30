@@ -139,12 +139,15 @@ class CapacityProbeTest(unittest.TestCase):
                 key: value
                 for key, value in metrics.items()
                 if key not in {"elapsed_s", "preview_elapsed_s", "apply_elapsed_s",
-                               "_preview_samples_s", "_apply_samples_s"}
+                               "_preview_samples_s", "_apply_samples_s",
+                               "_apply_batch_samples_s"}
             },
             {
                 "attempted": 1,
                 "completed": 1,
                 "failed": 0,
+                "activation_batches_attempted": 1,
+                "activation_batches_completed": 1,
                 "preview_failed": 0,
                 "apply_failed": 0,
             },
@@ -169,6 +172,8 @@ class CapacityProbeTest(unittest.TestCase):
             "attempted": 1,
             "completed": 0,
             "failed": 1,
+            "activation_batches_attempted": 1,
+            "activation_batches_completed": 0,
             "elapsed_s": 1.5,
             "preview_elapsed_s": 1.5,
             "apply_elapsed_s": 0.0,
@@ -176,6 +181,7 @@ class CapacityProbeTest(unittest.TestCase):
             "apply_failed": 0,
             "_preview_samples_s": [1.5],
             "_apply_samples_s": [0.0],
+            "_apply_batch_samples_s": [],
         })
 
         apply_metrics = capacity_profile.new_route_provision_metrics()
@@ -194,6 +200,52 @@ class CapacityProbeTest(unittest.TestCase):
         self.assertAlmostEqual(apply_metrics["apply_elapsed_s"], 1.0)
         self.assertEqual(apply_metrics["preview_failed"], 0)
         self.assertEqual(apply_metrics["apply_failed"], 1)
+
+    def test_route_batch_uses_one_preview_and_one_combined_activation(self):
+        class RoutePanel:
+            def __init__(self, responses):
+                self.responses = iter(responses)
+                self.calls = []
+
+            def call(self, method, path, body):
+                self.calls.append((method, path, body))
+                return next(self.responses)
+
+        domains = ["alias1-shop.localhost", "alias2-shop.localhost", "alias3-shop.localhost"]
+        metrics = capacity_profile.new_route_provision_metrics()
+        panel = RoutePanel([(200, {"preview_token": "preview"}), (202, {"domains": domains})])
+        with patch.object(
+            capacity_profile.time, "monotonic",
+            side_effect=[10.0, 10.0, 10.1, 10.1, 10.25, 10.4],
+        ):
+            capacity_profile.add_route_batch(panel, "shop", domains, metrics)
+        self.assertEqual(len(panel.calls), 2)
+        self.assertEqual(panel.calls[0][2], {"site": "shop", "domains": domains})
+        self.assertEqual(panel.calls[1][2], {
+            "site": "shop", "domains": domains, "preview_token": "preview"})
+        self.assertEqual(metrics["attempted"], 3)
+        self.assertEqual(metrics["completed"], 3)
+        self.assertEqual(metrics["activation_batches_attempted"], 1)
+        self.assertEqual(metrics["activation_batches_completed"], 1)
+        self.assertAlmostEqual(metrics["apply_elapsed_s"], 0.15)
+        self.assertAlmostEqual(metrics["_apply_batch_samples_s"][0], 0.15)
+
+        failed = capacity_profile.new_route_provision_metrics()
+        failed_panel = RoutePanel([
+            (200, {"preview_token": "preview"}),
+            (503, {"error": "combined reload failed"}),
+        ])
+        with patch.object(
+            capacity_profile.time, "monotonic",
+            side_effect=[20.0, 20.0, 20.1, 20.1, 21.1, 21.2],
+        ):
+            with self.assertRaisesRegex(SystemExit, "route batch apply shop"):
+                capacity_profile.add_route_batch(failed_panel, "shop", domains, failed)
+        self.assertEqual(failed["attempted"], 3)
+        self.assertEqual(failed["failed"], 3)
+        self.assertEqual(failed["activation_batches_attempted"], 1)
+        self.assertEqual(failed["activation_batches_completed"], 0)
+        self.assertEqual(failed["apply_failed"], 3)
 
     def test_short_measurement_fails_before_panel_setup(self):
         with patch.object(capacity_profile, "DURATION", 60), patch.object(
