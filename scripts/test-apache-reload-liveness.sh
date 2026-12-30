@@ -366,7 +366,6 @@ apache_lifecycle_recover || fail 'rollback rejected the intentional stop transit
 pass 'an observed intentional stop transition stays stopped through rollback'
 
 reset_case
-apache_lifecycle_recovery_allowed=1
 state_set stop_at_snapshot 2
 state_set stop_job_pending 0
 apache_lifecycle_reload || fail 'Apache did not recover after an unexpected deactivation'
