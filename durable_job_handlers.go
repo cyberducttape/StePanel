@@ -122,7 +122,7 @@ func (a *App) handleCPMoveJob(ctx context.Context, item Job) ([]byte, error) {
 	}
 	// Revalidate the approved plan under the site lock, immediately before
 	// the first mutation.
-	if err := a.revalidateApprovedCPMovePlan(upload, request); err != nil {
+	if err := a.revalidateApprovedCPMovePlan(operationCtx, upload, request); err != nil {
 		return nil, err
 	}
 	if err := a.reconcileInterruptedSiteWithLease(operationCtx, request.User, a.siteManager); err != nil {

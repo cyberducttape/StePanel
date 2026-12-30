@@ -527,7 +527,7 @@ func TestQueuedRestoreExecutesAfterUploadExpiration(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{Config: cfg, Auth: Auth{Username: "admin"}, Jobs: jobs, Metrics: NewMetrics()}
-	plan, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), upload, "alice", false)
 	if err != nil || plan.Status != "ready" {
 		t.Fatalf("destination plan = %+v, %v", plan, err)
 	}

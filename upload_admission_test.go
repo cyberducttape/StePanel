@@ -1072,7 +1072,7 @@ func TestLegacyCPMoveUploadPersistsInspectionForDestinationPlanning(t *testing.T
 	if upload.InspectionState != "ready" || upload.Inspection == nil || upload.DomainInventoryStatus != "complete" || len(upload.DomainMappings) < 2 || len(upload.DNSZones) != len(upload.Inspection.DNSZones) {
 		t.Fatalf("legacy inspection metadata was not fully persisted: %+v", upload)
 	}
-	plan, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), upload, "alice", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1133,7 +1133,7 @@ func TestDestinationPlanMigratesPreInspectionUploadThroughDurableJob(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := app.makeCPMoveDestinationPlan(inspected, "alice", false)
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), inspected, "alice", false)
 	if err != nil || inspected.DomainInventoryStatus != "complete" || len(plan.Mappings) < 2 {
 		t.Fatalf("migrated inspection did not produce the destination plan: status=%q mappings=%+v err=%v", inspected.DomainInventoryStatus, plan.Mappings, err)
 	}
