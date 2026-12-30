@@ -18,7 +18,7 @@ const (
 	timeoutListing    = 10 * time.Second
 	timeoutConfig     = stepanelhelper.ConfigMutationTimeout    // 30s: config writes and reads
 	timeoutLifecycle  = stepanelhelper.ServiceLifecycleTimeout  // 60s: service start/stop/restart
-	timeoutRouteBatch = 2 * time.Minute                          // bounded route verification plus activation rollback
+	timeoutRouteBatch = 2 * time.Minute                         // bounded route verification plus activation rollback
 	timeoutAccount    = 2 * time.Minute                         // up to three 30s account-lock waits plus provisioning
 	timeoutBuild      = stepanelhelper.PackageBuildTimeout      // 15m: dependency installs
 	timeoutDatabase   = stepanelhelper.DatabaseOperationTimeout // 60m: database mutations
