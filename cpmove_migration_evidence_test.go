@@ -150,7 +150,7 @@ func TestCPMoveComponentReportUsesExplicitDispositionForEachItem(t *testing.T) {
 		"account:source":                      MigrationTransformed,
 		"website_files:cPanel home directory": MigrationImported,
 		"databases:wpdb":                      MigrationTransformed,
-		"mailboxes:example.test/alice":        MigrationTransformed,
+		"mailboxes:example.test/alice":        MigrationStaged,
 		"domains:shop.example.test":           MigrationTransformed,
 		"dns:example.test":                    MigrationUnsupported,
 		"cron_jobs:0 2 * * *":                 MigrationUnsupported,
@@ -166,6 +166,18 @@ func TestCPMoveComponentReportUsesExplicitDispositionForEachItem(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing component dispositions: %#v; report %#v", want, components)
+	}
+	preview := previewCPMoveComponents(info)
+	for _, item := range preview {
+		if item.Category == "mailboxes" && item.PlannedDisposition != MigrationStaged {
+			t.Fatalf("mailbox preview disposition = %q, want staged", item.PlannedDisposition)
+		}
+	}
+	evidence := buildCPMoveMigrationEvidence(info, result, true, cpmoveDomainPlan{}, nil)
+	for _, item := range evidence {
+		if item.Category == "mailboxes" && item.Disposition != MigrationStaged {
+			t.Fatalf("staged mailbox evidence disposition = %q, want staged", item.Disposition)
+		}
 	}
 }
 

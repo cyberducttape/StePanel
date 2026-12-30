@@ -132,7 +132,7 @@ func previewCPMoveComponents(info CPMoveInfo) []MigrationPreviewComponent {
 		components = append(components, MigrationPreviewComponent{Category: "website_files", Source: "website files", PlannedDisposition: MigrationSkipped, Details: "No home directory entries were found."})
 	}
 	appendItems("databases", info.Databases, MigrationTransformed, "Database names and credentials are mapped to destination-managed identities; import is optional.")
-	appendItems("mailboxes", info.Mailboxes, MigrationTransformed, "Mailbox files are staged privately; delivery, credentials, aliases, and MX are not activated.")
+	appendItems("mailboxes", info.Mailboxes, MigrationStaged, "Mailbox files are staged privately; delivery, credentials, aliases, and MX are not activated.")
 	appendItems("dns", info.DNSZones, MigrationUnsupported, "DNS zone records are not imported and require provider-side cutover review.")
 	appendItems("cron_jobs", info.CronSchedules, MigrationUnsupported, "Cron commands are intentionally not imported; review them and recreate explicitly.")
 	if info.DNSZoneOmitted > 0 || info.CronOmitted > 0 {

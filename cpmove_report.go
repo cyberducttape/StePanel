@@ -72,6 +72,7 @@ type MigrationDisposition string
 const (
 	MigrationImported    MigrationDisposition = "imported"
 	MigrationTransformed MigrationDisposition = "transformed"
+	MigrationStaged      MigrationDisposition = "staged"
 	MigrationSkipped     MigrationDisposition = "skipped"
 	// MigrationUnchanged is a component the destination already provides
 	// (for example a domain already served in the account on re-import);
@@ -484,7 +485,7 @@ func buildMigrationComponents(info CPMoveInfo, result ImportResult, databasesSel
 		if failed {
 			add("mailboxes", source, "", MigrationFailed, "The import did not complete; inspect the durable job and recovery state.")
 		} else if result.MailStaged {
-			add("mailboxes", source, source, MigrationTransformed, "Mailbox data was staged privately; delivery and credentials require separate setup.")
+			add("mailboxes", source, source, MigrationStaged, "Mailbox data was staged privately; delivery and credentials require separate setup.")
 		} else if failed && len(result.MailErrors) > 0 {
 			add("mailboxes", source, "", MigrationFailed, "Mailbox staging failed; consult job diagnostics.")
 		} else {
@@ -720,6 +721,8 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 			}
 		case evidence[i].Status == "not_selected" || evidence[i].Status == "not_inspected":
 			evidence[i].Disposition = MigrationSkipped
+		case evidence[i].Category == "mailboxes" && evidence[i].Status == "completed":
+			evidence[i].Disposition = MigrationStaged
 		case evidence[i].Category == "account" || evidence[i].Category == "databases" || evidence[i].Category == "mailboxes" || evidence[i].Category == "domains":
 			evidence[i].Disposition = MigrationTransformed
 		default:
