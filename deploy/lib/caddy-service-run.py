@@ -53,8 +53,9 @@ def systemd_show_words(raw, property_name):
 
     systemctl uses quoting for display only. This parser implements that
     quoting without performing shell expansion or command substitution.
-    Backslash escapes in double quotes are limited to the characters systemctl
-    escapes there, which preserves literal sequences such as ``\\t``.
+    Backslash escapes in double quotes are decoded without shell evaluation.
+    Doubled backslashes remain literal backslashes, while encoded control
+    characters are decoded so callers can reject them.
     """
     words = []
     current = []
@@ -64,7 +65,10 @@ def systemd_show_words(raw, property_name):
     while i < len(raw):
         char = raw[i]
         if quote is None:
-            if char.isspace():
+            # systemctl's shell display separates words with ASCII
+            # whitespace. Unicode whitespace can be a literal path character
+            # (for example U+00A0) and must not split a value.
+            if char in " \t\n\r\v\f":
                 if active:
                     words.append("".join(current))
                     current = []
@@ -93,10 +97,32 @@ def systemd_show_words(raw, property_name):
             quote = None
             i += 1
             continue
-        if char == "\\" and quote == '"' and i + 1 < len(raw) and raw[i + 1] in ('"', "\\", "$", "`"):
-            current.append(raw[i + 1])
-            i += 2
-            continue
+        if char == "\\" and quote == '"' and i + 1 < len(raw):
+            escaped = raw[i + 1]
+            # Decode systemctl's C-style escapes without invoking a shell.
+            if escaped == "x" and i + 3 < len(raw):
+                digits = raw[i + 2 : i + 4]
+                if re.fullmatch(r"[0-9a-fA-F]{2}", digits):
+                    current.append(chr(int(digits, 16)))
+                    i += 4
+                    continue
+            decoded = {
+                '"': '"',
+                "\\": "\\",
+                "$": "$",
+                "`": "`",
+                "a": "\a",
+                "b": "\b",
+                "f": "\f",
+                "n": "\n",
+                "r": "\r",
+                "t": "\t",
+                "v": "\v",
+            }.get(escaped)
+            if decoded is not None:
+                current.append(decoded)
+                i += 2
+                continue
         current.append(char)
         i += 1
 

@@ -82,6 +82,22 @@ import sys
 spec = importlib.util.spec_from_file_location("caddy_service_run", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+nbsp_path = "/srv/my\u00a0site"
+assert module.systemd_show_words(f"DOCROOT={nbsp_path}", "Environment") == [
+    f"DOCROOT={nbsp_path}"
+]
+assert module.systemd_show_words('DOCROOT="/srv/my\\tsite"', "Environment") == [
+    "DOCROOT=/srv/my\tsite"
+]
+assert module.systemd_show_words('DOCROOT="/srv/my\\\\tsite"', "Environment") == [
+    "DOCROOT=/srv/my\\tsite"
+]
+try:
+    module.environment_assignments('DOCROOT="/srv/my\\tsite"')
+except module.PreflightError as error:
+    assert "control character" in str(error)
+else:
+    raise AssertionError("encoded tab was not rejected from Environment")
 expected = [
     "REMOVE_THIS=old value",
     "PERCENT=100%",
@@ -145,5 +161,20 @@ if MOCK_NEED_DAEMON_RELOAD=yes python3 "$root/deploy/lib/caddy-service-run.py" -
   exit 1
 fi
 grep -Fq 'systemctl daemon-reload' "$work/out"
+
+: >"$MOCK_SYSTEMD_RUN_LOG"
+if MOCK_ENVIRONMENT='DOCROOT="/srv/my\tsite"' python3 "$root/deploy/lib/caddy-service-run.py" -- caddy validate >"$work/out" 2>&1; then
+  echo 'encoded Environment tab was forwarded to the validation unit' >&2
+  exit 1
+fi
+grep -Fq 'Environment contains a control character' "$work/out"
+[[ ! -s $MOCK_SYSTEMD_RUN_LOG ]]
+
+if MOCK_UNSET_ENVIRONMENT='REMOVE_THIS="/srv/my\tsite"' python3 "$root/deploy/lib/caddy-service-run.py" -- caddy validate >"$work/out" 2>&1; then
+  echo 'encoded UnsetEnvironment tab was forwarded to the validation unit' >&2
+  exit 1
+fi
+grep -Fq 'UnsetEnvironment contains an encoded control character' "$work/out"
+[[ ! -s $MOCK_SYSTEMD_RUN_LOG ]]
 
 echo 'Caddy service environment runner tests passed'
