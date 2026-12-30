@@ -2,7 +2,9 @@
 """List Caddy-read paths hidden by ProtectHome=true."""
 
 import json
+import posixpath
 import sys
+from pathlib import Path
 
 PROTECTED = ("/home", "/root", "/run/user")
 PATH_FIELDS = {
@@ -16,18 +18,46 @@ PATH_FIELDS = {
     "cert_file",
     "key_file",
     "load_folders",
+    "client_certificate_file",
+    "client_certificate_key_file",
+    "root_ca_pem_files",
+    "pem_files",
 }
 UNIX_PREFIXES = ("unix/", "unixgram/", "unixpacket/")
 
 
-def hidden_path(value):
+def path_value(value):
     for prefix in UNIX_PREFIXES:
         if value.startswith(prefix):
-            value = value[len(prefix) :]
-            break
+            return value[len(prefix) :]
     if value.startswith("file://"):
-        value = value[len("file://") :]
-    return any(value == root or value.startswith(root + "/") for root in PROTECTED)
+        return value[len("file://") :]
+    return value
+
+
+def unresolved_environment_path(value):
+    return path_value(value).startswith("{env.")
+
+
+def hidden_path(value):
+    value = path_value(value)
+    if unresolved_environment_path(value):
+        return True
+
+    # Check both lexical and resolved paths. Lexical checking matters when a
+    # path under /home is a symlink to somewhere visible; resolved checking
+    # catches aliases outside /home that point into a protected tree.
+    normalized = "/" + value.lstrip("/")
+    candidates = {posixpath.normpath(normalized)}
+    try:
+        candidates.add(str(Path(normalized).resolve(strict=False)))
+    except (OSError, RuntimeError):
+        return True
+    return any(
+        candidate == root or candidate.startswith(root + "/")
+        for candidate in candidates
+        for root in PROTECTED
+    )
 
 
 def find_paths(node, field=None, result=None):
@@ -43,8 +73,11 @@ def find_paths(node, field=None, result=None):
         for value in node:
             find_paths(value, field, result)
     elif isinstance(node, str):
-        if (field in PATH_FIELDS or node.startswith(UNIX_PREFIXES)) and hidden_path(node):
-            result.append(node)
+        if field in PATH_FIELDS or node.startswith(UNIX_PREFIXES):
+            if unresolved_environment_path(node):
+                result.append(f"unresolved Caddy environment path: {node}")
+            elif hidden_path(node):
+                result.append(node)
     return result
 
 

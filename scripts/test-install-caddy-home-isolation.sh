@@ -54,6 +54,38 @@ if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&
 fi
 grep -Fq '/home/customer/certificates' "$work/out"
 
+reject_adapted_config() {
+  local description=$1 output=$2 expected=$3
+  export MOCK_CADDY_OUTPUT=$output
+  if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
+    echo "$description was not rejected before ProtectHome migration" >&2
+    exit 1
+  fi
+  grep -Fq -- "$expected" "$work/out"
+}
+
+reject_adapted_config 'normalized home path' \
+  '{"root":"//home//customer/../customer/site"}' \
+  '//home//customer/../customer/site'
+
+ln -s /home "$work/home-alias"
+reject_adapted_config 'symlink alias to home' \
+  "{\"root\":\"$work/home-alias/customer/site\"}" \
+  "$work/home-alias/customer/site"
+
+for field in client_certificate_file client_certificate_key_file root_ca_pem_files pem_files; do
+  reject_adapted_config "TLS path field $field" \
+    "{\"tls\":{\"$field\":[\"/home/customer/tls.pem\"]}}" \
+    '/home/customer/tls.pem'
+done
+
+reject_adapted_config 'unresolved leading Caddy environment path' \
+  '{"root":"{env.HOME}/customer/site"}' \
+  '{env.HOME}/customer/site'
+
+export MOCK_CADDY_OUTPUT='{"root":"/srv/{host}/site"}'
+stepanel_caddy_home_isolation_preflight "$config" "$checker"
+
 export MOCK_CADDY_OUTPUT='not-json'
 export MOCK_CADDY_STATUS=0
 if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
