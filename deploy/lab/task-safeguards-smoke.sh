@@ -34,8 +34,14 @@ diagnose() {
 }
 trap cleanup EXIT
 trap 'diagnose "$?" "$BASH_COMMAND" "$LINENO"' ERR
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=task-apply-retry.sh
+. "$script_dir/task-apply-retry.sh"
 
 apply_task() {
+  stepanel_retry_task_apply "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' "${4:-0}" 30 "$1" 60 "${2:-run_once}" 100 128 64 "${3:-}"
+}
+apply_task_once() {
   "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' "${4:-0}" 30 "$1" 60 "${2:-run_once}" 100 128 64 "${3:-}"
 }
 
@@ -154,6 +160,17 @@ case "$phase:$*" in
       exit 74
     fi
     ;;
+  publication-reload-dbus:daemon-reload)
+    count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+    count=0
+    [[ ! -f $count_file ]] || read -r count < "$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
+    if (( count == 2 )); then
+      echo 'Reload daemon failed: Message recipient disconnected from message bus without replying' >&2
+      exit 1
+    fi
+    ;;
   enable-reload:daemon-reload)
     count_file="$STEPANEL_TEST_STATE_DIR/daemon-reloads"
     count=0
@@ -252,12 +269,27 @@ for phase in units-stage-sync generation-sync publication-intent-sync publicatio
   }
 done
 
+# A systemd D-Bus disconnect can make daemon-reload's outcome uncertain. The
+# helper leaves the timer disabled with a durable publication journal; retry
+# the same idempotent operation and require the task to converge to active.
+apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
+if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE=publication-reload-dbus STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
+  [[ $(systemctl show "$timer" --property=ActiveState --value) == active ]] || {
+    echo 'scheduled task did not become active after a transient D-Bus disconnect' >&2
+    exit 1
+  }
+else
+  echo 'scheduled task did not recover after a transient systemd D-Bus disconnect' >&2
+  exit 1
+fi
+rm -f -- "$STEPANEL_TEST_STATE_DIR/daemon-reloads"
+
 # Ordinary command failures must be reported just like interruptions. Once
 # the old timer is stopped, a failed unit publication must leave the durable
 # marker available and let the next apply reconcile to a complete active pair.
 for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail; do
   apply_task dHJ1ZQ== run_once https://example.test/task-notification 1
-  if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task dHJ1ZQ== run_once https://example.test/task-notification 1; then
+  if PATH="$kill_bin:$PATH" STEPANEL_TASK_TEST_KILL_PHASE="$phase" STEPANEL_TEST_SITE="$site" STEPANEL_TEST_NAME="$name" STEPANEL_TEST_UNIT="$unit" STEPANEL_TEST_TIMER="$timer" apply_task_once dHJ1ZQ== run_once https://example.test/task-notification 1; then
     echo "scheduled task unit publication failure at $phase was reported as success" >&2
     exit 1
   else

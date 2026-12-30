@@ -66,7 +66,7 @@ for phase in units-stage-sync generation-sync publication-intent-sync publicatio
   }
 done
 for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail; do
-  grep -Fq "for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail" "$smoke" || {
+  grep -Fq "for phase in service-fail timer-fail publication-service publication-timer publication-reload-fail; do" "$smoke" || {
     echo "installed-host task smoke is missing injected publication failure coverage for $phase" >&2
     exit 1
   }
@@ -83,6 +83,12 @@ grep -Fq 'task_publication_complete "$task_root" "$name"' "$helper" || {
   echo 'successful task activation does not clear its durable publication journal' >&2
   exit 1
 }
+grep -Fq 'Message recipient disconnected from message bus without replying' "$smoke" &&
+  grep -Fq 'STEPANEL_TASK_TEST_KILL_PHASE=publication-reload-dbus' "$smoke" &&
+  grep -Fq 'stepanel_retry_task_apply' "$smoke" || {
+    echo 'installed-host task smoke does not exercise recovery from the observed systemd D-Bus disconnect' >&2
+    exit 1
+  }
 grep -Fq '"/var/lib/stepanel/tasks/$site/$name.publish-pending"' "$helper" || {
   echo 'task deletion does not include an interrupted publication journal' >&2
   exit 1
