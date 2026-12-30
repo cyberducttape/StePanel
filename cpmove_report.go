@@ -72,6 +72,7 @@ type MigrationDisposition string
 const (
 	MigrationImported    MigrationDisposition = "imported"
 	MigrationTransformed MigrationDisposition = "transformed"
+	MigrationStaged      MigrationDisposition = "staged"
 	MigrationSkipped     MigrationDisposition = "skipped"
 	// MigrationUnchanged is a component the destination already provides
 	// (for example a domain already served in the account on re-import);
@@ -483,10 +484,10 @@ func buildMigrationComponents(info CPMoveInfo, result ImportResult, databasesSel
 	for _, source := range info.Mailboxes {
 		if failed {
 			add("mailboxes", source, "", MigrationFailed, "The import did not complete; inspect the durable job and recovery state.")
+		} else if len(result.MailErrors) > 0 {
+			add("mailboxes", source, "", MigrationFailed, "Mailbox staging did not complete cleanly; review the sanitized job diagnostics and retry after correcting the staging issue.")
 		} else if result.MailStaged {
-			add("mailboxes", source, source, MigrationTransformed, "Mailbox data was staged privately; delivery and credentials require separate setup.")
-		} else if failed && len(result.MailErrors) > 0 {
-			add("mailboxes", source, "", MigrationFailed, "Mailbox staging failed; consult job diagnostics.")
+			add("mailboxes", source, source, MigrationStaged, "Mailbox data was staged privately; delivery and credentials require separate setup.")
 		} else {
 			add("mailboxes", source, "", MigrationSkipped, "Mailbox data was not staged on this destination.")
 		}
@@ -625,7 +626,10 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 	}
 
 	mail := MigrationEvidence{Category: "mailboxes", Status: "completed", SourceItems: append([]string(nil), info.Mailboxes...), ImportedItems: append([]string(nil), result.MailboxesStaged...), Details: "Mailbox data is staged privately; mail delivery, credentials, aliases, forwarding, and MX records are not activated by this import."}
-	if info.HasMail && !result.MailStaged {
+	if len(result.MailErrors) > 0 {
+		mail.Status = "partial"
+		mail.Details = "Mailbox staging did not complete cleanly. Review the sanitized job diagnostics and retry after correcting the staging issue."
+	} else if info.HasMail && !result.MailStaged {
 		mail.Status = "not_selected"
 		mail.Details = "Mail data was present but was not staged on the destination."
 	}
@@ -720,6 +724,10 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 			}
 		case evidence[i].Status == "not_selected" || evidence[i].Status == "not_inspected":
 			evidence[i].Disposition = MigrationSkipped
+		case evidence[i].Category == "mailboxes" && evidence[i].Status == "partial":
+			evidence[i].Disposition = MigrationFailed
+		case evidence[i].Category == "mailboxes" && evidence[i].Status == "completed":
+			evidence[i].Disposition = MigrationStaged
 		case evidence[i].Category == "account" || evidence[i].Category == "databases" || evidence[i].Category == "mailboxes" || evidence[i].Category == "domains":
 			evidence[i].Disposition = MigrationTransformed
 		default:

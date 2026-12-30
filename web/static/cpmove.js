@@ -869,7 +869,7 @@
       }
       const evidence = value.migration_evidence || [];
       const dispositions = value.components || [];
-      const needsReview = job.state !== 'completed' || dispositions.some((item) => ['skipped', 'unsupported', 'failed'].includes(item.disposition)) || evidence.some((item) => ['partial', 'not_inspected'].includes(item.status)) || (value.application_rehearsal && value.application_rehearsal.status !== 'passed');
+      const needsReview = window.StepanelCPMoveReview.requiresReview(job.state, value);
       const databaseTotal = value.databases_restored_total ?? (value.databases_restored || []).length;
       const mailboxTotal = value.mailboxes_staged_total ?? (value.mailboxes_staged || []).length;
       const completionLabel = job.state === 'completed' ? (needsReview ? 'Import operation completed; review required' : 'Import completed') : `Import ${job.state}`;
