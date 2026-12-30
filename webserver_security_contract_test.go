@@ -52,9 +52,21 @@ func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
 		t.Fatal("installer must load the Caddy home-isolation compatibility preflight")
 	}
 	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile`)
-	restart := strings.Index(source, `systemctl restart caddy`)
-	if preflight < 0 || restart < 0 || preflight > restart {
-		t.Fatal("installer must reject existing Caddy routes that depend on /home before restarting Caddy with ProtectHome=true")
+	loadedPolicy, daemonReload, restart := -1, -1, -1
+	if preflight >= 0 {
+		remainder := source[preflight:]
+		if relative := strings.Index(remainder, `systemctl show caddy.service -p ProtectHome --value`); relative >= 0 {
+			loadedPolicy = preflight + relative
+		}
+		if relative := strings.Index(remainder, `systemctl daemon-reload`); relative >= 0 {
+			daemonReload = preflight + relative
+		}
+		if relative := strings.Index(remainder, `systemctl restart caddy`); relative >= 0 {
+			restart = preflight + relative
+		}
+	}
+	if preflight < 0 || loadedPolicy < 0 || daemonReload < 0 || restart < 0 || preflight > daemonReload || daemonReload > loadedPolicy || loadedPolicy > restart {
+		t.Fatal("installer must reject home-dependent routes and verify effective ProtectHome before restarting Caddy")
 	}
 }
 

@@ -1719,6 +1719,18 @@ EOF
   stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile || exit 1
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
+  caddy_protect_home=$(systemctl show caddy.service -p ProtectHome --value) || {
+    echo 'Could not verify Caddy home-directory isolation after reloading systemd units.' >&2
+    exit 1
+  }
+  case $caddy_protect_home in
+    yes|true) ;;
+    *)
+      echo "Caddy's effective ProtectHome policy is ${caddy_protect_home:-unset}; refusing to restart Caddy without customer-home isolation." >&2
+      echo 'Inspect all caddy.service drop-ins, remove conflicting ProtectHome settings, then rerun the installer.' >&2
+      exit 1
+      ;;
+  esac
   systemctl restart caddy
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" verify-views
   if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *' apache2 '* || " ${MIGRATING_WEB_SERVICES[*]} " == *' httpd '* ]]; then
