@@ -196,7 +196,7 @@ if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "
   fail 'an operator drop-in was accepted as StePanel-owned'
 fi
 [[ $(<"$unit_root/stepanel-app-demo.service.d/99-operator.conf") == 'operator override' ]] || fail 'operator drop-in changed during validation'
-rm -f -- "$unit_root/stepanel-app-demo.service.d/99-operator.conf"
+command rm -f -- "$unit_root/stepanel-app-demo.service.d/99-operator.conf"
 printf '[Service]\nSlice=stepanel-site-other.slice\n' >"$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
 if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl"; then
   fail 'modified StePanel slice drop-in was accepted'
@@ -209,7 +209,7 @@ if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "
   fail 'symlinked unit drop-in was accepted'
 fi
 [[ $(<"$work/operator-dropin") == 'external operator data' ]] || fail 'symlink validation touched external data'
-rm "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
+command rm "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
 mv "$work/managed-slice-dropin" "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
 
 # shellcheck disable=SC2034
