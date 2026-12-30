@@ -18,6 +18,13 @@ apache_policy_apply_line=$(grep -nF 'install_apache_restart_policy \' "$ROOT_DIR
 grep -Fq 'install_apache_restart_policy /etc/systemd/system "$APACHE_SERVICE" ensure >/dev/null; then' "$ROOT_DIR/install.sh"
 grep -Fq 'install_apache_ensure_loaded_nofile_limit "$APACHE_SERVICE" >/dev/null; then' "$ROOT_DIR/install.sh"
 grep -Fq '"$migration_service" remove); then' "$ROOT_DIR/install.sh"
+mapfile -t apache_live_limit_lines < <(grep -nF 'install_apache_raise_live_nofile_limit "$APACHE_SERVICE"' "$ROOT_DIR/install.sh" | cut -d: -f1)
+apache_activation_line=$(grep -nF 'systemctl enable --now "$APACHE_SERVICE" "$DB_SERVICE"' "$ROOT_DIR/install.sh" | cut -d: -f1)
+[[ ${#apache_live_limit_lines[@]} == 2 && ${apache_live_limit_lines[0]} -lt $apache_activation_line &&
+  ${apache_live_limit_lines[1]} -gt $apache_activation_line ]] || {
+  echo 'Apache live descriptor limits must be verified both before and after host-service activation' >&2
+  exit 1
+}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/systemd"

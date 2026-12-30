@@ -2181,6 +2181,14 @@ if (( FPM_DROPIN_CHANGED || PHP_POOL_MIGRATION_CHANGED )); then
   systemctl restart "${FPM_UNITS[@]}"
 fi
 if [[ "$WEB_SERVER" == "apache" ]]; then
+  # If Apache was inactive when its persistent systemd limit was installed,
+  # the earlier live-process check could only verify the next-start policy.
+  # Verify (and raise if needed) the master and its current workers after
+  # systemd starts the service, before any route reload or success response.
+  if ! install_apache_raise_live_nofile_limit "$APACHE_SERVICE"; then
+    echo "Could not verify Apache's 65536 open-file limit after service activation; route changes were not applied." >&2
+    exit 1
+  fi
   apache_service=$APACHE_SERVICE
   # shellcheck source=deploy/integrations/stepanel-apache-lifecycle.sh
   . /usr/local/lib/stepanel/apache-lifecycle.sh
