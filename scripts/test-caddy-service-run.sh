@@ -188,6 +188,14 @@ assert "--setenv=HOME=/custom/caddy" in captured, captured
 captured.clear()
 module.get_service_properties = lambda: {
     **base_properties,
+    "SetLoginEnvironment": "no",
+}
+assert module.main(["--", "caddy", "validate"]) == 0
+assert "--property=Environment=HOME=/var/lib/caddy" in captured, captured
+
+captured.clear()
+module.get_service_properties = lambda: {
+    **base_properties,
     "User": "",
     "Environment": "DOCROOT=/srv/www",
 }

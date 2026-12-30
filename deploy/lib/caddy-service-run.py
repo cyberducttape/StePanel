@@ -284,15 +284,14 @@ def main(argv):
                     # transient D-Bus property expects the original dash.
                     value = "-" + value[1:]
                 run.append(f"--property={key}={value}")
-        # systemd supplies HOME from the service user's passwd entry when
-        # SetLoginEnvironment is enabled (the default).  systemd-run does not
-        # reliably reproduce that default, so Caddy can otherwise try to
-        # create its local CA below the caller's working directory.  Keep an
+        # systemd supplies HOME from the service user's passwd entry for the
+        # packaged Caddy unit, but a transient systemd-run service does not
+        # reliably reproduce that default.  Caddy can otherwise try to create
+        # its local CA below the caller's working directory.  Keep an
         # explicit unit Environment=HOME intact; EnvironmentFiles are still
         # passed through and retain systemd's normal precedence.
         environment = environment_assignments(props["Environment"])
-        if (props["User"] and props["SetLoginEnvironment"] != "no"
-                and not any(name == "HOME" for name, _ in environment)):
+        if props["User"] and not any(name == "HOME" for name, _ in environment):
             try:
                 service_home = pwd.getpwnam(props["User"]).pw_dir
             except KeyError as exc:
