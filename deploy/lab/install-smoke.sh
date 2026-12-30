@@ -1020,6 +1020,10 @@ else
   [[ -f $isolation_sentinel ]] || { echo 'could not create Caddy isolation sentinel' >&2; exit 1; }
   nsenter --target "$caddy_pid" --mount -- test ! -e "$isolation_sentinel" || {
     echo 'Caddy can see a customer home path outside its isolated per-site view' >&2
+    systemctl show caddy.service -p MainPID -p InvocationID -p ProtectHome -p PrivateMounts \
+      -p ProtectSystem -p ReadWritePaths -p InaccessiblePaths >&2 || true
+    systemctl cat caddy.service >&2 || true
+    journalctl -u caddy.service --no-pager -n 50 >&2 || true
     exit 1
   }
   rm -f -- "$isolation_sentinel"

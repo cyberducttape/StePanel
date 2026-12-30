@@ -1638,6 +1638,7 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
   {
     printf '%s\n' '[Service]' \
       'Environment=CADDY_ADMIN=unix//run/caddy/stepanel-admin.sock' \
+      'ProtectHome=true' \
       'RuntimeDirectory=caddy' \
       'RuntimeDirectoryMode=0750'
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then

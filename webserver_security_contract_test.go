@@ -30,6 +30,26 @@ func TestInstallerPersistsAuthoritativeWebIdentity(t *testing.T) {
 	}
 }
 
+func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
+	installer, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(installer)
+	end := strings.Index(source, `} > /etc/systemd/system/caddy.service.d/stepanel-admin.conf`)
+	if end < 0 {
+		t.Fatal("managed Caddy service drop-in was not found")
+	}
+	start := strings.LastIndex(source[:end], "  {")
+	if start < 0 {
+		t.Fatal("managed Caddy service drop-in template was not found")
+	}
+	dropin := source[start:end]
+	if !strings.Contains(dropin, `'ProtectHome=true'`) {
+		t.Fatal("managed Caddy service must hide customer homes and serve sites through isolated views")
+	}
+}
+
 func TestPythonVirtualenvLivesOutsideDocumentRoot(t *testing.T) {
 	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-appctl"))
 	// $site_private is the legacy site root, or a placed site's private state
