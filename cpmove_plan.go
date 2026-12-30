@@ -1,6 +1,7 @@
 package stepanel
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -12,8 +13,6 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-
-	"github.com/cyberducttape/StePanel/internal/sitelayout"
 )
 
 type cpmovePlanRequest struct {
@@ -71,13 +70,24 @@ func (a *App) makeCPMoveDestinationPlan(upload cpmoveUpload, user string, restor
 	if a.Jobs != nil {
 		layoutDB = a.Jobs.db
 	}
-	if layoutDB != nil {
-		placements, err := sitelayout.ForAccount(layoutDB, user)
-		if err != nil {
-			return p, fmt.Errorf("list destination account placements: %w", err)
+	needsDomainSiteNames := false
+	for _, mapping := range p.Mappings {
+		if mapping.Kind == "addon" || mapping.Kind == "subdomain" {
+			needsDomainSiteNames = true
+			break
 		}
-		for _, placement := range placements {
-			existingPlacements[strings.ToLower(placement.Directory)] = placement.Site
+	}
+	var inventory cpmoveSiteNameInventory
+	if needsDomainSiteNames {
+		var err error
+		inventory, err = loadCPMoveSiteNameInventory(context.Background(), a.Config.WebRoot, layoutDB)
+		if err != nil {
+			return p, fmt.Errorf("verify destination site inventory: %w", err)
+		}
+		for _, placement := range inventory.placements {
+			if placement.Account == user {
+				existingPlacements[strings.ToLower(placement.Directory)] = placement.Site
+			}
 		}
 	}
 	plannedSites := map[string]bool{}
@@ -101,22 +111,11 @@ func (a *App) makeCPMoveDestinationPlan(upload cpmoveUpload, user string, restor
 			p.Warnings = append(p.Warnings, fmt.Sprintf("%s is already served by site %s and will not be overwritten.", m.SourceDomain, site))
 			continue
 		}
-		name, err := siteNameForDomain(m.SourceDomain, func(candidate string) bool {
+		name, err := siteNameForDomainChecked(m.SourceDomain, func(candidate string) (bool, error) {
 			if plannedSites[candidate] {
-				return true
+				return true, nil
 			}
-			if candidate == user {
-				return true
-			}
-			if layoutDB != nil {
-				if _, err := sitelayout.Get(layoutDB, candidate); err == nil {
-					return true
-				}
-			}
-			if _, err := existingManagedSiteRoot(a.Config.WebRoot, candidate); err == nil {
-				return true
-			}
-			return false
+			return inventory.taken(candidate, user)
 		})
 		if err != nil {
 			destinationSites[i] = ""

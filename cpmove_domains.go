@@ -242,6 +242,15 @@ func planCPMoveDomains(root, user string) (cpmoveDomainPlan, error) {
 // siteNameForDomain derives a site name from a domain: dots become dashes,
 // truncated to the site-name limit, with a numeric suffix when taken.
 func siteNameForDomain(domain string, taken func(string) bool) (string, error) {
+	return siteNameForDomainChecked(domain, func(name string) (bool, error) {
+		return taken(name), nil
+	})
+}
+
+// siteNameForDomainChecked derives a destination name while preserving
+// inventory errors. A failed ownership or filesystem check is not proof that
+// a candidate is free, so it must stop planning rather than choose the name.
+func siteNameForDomainChecked(domain string, taken func(string) (bool, error)) (string, error) {
 	base := strings.Trim(strings.ReplaceAll(strings.ToLower(domain), ".", "-"), "-")
 	if len(base) > 32 {
 		base = strings.TrimRight(base[:32], "-")
@@ -259,11 +268,64 @@ func siteNameForDomain(domain string, taken func(string) bool) (string, error) {
 			}
 			name = trimmed + suffix
 		}
-		if safeUser(name) == name && !taken(name) {
+		if safeUser(name) != name {
+			continue
+		}
+		isTaken, err := taken(name)
+		if err != nil {
+			return "", fmt.Errorf("verify destination site name %q: %w", name, err)
+		}
+		if !isTaken {
 			return name, nil
 		}
 	}
 	return "", fmt.Errorf("no free site name for %s", domain)
+}
+
+// cpmoveSiteNameInventory snapshots every placement and managed site root
+// once before mapping domains. Repeated Get/ReadDir calls inside the domain
+// loop both scale poorly and make an individual inventory error look like an
+// unused name.
+type cpmoveSiteNameInventory struct {
+	placements map[string]sitelayout.Placement
+	roots      map[string]string
+	rootErrors map[string]error
+}
+
+func loadCPMoveSiteNameInventory(ctx context.Context, webRoot string, db *sql.DB) (cpmoveSiteNameInventory, error) {
+	inventory := cpmoveSiteNameInventory{
+		placements: make(map[string]sitelayout.Placement),
+		roots:      make(map[string]string),
+		rootErrors: make(map[string]error),
+	}
+	if db != nil {
+		placements, err := sitelayout.AllSitesContext(ctx, db)
+		if err != nil {
+			return cpmoveSiteNameInventory{}, fmt.Errorf("list placed sites: %w", err)
+		}
+		for _, placement := range placements {
+			inventory.placements[placement.Site] = placement
+		}
+	}
+	roots, rootErrors, err := existingManagedSiteRootsContext(ctx, webRoot)
+	if err != nil {
+		return cpmoveSiteNameInventory{}, fmt.Errorf("list managed site roots: %w", err)
+	}
+	inventory.roots, inventory.rootErrors = roots, rootErrors
+	return inventory, nil
+}
+
+func (i cpmoveSiteNameInventory) taken(name, account string) (bool, error) {
+	if _, exists := i.placements[name]; exists {
+		return true, nil
+	}
+	if _, exists := i.roots[name]; exists {
+		return true, nil
+	}
+	if err, exists := i.rootErrors[name]; exists {
+		return false, fmt.Errorf("could not verify existing site path: %w", err)
+	}
+	return name == account, nil
 }
 
 // restoreCPMoveDomainSites restores each planned addon and subdomain as its
@@ -272,22 +334,21 @@ func siteNameForDomain(domain string, taken func(string) bool) (string, error) {
 // domain already served in the account is returned as unchanged, matching the
 // destination planner, which admits it with a warning (re-import, retry).
 func restoreCPMoveDomainSites(ctx context.Context, cfg Config, db *sql.DB, manager siteauthority.Manager, account string, plan cpmoveDomainPlan) (restored, unchanged []ImportedDomain, failures []string) {
-	existing, err := sitelayout.ForAccount(db, account)
+	if len(plan.Sites) == 0 {
+		return nil, nil, nil
+	}
+	inventory, err := loadCPMoveSiteNameInventory(ctx, cfg.WebRoot, db)
 	if err != nil {
-		return nil, nil, []string{"list account sites: " + err.Error()}
+		return nil, nil, []string{"verify destination site inventory: " + err.Error()}
 	}
 	used := map[string]sitelayout.Placement{}
-	for _, placement := range existing {
-		used[strings.ToLower(placement.Directory)] = placement
+	for _, placement := range inventory.placements {
+		if placement.Account == account {
+			used[strings.ToLower(placement.Directory)] = placement
+		}
 	}
-	taken := func(name string) bool {
-		if _, err := sitelayout.Get(db, name); err == nil {
-			return true
-		}
-		if _, err := existingManagedSiteRoot(cfg.WebRoot, name); err == nil {
-			return true
-		}
-		return name == account
+	taken := func(name string) (bool, error) {
+		return inventory.taken(name, account)
 	}
 	for _, domain := range plan.Sites {
 		if err := ctx.Err(); err != nil {
@@ -298,7 +359,7 @@ func restoreCPMoveDomainSites(ctx context.Context, cfg Config, db *sql.DB, manag
 			unchanged = append(unchanged, ImportedDomain{Domain: domain.Domain, Site: placement.Site, Kind: string(domain.Kind), DocumentRoot: placement.DocRoot(cfg.HomeRoot)})
 			continue
 		}
-		name, err := siteNameForDomain(domain.Domain, taken)
+		name, err := siteNameForDomainChecked(domain.Domain, taken)
 		if err != nil {
 			failures = append(failures, domain.Domain+": "+err.Error())
 			continue

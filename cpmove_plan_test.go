@@ -1,6 +1,10 @@
 package stepanel
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +13,33 @@ import (
 	"testing"
 
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
+	"modernc.org/sqlite"
 )
+
+type cpmoveSiteLookupFaultConnector struct{ dsn string }
+
+func (c cpmoveSiteLookupFaultConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := (&sqlite.Driver{}).Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return cpmoveSiteLookupFaultConn{Conn: conn}, nil
+}
+
+func (c cpmoveSiteLookupFaultConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+type cpmoveSiteLookupFaultConn struct{ driver.Conn }
+
+func (c cpmoveSiteLookupFaultConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM site_placements WHERE site = ?") {
+		return nil, errors.New("injected site placement lookup failure")
+	}
+	queryer, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	return queryer.QueryContext(ctx, query, args)
+}
 
 func TestCPMoveDestinationPlanReportsResolvedNamesAndHonestCutover(t *testing.T) {
 	cfg := LoadConfig()
@@ -64,6 +94,124 @@ func TestCPMoveDestinationPlanRejectsEmptyDestinationAccount(t *testing.T) {
 	app := &App{}
 	if _, err := app.makeCPMoveDestinationPlan(cpmoveUpload{Size: 1}, "", false); err == nil {
 		t.Fatal("empty destination account was accepted")
+	}
+}
+
+func TestCPMoveDestinationPlanBlocksUnverifiableSiteName(t *testing.T) {
+	cfg := LoadConfig()
+	cfg.MinFreeBytes = 1
+	cfg.ImportRoot = t.TempDir()
+	cfg.WebRoot = t.TempDir()
+	cfg.HomeRoot = t.TempDir()
+	sitesRoot := filepath.Join(cfg.WebRoot, "sites")
+	if err := os.MkdirAll(sitesRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreignRoot := t.TempDir()
+	if err := os.Symlink(foreignRoot, filepath.Join(sitesRoot, "shop-example-org")); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg}
+	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{
+		Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete",
+		DomainMappings: []MigrationDomainMapping{{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"}},
+	}, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != "blocked" || len(plan.Blockers) != 1 || plan.Mappings[0].Status != "blocked" {
+		t.Fatalf("unverifiable destination name was treated as free: %+v", plan)
+	}
+	if !strings.Contains(plan.Blockers[0], "could not verify existing site path") {
+		t.Fatalf("blocker does not explain the inventory failure: %+v", plan.Blockers)
+	}
+}
+
+func TestCPMoveDestinationPlanUsesWholePlacementInventory(t *testing.T) {
+	cfg := LoadConfig()
+	cfg.MinFreeBytes = 1
+	cfg.ImportRoot = t.TempDir()
+	cfg.WebRoot = t.TempDir()
+	cfg.HomeRoot = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cfg.WebRoot, "sites"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openControlPlaneDB(filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := sitelayout.AllocateAccount(db, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sitelayout.Place(db, sitelayout.Placement{Site: "shop-example-org", Account: "bob", UnixUser: "bob", Kind: sitelayout.KindAddon, Directory: "shop.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: cfg, Jobs: &Jobs{db: db}}
+	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{
+		Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete",
+		DomainMappings: []MigrationDomainMapping{{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"}},
+	}, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != "ready" || plan.Mappings[0].Destination != "site shop-example-org-2 (account alice)" {
+		t.Fatalf("cross-account placement collision was not excluded from destination naming: %+v", plan)
+	}
+}
+
+func TestCPMoveDestinationPlanDoesNotTreatPlacementQueryFailureAsFreeName(t *testing.T) {
+	cfg := LoadConfig()
+	cfg.MinFreeBytes = 1
+	cfg.ImportRoot = t.TempDir()
+	cfg.WebRoot = t.TempDir()
+	cfg.HomeRoot = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cfg.WebRoot, "sites"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "control.db")
+	setupDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sitelayout.AllocateAccount(setupDB, "bob"); err != nil {
+		_ = setupDB.Close()
+		t.Fatal(err)
+	}
+	if err := sitelayout.Place(setupDB, sitelayout.Placement{Site: "shop-example-org", Account: "bob", UnixUser: "bob", Kind: sitelayout.KindAddon, Directory: "shop.example.org"}); err != nil {
+		_ = setupDB.Close()
+		t.Fatal(err)
+	}
+	if err := setupDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	absPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn := "file:" + absPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+	faultDB := sql.OpenDB(cpmoveSiteLookupFaultConnector{dsn: dsn})
+	t.Cleanup(func() { _ = faultDB.Close() })
+	app := &App{Config: cfg, Jobs: &Jobs{db: faultDB}}
+	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{
+		Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete",
+		DomainMappings: []MigrationDomainMapping{{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"}},
+	}, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Status != "ready" || plan.Mappings[0].Destination != "site shop-example-org-2 (account alice)" {
+		t.Fatalf("site-placement query failure caused a false-free name: %+v", plan)
+	}
+}
+
+func TestSiteNameForDomainCheckedPropagatesInventoryFailure(t *testing.T) {
+	want := errors.New("placement database unavailable")
+	name, err := siteNameForDomainChecked("shop.example.org", func(string) (bool, error) {
+		return false, want
+	})
+	if name != "" || !errors.Is(err, want) {
+		t.Fatalf("site name inventory error = %q, %v; want propagated failure", name, err)
 	}
 }
 
