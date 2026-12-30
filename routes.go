@@ -189,24 +189,106 @@ func routeState(name, site, domain, state string) RouteDesired {
 // reachable and is confirmed again after it is republished. A route that
 // changes site or domain starts fresh.
 func (s *RouteStore) transition(name, site, domain, state, lastError string) (RouteDesired, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	route := routeState(name, site, domain, state)
-	route.LastError = lastError
-	if existing, ok := s.values[name]; ok && existing.Site == route.Site && strings.EqualFold(existing.Domain, route.Domain) {
-		if existing.NetworkMode != "" {
-			route.NetworkMode = existing.NetworkMode
-		}
-		route.OriginTransport = existing.OriginTransport
-		if existing.State == "applied" && state == "applied" && lastError == "" {
-			route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
-			route.VisitorAccessEvidence = existing.VisitorAccessEvidence
-		}
-	}
-	if err := persistMapKeyChange(s.values, route.Name, &route, s.persistLocked); err != nil {
+	routes, err := s.transitionMany(context.Background(), []routeTransition{{name: name, site: site, domain: domain, state: state, lastError: lastError}})
+	if err != nil {
 		return RouteDesired{}, err
 	}
-	return route, nil
+	return routes[0], nil
+}
+
+type routeTransition struct {
+	name      string
+	site      string
+	domain    string
+	state     string
+	lastError string
+}
+
+// transitionMany records a compatible group of route lifecycle transitions as
+// one durable state update. In production, desired_routes is written in one
+// SQLite transaction; in file-backed mode, the complete map is atomically
+// replaced. This keeps a batch activation from exposing a mixture of pending
+// and applied rows if persistence fails part-way through the group.
+func (s *RouteStore) transitionMany(ctx context.Context, transitions []routeTransition) ([]RouteDesired, error) {
+	if len(transitions) == 0 {
+		return nil, nil
+	}
+	if len(transitions) == 1 {
+		if err := lockContext(ctx, &s.mu); err != nil {
+			return nil, err
+		}
+		defer s.mu.Unlock()
+		transition := transitions[0]
+		route := routeState(transition.name, transition.site, transition.domain, transition.state)
+		route.LastError = transition.lastError
+		if existing, ok := s.values[route.Name]; ok && existing.Site == route.Site && strings.EqualFold(existing.Domain, route.Domain) {
+			if existing.NetworkMode != "" {
+				route.NetworkMode = existing.NetworkMode
+			}
+			route.OriginTransport = existing.OriginTransport
+			if existing.State == "applied" && transition.state == "applied" && transition.lastError == "" {
+				route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
+				route.VisitorAccessEvidence = existing.VisitorAccessEvidence
+			}
+		}
+		if err := persistMapKeyChange(s.values, route.Name, &route, func() error { return s.persistLockedContext(ctx) }); err != nil {
+			return nil, err
+		}
+		return []RouteDesired{route}, nil
+	}
+	if err := lockContext(ctx, &s.mu); err != nil {
+		return nil, err
+	}
+	defer s.mu.Unlock()
+
+	next := make(map[string]RouteDesired, len(s.values)+len(transitions))
+	for name, route := range s.values {
+		next[name] = route
+	}
+	result := make([]RouteDesired, 0, len(transitions))
+	seen := make(map[string]struct{}, len(transitions))
+	for _, transition := range transitions {
+		if _, duplicate := seen[transition.name]; duplicate {
+			return nil, fmt.Errorf("duplicate route transition %q", transition.name)
+		}
+		seen[transition.name] = struct{}{}
+		route := routeState(transition.name, transition.site, transition.domain, transition.state)
+		route.LastError = transition.lastError
+		if existing, ok := next[route.Name]; ok && existing.Site == route.Site && strings.EqualFold(existing.Domain, route.Domain) {
+			if existing.NetworkMode != "" {
+				route.NetworkMode = existing.NetworkMode
+			}
+			route.OriginTransport = existing.OriginTransport
+			if existing.State == "applied" && transition.state == "applied" && transition.lastError == "" {
+				route.VisitorAccessVerifiedAt = existing.VisitorAccessVerifiedAt
+				route.VisitorAccessEvidence = existing.VisitorAccessEvidence
+			}
+		}
+		next[route.Name] = route
+		result = append(result, route)
+	}
+
+	if s.rows.bound() {
+		if err := routeRows.persistContext(ctx, s.rows, next); err != nil {
+			// A revision conflict refreshes the map passed to persistContext
+			// from the durable table. Publish that refreshed map just as the
+			// ordinary per-key mutation path does; it contains peer changes,
+			// not the tentative batch.
+			if errors.Is(err, errControlPlaneStateRefreshed) {
+				s.values = next
+			}
+			return nil, err
+		}
+		s.values = next
+		return result, nil
+	}
+	previous := s.values
+	s.values = next
+	if err := s.persistLockedContext(ctx); err != nil {
+		s.values = previous
+		return nil, err
+	}
+	return result, nil
 }
 
 // updateSettings changes the customer-owned settings of an existing route in

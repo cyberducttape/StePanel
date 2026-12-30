@@ -1,6 +1,8 @@
 package stepanel
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,6 +30,102 @@ func TestRouteFileMissingDistinguishesInspectionFailure(t *testing.T) {
 	missing, err = routeFileMissing(filepath.Join(parentFile, "route.conf"))
 	if err == nil || missing {
 		t.Fatalf("uninspectable route path = %t, %v; want an inspection error", missing, err)
+	}
+}
+
+func TestRouteStoreTransitionManyPersistsBatchTogether(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routes.json")
+	store, err := OpenRouteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitions := []routeTransition{
+		{name: "site-demo-one_example_com.caddy", site: "demo", domain: "one.example.com", state: "pending"},
+		{name: "site-demo-two_example_com.caddy", site: "demo", domain: "two.example.com", state: "pending"},
+	}
+	got, err := store.transitionMany(context.Background(), transitions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(transitions) {
+		t.Fatalf("transition result count = %d, want %d", len(got), len(transitions))
+	}
+	reopened, err := OpenRouteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range transitions {
+		route, ok := reopened.get(transition.name)
+		if !ok || route.State != "pending" || route.Site != "demo" || route.Domain != transition.domain {
+			t.Fatalf("persisted route %q = %#v, present=%t", transition.name, route, ok)
+		}
+	}
+	if _, err := store.transitionMany(context.Background(), []routeTransition{transitions[0], transitions[0]}); err == nil {
+		t.Fatal("duplicate route transition was accepted")
+	}
+}
+
+func TestRouteStoreTransitionManyDoesNotPartiallyApplyAfterPersistenceFailure(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(parent, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := routeState("site-demo-one_example_com.caddy", "demo", "one.example.com", "pending")
+	second := routeState("site-demo-two_example_com.caddy", "demo", "two.example.com", "pending")
+	store := &RouteStore{path: filepath.Join(parent, "routes.json"), values: map[string]RouteDesired{first.Name: first, second.Name: second}}
+	_, err := store.transitionMany(context.Background(), []routeTransition{
+		{name: first.Name, site: first.Site, domain: first.Domain, state: "applied"},
+		{name: second.Name, site: second.Site, domain: second.Domain, state: "applied"},
+	})
+	if err == nil {
+		t.Fatal("transition batch unexpectedly persisted")
+	}
+	if store.values[first.Name].State != "pending" || store.values[second.Name].State != "pending" {
+		t.Fatalf("failed transition partially changed in-memory state: %#v", store.values)
+	}
+}
+
+func TestRouteStoreTransitionManyRollsBackDatabaseBatchOnRevisionConflict(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "control-plane.db")
+	panelDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer panelDB.Close()
+	workerDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workerDB.Close()
+	panel := &RouteStore{values: map[string]RouteDesired{}}
+	worker := &RouteStore{values: map[string]RouteDesired{}}
+	if err := bindRoutes(panel, panelDB); err != nil {
+		t.Fatal(err)
+	}
+	first := routeTestValue("site-demo-one_example_com.caddy", "demo", "one.example.com", "pending")
+	second := routeTestValue("site-demo-two_example_com.caddy", "demo", "two.example.com", "pending")
+	if _, err := panel.transitionMany(context.Background(), []routeTransition{
+		{name: first.Name, site: first.Site, domain: first.Domain, state: first.State},
+		{name: second.Name, site: second.Site, domain: second.Domain, state: second.State},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindRoutes(worker, workerDB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.transition(first.Name, first.Site, first.Domain, "delete-pending", "operator requested deletion"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = panel.transitionMany(context.Background(), []routeTransition{
+		{name: first.Name, site: first.Site, domain: first.Domain, state: "applied"},
+		{name: second.Name, site: second.Site, domain: second.Domain, state: "applied"},
+	})
+	if !errors.Is(err, errControlPlaneStateRefreshed) {
+		t.Fatalf("batch write conflict = %v, want refreshed-state conflict", err)
+	}
+	if panel.values[first.Name].State != "delete-pending" || panel.values[second.Name].State != "pending" {
+		t.Fatalf("revision conflict exposed a partial batch: %#v", panel.values)
 	}
 }
 
