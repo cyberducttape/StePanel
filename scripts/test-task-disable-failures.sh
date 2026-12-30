@@ -12,9 +12,11 @@ source "$tmp/functions.sh"
 
 task_state_root="$tmp/tasks"
 task_systemd_unit_dir="$tmp/units"
+task_systemd_runtime_unit_dir="$tmp/run-systemd"
 task_site_lock_root="$tmp/site-locks"
 mkdir -p "$task_site_lock_root"
 mkdir -p "$task_systemd_unit_dir"
+mkdir -p "$task_systemd_runtime_unit_dir"
 mkdir -p "$task_state_root/ci"
 touch "$task_systemd_unit_dir/stepanel-task-ci-job.timer"
 task_state_dir() { printf '%s/%s' "$task_state_root" "$1"; }
@@ -30,8 +32,31 @@ task_disable_pending() {
   mkdir -p "$1"
   : > "$1/$2.disable-pending"
 }
-systemd_lock() { :; }
-systemd_unlock() { :; }
+lock_depth=0
+systemd_lock() { lock_depth=$((lock_depth + 1)); }
+systemd_unlock() { lock_depth=$((lock_depth - 1)); }
+fail_enable_link_remove=0
+fail_enable_link_sync=0
+sync() {
+  local path
+  for path in "$@"; do
+    if (( fail_enable_link_sync )) && [[ $path == "$task_systemd_unit_dir/timers.target.wants" ]]; then
+      fail_enable_link_sync=0
+      return 73
+    fi
+  done
+  command sync "$@"
+}
+rm() {
+  local path
+  for path in "$@"; do
+    if (( fail_enable_link_remove )) && [[ $path == "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer" ]]; then
+      fail_enable_link_remove=0
+      return 73
+    fi
+  done
+  command rm "$@"
+}
 
 stop_rc=0
 show_rc=0
@@ -46,6 +71,7 @@ enabled_rc=1
 start_rc=0
 mock_load_state=loaded
 mock_show_snapshot_rc=0
+mock_post_reload_inspection_fail=0
 stop_changes_state=0
 stop_calls=0
 reset_failed_rc=0
@@ -70,6 +96,10 @@ systemctl() {
     start) return "$start_rc" ;;
     show)
       if [[ " $* " == *' --property=LoadState '* ]]; then
+        if (( mock_post_reload_inspection_fail )) && [[ $mock_load_state == not-found ]]; then
+          mock_post_reload_inspection_fail=0
+          return 1
+        fi
         (( mock_show_snapshot_rc == 0 )) || return "$mock_show_snapshot_rc"
         mock_fragment_path=${mock_fragment_path:-$task_systemd_unit_dir/$2}
         if [[ $2 == *.timer ]]; then
@@ -91,7 +121,7 @@ systemctl() {
       return "$disable_rc" ;;
     daemon-reload)
       reload_calls=$((reload_calls + 1))
-      if (( mock_reload_unloads_absent )) && [[ ! -e $task_systemd_unit_dir/stepanel-task-ci-job.timer ]]; then
+      if (( reload_rc == 0 && mock_reload_unloads_absent )) && [[ ! -e $task_systemd_unit_dir/stepanel-task-ci-job.timer ]]; then
         mock_load_state=not-found
         mock_active_state=inactive
         mock_fragment_path=''
@@ -200,6 +230,45 @@ mock_description=''
 mock_active_state=inactive
 stop_changes_state=0
 pass 'an absent but loaded StePanel timer is stopped and disabled before clearing recovery state'
+
+prepare_absent_loaded_timer() {
+  rm -f -- "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer" \
+    "$task_systemd_runtime_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+  mkdir -p "$task_systemd_unit_dir/timers.target.wants"
+  touch "$pending"
+  mock_load_state=loaded
+  mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.timer"
+  mock_description='StePanel scheduled task timer ci/job'
+  mock_active_state=inactive
+  mock_reload_unloads_absent=1
+  mock_absent_disable_fails=1
+  ln -s ../stepanel-task-ci-job.timer "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+}
+assert_absent_loaded_failure_recovers() {
+  local failure=$1
+  prepare_absent_loaded_timer
+  case "$failure" in
+    remove) fail_enable_link_remove=1 ;;
+    sync) fail_enable_link_sync=1 ;;
+    reload) reload_rc=1 ;;
+    inspect) mock_post_reload_inspection_fail=1 ;;
+  esac
+  if disable_task_timer ci job; then fail "absent timer $failure failure was reported as success"; fi
+  [[ -f $pending ]] || fail "absent timer $failure failure cleared its journal"
+  [[ $lock_depth == 0 ]] || fail "absent timer $failure failure left the systemd lock held"
+  fail_enable_link_remove=0
+  fail_enable_link_sync=0
+  reload_rc=0
+  mock_post_reload_inspection_fail=0
+  disable_task_timer ci job || fail "absent timer did not recover after $failure failure"
+  [[ ! -e $pending && ! -L $pending && $lock_depth == 0 ]] ||
+    fail "absent timer retry after $failure failure did not clear state and release the lock"
+  pass "absent timer cleanup recovers after injected $failure failure"
+}
+assert_absent_loaded_failure_recovers remove
+assert_absent_loaded_failure_recovers sync
+assert_absent_loaded_failure_recovers reload
+assert_absent_loaded_failure_recovers inspect
 
 touch "$pending"
 mock_load_state=loaded

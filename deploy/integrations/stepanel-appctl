@@ -100,6 +100,7 @@ task_state_root=/var/lib/stepanel/tasks
 task_site_lock_root=/run/lock/stepanel/app
 task_state_dir() { printf '%s/%s' "$task_state_root" "$1"; }
 task_systemd_unit_dir=/etc/systemd/system
+task_systemd_runtime_unit_dir=/run/systemd/system
 task_unit_name() { printf 'stepanel-task-%s-%s.service' "$1" "$2"; }
 cleanup_task_publication_staging() {
   local site=$1 name=$2 task_root=$3 candidate owner mode generation marker service_file
@@ -356,7 +357,7 @@ disable_task_timer() {
         echo "could not resolve the expected unit path for absent timer $timer" >&2
         return 1
       }
-      for enable_root in "$task_systemd_unit_dir" /run/systemd/system; do
+      for enable_root in "$task_systemd_unit_dir" "$task_systemd_runtime_unit_dir"; do
         enable_link="$enable_root/timers.target.wants/$timer"
         [[ -e $enable_link || -L $enable_link ]] || continue
         [[ -L $enable_link ]] || {
