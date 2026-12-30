@@ -19,7 +19,7 @@ grep -Fq 'trap - EXIT' "$get"
 # emit valid JSON and leave package/build commands untouched.
 doctor_stubs="$tmp/doctor-stubs"
 mkdir -p "$doctor_stubs"
-for tool in apt-get dnf git go make; do
+for tool in git go make; do
   cat > "$doctor_stubs/$tool" <<'STUB'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >> "$DOCTOR_MUTATION_LOG"
@@ -27,10 +27,17 @@ exit 99
 STUB
   chmod 0755 "$doctor_stubs/$tool"
 done
+doctor_os_release="$tmp/doctor-ubuntu-os-release"
+cat >"$doctor_os_release" <<'OS_RELEASE'
+ID=ubuntu
+VERSION_ID=24.04
+PRETTY_NAME="Ubuntu 24.04"
+OS_RELEASE
 doctor_rc=0
-HOME="$tmp/doctor-home" PATH="$doctor_stubs:$PATH" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
-  bash "$get" --doctor --json > "$tmp/doctor.json" || doctor_rc=$?
-[[ $doctor_rc =~ ^[0-4]$ ]] || { echo "bootstrap doctor failed unexpectedly: $doctor_rc" >&2; exit 1; }
+HOME="$tmp/doctor-home" PATH="$doctor_stubs" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+  STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+  /bin/bash "$get" --doctor --json > "$tmp/doctor.json" || doctor_rc=$?
+[[ $doctor_rc == 3 ]] || { echo "Ubuntu doctor without apt-get returned $doctor_rc, expected unsupported (3)" >&2; exit 1; }
 python3 - "$tmp/doctor.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as report_file:
@@ -38,12 +45,54 @@ with open(sys.argv[1], encoding="utf-8") as report_file:
 assert report["schema_version"] == 1
 assert report["source"] == "get-stepanel-bootstrap-doctor"
 assert report["read_only"] is True
-assert report["status"] in {"READY", "NEEDS_ATTENTION", "INCOMPLETE", "UNSUPPORTED", "UNVALIDATED"}
-assert report["host_readiness"] in {"READY", "NEEDS_ATTENTION", "INCOMPLETE", "UNSUPPORTED"}
-assert report["support_status"] in {"BASELINE", "UNVALIDATED"}
+assert report["status"] == "UNSUPPORTED", report
+assert report["host_readiness"] == "UNSUPPORTED", report
+check = next(item for item in report["checks"] if item["name"] == "Linux distribution and package manager")
+assert check["status"] == "UNSUPPORTED", check
+assert "apt-get" in check["remediation"], check
 assert report["checks"] and all({"name", "status", "message", "remediation"} <= check.keys() for check in report["checks"])
 PY
 [[ ! -e $tmp/doctor-mutations ]] || { echo 'bootstrap doctor attempted installation or compilation' >&2; exit 1; }
+doctor_rc=0
+HOME="$tmp/doctor-home" PATH="$doctor_stubs" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+  STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+  /bin/bash "$get" --doctor > "$tmp/doctor.txt" || doctor_rc=$?
+[[ $doctor_rc == 3 ]] || { echo "text Ubuntu doctor without apt-get returned $doctor_rc, expected unsupported (3)" >&2; exit 1; }
+grep -Eq '^UNSUPPORTED[[:space:]]+Linux distribution and package manager:' "$tmp/doctor.txt"
+grep -Fq 'This host is unsupported. Nothing was installed or changed.' "$tmp/doctor.txt"
+grep -Fq 'Restore apt-get (Ubuntu/Debian) or dnf (RHEL family), then rerun the doctor.' "$tmp/doctor.txt"
+[[ ! -e $tmp/doctor-mutations ]] || { echo 'text bootstrap doctor attempted installation or compilation' >&2; exit 1; }
+doctor_apt_path="$tmp/doctor-ubuntu-apt-only"
+mkdir -p "$doctor_apt_path"
+cat > "$doctor_apt_path/apt-get" <<'APT_GET'
+#!/usr/bin/env bash
+printf 'apt-get %s\n' "$*" >> "$DOCTOR_MUTATION_LOG"
+exit 99
+APT_GET
+chmod 0755 "$doctor_apt_path/apt-get"
+for output_mode in json text; do
+  doctor_rc=0
+  if [[ $output_mode == json ]]; then
+    HOME="$tmp/doctor-home" PATH="$doctor_apt_path" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+      STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+      /bin/bash "$get" --doctor --json > "$tmp/doctor-apt.json" || doctor_rc=$?
+    python3 - "$tmp/doctor-apt.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+check = next(item for item in report["checks"] if item["name"] == "Linux distribution and package manager")
+assert check["status"] == "PASS", check
+assert not check["remediation"], check
+PY
+  else
+    HOME="$tmp/doctor-home" PATH="$doctor_apt_path" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
+      STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+      /bin/bash "$get" --doctor > "$tmp/doctor-apt.txt" || doctor_rc=$?
+    grep -Eq '^PASS[[:space:]]+Linux distribution and package manager:' "$tmp/doctor-apt.txt"
+  fi
+  [[ $doctor_rc -le 4 ]] || { echo "Ubuntu doctor with apt-get only returned $doctor_rc" >&2; exit 1; }
+  [[ ! -e $tmp/doctor-mutations ]] || { echo 'bootstrap doctor executed a package manager or compiler' >&2; exit 1; }
+done
 # The bootstrap doctor and guided installer must agree on package-manager
 # admission for identical host fixtures. Smoke-test coverage is advisory, not
 # a second installer admission rule.
@@ -52,11 +101,18 @@ for fixture in 'ubuntu 24.04 PASS' 'debian 12 PASS' 'ubuntu 22.04 UNVALIDATED'; 
   read -r fixture_id fixture_version expected <<<"$fixture"
   release="$tmp/os-release-$fixture_id-$fixture_version"
   printf 'ID=%s\nVERSION_ID=%s\nPRETTY_NAME="%s %s"\n' "$fixture_id" "$fixture_version" "$fixture_id" "$fixture_version" >"$release"
-  if ! PATH="$doctor_stubs:$PATH" bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/admission.out" 2>&1; then
+  policy_manager_path="$tmp/support-manager-$fixture_id-$fixture_version"
+  mkdir -p "$policy_manager_path"
+  if [[ $fixture_id == ubuntu || $fixture_id == debian ]]; then
+    ln -s /bin/true "$policy_manager_path/apt-get"
+  else
+    ln -s /bin/true "$policy_manager_path/dnf"
+  fi
+  if ! PATH="$policy_manager_path" /bin/bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/admission.out" 2>&1; then
     echo "guided installer rejected package-manager fixture $fixture_id $fixture_version" >&2
     exit 1
   fi
-  PATH="$doctor_stubs:$PATH" STEPANEL_GET_OS_RELEASE="$release" bash "$get" --doctor --json >"$tmp/policy.json" || [[ $? -le 4 ]]
+  PATH="$policy_manager_path" STEPANEL_GET_OS_RELEASE="$release" /bin/bash "$get" --doctor --json >"$tmp/policy.json" || [[ $? -le 4 ]]
   # Overall host readiness also inspects the real test runner's filesystems;
   # that may be unsupported even when the supplied OS fixture is admitted.
   # Compare the distribution check itself, which is the policy under test.
@@ -82,8 +138,8 @@ for fixture in 'ubuntu apt apt' 'debian apt apt' 'rocky dnf dnf' 'ubuntu dnf rej
   manager_path="$tmp/managers-$expected_manager"
   mkdir -p "$manager_path"
   case $expected_manager in
-    apt) ln -sf "$doctor_stubs/apt-get" "$manager_path/apt-get" ;;
-    dnf) ln -sf "$doctor_stubs/dnf" "$manager_path/dnf" ;;
+    apt) ln -sf /bin/true "$manager_path/apt-get" ;;
+    dnf) ln -sf /bin/true "$manager_path/dnf" ;;
   esac
   rc=0
   PATH="$manager_path" /bin/bash -c 'source "$1"; install_guided_host_support "$2"' bash "$support_lib" "$release" >"$tmp/policy.out" 2>&1 || rc=$?
