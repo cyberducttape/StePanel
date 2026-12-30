@@ -67,6 +67,9 @@ reject_adapted_config() {
 reject_adapted_config 'normalized home path' \
   '{"root":"//home//customer/../customer/site"}' \
   '//home//customer/../customer/site'
+reject_adapted_config 'home traversal in a certificate path' \
+  '{"certificate":"/home/../srv/cert.pem"}' \
+  '/home/../srv/cert.pem'
 
 ln -s /home "$work/home-alias"
 reject_adapted_config 'symlink alias to home' \

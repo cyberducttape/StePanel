@@ -48,7 +48,7 @@ def hidden_path(value):
     # path under /home is a symlink to somewhere visible; resolved checking
     # catches aliases outside /home that point into a protected tree.
     normalized = "/" + value.lstrip("/")
-    candidates = {posixpath.normpath(normalized)}
+    candidates = {normalized, posixpath.normpath(normalized)}
     try:
         candidates.add(str(Path(normalized).resolve(strict=False)))
     except (OSError, RuntimeError):
