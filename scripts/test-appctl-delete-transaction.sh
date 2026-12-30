@@ -67,6 +67,11 @@ case $op in
     ;;
   start)
     if [[ ${DELETE_TEST_FAIL_START:-} ]]; then echo 'injected restart failure' >&2; exit 1; fi
+    if [[ ${DELETE_TEST_FAIL_START_ONCE:-} && ! -e $state.start-failed ]]; then
+      : >"$state.start-failed"
+      echo 'injected one-time restart failure' >&2
+      exit 1
+    fi
     if [[ ${DELETE_TEST_START_NOOP:-} ]]; then exit 0; fi
     for unit in "$@"; do printf 'active\n' >"$state.$unit.active"; done
     ;;
@@ -398,4 +403,24 @@ if recover_site_unit_deletion "$unit_root" demo "$work/systemctl"; then
 fi
 grep -qx 'source=replacement' "$unit_root/stepanel-app-demo.service" || fail 'site deletion recovery changed a replacement unit'
 grep -qx 'source=staged' "$conflict_stage/item.0" || fail 'site deletion recovery changed the staged original unit'
+
+# A runtime recovery failure must preserve the journal even after the unit
+# files have been restored. A later invocation should retry activation and
+# clear the journal only after the original service is healthy.
+rm -rf --one-file-system -- "$conflict_stage"
+rm -f -- "$unit_root/stepanel-app-demo.service"
+retry_stage=$(mktemp -d "$unit_root/.stepanel-delete-demo.XXXXXX")
+printf '[Unit]\nDescription=StePanel Node app demo\n[Service]\nExecStart=/bin/sleep 1000\n' >"$retry_stage/item.0"
+printf 'version=1\nsite=demo\npath=%s\nrunning=stepanel-app-demo.service\nenabled=stepanel-app-demo.service\n' \
+  "$unit_root/stepanel-app-demo.service" >"$retry_stage/manifest"
+chmod 0600 "$retry_stage/manifest"
+printf 'inactive\n' >"$state.stepanel-app-demo.service.active"
+if DELETE_TEST_FAIL_START_ONCE=1 recover_site_unit_deletion "$unit_root" demo "$work/systemctl"; then
+  fail 'failed service restart during deletion recovery returned success'
+fi
+[[ -f $unit_root/stepanel-app-demo.service && -f $retry_stage/manifest ]] || fail 'failed runtime recovery did not preserve the restored unit and journal'
+[[ $(<"$state.stepanel-app-demo.service.active") == inactive ]] || fail 'failed runtime recovery unexpectedly reported the service active'
+DELETE_TEST_FAIL_START_ONCE=1 recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'deletion recovery did not succeed on retry after a transient restart failure'
+[[ $(<"$state.stepanel-app-demo.service.active") == active ]] || fail 'successful retry did not restore the original service availability'
+[[ ! -e $retry_stage ]] || fail 'successful runtime recovery retry left its journal behind'
 echo 'appctl delete transaction checks passed'
