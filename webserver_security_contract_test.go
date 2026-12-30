@@ -71,8 +71,14 @@ func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
 		}
 	}
 	preflightRunner := -1
-	if preflight >= 0 && loadedPolicy > preflight {
-		if relative := strings.Index(source[preflight:loadedPolicy], `"$ROOT_DIR/deploy/lib/caddy-service-run.py"`); relative >= 0 {
+	preflightEnd := -1
+	if preflight >= 0 {
+		if relative := strings.Index(source[preflight:], `|| exit 1`); relative >= 0 {
+			preflightEnd = preflight + relative
+		}
+	}
+	if preflightEnd > preflight {
+		if relative := strings.Index(source[preflight:preflightEnd], `"$ROOT_DIR/deploy/lib/caddy-service-run.py"`); relative >= 0 {
 			preflightRunner = preflight + relative
 		}
 	}

@@ -10,15 +10,16 @@ cat >"$work/bin/systemctl" <<'EOF'
 set -Eeuo pipefail
 [[ ${MOCK_SYSTEMCTL_FAIL:-0} == 0 ]] || { echo 'mock systemctl failure' >&2; exit 1; }
 cat <<PROPERTIES
-Environment=DOCROOT=/home/customer/public_html SAFE=/srv/www
-EnvironmentFiles=$MOCK_ENV_FILE (ignore_errors=yes) /etc/caddy/service.env (ignore_errors=no)
+Environment=DOCROOT=/home/customer/public_html SAFE=/srv/www SITE_NAME="my site"
+EnvironmentFiles="$MOCK_ENV_FILE" (ignore_errors=yes)
+EnvironmentFiles=/etc/caddy/service.env (ignore_errors=no)
 User=caddy
 Group=caddy
 WorkingDirectory=/var/lib/caddy
 RootDirectory=
 RootImage=
 PassEnvironment=${MOCK_PASS_ENVIRONMENT:-}
-UnsetEnvironment=
+UnsetEnvironment=REMOVE_THIS="old value"
 SetLoginEnvironment=
 NeedDaemonReload=${MOCK_NEED_DAEMON_RELOAD:-no}
 ExecStart={ path=$MOCK_CADDY_PATH ; argv[]=$MOCK_CADDY_PATH run ; ignore_errors=no ; }
@@ -27,7 +28,7 @@ EOF
 cat >"$work/bin/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-printf '%s\n' "$*" >>"$MOCK_SYSTEMD_RUN_LOG"
+printf '%s\n' "$@" >>"$MOCK_SYSTEMD_RUN_LOG"
 for arg in "$@"; do
   case $arg in
     --setenv=DOCROOT=*) export "${arg#--setenv=}" ;;
@@ -61,10 +62,11 @@ conflict=$(python3 "$root/deploy/lib/caddy-home-isolation-check.py" <<<"$output"
 validated=$(python3 "$root/deploy/lib/caddy-service-run.py" -- caddy validate --config /etc/caddy/Caddyfile)
 [[ $validated == 'validated:/home/customer/public_html' ]]
 grep -Fq -- '--property=ProtectHome=true' "$MOCK_SYSTEMD_RUN_LOG"
-escaped_env_file=${MOCK_ENV_FILE// /\\x20}
-grep -Fq -- "--property=EnvironmentFile=-$escaped_env_file" "$MOCK_SYSTEMD_RUN_LOG"
-grep -Fq -- '/etc/caddy/service.env' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- "--property=EnvironmentFile=-$MOCK_ENV_FILE" "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--property=EnvironmentFile=/etc/caddy/service.env' "$MOCK_SYSTEMD_RUN_LOG"
 grep -Fq -- '--property=WorkingDirectory=/var/lib/caddy' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--setenv=SITE_NAME=my site' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--property=UnsetEnvironment=REMOVE_THIS=old\x20value' "$MOCK_SYSTEMD_RUN_LOG"
 
 if MOCK_PASS_ENVIRONMENT=HOST_SETTING python3 "$root/deploy/lib/caddy-service-run.py" -- caddy validate >"$work/out" 2>&1; then
   echo 'PassEnvironment was accepted without reproducing manager environment' >&2

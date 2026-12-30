@@ -2,7 +2,7 @@
 stepanel_caddy_home_isolation_preflight() {
   local config=$1 checker=$2 adapted conflicts diagnostics adapt_status
   local -a runner=()
-  if [[ -n ${3:-} ]]; then runner=("$3" --); fi
+  if [[ -n ${3:-} ]]; then runner=(python3 "$3" --); fi
   [[ -f $config ]] || return 0
 
   diagnostics=$(mktemp "${TMPDIR:-/tmp}/stepanel-caddy-adapt.XXXXXX") || {
