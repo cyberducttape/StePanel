@@ -1509,7 +1509,7 @@ func (a *App) importBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	previewToken := strings.TrimSpace(r.FormValue("destination_preview_token"))
-	plan, planErr := a.makeCPMoveDestinationPlan(upload, user, databaseRestore)
+	plan, planErr := a.makeCPMoveDestinationPlan(r.Context(), upload, user, databaseRestore)
 	if planErr != nil {
 		http.Error(w, "destination plan is unavailable", http.StatusServiceUnavailable)
 		return

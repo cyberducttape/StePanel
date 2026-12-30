@@ -36,7 +36,14 @@ type cpmoveDestinationPlan struct {
 	PreviewToken      string                   `json:"preview_token,omitempty"`
 }
 
-func (a *App) makeCPMoveDestinationPlan(upload cpmoveUpload, user string, restoreDB bool) (cpmoveDestinationPlan, error) {
+// makeCPMoveDestinationPlan rebuilds the destination view using the
+// caller's lifetime. The site inventory may wait on the control-plane DB and
+// scan the managed-root directory, so HTTP cancellation and worker shutdown
+// must be able to stop that work.
+func (a *App) makeCPMoveDestinationPlan(ctx context.Context, upload cpmoveUpload, user string, restoreDB bool) (cpmoveDestinationPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return cpmoveDestinationPlan{}, err
+	}
 	if user == "" || safeUser(user) != user {
 		return cpmoveDestinationPlan{}, errors.New("invalid destination account")
 	}
@@ -80,7 +87,7 @@ func (a *App) makeCPMoveDestinationPlan(upload cpmoveUpload, user string, restor
 	var inventory cpmoveSiteNameInventory
 	if needsDomainSiteNames {
 		var err error
-		inventory, err = loadCPMoveSiteNameInventory(context.Background(), a.Config.WebRoot, layoutDB)
+		inventory, err = loadCPMoveSiteNameInventory(ctx, a.Config.WebRoot, layoutDB)
 		if err != nil {
 			return p, fmt.Errorf("verify destination site inventory: %w", err)
 		}
@@ -198,8 +205,8 @@ func cpmovePlanDigest(plan cpmoveDestinationPlan) string {
 // revalidateApprovedCPMovePlan rebuilds the destination plan and requires it
 // to be unblocked and identical to the one approved for this job. A changed
 // plan needs a fresh operator review, so it is never retried.
-func (a *App) revalidateApprovedCPMovePlan(upload cpmoveUpload, request durableCPMoveRequest) error {
-	plan, err := a.makeCPMoveDestinationPlan(upload, request.User, request.RestoreDBs)
+func (a *App) revalidateApprovedCPMovePlan(ctx context.Context, upload cpmoveUpload, request durableCPMoveRequest) error {
+	plan, err := a.makeCPMoveDestinationPlan(ctx, upload, request.User, request.RestoreDBs)
 	if err != nil {
 		return fmt.Errorf("revalidate cpmove destination: %w", err)
 	}
@@ -277,7 +284,7 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
 				if latest, readErr := readCPMoveUpload(a.Config.ImportRoot, upload.ID); readErr == nil && latest.Owner == actor {
 					if cpmoveUploadHasCurrentInspection(latest) {
-						a.writeCPMoveDestinationPlan(w, latest, request)
+						a.writeCPMoveDestinationPlan(r.Context(), w, latest, request)
 						return
 					}
 					if latest.InspectionState == "pending" && latest.InspectionJobID != "" {
@@ -314,7 +321,7 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 			// Inspection may finish between the first metadata read and this
 			// locked reread. Return the real plan rather than a pending
 			// response with an empty inspection job ID.
-			a.writeCPMoveDestinationPlan(w, latest, request)
+			a.writeCPMoveDestinationPlan(r.Context(), w, latest, request)
 			return
 		}
 		job, queueErr := a.ensureCPMoveInspectionJobLocked(&latest)
@@ -324,7 +331,7 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "could not release archive verification lock", http.StatusServiceUnavailable)
 				return
 			}
-			a.writeCPMoveDestinationPlan(w, latest, request)
+			a.writeCPMoveDestinationPlan(r.Context(), w, latest, request)
 			return
 		}
 		closeErr := lock.Close()
@@ -335,16 +342,16 @@ func (a *App) cpmovePlan(w http.ResponseWriter, r *http.Request) {
 		writeCPMoveInspectionAccepted(w, latest.ID, job.ID)
 		return
 	}
-	a.writeCPMoveDestinationPlan(w, upload, request)
+	a.writeCPMoveDestinationPlan(r.Context(), w, upload, request)
 }
 
-func (a *App) writeCPMoveDestinationPlan(w http.ResponseWriter, upload cpmoveUpload, request cpmovePlanRequest) {
+func (a *App) writeCPMoveDestinationPlan(ctx context.Context, w http.ResponseWriter, upload cpmoveUpload, request cpmovePlanRequest) {
 	if !cpmoveUploadHasCurrentInspection(upload) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "archive inspection is no longer current; verify the archive again", http.StatusConflict)
 		return
 	}
-	plan, err := a.makeCPMoveDestinationPlan(upload, request.User, request.RestoreDatabases)
+	plan, err := a.makeCPMoveDestinationPlan(ctx, upload, request.User, request.RestoreDatabases)
 	if err != nil {
 		http.Error(w, "could not validate destination plan", http.StatusServiceUnavailable)
 		return

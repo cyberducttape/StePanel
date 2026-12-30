@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Canceled cPanel destination planning.** HTTP previews and restore workers
+  now pass their request or worker context into destination-site inventory
+  reads, so canceled operations stop waiting on placement queries instead of
+  continuing an unowned scan.
 - **Bootstrap host support and quota diagnostics.** The doctor, guided installer,
   bootstrap, and native installer now require a recognized distribution family
   and its matching package manager. Unknown distributions no longer receive

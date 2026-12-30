@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
 	"modernc.org/sqlite"
@@ -41,6 +42,95 @@ func (c cpmoveSiteLookupFaultConn) QueryContext(ctx context.Context, query strin
 	return queryer.QueryContext(ctx, query, args)
 }
 
+type cpmoveInventoryWaitConnector struct {
+	dsn     string
+	started chan struct{}
+}
+
+func (c cpmoveInventoryWaitConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := (&sqlite.Driver{}).Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return cpmoveInventoryWaitConn{Conn: conn, started: c.started}, nil
+}
+
+func (c cpmoveInventoryWaitConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+type cpmoveInventoryWaitConn struct {
+	driver.Conn
+	started chan struct{}
+}
+
+func (c cpmoveInventoryWaitConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM site_placements ORDER BY site") {
+		close(c.started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	queryer, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	return queryer.QueryContext(ctx, query, args)
+}
+
+func TestCPMoveDestinationPlanStopsInventoryScanWhenContextIsCanceled(t *testing.T) {
+	cfg := LoadConfig()
+	cfg.MinFreeBytes = 1
+	cfg.ImportRoot = t.TempDir()
+	cfg.WebRoot = t.TempDir()
+	cfg.HomeRoot = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cfg.WebRoot, "sites"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "control.db")
+	setupDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sitelayout.AllocateAccount(setupDB, "alice"); err != nil {
+		_ = setupDB.Close()
+		t.Fatal(err)
+	}
+	if err := setupDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	absPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	dsn := "file:" + absPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+	db := sql.OpenDB(cpmoveInventoryWaitConnector{dsn: dsn, started: started})
+	t.Cleanup(func() { _ = db.Close() })
+	app := &App{Config: cfg, Jobs: &Jobs{db: db}}
+	upload := cpmoveUpload{Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete", DomainMappings: []MigrationDomainMapping{
+		{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.makeCPMoveDestinationPlan(ctx, upload, "alice", false)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("destination planner did not start its placement inventory query")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled placement inventory returned %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("destination planner kept waiting after its context was canceled")
+	}
+}
+
 func TestCPMoveDestinationPlanReportsResolvedNamesAndHonestCutover(t *testing.T) {
 	cfg := LoadConfig()
 	cfg.MinFreeBytes = 1
@@ -55,7 +145,7 @@ func TestCPMoveDestinationPlanReportsResolvedNamesAndHonestCutover(t *testing.T)
 		{SourceDomain: "example.org", Kind: "main", Status: "planned"},
 		{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"},
 	}}
-	plan, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), upload, "alice", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +171,7 @@ func TestCPMoveDestinationPlanBlocksUnsupportedDatabaseRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{Config: cfg}
-	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{Size: 1, ExpandedBytes: 1}, "alice", true)
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), cpmoveUpload{Size: 1, ExpandedBytes: 1}, "alice", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +182,7 @@ func TestCPMoveDestinationPlanBlocksUnsupportedDatabaseRestore(t *testing.T) {
 
 func TestCPMoveDestinationPlanRejectsEmptyDestinationAccount(t *testing.T) {
 	app := &App{}
-	if _, err := app.makeCPMoveDestinationPlan(cpmoveUpload{Size: 1}, "", false); err == nil {
+	if _, err := app.makeCPMoveDestinationPlan(context.Background(), cpmoveUpload{Size: 1}, "", false); err == nil {
 		t.Fatal("empty destination account was accepted")
 	}
 }
@@ -112,7 +202,7 @@ func TestCPMoveDestinationPlanBlocksUnverifiableSiteName(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{Config: cfg}
-	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), cpmoveUpload{
 		Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete",
 		DomainMappings: []MigrationDomainMapping{{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"}},
 	}, "alice", false)
@@ -148,7 +238,7 @@ func TestCPMoveDestinationPlanUsesWholePlacementInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{Config: cfg, Jobs: &Jobs{db: db}}
-	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), cpmoveUpload{
 		Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete",
 		DomainMappings: []MigrationDomainMapping{{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"}},
 	}, "alice", false)
@@ -193,7 +283,7 @@ func TestCPMoveDestinationPlanDoesNotTreatPlacementQueryFailureAsFreeName(t *tes
 	faultDB := sql.OpenDB(cpmoveSiteLookupFaultConnector{dsn: dsn})
 	t.Cleanup(func() { _ = faultDB.Close() })
 	app := &App{Config: cfg, Jobs: &Jobs{db: faultDB}}
-	plan, err := app.makeCPMoveDestinationPlan(cpmoveUpload{
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), cpmoveUpload{
 		Size: 1, ExpandedBytes: 1, DomainInventoryStatus: "complete",
 		DomainMappings: []MigrationDomainMapping{{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"}},
 	}, "alice", false)
@@ -226,7 +316,7 @@ func TestCPMovePlanDoesNotIssueTokenForStaleInspection(t *testing.T) {
 	}
 	app := &App{}
 	response := httptest.NewRecorder()
-	app.writeCPMoveDestinationPlan(response, cpmoveUpload{
+	app.writeCPMoveDestinationPlan(context.Background(), response, cpmoveUpload{
 		ID: "stale-plan", Path: path, Size: info.Size(), InspectionState: "ready",
 		Inspection: &CPMoveInfo{}, FileModTimeUnixNano: info.ModTime().UnixNano() - 1,
 	}, cpmovePlanRequest{UploadID: "stale-plan", User: "alice"})
@@ -291,7 +381,7 @@ func TestCPMoveDestinationPlanAdmitsReimportOfExistingAccountDomains(t *testing.
 		{SourceDomain: "example.org", Kind: "main", Status: "planned"},
 		{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"},
 	}}
-	plan, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	plan, err := app.makeCPMoveDestinationPlan(context.Background(), upload, "alice", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +393,7 @@ func TestCPMoveDestinationPlanAdmitsReimportOfExistingAccountDomains(t *testing.
 	}
 
 	routes.values["shop"] = RouteDesired{Name: "shop", Site: "someone-else", Domain: "shop.example.org", State: "applied"}
-	plan, err = app.makeCPMoveDestinationPlan(upload, "alice", false)
+	plan, err = app.makeCPMoveDestinationPlan(context.Background(), upload, "alice", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,18 +427,18 @@ func TestApprovedCPMovePlanMustNotChangeBeforeExecution(t *testing.T) {
 		{SourceDomain: "example.org", Kind: "main", Status: "planned"},
 		{SourceDomain: "shop.example.org", Kind: "addon", Status: "planned"},
 	}}
-	approved, err := app.makeCPMoveDestinationPlan(upload, "alice", false)
+	approved, err := app.makeCPMoveDestinationPlan(context.Background(), upload, "alice", false)
 	if err != nil || approved.Status != "ready" {
 		t.Fatalf("approved plan = %+v, %v", approved, err)
 	}
 	request := durableCPMoveRequest{User: "alice", PlanDigest: cpmovePlanDigest(approved)}
-	if err := app.revalidateApprovedCPMovePlan(upload, request); err != nil {
+	if err := app.revalidateApprovedCPMovePlan(context.Background(), upload, request); err != nil {
 		t.Fatalf("unchanged plan refused: %v", err)
 	}
-	if err := app.revalidateApprovedCPMovePlan(upload, durableCPMoveRequest{User: "alice"}); err == nil || !isNonRetryableJobError(err) {
+	if err := app.revalidateApprovedCPMovePlan(context.Background(), upload, durableCPMoveRequest{User: "alice"}); err == nil || !isNonRetryableJobError(err) {
 		t.Fatalf("job without an approved plan digest = %v, want a non-retryable refusal", err)
 	}
-	if err := app.revalidateApprovedCPMovePlan(upload, durableCPMoveRequest{User: "alice", RestoreDBs: true, PlanDigest: request.PlanDigest}); err == nil {
+	if err := app.revalidateApprovedCPMovePlan(context.Background(), upload, durableCPMoveRequest{User: "alice", RestoreDBs: true, PlanDigest: request.PlanDigest}); err == nil {
 		t.Fatal("a different database choice matched the approved plan")
 	}
 
@@ -358,7 +448,7 @@ func TestApprovedCPMovePlanMustNotChangeBeforeExecution(t *testing.T) {
 	if err := sitelayout.Place(db, sitelayout.Placement{Site: "storefront", Account: "alice", UnixUser: "alice", Kind: sitelayout.KindAddon, Directory: "shop.example.org"}); err != nil {
 		t.Fatal(err)
 	}
-	err = app.revalidateApprovedCPMovePlan(upload, request)
+	err = app.revalidateApprovedCPMovePlan(context.Background(), upload, request)
 	if err == nil || !isNonRetryableJobError(err) || !strings.Contains(err.Error(), "changed after it was approved") {
 		t.Fatalf("changed destination = %v, want a non-retryable plan-changed refusal", err)
 	}
