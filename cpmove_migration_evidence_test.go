@@ -257,6 +257,41 @@ func TestFailedCPMoveDoesNotClaimRolledBackDataWasImported(t *testing.T) {
 	}
 }
 
+func TestCPMoveMailboxStagingFailureIsNotReportedAsSkipped(t *testing.T) {
+	info := CPMoveInfo{User: "alice", Mailboxes: []string{"example.test/alice"}, HasMail: true}
+	result := ImportResult{User: "alice", MailErrors: []string{"copy mailbox data: /private/source/path: permission denied"}}
+	components, _ := buildMigrationComponents(info, result, false, nil)
+	foundComponent := false
+	for _, item := range components {
+		if item.Category != "mailboxes" {
+			continue
+		}
+		foundComponent = true
+		if item.Disposition != MigrationFailed {
+			t.Errorf("mailbox failure disposition = %q, want failed", item.Disposition)
+		}
+		if strings.Contains(item.Details, "/private/source/path") {
+			t.Errorf("raw mailbox helper error leaked into report: %q", item.Details)
+		}
+	}
+	if !foundComponent {
+		t.Fatal("mailbox failure component missing")
+	}
+	evidence := buildCPMoveMigrationEvidence(info, result, false, cpmoveDomainPlan{}, nil)
+	for _, item := range evidence {
+		if item.Category == "mailboxes" {
+			if item.Status != "partial" || item.Disposition != MigrationFailed {
+				t.Fatalf("mailbox failure evidence = status %q disposition %q, want partial/failed", item.Status, item.Disposition)
+			}
+			if strings.Contains(item.Details, "/private/source/path") {
+				t.Errorf("raw mailbox helper error leaked into evidence: %q", item.Details)
+			}
+			return
+		}
+	}
+	t.Fatal("mailbox failure evidence missing")
+}
+
 func TestCPMovePreviewAndReportBoundLargeComponentInventories(t *testing.T) {
 	info := CPMoveInfo{Databases: make([]string, maxMigrationEvidenceItems+12)}
 	for i := range info.Databases {
