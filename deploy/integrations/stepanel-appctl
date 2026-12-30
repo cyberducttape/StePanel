@@ -476,6 +476,28 @@ disable_task_timer() {
     return 1
   }
 }
+task_verify_timer_removed() {
+  local timer=$1 snapshot load_state active_state enable_root enable_link
+  snapshot=$(systemctl show "$timer" --no-pager \
+    --property=LoadState --property=ActiveState --property=FragmentPath) || {
+      echo "could not verify removed scheduled task timer $timer" >&2
+      return 1
+    }
+  load_state=$(task_systemd_property "$snapshot" LoadState)
+  active_state=$(task_systemd_property "$snapshot" ActiveState)
+  if [[ $load_state != not-found || $active_state != inactive ]]; then
+    printf 'removed scheduled task timer %s remains present or active (LoadState: %s, ActiveState: %s)\n' \
+      "$timer" "${load_state:-unavailable}" "${active_state:-unavailable}" >&2
+    return 1
+  fi
+  for enable_root in "$task_systemd_unit_dir" "$task_systemd_runtime_unit_dir"; do
+    enable_link="$enable_root/timers.target.wants/$timer"
+    [[ ! -e $enable_link && ! -L $enable_link ]] || {
+      echo "removed scheduled task timer $timer still has an enable link: $enable_link" >&2
+      return 1
+    }
+  done
+}
 enable_task_timer() {
   local site=$1 name=$2 timer task_root active_state enabled_state rc
   timer="stepanel-task-$site-$name.timer"
@@ -2327,11 +2349,7 @@ EOF
       exit 1
     fi
     systemd_unlock
-    task_enabled_state=$(systemctl is-enabled "$timer" 2>&1) && task_enabled_rc=0 || task_enabled_rc=$?
-    if (( task_enabled_rc == 0 )) || [[ $task_enabled_state != disabled && $task_enabled_state != 'not-found' ]]; then
-      echo "scheduled task timer $timer was removed but is not confirmed disabled (state: $task_enabled_state, status: $task_enabled_rc)" >&2
-      exit 1
-    fi
+    task_verify_timer_removed "$timer" || exit 1
     rm -f -- "$task_root/$name.disable-pending" ;;
   env-apply)
     (( $# == 2 )) || { echo 'usage: stepanel-appctl env-apply SITE' >&2; exit 64; }

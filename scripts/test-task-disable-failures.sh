@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 
-sed -n '/^task_state_dir() {$/,/^}$/p; /^task_systemd_property() {$/,/^}$/p; /^task_stop_verified_unit() {$/,/^}$/p; /^task_stop_timer_and_service() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
+sed -n '/^task_state_dir() {$/,/^}$/p; /^task_systemd_property() {$/,/^}$/p; /^task_stop_verified_unit() {$/,/^}$/p; /^task_stop_timer_and_service() {$/,/^}$/p; /^disable_task_timer() {$/,/^}$/p; /^task_verify_timer_removed() {$/,/^}$/p; /^enable_task_timer() {$/,/^}$/p; /^list_pending_task_disables() {$/,/^}$/p; /^reconcile_pending_task_disables() {$/,/^}$/p' \
   "$root/deploy/integrations/stepanel-appctl" > "$tmp/functions.sh"
 # shellcheck disable=SC1091
 source "$tmp/functions.sh"
@@ -401,6 +401,29 @@ mock_fragment_path=''
 mock_description=''
 mock_active_state=inactive
 stop_changes_state=0
+task_verify_timer_removed stepanel-task-ci-job.timer ||
+  fail 'an unloaded inactive timer was not accepted after task deletion'
+pass 'removed timer verification accepts systemd not-found/inactive without parsing localized is-enabled output'
+mock_load_state=loaded
+mock_fragment_path="$task_systemd_unit_dir/stepanel-task-ci-job.timer"
+mock_description='StePanel scheduled task timer ci/job'
+if task_verify_timer_removed stepanel-task-ci-job.timer; then
+  fail 'removed timer verification accepted a still-loaded unit'
+fi
+mock_load_state=not-found
+mock_fragment_path=''
+mock_description=''
+mkdir -p "$task_systemd_unit_dir/timers.target.wants"
+ln -s "$task_systemd_unit_dir/stepanel-task-ci-job.timer" \
+  "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+if task_verify_timer_removed stepanel-task-ci-job.timer; then
+  fail 'removed timer verification accepted a leftover enable link'
+fi
+rm -f -- "$task_systemd_unit_dir/timers.target.wants/stepanel-task-ci-job.timer"
+pass 'removed timer verification rejects stale manager state and residual enable links'
+grep -Fq 'task_verify_timer_removed "$timer" || exit 1' "$root/deploy/integrations/stepanel-appctl" ||
+  fail 'task deletion does not verify absent timer state from systemd and both enable-link directories'
+pass 'task deletion uses authoritative removed-timer verification after daemon-reload'
 
 touch "$task_systemd_unit_dir/stepanel-task-ci-job.timer" "$task_state_root/ci/job.disable-pending"
 stop_rc=1
