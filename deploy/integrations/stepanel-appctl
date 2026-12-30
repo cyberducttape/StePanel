@@ -1539,7 +1539,12 @@ if [[ $action == delete ]]; then
   # Only this site's units: the name patterns also match other sites.
   mapfile -t owned < <(site_units)
   app_units=(); worker_units=(); task_timer_units=(); task_service_units=(); stop_units=(); disable_units=()
-  previously_running=(); previously_enabled=()
+  # These arrays are consumed through nameref parameters in
+  # delete_site_unit_services; ShellCheck cannot follow that indirection.
+  # shellcheck disable=SC2034
+  previously_running=()
+  # shellcheck disable=SC2034
+  previously_enabled=()
   for unit in "${owned[@]}"; do
     case $unit in
       stepanel-app-*) app_units+=("$unit") ;;
@@ -1558,7 +1563,9 @@ if [[ $action == delete ]]; then
         ;;
     esac
   done
+  # shellcheck disable=SC2034
   stop_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}")
+  # shellcheck disable=SC2034
   disable_units=("${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}")
   for unit in "${app_units[@]}" "${worker_units[@]}" "${task_timer_units[@]}" "${task_service_units[@]}"; do
     unit_file="/etc/systemd/system/$unit"

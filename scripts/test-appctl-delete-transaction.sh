@@ -128,10 +128,16 @@ fi
 rm "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
 mv "$work/managed-slice-dropin" "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
 
+# shellcheck disable=SC2034
 stop_units=(stepanel-app-demo.service stepanel-worker-demo-queue.service stepanel-task-demo-nightly.timer stepanel-task-demo-nightly.service)
+# shellcheck disable=SC2034
 disable_units=(stepanel-app-demo.service stepanel-worker-demo-queue.service stepanel-task-demo-nightly.timer)
+# shellcheck disable=SC2034
 task_service_units=(stepanel-task-demo-nightly.service)
-previously_running=(); previously_enabled=()
+# shellcheck disable=SC2034
+previously_running=()
+# shellcheck disable=SC2034
+previously_enabled=()
 if DELETE_TEST_FAIL_STOP=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
   fail 'failed systemctl stop returned success'
 fi
