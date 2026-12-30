@@ -30,6 +30,63 @@ func TestInstallerPersistsAuthoritativeWebIdentity(t *testing.T) {
 	}
 }
 
+func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
+	installer, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(installer)
+	end := strings.Index(source, `} > /etc/systemd/system/caddy.service.d/stepanel-admin.conf`)
+	if end < 0 {
+		t.Fatal("managed Caddy service drop-in was not found")
+	}
+	start := strings.LastIndex(source[:end], "  {")
+	if start < 0 {
+		t.Fatal("managed Caddy service drop-in template was not found")
+	}
+	dropin := source[start:end]
+	if !strings.Contains(dropin, `'ProtectHome=true'`) {
+		t.Fatal("managed Caddy service must hide customer homes and serve sites through isolated views")
+	}
+	if !strings.Contains(source, `. "$ROOT_DIR/deploy/lib/install-caddy-home-isolation.sh"`) {
+		t.Fatal("installer must load the Caddy home-isolation compatibility preflight")
+	}
+	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile \`)
+	loadedPolicy, daemonReload, restart := -1, -1, -1
+	if preflight >= 0 {
+		daemonReload = strings.LastIndex(source[:preflight], `systemctl daemon-reload`)
+		remainder := source[preflight:]
+		if relative := strings.Index(remainder, `systemctl show caddy.service -p ProtectHome --value`); relative >= 0 {
+			loadedPolicy = preflight + relative
+		}
+		if relative := strings.Index(remainder, `systemctl restart caddy`); relative >= 0 {
+			restart = preflight + relative
+		}
+	}
+	serviceRunner := strings.Index(source, `python3 "$ROOT_DIR/deploy/lib/caddy-service-run.py" --`)
+	validate := -1
+	if serviceRunner >= 0 {
+		if relative := strings.Index(source[serviceRunner:], `caddy validate --config /etc/caddy/Caddyfile`); relative >= 0 {
+			validate = serviceRunner + relative
+		}
+	}
+	preflightRunner := -1
+	preflightEnd := -1
+	if preflight >= 0 {
+		if relative := strings.Index(source[preflight:], `|| exit 1`); relative >= 0 {
+			preflightEnd = preflight + relative
+		}
+	}
+	if preflightEnd > preflight {
+		if relative := strings.Index(source[preflight:preflightEnd], `"$ROOT_DIR/deploy/lib/caddy-service-run.py"`); relative >= 0 {
+			preflightRunner = preflight + relative
+		}
+	}
+	if preflight < 0 || loadedPolicy < 0 || daemonReload < 0 || restart < 0 || serviceRunner < 0 || validate < 0 || preflightRunner < 0 || daemonReload > preflight || preflight > preflightRunner || preflightRunner > loadedPolicy || serviceRunner > validate || validate > loadedPolicy || loadedPolicy > restart {
+		t.Fatal("installer must inspect and validate Caddy under its effective service environment, then verify ProtectHome before restart")
+	}
+}
+
 func TestPythonVirtualenvLivesOutsideDocumentRoot(t *testing.T) {
 	source := string(mustReadTestFile(t, "deploy/integrations/stepanel-appctl"))
 	// $site_private is the legacy site root, or a placed site's private state

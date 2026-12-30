@@ -113,6 +113,7 @@ for required_binary in stepanel stepanel-root stepanelctl; do
 done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
+. "$ROOT_DIR/deploy/lib/install-caddy-home-isolation.sh"
 . "$ROOT_DIR/deploy/lib/install-apache-selinux.sh"
 # shellcheck source=deploy/lib/install-appctl-preflight.sh
 . "$ROOT_DIR/deploy/lib/install-appctl-preflight.sh"
@@ -1638,6 +1639,7 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
   {
     printf '%s\n' '[Service]' \
       'Environment=CADDY_ADMIN=unix//run/caddy/stepanel-admin.sock' \
+      'ProtectHome=true' \
       'RuntimeDirectory=caddy' \
       'RuntimeDirectoryMode=0750'
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
@@ -1714,8 +1716,27 @@ EOF
   fi
   echo 'Migrating historical StePanel Caddy site routes before service restart.'
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
-  caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
+  stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile \
+    "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py" \
+    "$ROOT_DIR/deploy/lib/caddy-service-run.py" || exit 1
+  python3 "$ROOT_DIR/deploy/lib/caddy-service-run.py" -- \
+    caddy validate --config /etc/caddy/Caddyfile || {
+      echo 'Caddy validation failed under the effective caddy.service environment; the installer will preserve the existing service and roll back its configuration.' >&2
+      exit 1
+    }
+  caddy_protect_home=$(systemctl show caddy.service -p ProtectHome --value) || {
+    echo 'Could not verify Caddy home-directory isolation after reloading systemd units.' >&2
+    exit 1
+  }
+  case $caddy_protect_home in
+    yes|true) ;;
+    *)
+      echo "Caddy's effective ProtectHome policy is ${caddy_protect_home:-unset}; refusing to restart Caddy without customer-home isolation." >&2
+      echo 'Inspect all caddy.service drop-ins, remove conflicting ProtectHome settings, then rerun the installer.' >&2
+      exit 1
+      ;;
+  esac
   systemctl restart caddy
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" verify-views
   if [[ " ${MIGRATING_WEB_SERVICES[*]} " == *' apache2 '* || " ${MIGRATING_WEB_SERVICES[*]} " == *' httpd '* ]]; then

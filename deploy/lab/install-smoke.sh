@@ -775,6 +775,66 @@ PY
 }
 
 apply_smoke_vhost "$site" ci-smoke.localhost
+if [[ $STEPANEL_WEBSERVER == caddy ]]; then
+  # Exercise the real Caddy adapter against the path forms that determine
+  # whether ProtectHome=true can be enabled without breaking existing sites.
+  # PHP's canonical SCRIPT_FILENAME and DOCUMENT_ROOT values are passed to
+  # FPM and must not be mistaken for files Caddy itself opens.
+  . /work/deploy/lib/install-caddy-home-isolation.sh
+  caddy_home_checker=/work/deploy/lib/caddy-home-isolation-check.py
+  caddy_home_fixture=$(mktemp -d /run/stepanel-caddy-home-fixture.XXXXXX)
+  cat > "$caddy_home_fixture/php.caddy" <<'EOF'
+ci-home-probe.localhost {
+	root * /var/www/.stepanel-caddy-views/ci-home-probe/public_html
+	php_fastcgi unix//run/php/stepanel-home-probe.sock {
+		root /var/www/.stepanel-caddy-views/ci-home-probe/public_html
+		env SCRIPT_FILENAME /home/customer/public_html/{http.matchers.file.relative}
+		env DOCUMENT_ROOT /home/customer/public_html
+	}
+	file_server
+}
+EOF
+  stepanel_caddy_home_isolation_preflight "$caddy_home_fixture/php.caddy" "$caddy_home_checker" || {
+    rm -rf -- "$caddy_home_fixture"
+    echo 'Caddy home-isolation preflight rejected canonical PHP FastCGI environment paths' >&2
+    exit 1
+  }
+  cat > "$caddy_home_fixture/root.caddy" <<'EOF'
+ci-home-probe.localhost {
+	root * /home/customer/public_html
+	file_server
+}
+EOF
+  if stepanel_caddy_home_isolation_preflight "$caddy_home_fixture/root.caddy" "$caddy_home_checker" >"$caddy_home_fixture/out" 2>&1; then
+    rm -rf -- "$caddy_home_fixture"
+    echo 'Caddy home-isolation preflight accepted a file root under /home' >&2
+    exit 1
+  fi
+  grep -Fq '/home/customer/public_html' "$caddy_home_fixture/out" || {
+    cat "$caddy_home_fixture/out" >&2
+    rm -rf -- "$caddy_home_fixture"
+    echo 'Caddy home-isolation preflight did not identify the unsafe file root' >&2
+    exit 1
+  }
+  cat > "$caddy_home_fixture/socket.caddy" <<'EOF'
+ci-home-probe.localhost {
+	reverse_proxy unix//home/customer/.stepanel/app.sock
+}
+EOF
+  if stepanel_caddy_home_isolation_preflight "$caddy_home_fixture/socket.caddy" "$caddy_home_checker" >"$caddy_home_fixture/out" 2>&1; then
+    rm -rf -- "$caddy_home_fixture"
+    echo 'Caddy home-isolation preflight accepted a Unix socket under /home' >&2
+    exit 1
+  fi
+  grep -Fq 'unix//home/customer/.stepanel/app.sock' "$caddy_home_fixture/out" || {
+    cat "$caddy_home_fixture/out" >&2
+    rm -rf -- "$caddy_home_fixture"
+    echo 'Caddy home-isolation preflight did not identify the unsafe Unix socket' >&2
+    exit 1
+  }
+  rm -rf -- "$caddy_home_fixture"
+  echo 'Caddy home-isolation preflight passed real-adapter PHP, file-root, and Unix-socket checks'
+fi
 /usr/local/sbin/stepanel-appctl resource-apply "$site" 100 100 128 512 100 256
 bash /work/deploy/lab/site-package-cgroup-smoke.sh \
   "$site" "$site_user" "/var/www/sites/$site/public"
@@ -1020,6 +1080,10 @@ else
   [[ -f $isolation_sentinel ]] || { echo 'could not create Caddy isolation sentinel' >&2; exit 1; }
   nsenter --target "$caddy_pid" --mount -- test ! -e "$isolation_sentinel" || {
     echo 'Caddy can see a customer home path outside its isolated per-site view' >&2
+    systemctl show caddy.service -p MainPID -p InvocationID -p ProtectHome -p PrivateMounts \
+      -p ProtectSystem -p ReadWritePaths -p InaccessiblePaths >&2 || true
+    systemctl cat caddy.service >&2 || true
+    journalctl -u caddy.service --no-pager -n 50 >&2 || true
     exit 1
   }
   rm -f -- "$isolation_sentinel"
