@@ -1433,7 +1433,7 @@ remove_site_slice() {
 # restores the state captured before a failed site teardown.
 rollback_site_units() {
   local systemctl_cmd=$1 running_ref=$2 enabled_ref=$3 restore_enable=$4 reason=$5
-  local restore_failed=0 restore_output
+  local restore_failed=0 restore_output unit state
   local -n running_list=$running_ref enabled_list=$enabled_ref
   if [[ $restore_enable == 1 && ${#enabled_list[@]} -gt 0 ]]; then
     if ! restore_output=$("$systemctl_cmd" --no-reload enable "${enabled_list[@]}" 2>&1); then
@@ -1450,6 +1450,18 @@ rollback_site_units() {
       printf 'could not restart previously active site services: %s\n' "$restore_output" >&2
       restore_failed=1
     fi
+    for unit in "${running_list[@]}"; do
+      if ! restore_output=$("$systemctl_cmd" show "$unit" --property=ActiveState --no-pager 2>&1); then
+        printf 'could not verify restored site service %s: %s\n' "$unit" "$restore_output" >&2
+        restore_failed=1
+        continue
+      fi
+      state=$(awk -F= '$1 == "ActiveState" { print $2; exit }' <<<"$restore_output")
+      if [[ $state != active ]]; then
+        printf 'previously active site service %s remains %s after rollback\n' "$unit" "${state:-unknown}" >&2
+        restore_failed=1
+      fi
+    done
   fi
   printf 'site deletion stopped before unit files were removed: %s\n' "$reason" >&2
   (( restore_failed == 0 )) || echo 'site service rollback is incomplete; inspect systemd before retrying' >&2

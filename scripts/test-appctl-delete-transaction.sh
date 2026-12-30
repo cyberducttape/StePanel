@@ -64,6 +64,7 @@ case $op in
     ;;
   start)
     if [[ ${DELETE_TEST_FAIL_START:-} ]]; then echo 'injected restart failure' >&2; exit 1; fi
+    if [[ ${DELETE_TEST_START_NOOP:-} ]]; then exit 0; fi
     for unit in "$@"; do printf 'active\n' >"$state.$unit.active"; done
     ;;
   --no-reload)
@@ -185,6 +186,17 @@ fi
 [[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-worker-demo-queue.service.active") == active ]] || fail 'disable failure did not restore active services'
 [[ $(<"$state.stepanel-task-demo-nightly.timer.active") == active ]] || fail 'disable failure did not restore the timer'
 [[ $(<"$state.stepanel-app-demo.service.enabled") == enabled && $(<"$state.stepanel-task-demo-nightly.timer.enabled") == enabled ]] || fail 'disable failure did not restore unit enablement'
+
+rollback_log=$work/rollback.log
+if DELETE_TEST_FAIL_DISABLE=1 DELETE_TEST_START_NOOP=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled 2>"$rollback_log"; then
+  fail 'disable failure with an inactive restored service returned success'
+fi
+grep -q 'previously active site service stepanel-app-demo.service remains inactive after rollback' "$rollback_log" || fail 'rollback did not detect a service left inactive after systemctl start succeeded'
+grep -q 'site service rollback is incomplete' "$rollback_log" || fail 'incomplete service restoration was not surfaced'
+[[ $(<"$state.stepanel-app-demo.service.active") == inactive ]] || fail 'the start-noop fixture did not leave the service inactive'
+printf 'active\n' >"$state.stepanel-app-demo.service.active"
+printf 'active\n' >"$state.stepanel-worker-demo-queue.service.active"
+printf 'active\n' >"$state.stepanel-task-demo-nightly.timer.active"
 
 if DELETE_TEST_FAIL_RELOAD_ONCE=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
   fail 'failed systemd daemon-reload returned success'
