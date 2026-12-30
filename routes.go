@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/cyberducttape/StePanel/internal/domainname"
@@ -158,6 +159,20 @@ func (s *RouteStore) get(name string) (RouteDesired, bool) {
 	return route, ok
 }
 
+// routeFileMissing distinguishes a route file confirmed absent from an
+// inspection failure. Reconciliation may republish only after ENOENT; an
+// inaccessible or malformed path must remain an actionable error.
+func routeFileMissing(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, syscall.ENOENT) {
+		return true, nil
+	}
+	return false, err
+}
+
 // routeState builds the record for a route that does not exist yet. A
 // lifecycle transition of an existing route goes through
 // RouteStore.transition, which keeps the customer's network settings.
@@ -263,7 +278,14 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 			continue
 		}
 		if route.State == "applied" {
-			if _, err := os.Lstat(path); err == nil {
+			missing, err := routeFileMissing(path)
+			if err != nil {
+				cause := fmt.Errorf("inspect applied route %s: %w", route.Name, err)
+				route.LastError = cause.Error()
+				failed[route.Name] = recordFailure(route, cause)
+				continue
+			}
+			if !missing {
 				continue
 			}
 			route.State = "pending"
@@ -281,7 +303,15 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 		}
 		route = current
 		if route.State == "applied" {
-			if _, err := os.Lstat(path); err == nil {
+			missing, err := routeFileMissing(path)
+			if err != nil {
+				cause := fmt.Errorf("inspect applied route %s: %w", route.Name, err)
+				route.LastError = cause.Error()
+				failed[route.Name] = recordFailure(route, cause)
+				release()
+				continue
+			}
+			if !missing {
 				release()
 				continue
 			}
