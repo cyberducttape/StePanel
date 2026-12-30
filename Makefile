@@ -82,6 +82,7 @@ shell-contract-check:
 	bash scripts/test-task-disable-failures.sh
 	bash scripts/test-install-appctl-preflight.sh
 	bash scripts/test-install-caddy-home-isolation.sh
+	bash scripts/test-caddy-service-run.sh
 	bash scripts/test-upgrade-login-diagnostics.sh
 	python3 scripts/test_install_state.py
 	bash scripts/test-lab-credentials.sh

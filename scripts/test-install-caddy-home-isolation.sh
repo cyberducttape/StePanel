@@ -82,9 +82,29 @@ for field in client_certificate_file client_certificate_key_file root_ca_pem_fil
     '/home/customer/tls.pem'
 done
 
+# Caddy has several less common file-reading fields. ProtectHome must cover
+# each of them because they are all consumed by the service after restart.
+for field in trusted_roots_pem_files template_file file_root insecure_secrets_log; do
+  for protected in /home/customer /root/customer /run/user/1000; do
+    reject_adapted_config "protected path field $field under $protected" \
+      "{\"$field\":\"$protected/secret.pem\"}" \
+      "$protected/secret.pem"
+  done
+done
+
+# ACME issuer ca values are URLs, not filesystem paths. Caddy resolves this
+# environment placeholder while provisioning the issuer; it must not be
+# rejected by the filesystem path guard.
+export MOCK_CADDY_OUTPUT='{"apps":{"tls":{"automation":{"policies":[{"issuers":[{"module":"acme","ca":"{env.ACME_DIRECTORY}"}]}]}}}}'
+stepanel_caddy_home_isolation_preflight "$config" "$checker"
+
 reject_adapted_config 'unresolved leading Caddy environment path' \
   '{"root":"{env.HOME}/customer/site"}' \
   '{env.HOME}/customer/site'
+
+reject_adapted_config 'unresolved leading request-time path placeholder' \
+  '{"root":"{http.vars.site_root}"}' \
+  '{http.vars.site_root}'
 
 export MOCK_CADDY_OUTPUT='{"root":"/srv/{host}/site"}'
 stepanel_caddy_home_isolation_preflight "$config" "$checker"

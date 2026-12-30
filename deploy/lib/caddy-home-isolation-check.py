@@ -13,7 +13,6 @@ PATH_FIELDS = {
     "certificate",
     "cert",
     "key",
-    "ca",
     "certificate_file",
     "cert_file",
     "key_file",
@@ -22,6 +21,10 @@ PATH_FIELDS = {
     "client_certificate_key_file",
     "root_ca_pem_files",
     "pem_files",
+    "trusted_roots_pem_files",
+    "template_file",
+    "file_root",
+    "insecure_secrets_log",
 }
 UNIX_PREFIXES = ("unix/", "unixgram/", "unixpacket/")
 
@@ -35,13 +38,17 @@ def path_value(value):
     return value
 
 
-def unresolved_environment_path(value):
-    return path_value(value).startswith("{env.")
+def unresolved_leading_path_placeholder(value):
+    # Adapted Caddy JSON may still contain request-time placeholders (for
+    # example {http.vars.site_root}). A leading placeholder has no known safe
+    # prefix, so it must not bypass ProtectHome validation. Placeholders after
+    # a literal path prefix, such as /srv/{host}/site, remain valid.
+    return path_value(value).startswith("{")
 
 
 def hidden_path(value):
     value = path_value(value)
-    if unresolved_environment_path(value):
+    if unresolved_leading_path_placeholder(value):
         return True
 
     # Check both lexical and resolved paths. Lexical checking matters when a
@@ -74,7 +81,7 @@ def find_paths(node, field=None, result=None):
             find_paths(value, field, result)
     elif isinstance(node, str):
         if field in PATH_FIELDS or node.startswith(UNIX_PREFIXES):
-            if unresolved_environment_path(node):
+            if unresolved_leading_path_placeholder(node):
                 result.append(f"unresolved Caddy environment path: {node}")
             elif hidden_path(node):
                 result.append(node)

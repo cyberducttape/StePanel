@@ -51,22 +51,33 @@ func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
 	if !strings.Contains(source, `. "$ROOT_DIR/deploy/lib/install-caddy-home-isolation.sh"`) {
 		t.Fatal("installer must load the Caddy home-isolation compatibility preflight")
 	}
-	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py"`)
+	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile \`)
 	loadedPolicy, daemonReload, restart := -1, -1, -1
 	if preflight >= 0 {
+		daemonReload = strings.LastIndex(source[:preflight], `systemctl daemon-reload`)
 		remainder := source[preflight:]
 		if relative := strings.Index(remainder, `systemctl show caddy.service -p ProtectHome --value`); relative >= 0 {
 			loadedPolicy = preflight + relative
-		}
-		if relative := strings.Index(remainder, `systemctl daemon-reload`); relative >= 0 {
-			daemonReload = preflight + relative
 		}
 		if relative := strings.Index(remainder, `systemctl restart caddy`); relative >= 0 {
 			restart = preflight + relative
 		}
 	}
-	if preflight < 0 || loadedPolicy < 0 || daemonReload < 0 || restart < 0 || preflight > daemonReload || daemonReload > loadedPolicy || loadedPolicy > restart {
-		t.Fatal("installer must reject home-dependent routes and verify effective ProtectHome before restarting Caddy")
+	serviceRunner := strings.Index(source, `python3 "$ROOT_DIR/deploy/lib/caddy-service-run.py" --`)
+	validate := -1
+	if serviceRunner >= 0 {
+		if relative := strings.Index(source[serviceRunner:], `caddy validate --config /etc/caddy/Caddyfile`); relative >= 0 {
+			validate = serviceRunner + relative
+		}
+	}
+	preflightRunner := -1
+	if preflight >= 0 && loadedPolicy > preflight {
+		if relative := strings.Index(source[preflight:loadedPolicy], `"$ROOT_DIR/deploy/lib/caddy-service-run.py"`); relative >= 0 {
+			preflightRunner = preflight + relative
+		}
+	}
+	if preflight < 0 || loadedPolicy < 0 || daemonReload < 0 || restart < 0 || serviceRunner < 0 || validate < 0 || preflightRunner < 0 || daemonReload > preflight || preflight > preflightRunner || preflightRunner > loadedPolicy || serviceRunner > validate || validate > loadedPolicy || loadedPolicy > restart {
+		t.Fatal("installer must inspect and validate Caddy under its effective service environment, then verify ProtectHome before restart")
 	}
 }
 

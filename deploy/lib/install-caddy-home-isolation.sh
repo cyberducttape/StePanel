@@ -1,17 +1,19 @@
 # shellcheck shell=bash
 stepanel_caddy_home_isolation_preflight() {
   local config=$1 checker=$2 adapted conflicts diagnostics adapt_status
+  local -a runner=()
+  if [[ -n ${3:-} ]]; then runner=("$3" --); fi
   [[ -f $config ]] || return 0
 
   diagnostics=$(mktemp "${TMPDIR:-/tmp}/stepanel-caddy-adapt.XXXXXX") || {
     echo 'Cannot allocate a private temporary file for Caddy adaptation diagnostics.' >&2
     return 1
   }
-  if adapted=$(caddy adapt --config "$config" --adapter caddyfile 2>"$diagnostics"); then
+  if adapted=$("${runner[@]}" caddy adapt --config "$config" --adapter caddyfile 2>"$diagnostics"); then
     if [[ -s $diagnostics ]]; then cat "$diagnostics" >&2; fi
   else
     adapt_status=$?
-    echo 'Cannot safely hide /home from Caddy because its current configuration could not be inspected.' >&2
+    echo 'Cannot safely hide /home from Caddy because its configuration could not be inspected under the effective caddy.service environment.' >&2
     if [[ -n $adapted ]]; then printf '%s\n' "$adapted" >&2; fi
     cat "$diagnostics" >&2
     echo 'Keep the existing Caddy configuration available and resolve the adaptation error before retrying the upgrade.' >&2

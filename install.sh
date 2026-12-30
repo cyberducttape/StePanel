@@ -1716,9 +1716,15 @@ EOF
   fi
   echo 'Migrating historical StePanel Caddy site routes before service restart.'
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
-  stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py" || exit 1
-  caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
+  stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile \
+    "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py" \
+    "$ROOT_DIR/deploy/lib/caddy-service-run.py" || exit 1
+  python3 "$ROOT_DIR/deploy/lib/caddy-service-run.py" -- \
+    caddy validate --config /etc/caddy/Caddyfile || {
+      echo 'Caddy validation failed under the effective caddy.service environment; the installer will preserve the existing service and roll back its configuration.' >&2
+      exit 1
+    }
   caddy_protect_home=$(systemctl show caddy.service -p ProtectHome --value) || {
     echo 'Could not verify Caddy home-directory isolation after reloading systemd units.' >&2
     exit 1
