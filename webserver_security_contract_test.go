@@ -48,6 +48,14 @@ func TestInstallerHidesCustomerHomesFromCaddy(t *testing.T) {
 	if !strings.Contains(dropin, `'ProtectHome=true'`) {
 		t.Fatal("managed Caddy service must hide customer homes and serve sites through isolated views")
 	}
+	if !strings.Contains(source, `. "$ROOT_DIR/deploy/lib/install-caddy-home-isolation.sh"`) {
+		t.Fatal("installer must load the Caddy home-isolation compatibility preflight")
+	}
+	preflight := strings.Index(source, `stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile`)
+	restart := strings.Index(source, `systemctl restart caddy`)
+	if preflight < 0 || restart < 0 || preflight > restart {
+		t.Fatal("installer must reject existing Caddy routes that depend on /home before restarting Caddy with ProtectHome=true")
+	}
 }
 
 func TestPythonVirtualenvLivesOutsideDocumentRoot(t *testing.T) {

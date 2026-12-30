@@ -113,6 +113,7 @@ for required_binary in stepanel stepanel-root stepanelctl; do
 done
 
 . "$ROOT_DIR/deploy/lib/install-env-file.sh"
+. "$ROOT_DIR/deploy/lib/install-caddy-home-isolation.sh"
 . "$ROOT_DIR/deploy/lib/install-apache-selinux.sh"
 # shellcheck source=deploy/lib/install-appctl-preflight.sh
 . "$ROOT_DIR/deploy/lib/install-appctl-preflight.sh"
@@ -1715,6 +1716,7 @@ EOF
   fi
   echo 'Migrating historical StePanel Caddy site routes before service restart.'
   bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
+  stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile || exit 1
   caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
   systemctl restart caddy
