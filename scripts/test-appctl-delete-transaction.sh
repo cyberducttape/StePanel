@@ -6,6 +6,13 @@ helper=$root/deploy/integrations/stepanel-appctl
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 fail() { echo "appctl delete transaction test: $*" >&2; exit 1; }
+rm() {
+  command rm "$@"
+  if [[ ${4:-} == "${committed_stage:-}/item.0" ]]; then
+    : >"$work/committed-cleanup-interrupted"
+    while :; do sleep 0.01; done
+  fi
+}
 
 awk '/^delete_site_dropins_are_managed\(\)/,/^}/; /^site_unit_description\(\)/,/^}/; /^delete_site_unit_files\(\)/,/^}/; /^rollback_site_units\(\)/,/^}/; /^site_deletion_path_is_valid\(\)/,/^}/; /^remove_empty_site_unit_stage\(\)/,/^}/; /^cleanup_committed_site_unit_stage\(\)/,/^}/; /^recover_site_unit_deletion\(\)/,/^}/; /^delete_site_unit_services\(\)/,/^}/' "$helper" >"$work/delete.sh"
 grep -q '^delete_site_unit_services()' "$work/delete.sh" || fail 'site deletion lifecycle helper is missing'
@@ -415,13 +422,6 @@ printf 'version=1\nsite=demo\npath=%s\npath=%s\nrunning=stepanel-app-demo.servic
 chmod 0600 "$committed_stage/manifest"
 printf 'committed\n' >"$committed_stage/committed"
 chmod 0600 "$committed_stage/committed"
-rm() {
-  command rm "$@"
-  if [[ ${4:-} == "$committed_stage/item.0" ]]; then
-    : >"$work/committed-cleanup-interrupted"
-    while :; do sleep 0.01; done
-  fi
-}
 (
   recover_site_unit_deletion "$unit_root" demo "$work/systemctl"
 ) &
