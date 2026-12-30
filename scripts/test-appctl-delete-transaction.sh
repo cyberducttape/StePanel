@@ -7,9 +7,10 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 fail() { echo "appctl delete transaction test: $*" >&2; exit 1; }
 
-awk '/^delete_site_dropins_are_managed\(\)/,/^}/; /^site_unit_description\(\)/,/^}/; /^delete_site_unit_files\(\)/,/^}/; /^rollback_site_units\(\)/,/^}/; /^delete_site_unit_services\(\)/,/^}/' "$helper" >"$work/delete.sh"
+awk '/^delete_site_dropins_are_managed\(\)/,/^}/; /^site_unit_description\(\)/,/^}/; /^delete_site_unit_files\(\)/,/^}/; /^rollback_site_units\(\)/,/^}/; /^site_deletion_path_is_valid\(\)/,/^}/; /^remove_empty_site_unit_stage\(\)/,/^}/; /^cleanup_committed_site_unit_stage\(\)/,/^}/; /^recover_site_unit_deletion\(\)/,/^}/; /^delete_site_unit_services\(\)/,/^}/' "$helper" >"$work/delete.sh"
 grep -q '^delete_site_unit_services()' "$work/delete.sh" || fail 'site deletion lifecycle helper is missing'
 grep -q '^delete_site_unit_files()' "$work/delete.sh" || fail 'transactional site unit removal helper is missing'
+grep -q '^recover_site_unit_deletion()' "$work/delete.sh" || fail 'interrupted site unit removal recovery helper is missing'
 grep -q 'delete_site_unit_services systemctl stop_units disable_units task_service_units' "$helper" || fail 'site deletion does not use checked lifecycle helper'
 grep -q 'task_description=$(site_unit_description "$site" "$task_service")' "$helper" || fail 'task service ownership does not strip the timer suffix'
 if grep -qE 'rm -rf --? "/etc/systemd/system/\$unit\.d"' "$helper"; then
@@ -23,6 +24,7 @@ grep -qF 'site resource boundary ownership is unclear; preserving $site_slice_fi
 grep -qF 'delete_site_unit_files /etc/systemd/system "$site" systemctl delete_units' "$helper" || fail 'site deletion does not use transactional unit removal'
 
 unit_owned() { [[ -f $1 && ! -L $1 ]] && grep -qxF -- "Description=$2" "$1"; }
+slice_component() { printf '%s' "${1//-/\\x2d}"; }
 
 state=$work/manager
 mkdir -p "$work/systemd/stepanel-app-demo.service.d"
@@ -119,6 +121,8 @@ DROPIN
 . "$work/delete.sh"
 [[ $(site_unit_description demo stepanel-app-demo.service) == 'StePanel Node app demo' ]] || fail 'Node unit ownership description mismatch'
 [[ $(site_unit_description demo stepanel-task-demo-nightly.service) == 'StePanel scheduled task demo/nightly' ]] || fail 'task unit ownership description mismatch'
+site_deletion_path_is_valid "$work/systemd" demo "$work/systemd/stepanel-account-hosting\\x2dgroup-site-demo.slice" || fail 'account-owned site slice path was rejected by the deletion journal validator'
+if site_deletion_path_is_valid "$work/systemd" demo "$work/systemd/stepanel-site-another.slice"; then fail 'another site slice was accepted by the deletion journal validator'; fi
 if site_unit_description demo stepanel-app-foreign.service >/dev/null; then fail 'foreign unit name was accepted'; fi
 delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl" || fail 'exact StePanel drop-ins were not recognized'
 
@@ -267,4 +271,131 @@ delete_site_unit_files "$unit_root" demo "$work/systemctl" units_for_delete tran
 if compgen -G "$unit_root/.stepanel-delete-demo.*" >/dev/null; then
   fail 'successful unit transaction left private snapshots behind'
 fi
+# Kill after an atomic rename has moved one managed file. A second invocation
+# must restore the file and the prior service state from the durable journal.
+cat >"$unit_root/stepanel-app-demo.service" <<'UNIT'
+[Unit]
+Description=StePanel Node app demo
+[Service]
+ExecStart=/bin/sleep 1000
+[Install]
+WantedBy=multi-user.target
+UNIT
+printf 'Description=StePanel resource boundary for demo\n' >"$slice_path"
+printf 'active\n' >"$state.stepanel-app-demo.service.active"
+printf 'enabled\n' >"$state.stepanel-app-demo.service.enabled"
+# shellcheck disable=SC2034
+interrupted_units=(stepanel-app-demo.service)
+# shellcheck disable=SC2034
+interrupted_running=(stepanel-app-demo.service)
+# shellcheck disable=SC2034
+interrupted_enabled=(stepanel-app-demo.service)
+stage_marker=$work/first-unit-staged
+(
+  mv() {
+    command mv "$@"
+    if [[ ${4:-} == "$unit_root"/.stepanel-delete-demo.*/item.0 ]]; then
+      : >"$stage_marker"
+      while :; do sleep 0.01; done
+    fi
+  }
+  delete_site_unit_files "$unit_root" demo "$work/systemctl" interrupted_units interrupted_running interrupted_enabled stepanel-site-demo.slice
+) &
+interrupted_pid=$!
+for ((attempt=0; attempt<500; attempt++)); do
+  [[ -e $stage_marker ]] && break
+  sleep 0.01
+done
+[[ -e $stage_marker ]] || fail 'interruption fixture never reached the first staged rename'
+kill -KILL "$interrupted_pid" 2>/dev/null || fail 'could not interrupt staged site deletion'
+wait "$interrupted_pid" 2>/dev/null || :
+if ! recover_site_unit_deletion "$unit_root" demo "$work/systemctl"; then
+  fail 'interrupted site unit deletion did not recover'
+fi
+[[ -f $unit_root/stepanel-app-demo.service && -f $slice_path ]] || fail 'interrupted deletion did not restore the original unit paths'
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-app-demo.service.enabled") == enabled ]] || fail 'interrupted deletion did not restore prior service state'
+if compgen -G "$unit_root/.stepanel-delete-demo.*" >/dev/null; then
+  fail 'interrupted deletion recovery left an uncommitted stage behind'
+fi
+
+# Kill after all unit paths were staged and systemd adopted their removal, but
+# before the commit marker is published. Recovery must restore the old units.
+systemctl() {
+  "$work/systemctl" "$@"
+  if [[ ${1:-} == daemon-reload ]]; then
+    printf '%s\n' "$BASHPID" >"$work/reload-before-commit"
+    while :; do sleep 0.01; done
+  fi
+}
+(
+  delete_site_unit_files "$unit_root" demo systemctl interrupted_units interrupted_running interrupted_enabled stepanel-site-demo.slice
+) &
+interrupted_pid=$!
+for ((attempt=0; attempt<500; attempt++)); do
+  [[ -e $work/reload-before-commit ]] && break
+  sleep 0.01
+done
+[[ -e $work/reload-before-commit ]] || fail 'interruption fixture never reached the pre-commit reload boundary'
+reload_pid=$(<"$work/reload-before-commit")
+[[ $reload_pid =~ ^[0-9]+$ ]] || fail 'pre-commit interruption did not record the mock systemd process'
+kill -KILL "$reload_pid" "$interrupted_pid" 2>/dev/null || fail 'could not interrupt site deletion before its commit marker'
+wait "$interrupted_pid" 2>/dev/null || :
+unset -f systemctl
+recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'pre-commit site unit removal did not roll back'
+[[ -f $unit_root/stepanel-app-demo.service && -f $slice_path ]] || fail 'pre-commit interruption did not restore every unit path'
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-app-demo.service.enabled") == enabled ]] || fail 'pre-commit interruption did not restore service state'
+
+empty_stage=$(mktemp -d "$unit_root/.stepanel-delete-demo.XXXXXX")
+printf 'version=1\nsite=demo\n' >"$empty_stage/manifest"
+chmod 0600 "$empty_stage/manifest"
+recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'empty site deletion journal did not recover'
+[[ ! -e $empty_stage ]] || fail 'empty site deletion journal left a staging directory'
+
+# A durable commit marker means systemd has already adopted the removal. A
+# crash during cleanup must finish deleting only the verified staged remnants.
+committed_stage=$(mktemp -d "$unit_root/.stepanel-delete-demo.XXXXXX")
+mv -T -- "$unit_root/stepanel-app-demo.service" "$committed_stage/item.0"
+mv -T -- "$slice_path" "$committed_stage/item.1"
+printf 'version=1\nsite=demo\npath=%s\npath=%s\nrunning=stepanel-app-demo.service\nenabled=stepanel-app-demo.service\n' \
+  "$unit_root/stepanel-app-demo.service" "$slice_path" >"$committed_stage/manifest"
+chmod 0600 "$committed_stage/manifest"
+printf 'committed\n' >"$committed_stage/committed"
+chmod 0600 "$committed_stage/committed"
+rm() {
+  command rm "$@"
+  if [[ ${4:-} == "$committed_stage/item.0" ]]; then
+    : >"$work/committed-cleanup-interrupted"
+    while :; do sleep 0.01; done
+  fi
+}
+(
+  recover_site_unit_deletion "$unit_root" demo "$work/systemctl"
+) &
+interrupted_pid=$!
+for ((attempt=0; attempt<500; attempt++)); do
+  [[ -e $work/committed-cleanup-interrupted ]] && break
+  sleep 0.01
+done
+[[ -e $work/committed-cleanup-interrupted ]] || fail 'committed cleanup fixture never reached item removal'
+kill -KILL "$interrupted_pid" 2>/dev/null || fail 'could not interrupt committed site deletion cleanup'
+wait "$interrupted_pid" 2>/dev/null || :
+unset -f rm
+if ! recover_site_unit_deletion "$unit_root" demo "$work/systemctl"; then
+  fail 'committed site unit deletion cleanup did not recover'
+fi
+[[ ! -e $unit_root/stepanel-app-demo.service && ! -e $slice_path ]] || fail 'committed deletion recovery restored removed site units'
+[[ ! -e $committed_stage ]] || fail 'committed deletion recovery left staged files behind'
+
+# Recovery must preserve a replacement created at an original path while the
+# previous unit remains in the transaction directory for operator review.
+conflict_stage=$(mktemp -d "$unit_root/.stepanel-delete-demo.XXXXXX")
+printf 'Description=StePanel Node app demo\nsource=replacement\n' >"$unit_root/stepanel-app-demo.service"
+printf 'Description=StePanel Node app demo\nsource=staged\n' >"$conflict_stage/item.0"
+printf 'version=1\nsite=demo\npath=%s\n' "$unit_root/stepanel-app-demo.service" >"$conflict_stage/manifest"
+chmod 0600 "$conflict_stage/manifest"
+if recover_site_unit_deletion "$unit_root" demo "$work/systemctl"; then
+  fail 'ambiguous replacement path was overwritten during site deletion recovery'
+fi
+grep -qx 'source=replacement' "$unit_root/stepanel-app-demo.service" || fail 'site deletion recovery changed a replacement unit'
+grep -qx 'source=staged' "$conflict_stage/item.0" || fail 'site deletion recovery changed the staged original unit'
 echo 'appctl delete transaction checks passed'
