@@ -40,28 +40,31 @@ func TestTenantCodeUnitsCarryTheEgressPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Unit templates are heredocs; a one-line drop-in written with printf
-	// (such as the slice drop-in resource-apply uses to move services) only
-	// overrides one setting and is not a template.
-	var units []string
-	for i, part := range strings.Split(string(appctl), "[Service]") {
-		if i == 0 {
-			continue
+	// Extract the four actual service heredocs by their unit descriptions.
+	// Splitting on every literal [Service] also matched validation strings and
+	// diagnostics, which made unrelated helper code look like a unit template.
+	for _, description := range []string{
+		"Description=StePanel Node app $site",
+		"Description=StePanel worker $site/$name",
+		"Description=StePanel Python app $site",
+		"Description=StePanel scheduled task $site/$name",
+	} {
+		descriptionAt := strings.Index(string(appctl), description)
+		if descriptionAt < 0 {
+			t.Fatalf("unit template %q was not found", description)
 		}
-		if strings.HasPrefix(part, `\nSlice=%s\n'`) || strings.HasPrefix(part, `\nEnvironmentFile=\nExecStart=`) {
-			continue
+		heredocAt := strings.LastIndex(string(appctl[:descriptionAt]), "<<EOF\n")
+		if heredocAt < 0 {
+			t.Fatalf("unit template %q is not in a heredoc", description)
 		}
-		units = append(units, part)
-	}
-	if len(units) < 4 {
-		t.Fatalf("expected the Node, generic, Python and task unit templates, found %d", len(units))
-	}
-	for i, unit := range units {
-		if end := strings.Index(unit, "\nEOF"); end >= 0 {
-			unit = unit[:end]
+		unitStart := heredocAt + len("<<EOF\n")
+		unitEndRel := strings.Index(string(appctl[descriptionAt:]), "\nEOF")
+		if unitEndRel < 0 {
+			t.Fatalf("unit template %q has no heredoc terminator", description)
 		}
+		unit := string(appctl[unitStart : descriptionAt+unitEndRel])
 		if !strings.Contains(unit, "\n$tenant_egress\n") {
-			t.Errorf("appctl unit template %d does not carry the tenant egress policy:\n%s", i+1, unit)
+			t.Errorf("appctl unit template %q does not carry the tenant egress policy:\n%s", description, unit)
 		}
 	}
 	if !strings.Contains(string(appctl), "printf '%s\\n' 'IPAddressDeny=169.254.0.0/16 100.100.100.200/32 fd00:ec2::254/128'") {
