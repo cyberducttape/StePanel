@@ -722,8 +722,8 @@ bootstrap_source_build_resource_issues() {
   local build_home=$1 checkout=$2 build_user=${3:-}
   local tmp_root=${TMPDIR:-/tmp} go_tmp_root cache_root=${XDG_CACHE_HOME:-$build_home/.cache}
   go_tmp_root=${GOTMPDIR:-$tmp_root}
-  local go_cache go_path module_cache go_path_first existing record filesystem available device_id index path label required is_temp
-  local cgroup_path cgroup_dir cgroup_limit memory_path cgroup_v1_dir cgroup_root current_cgroup limit_file limit parent_cgroup cgroup_problem cgroup_file_name
+  local go_cache go_path module_cache go_path_first existing record filesystem available device_id index path required is_temp
+  local cgroup_path cgroup_dir cgroup_limit memory_path cgroup_root current_cgroup limit_file limit parent_cgroup cgroup_problem cgroup_file_name
   local index2 found meminfo=${STEPANEL_GET_MEMINFO:-/proc/meminfo} cgroup_file=${STEPANEL_GET_CGROUP_FILE:-/proc/self/cgroup}
   local mem_kib minimum_tmp minimum_repo minimum_cache minimum_memory
   local -a missing=() paths=() labels=() required_kib=() devices=() filesystems=() disk_required=() disk_free=() disk_labels=() disk_has_temp=()
