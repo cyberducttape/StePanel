@@ -12,6 +12,8 @@ sed -n '/^stage_caddy_route_delete_snapshot() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_response_route_domain() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^verify_caddy_batch_routes() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
@@ -35,6 +37,34 @@ grep -Fq 'header >X-StePanel-Route-Domain' \
     exit 1
   }
 printf 'ok: Caddy route verification rejects spoofable and ambiguous markers\n'
+
+mkdir -p "$work/bin"
+cat > "$work/bin/curl" <<'CURL_STUB'
+#!/usr/bin/env bash
+set -eu
+url=${!#}
+domain=${url#http://}
+domain=${domain%%/*}
+sleep 0.3
+if [[ ${FAIL_ROUTE:-} == "$domain" ]]; then
+  echo 'simulated route probe failure' >&2
+  exit 22
+fi
+printf 'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: %s\r\n\r\n\nSTEPANEL_STATUS=200' "$domain"
+CURL_STUB
+chmod 0755 "$work/bin/curl"
+batch_domains=()
+for (( i=0; i<32; i++ )); do batch_domains+=("route-$i.example"); done
+start_ns=$(date +%s%N)
+PATH="$work/bin:$PATH" verify_caddy_batch_routes "$work" "${batch_domains[@]}" || fail 'bounded Caddy route verification rejected valid routes'
+elapsed_ns=$(( $(date +%s%N) - start_ns ))
+(( elapsed_ns < 6000000000 )) || { echo "FAIL: 32 route checks were not bounded in parallel (${elapsed_ns}ns)" >&2; exit 1; }
+printf 'ok: 32 Caddy route checks complete in bounded parallel waves\n'
+if PATH="$work/bin:$PATH" FAIL_ROUTE=route-3.example verify_caddy_batch_routes "$work" "${batch_domains[@]}"; then
+  echo 'FAIL: Caddy route verification hid a failed route probe' >&2
+  exit 1
+fi
+printf 'ok: failed Caddy route probes remain visible to batch rollback\n'
 
 events=()
 validation_fails=0

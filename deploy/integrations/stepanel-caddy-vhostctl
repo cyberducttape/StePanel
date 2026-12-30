@@ -56,6 +56,52 @@ caddy_response_route_domain() {
   ' <<< "$response"
 }
 
+# Verify a bounded batch in waves. A serial loop can spend 5 seconds per
+# domain and outlive the broker's helper deadline, which would SIGKILL this
+# process before its rollback can restore the prior live configuration.
+verify_caddy_batch_routes() {
+  local output_dir=$1
+  shift
+  local -a domains=("$@") pids=()
+  local start end index domain response status route_domain failed
+  # Keep pressure on one site's application modest while avoiding a serial
+  # timeout per alias. A 32-domain batch has at most eight 5-second waves.
+  local parallelism=4
+
+  for (( start=0; start<${#domains[@]}; start+=parallelism )); do
+    end=$((start + parallelism))
+    (( end > ${#domains[@]} )) && end=${#domains[@]}
+    pids=()
+    for (( index=start; index<end; index++ )); do
+      domain=${domains[index]}
+      curl --noproxy '*' --silent --show-error --insecure --location --connect-timeout 1 --max-time 5 \
+        --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
+        --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/$index" 2>&1 &
+      pids+=("$!")
+    done
+
+    failed=0
+    for (( index=start; index<end; index++ )); do
+      if ! wait "${pids[index-start]}"; then
+        domain=${domains[index]}
+        echo "Caddy did not return a response for affected route $domain" >&2
+        sed -n '1,12p' "$output_dir/$index" >&2 || true
+        failed=1
+        continue
+      fi
+      domain=${domains[index]}
+      response=$(cat -- "$output_dir/$index") || return 1
+      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+      route_domain=$(caddy_response_route_domain "$response") || route_domain=''
+      if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+        echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
+        failed=1
+      fi
+    done
+    (( failed == 0 )) || return 1
+  done
+}
+
 attach_caddy_view() {
   /usr/local/sbin/stepanel-root caddy-view-attach "$1" "$2" "$3" "$4"
 }
@@ -1227,22 +1273,21 @@ if [[ $action == apply-batch ]]; then
     rollback_caddy_batch
     exit 1
   fi
-  for domain in "${batch_domains[@]}"; do
-    response=$(curl --noproxy '*' --silent --show-error --insecure --location --connect-timeout 1 --max-time 5 \
-      --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
-      --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" 2>&1) || {
-        echo "Caddy did not return a response for affected route $domain" >&2
-        rollback_caddy_batch
-        exit 1
-      }
-    status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
-    route_domain=$(caddy_response_route_domain "$response") || route_domain=''
-    if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
-      echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
-      rollback_caddy_batch
-      exit 1
-    fi
-  done
+  verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-verify.XXXXXX") || {
+    echo 'could not create temporary storage for Caddy route verification' >&2
+    rollback_caddy_batch
+    exit 1
+  }
+  if ! verify_caddy_batch_routes "$verify_dir" "${batch_domains[@]}"; then
+    rm -rf -- "$verify_dir"
+    rollback_caddy_batch
+    exit 1
+  fi
+  rm -rf -- "$verify_dir" || {
+    echo "could not remove Caddy route verification files at $verify_dir" >&2
+    rollback_caddy_batch
+    exit 1
+  }
   printf 'Applied and verified %s Caddy routes with one configuration reload.\n' "${#batch_domains[@]}"
   exit 0
 fi

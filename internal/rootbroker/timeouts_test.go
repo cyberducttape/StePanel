@@ -53,7 +53,7 @@ func TestRequestTimeoutCoversPanelTimeoutClasses(t *testing.T) {
 		// smoke: a Caddy restart plus view unmount outlasted 30 seconds).
 		{"proxy apply", &Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, 60 * time.Second},
 		{"vhost delete", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "delete"}}, 60 * time.Second},
-		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 60 * time.Second},
+		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 2 * time.Minute},
 		{"file listing", &Request{RequestType: "files", Files: &FilesRequest{Action: "list"}}, 10 * time.Second},
 		{"file download", &Request{RequestType: "files", Files: &FilesRequest{Action: "download"}}, 12 * time.Hour},
 	}

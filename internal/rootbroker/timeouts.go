@@ -15,13 +15,14 @@ const defaultRequestTimeout = stepanelhelper.ConfigMutationTimeout
 // rollback, leaving half-applied host state (for example a recursive chown
 // cut off part-way through a large site).
 const (
-	timeoutListing   = 10 * time.Second
-	timeoutConfig    = stepanelhelper.ConfigMutationTimeout    // 30s: config writes and reads
-	timeoutLifecycle = stepanelhelper.ServiceLifecycleTimeout  // 60s: service start/stop/restart
-	timeoutAccount   = 2 * time.Minute                         // up to three 30s account-lock waits plus provisioning
-	timeoutBuild     = stepanelhelper.PackageBuildTimeout      // 15m: dependency installs
-	timeoutDatabase  = stepanelhelper.DatabaseOperationTimeout // 60m: database mutations
-	timeoutContainer = stepanelhelper.ContainerOperationTimeout
+	timeoutListing    = 10 * time.Second
+	timeoutConfig     = stepanelhelper.ConfigMutationTimeout    // 30s: config writes and reads
+	timeoutLifecycle  = stepanelhelper.ServiceLifecycleTimeout  // 60s: service start/stop/restart
+	timeoutRouteBatch = 2 * time.Minute                          // bounded route verification plus activation rollback
+	timeoutAccount    = 2 * time.Minute                         // up to three 30s account-lock waits plus provisioning
+	timeoutBuild      = stepanelhelper.PackageBuildTimeout      // 15m: dependency installs
+	timeoutDatabase   = stepanelhelper.DatabaseOperationTimeout // 60m: database mutations
+	timeoutContainer  = stepanelhelper.ContainerOperationTimeout
 	// timeoutBulk covers operations proportional to site or database size:
 	// dumps, restores, recursive ownership changes, and tree removal.
 	timeoutBulk = stepanelhelper.BackupRestoreTimeout // 120m
@@ -87,7 +88,7 @@ var typedTimeouts = map[string]map[string]time.Duration{
 	// isolated view) when a mounted view changes, which can take longer than
 	// a config write. A deadline that fires mid-restart SIGKILLs the helper
 	// before its rollback runs.
-	"vhost":       {"apply": timeoutLifecycle, "apply-batch": timeoutLifecycle, "apply-auth": timeoutLifecycle, "delete": timeoutLifecycle, "import-htaccess": timeoutLifecycle, "suspend": timeoutLifecycle, "resume": timeoutLifecycle},
+	"vhost":       {"apply": timeoutLifecycle, "apply-batch": timeoutRouteBatch, "apply-auth": timeoutLifecycle, "delete": timeoutLifecycle, "import-htaccess": timeoutLifecycle, "suspend": timeoutLifecycle, "resume": timeoutLifecycle},
 	"proxy":       {"apply": timeoutLifecycle, "reload": timeoutLifecycle, "delete": timeoutLifecycle, "cache-clear": timeoutConfig, "cache-clear-site": timeoutConfig},
 	"certificate": {"issue": 15 * time.Minute},
 }
