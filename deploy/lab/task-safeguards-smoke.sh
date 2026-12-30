@@ -16,8 +16,8 @@ cleanup() {
   [[ -z ${STEPANEL_TEST_STATE_DIR:-} ]] || rm -rf -- "${STEPANEL_TEST_STATE_DIR:?}"
 }
 diagnose() {
-  local status=$?
-  echo "scheduled task smoke failed (exit $status)" >&2
+  local status=$1 failed_command=$2 failed_line=$3
+  echo "scheduled task smoke failed at line $failed_line (exit $status): $failed_command" >&2
   systemctl status "$unit" "$timer" --no-pager >&2 || true
   journalctl -u "$unit" -u "$timer" --no-pager -n 100 >&2 || true
   echo 'system manager state at scheduled task failure:' >&2
@@ -33,7 +33,7 @@ diagnose() {
   return "$status"
 }
 trap cleanup EXIT
-trap diagnose ERR
+trap 'diagnose "$?" "$BASH_COMMAND" "$LINENO"' ERR
 
 apply_task() {
   "$appctl" task-apply "$site" "$name" shell '*-*-* 00:00:00' "${4:-0}" 30 "$1" 60 "${2:-run_once}" 100 128 64 "${3:-}"
