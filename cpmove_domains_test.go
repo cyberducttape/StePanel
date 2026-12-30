@@ -1,8 +1,10 @@
 package stepanel
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cyberducttape/StePanel/internal/sitelayout"
@@ -121,6 +123,39 @@ func TestSiteNameForDomainIsUniqueAndBounded(t *testing.T) {
 	long, err := siteNameForDomain("a-very-long-subdomain-name.example-company.org", func(string) bool { return false })
 	if err != nil || len(long) > 32 || safeUser(long) != long {
 		t.Fatalf("long name = %q, %v", long, err)
+	}
+}
+
+func TestRestoreCPMoveDomainSitesFailsClosedOnUnverifiableCandidate(t *testing.T) {
+	cfg := LoadConfig()
+	cfg.WebRoot = t.TempDir()
+	cfg.HomeRoot = t.TempDir()
+	sitesRoot := filepath.Join(cfg.WebRoot, "sites")
+	if err := os.MkdirAll(sitesRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreignRoot := t.TempDir()
+	if err := os.Symlink(foreignRoot, filepath.Join(sitesRoot, "shop-example-org")); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openControlPlaneDB(filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	plan := cpmoveDomainPlan{Sites: []cpmoveDomainSite{{
+		Domain: "shop.example.org", Kind: sitelayout.KindAddon, Source: "homedir/shop/public_html",
+	}}}
+
+	restored, unchanged, failures := restoreCPMoveDomainSites(context.Background(), cfg, db, nil, "alice", plan)
+	if len(restored) != 0 || len(unchanged) != 0 || len(failures) != 1 {
+		t.Fatalf("ambiguous destination inventory did not stop before mutation: restored=%+v unchanged=%+v failures=%v", restored, unchanged, failures)
+	}
+	if !strings.Contains(failures[0], "could not verify existing site path") {
+		t.Fatalf("restore failure does not identify the inventory problem: %v", failures)
+	}
+	if info, err := os.Lstat(filepath.Join(sitesRoot, "shop-example-org")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("ambiguous existing site path was modified: info=%v err=%v", info, err)
 	}
 }
 
