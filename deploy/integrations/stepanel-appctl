@@ -1409,6 +1409,26 @@ site_unit_description() {
   esac
 }
 
+# remove_site_slice SYSTEMD_ROOT SITE SLICE refuses to report a successful
+# site deletion when the expected resource-boundary unit cannot be removed.
+remove_site_slice() {
+  local systemd_root=$1 site_name=$2 slice_name=$3 path
+  path="$systemd_root/$slice_name"
+  [[ -e $path || -L $path ]] || return 0
+  unit_owned "$path" "StePanel resource boundary for $site_name" || {
+    printf 'cannot safely remove site resource boundary %s; its ownership is unclear\n' "$path" >&2
+    return 1
+  }
+  if ! rm -f -- "$path"; then
+    printf 'could not remove site resource boundary %s\n' "$path" >&2
+    return 1
+  fi
+  [[ ! -e $path && ! -L $path ]] || {
+    printf 'site resource boundary %s remains after removal\n' "$path" >&2
+    return 1
+  }
+}
+
 # rollback_site_units SYSTEMCTL RUNNING_ARRAY ENABLED_ARRAY RESTORE_ENABLE REASON
 # restores the state captured before a failed site teardown.
 rollback_site_units() {
@@ -1579,6 +1599,13 @@ if [[ $action == delete ]]; then
     }
     delete_site_dropins_are_managed /etc/systemd/system "$site" "$unit" systemctl || exit 1
   done
+  site_slice_file="/etc/systemd/system/$site_slice"
+  if [[ -e $site_slice_file || -L $site_slice_file ]]; then
+    unit_owned "$site_slice_file" "StePanel resource boundary for $site" || {
+      echo "site resource boundary ownership is unclear; preserving $site_slice_file" >&2
+      exit 1
+    }
+  fi
   delete_site_unit_services systemctl stop_units disable_units task_service_units previously_running previously_enabled || exit 1
   systemd_lock
   # Recheck ownership and drop-ins while holding the manager publication lock.
@@ -1602,7 +1629,7 @@ if [[ $action == delete ]]; then
     fi
     rm -f -- "$unit_file" || { systemd_unlock; echo "could not remove owned unit $unit_file" >&2; exit 1; }
   done
-  unit_owned "/etc/systemd/system/$site_slice" "StePanel resource boundary for $site" && rm -f -- "/etc/systemd/system/$site_slice"
+  remove_site_slice /etc/systemd/system "$site" "$site_slice" || { systemd_unlock; exit 1; }
   if ! unit_reload_output=$(systemctl daemon-reload 2>&1); then
     systemd_unlock
     printf 'site units were removed but systemd did not reload them: %s\n' "$unit_reload_output" >&2

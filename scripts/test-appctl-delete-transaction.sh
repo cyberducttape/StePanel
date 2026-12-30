@@ -7,14 +7,21 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 fail() { echo "appctl delete transaction test: $*" >&2; exit 1; }
 
-awk '/^delete_site_dropins_are_managed\(\)/,/^}/; /^site_unit_description\(\)/,/^}/; /^rollback_site_units\(\)/,/^}/; /^delete_site_unit_services\(\)/,/^}/' "$helper" >"$work/delete.sh"
+awk '/^delete_site_dropins_are_managed\(\)/,/^}/; /^site_unit_description\(\)/,/^}/; /^remove_site_slice\(\)/,/^}/; /^rollback_site_units\(\)/,/^}/; /^delete_site_unit_services\(\)/,/^}/' "$helper" >"$work/delete.sh"
 grep -q '^delete_site_unit_services()' "$work/delete.sh" || fail 'site deletion lifecycle helper is missing'
+grep -q '^remove_site_slice()' "$work/delete.sh" || fail 'site slice removal helper is missing'
 grep -q 'delete_site_unit_services systemctl stop_units disable_units task_service_units' "$helper" || fail 'site deletion does not use checked lifecycle helper'
 grep -q 'task_description=$(site_unit_description "$site" "$task_service")' "$helper" || fail 'task service ownership does not strip the timer suffix'
 if grep -qE 'rm -rf --? "/etc/systemd/system/\$unit\.d"' "$helper"; then
   fail 'site deletion recursively removes unit drop-in directories'
 fi
 grep -q 'delete_site_dropins_are_managed /etc/systemd/system' "$helper" || fail 'site deletion does not verify drop-in ownership'
+if grep -qF 'unit_owned "/etc/systemd/system/$site_slice" "StePanel resource boundary for $site" && rm -f' "$helper"; then
+  fail 'site slice removal can ignore ownership or filesystem errors'
+fi
+grep -qF 'site resource boundary ownership is unclear; preserving $site_slice_file' "$helper" || fail 'site slice ownership is not validated before service stop'
+
+unit_owned() { [[ -f $1 && ! -L $1 ]] && grep -qxF -- "Description=$2" "$1"; }
 
 state=$work/manager
 mkdir -p "$work/systemd/stepanel-app-demo.service.d"
@@ -107,6 +114,29 @@ DROPIN
 [[ $(site_unit_description demo stepanel-task-demo-nightly.service) == 'StePanel scheduled task demo/nightly' ]] || fail 'task unit ownership description mismatch'
 if site_unit_description demo stepanel-app-foreign.service >/dev/null; then fail 'foreign unit name was accepted'; fi
 delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl" || fail 'exact StePanel drop-ins were not recognized'
+
+slice_path=$unit_root/stepanel-site-demo.slice
+printf 'Description=StePanel resource boundary for demo\n' >"$slice_path"
+remove_site_slice "$unit_root" demo stepanel-site-demo.slice || fail 'owned site slice was not removed'
+[[ ! -e $slice_path ]] || fail 'site slice remained after successful removal'
+remove_site_slice "$unit_root" demo stepanel-site-demo.slice || fail 'missing site slice was not idempotent'
+printf 'Description=Foreign slice\n' >"$slice_path"
+if remove_site_slice "$unit_root" demo stepanel-site-demo.slice; then
+  fail 'foreign site slice ownership was accepted'
+fi
+[[ -f $slice_path ]] || fail 'foreign site slice changed during validation'
+printf 'Description=StePanel resource boundary for demo\n' >"$slice_path"
+rm() {
+  if [[ ${DELETE_TEST_FAIL_SLICE_REMOVE:-0} == 1 ]]; then return 1; fi
+  command rm "$@"
+}
+if DELETE_TEST_FAIL_SLICE_REMOVE=1 remove_site_slice "$unit_root" demo stepanel-site-demo.slice; then
+  fail 'failed site slice removal returned success'
+fi
+[[ -f $slice_path ]] || fail 'failed site slice removal lost the unit'
+unset -f rm
+rm -f -- "$slice_path"
+
 printf 'operator override\n' >"$unit_root/stepanel-app-demo.service.d/99-operator.conf"
 if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl"; then
   fail 'an operator drop-in was accepted as StePanel-owned'
