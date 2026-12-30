@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+helper=$root/deploy/integrations/stepanel-appctl
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+fail() { echo "appctl delete transaction test: $*" >&2; exit 1; }
+
+awk '/^delete_site_dropins_are_managed\(\)/,/^}/; /^site_unit_description\(\)/,/^}/; /^rollback_site_units\(\)/,/^}/; /^delete_site_unit_services\(\)/,/^}/' "$helper" >"$work/delete.sh"
+grep -q '^delete_site_unit_services()' "$work/delete.sh" || fail 'site deletion lifecycle helper is missing'
+grep -q 'delete_site_unit_services systemctl stop_units disable_units task_service_units' "$helper" || fail 'site deletion does not use checked lifecycle helper'
+grep -q 'task_description=$(site_unit_description "$site" "$task_service")' "$helper" || fail 'task service ownership does not strip the timer suffix'
+if grep -qE 'rm -rf --? "/etc/systemd/system/\$unit\.d"' "$helper"; then
+  fail 'site deletion recursively removes unit drop-in directories'
+fi
+grep -q 'delete_site_dropins_are_managed /etc/systemd/system' "$helper" || fail 'site deletion does not verify drop-in ownership'
+
+state=$work/manager
+mkdir -p "$work/systemd/stepanel-app-demo.service.d"
+for unit in stepanel-app-demo.service stepanel-worker-demo-queue.service stepanel-task-demo-nightly.timer stepanel-task-demo-nightly.service; do
+  printf 'active\n' >"$state.$unit.active"
+done
+printf 'active\n' >"$state.stepanel-task-demo-nightly.timer.active"
+printf 'inactive\n' >"$state.stepanel-task-demo-nightly.service.active"
+for unit in stepanel-app-demo.service stepanel-worker-demo-queue.service stepanel-task-demo-nightly.timer; do
+  printf 'enabled\n' >"$state.$unit.enabled"
+done
+
+cat >"$work/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+state=$DELETE_TEST_MANAGER
+op=$1
+shift
+case $op in
+  show)
+    unit=$1
+    case " $* " in
+      *' --property=Slice '*|*' -p Slice '*) printf '%s\n' stepanel-site-demo.slice; exit 0 ;;
+    esac
+    [[ -f $state.$unit.active ]] || { echo "Unit $unit not found" >&2; exit 4; }
+    value=$(<"$state.$unit.active")
+    printf 'ActiveState=%s\nMainPID=%s\n' "$value" "$([[ $value == active ]] && echo 4242 || echo 0)"
+    ;;
+  is-enabled)
+    unit=$1
+    [[ -f $state.$unit.enabled ]] || { echo 'not-found'; exit 1; }
+    value=$(<"$state.$unit.enabled")
+    echo "$value"
+    [[ $value == enabled ]]
+    ;;
+  stop)
+    if [[ ${DELETE_TEST_FAIL_STOP:-} ]]; then echo 'injected stop failure' >&2; exit 1; fi
+    if [[ ${DELETE_TEST_REMAIN_ACTIVE:-} ]]; then exit 0; fi
+    for unit in "$@"; do [[ ! -f $state.$unit.active ]] || printf 'inactive\n' >"$state.$unit.active"; done
+    ;;
+  start)
+    if [[ ${DELETE_TEST_FAIL_START:-} ]]; then echo 'injected restart failure' >&2; exit 1; fi
+    for unit in "$@"; do printf 'active\n' >"$state.$unit.active"; done
+    ;;
+  --no-reload)
+    action=$1
+    shift
+    if [[ $action == disable && ${DELETE_TEST_FAIL_DISABLE:-} ]]; then echo 'injected disable failure' >&2; exit 1; fi
+    for unit in "$@"; do printf '%s\n' "$([[ $action == enable ]] && echo enabled || echo disabled)" >"$state.$unit.enabled"; done
+    ;;
+  daemon-reload)
+    if [[ ${DELETE_TEST_FAIL_RELOAD_ONCE:-} && ! -e $state.reload-failed ]]; then
+      : >"$state.reload-failed"
+      echo 'injected transient reload failure' >&2
+      exit 1
+    fi
+    if [[ ${DELETE_TEST_FAIL_RELOAD:-} ]]; then echo 'injected reload failure' >&2; exit 1; fi
+    ;;
+  *) echo "unexpected systemctl operation: $op $*" >&2; exit 64 ;;
+esac
+MOCK
+chmod 0700 "$work/systemctl"
+export DELETE_TEST_MANAGER=$state
+systemd_lock() { :; }
+systemd_unlock() { :; }
+
+unit_root=$work/systemd
+cat >"$unit_root/stepanel-app-demo.service" <<'UNIT'
+[Unit]
+Description=StePanel Node app demo
+[Service]
+ExecStart=/bin/sleep 1000
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat >"$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf" <<'DROPIN'
+[Service]
+Slice=stepanel-site-demo.slice
+DROPIN
+cat >"$unit_root/stepanel-app-demo.service.d/40-stepanel-env.conf" <<'DROPIN'
+[Service]
+EnvironmentFile=
+ExecStart=
+ExecStart=/usr/local/lib/stepanel/env-exec /etc/stepanel/environment/demo.env /usr/bin/node server.js
+DROPIN
+
+# shellcheck source=/dev/null
+. "$work/delete.sh"
+[[ $(site_unit_description demo stepanel-app-demo.service) == 'StePanel Node app demo' ]] || fail 'Node unit ownership description mismatch'
+[[ $(site_unit_description demo stepanel-task-demo-nightly.service) == 'StePanel scheduled task demo/nightly' ]] || fail 'task unit ownership description mismatch'
+if site_unit_description demo stepanel-app-foreign.service >/dev/null; then fail 'foreign unit name was accepted'; fi
+delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl" || fail 'exact StePanel drop-ins were not recognized'
+printf 'operator override\n' >"$unit_root/stepanel-app-demo.service.d/99-operator.conf"
+if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl"; then
+  fail 'an operator drop-in was accepted as StePanel-owned'
+fi
+[[ $(<"$unit_root/stepanel-app-demo.service.d/99-operator.conf") == 'operator override' ]] || fail 'operator drop-in changed during validation'
+rm -f -- "$unit_root/stepanel-app-demo.service.d/99-operator.conf"
+printf '[Service]\nSlice=stepanel-site-other.slice\n' >"$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
+if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl"; then
+  fail 'modified StePanel slice drop-in was accepted'
+fi
+printf '[Service]\nSlice=stepanel-site-demo.slice\n' >"$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
+printf 'external operator data\n' >"$work/operator-dropin"
+mv "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf" "$work/managed-slice-dropin"
+ln -s "$work/operator-dropin" "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
+if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl"; then
+  fail 'symlinked unit drop-in was accepted'
+fi
+[[ $(<"$work/operator-dropin") == 'external operator data' ]] || fail 'symlink validation touched external data'
+rm "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
+mv "$work/managed-slice-dropin" "$unit_root/stepanel-app-demo.service.d/50-stepanel-slice.conf"
+
+stop_units=(stepanel-app-demo.service stepanel-worker-demo-queue.service stepanel-task-demo-nightly.timer stepanel-task-demo-nightly.service)
+disable_units=(stepanel-app-demo.service stepanel-worker-demo-queue.service stepanel-task-demo-nightly.timer)
+task_service_units=(stepanel-task-demo-nightly.service)
+previously_running=(); previously_enabled=()
+if DELETE_TEST_FAIL_STOP=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
+  fail 'failed systemctl stop returned success'
+fi
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-worker-demo-queue.service.active") == active ]] || fail 'stop failure did not preserve active services'
+[[ $(<"$state.stepanel-app-demo.service.enabled") == enabled ]] || fail 'stop failure changed enablement'
+
+if DELETE_TEST_REMAIN_ACTIVE=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
+  fail 'unit still active after stop returned success'
+fi
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-task-demo-nightly.timer.active") == active ]] || fail 'failed stop verification did not restore active units'
+
+if DELETE_TEST_FAIL_DISABLE=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
+  fail 'failed systemctl disable returned success'
+fi
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-worker-demo-queue.service.active") == active ]] || fail 'disable failure did not restore active services'
+[[ $(<"$state.stepanel-task-demo-nightly.timer.active") == active ]] || fail 'disable failure did not restore the timer'
+[[ $(<"$state.stepanel-app-demo.service.enabled") == enabled && $(<"$state.stepanel-task-demo-nightly.timer.enabled") == enabled ]] || fail 'disable failure did not restore unit enablement'
+
+if DELETE_TEST_FAIL_RELOAD_ONCE=1 delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
+  fail 'failed systemd daemon-reload returned success'
+fi
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-task-demo-nightly.timer.active") == active ]] || fail 'reload failure did not restore active units'
+[[ $(<"$state.stepanel-app-demo.service.enabled") == enabled && $(<"$state.stepanel-task-demo-nightly.timer.enabled") == enabled ]] || fail 'reload failure did not restore enablement'
+
+printf 'active\n' >"$state.stepanel-task-demo-nightly.service.active"
+if delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled; then
+  fail 'active one-shot task was stopped as part of site deletion'
+fi
+[[ $(<"$state.stepanel-task-demo-nightly.service.active") == active ]] || fail 'active one-shot task state changed'
+printf 'inactive\n' >"$state.stepanel-task-demo-nightly.service.active"
+
+delete_site_unit_services "$work/systemctl" stop_units disable_units task_service_units previously_running previously_enabled
+[[ $(<"$state.stepanel-app-demo.service.active") == inactive && $(<"$state.stepanel-worker-demo-queue.service.active") == inactive ]] || fail 'successful deletion did not stop app services'
+[[ $(<"$state.stepanel-app-demo.service.enabled") == disabled && $(<"$state.stepanel-task-demo-nightly.timer.enabled") == disabled ]] || fail 'successful deletion did not disable unit links'
+echo 'appctl delete transaction checks passed'
