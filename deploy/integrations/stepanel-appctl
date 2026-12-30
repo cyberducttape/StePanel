@@ -1415,7 +1415,7 @@ site_unit_description() {
 # and service state instead of leaving a half-deleted site.
 delete_site_unit_files() {
   local systemd_root=$1 site_name=$2 systemctl_cmd=$3 units_ref=$4 running_ref=$5 enabled_ref=$6 slice_name=$7
-  local -n unit_list=$units_ref
+  local -n unit_list=$units_ref running_list=$running_ref enabled_list=$enabled_ref
   local -a paths=() moved_paths=() staged_paths=()
   local unit path description stage='' staged reason='' output index restore_failed=0 journal_tmp
 
@@ -1517,17 +1517,25 @@ delete_site_unit_files() {
       restore_failed=1
     fi
   done
+  if (( ${#moved_paths[@]} > 0 )) && ! sync -- "$systemd_root" "$stage"; then
+    printf 'could not make restored site unit paths durable; preserving the recovery journal at %s\n' "$stage" >&2
+    restore_failed=1
+  fi
   if (( ${#moved_paths[@]} > 0 )) && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
     printf 'systemd could not reload restored site units: %s\n' "$output" >&2
     restore_failed=1
   fi
   systemd_unlock
-  rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "$reason" || :
+  if ! rollback_site_units "$systemctl_cmd" "$running_ref" "$enabled_ref" 1 "$reason"; then
+    restore_failed=1
+  fi
   if (( restore_failed == 0 )); then
-    if [[ -n $stage ]]; then rm -rf --one-file-system -- "$stage" || {
-      printf 'site unit rollback completed, but transaction remnants remain at %s\n' "$stage" >&2
-      restore_failed=1
-    }; fi
+    if [[ -n $stage ]]; then
+      if ! rm -rf --one-file-system -- "$stage" || ! sync -- "$systemd_root"; then
+        printf 'site unit rollback completed, but transaction cleanup durability is unconfirmed at %s\n' "$stage" >&2
+        restore_failed=1
+      fi
+    fi
   fi
   (( restore_failed == 0 )) || echo 'site unit rollback is incomplete; inspect the transaction directory and systemd before retrying' >&2
   return 1
@@ -1749,6 +1757,10 @@ recover_site_unit_deletion() {
         restore_error=1; break
       fi
     done
+    if (( restore_error == 0 )) && ! sync -- "$systemd_root" "$stage"; then
+      echo 'could not make restored site unit paths durable' >&2
+      restore_error=1
+    fi
     if (( restore_error == 0 )) && ! output=$("$systemctl_cmd" daemon-reload 2>&1); then
       printf 'systemd could not reload restored site units: %s\n' "$output" >&2
       restore_error=1
@@ -1757,7 +1769,7 @@ recover_site_unit_deletion() {
     (( restore_error == 0 )) || { echo "site unit recovery is incomplete; preserving $stage" >&2; return 1; }
     rollback_site_units "$systemctl_cmd" recovery_running_units recovery_enabled_units 1 'recovering an interrupted site deletion' || { echo "site service recovery remains incomplete; preserving $stage" >&2; return 1; }
     rm -f -- "$stage/manifest" || { echo "could not remove recovered site deletion journal $stage/manifest" >&2; return 1; }
-    sync -- "$stage" "$systemd_root" || { echo "could not make restored site units durable; preserving $stage" >&2; return 1; }
+    sync -- "$stage" || { echo "could not make recovered site deletion journal removal durable; preserving $stage" >&2; return 1; }
     rmdir -- "$stage" || { echo "could not remove recovered site deletion stage $stage" >&2; return 1; }
     sync -- "$systemd_root" || { echo "could not make recovered site units durable; retry deletion" >&2; return 1; }
   done

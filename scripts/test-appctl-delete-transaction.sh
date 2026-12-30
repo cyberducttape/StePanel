@@ -191,6 +191,55 @@ if compgen -G "$unit_root/.stepanel-delete-demo.*" >/dev/null; then
 fi
 printf 'Description=StePanel resource boundary for demo\n' >"$slice_path"
 
+# A service restart failure during rollback must keep a durable recovery
+# journal so the next delete invocation can restore availability.
+printf 'inactive\n' >"$state.stepanel-app-demo.service.active"
+printf 'disabled\n' >"$state.stepanel-app-demo.service.enabled"
+command rm -f -- "$state.start-failed" "$state.file-reload-failed"
+rollback_log=$work/file-rollback-runtime-failure.log
+if DELETE_TEST_FAIL_FILE_RELOAD_ONCE=1 DELETE_TEST_FAIL_START_ONCE=1 delete_site_unit_files \
+  "$unit_root" demo "$work/systemctl" units_for_delete transaction_running transaction_enabled stepanel-site-demo.slice \
+  2>"$rollback_log"; then
+  fail 'unit-file rollback service restart failure returned success'
+fi
+grep -q 'site service rollback is incomplete' "$rollback_log" || fail 'unit-file rollback service failure was not reported'
+rollback_stage=$(find "$unit_root" -maxdepth 1 -type d -name '.stepanel-delete-demo.*' -print -quit)
+[[ -n $rollback_stage && -f $rollback_stage/manifest ]] || fail 'unit-file rollback discarded its recovery journal after service restart failure'
+recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'retained unit-file rollback journal did not recover on retry'
+retry_active=$(<"$state.stepanel-app-demo.service.active")
+retry_enabled=$(<"$state.stepanel-app-demo.service.enabled")
+[[ $retry_active == active && $retry_enabled == enabled ]] || fail "retry did not restore service availability after unit-file rollback failure (active=$retry_active, enabled=$retry_enabled)"
+[[ ! -e $rollback_stage ]] || fail 'successful unit-file rollback retry left its journal behind'
+command rm -f -- "$state.start-failed"
+printf 'active\n' >"$state.stepanel-app-demo.service.active"
+printf 'enabled\n' >"$state.stepanel-app-demo.service.enabled"
+
+# A failed directory sync after restoring unit paths must keep the journal.
+printf 'inactive\n' >"$state.stepanel-app-demo.service.active"
+printf 'disabled\n' >"$state.stepanel-app-demo.service.enabled"
+command rm -f -- "$state.file-reload-failed"
+sync_count=0
+sync() {
+  sync_count=$((sync_count + 1))
+  if [[ $sync_count == 3 ]]; then return 1; fi
+  command sync "$@"
+}
+rollback_log=$work/file-rollback-sync-failure.log
+if DELETE_TEST_FAIL_FILE_RELOAD_ONCE=1 delete_site_unit_files \
+  "$unit_root" demo "$work/systemctl" units_for_delete transaction_running transaction_enabled stepanel-site-demo.slice \
+  2>"$rollback_log"; then
+  fail 'restored unit directory sync failure returned success'
+fi
+grep -q 'could not make restored site unit paths durable' "$rollback_log" || fail 'restored unit directory sync failure was not reported'
+rollback_stage=$(find "$unit_root" -maxdepth 1 -type d -name '.stepanel-delete-demo.*' -print -quit)
+[[ -n $rollback_stage && -f $rollback_stage/manifest ]] || fail 'restored unit directory sync failure discarded its journal'
+unset -f sync
+recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'unit directory sync failure journal did not recover on retry'
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-app-demo.service.enabled") == enabled ]] || fail 'sync failure retry did not restore service availability'
+[[ ! -e $rollback_stage ]] || fail 'sync failure recovery left its journal behind'
+printf 'active\n' >"$state.stepanel-app-demo.service.active"
+printf 'enabled\n' >"$state.stepanel-app-demo.service.enabled"
+
 printf 'operator override\n' >"$unit_root/stepanel-app-demo.service.d/99-operator.conf"
 if delete_site_dropins_are_managed "$unit_root" demo stepanel-app-demo.service "$work/systemctl"; then
   fail 'an operator drop-in was accepted as StePanel-owned'
