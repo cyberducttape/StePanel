@@ -47,3 +47,34 @@ if any(position < 0 for position in positions) or positions != sorted(positions)
 
 print("Caddy upgrade and rollback activation order preserves the running configuration contract")
 PY
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+# shellcheck source=deploy/lib/install-rollback.sh
+source "$root/deploy/lib/install-rollback.sh"
+
+# A helper file absent before the failed upgrade must be removed cleanly.
+TXN_TARGETS=("$work/previously-absent")
+TXN_BACKUPS=("$work/unused-backup")
+TXN_EXISTED=(0)
+printf candidate >"${TXN_TARGETS[0]}"
+restore_managed_target 0
+[[ ! -e ${TXN_TARGETS[0]} ]]
+
+# Existing helpers must be restored byte-for-byte from the transaction copy.
+TXN_TARGETS=("$work/previously-present")
+TXN_BACKUPS=("$work/original")
+TXN_EXISTED=(1)
+printf original >"${TXN_BACKUPS[0]}"
+printf candidate >"${TXN_TARGETS[0]}"
+restore_managed_target 0
+[[ $(cat "${TXN_TARGETS[0]}") == original ]]
+
+# A failed snapshot copy is surfaced and leaves the transaction available.
+cp() { return 1; }
+if restore_managed_target 0; then
+  echo 'failed Caddy helper snapshot restore was reported successful' >&2
+  exit 1
+fi
+unset -f cp
+[[ -f ${TXN_BACKUPS[0]} ]]

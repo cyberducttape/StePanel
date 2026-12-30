@@ -300,7 +300,7 @@ def main(argv):
                     f"cannot determine the home directory for caddy.service user {props['User']}"
                 ) from exc
             if service_home and not any(char in service_home for char in "\x00\n\r"):
-                run.append(f"--setenv=HOME={service_home}")
+                run.append(f"--property=Environment=HOME={service_home}")
         files = [
             ("-" if optional else "") + path
             for path, optional in environment_files(props["EnvironmentFiles"])

@@ -172,7 +172,7 @@ module.subprocess.run = lambda args, **_kwargs: (
 )
 module.sys.stdout = SimpleNamespace(buffer=io.BytesIO(), flush=lambda: None)
 assert module.main(["--", "caddy", "validate"]) == 0
-assert "--setenv=HOME=/var/lib/caddy" in captured, captured
+assert "--property=Environment=HOME=/var/lib/caddy" in captured, captured
 assert "--property=UnsetEnvironment=REMOVE_ME" in captured, captured
 assert "--setenv=DOCROOT=/srv/www" in captured, captured
 
@@ -182,7 +182,7 @@ module.get_service_properties = lambda: {
     "Environment": "HOME=/custom/caddy DOCROOT=/srv/www",
 }
 assert module.main(["--", "caddy", "validate"]) == 0
-assert "--setenv=HOME=/var/lib/caddy" not in captured, captured
+assert "--property=Environment=HOME=/var/lib/caddy" not in captured, captured
 assert "--setenv=HOME=/custom/caddy" in captured, captured
 
 captured.clear()
@@ -192,7 +192,7 @@ module.get_service_properties = lambda: {
     "Environment": "DOCROOT=/srv/www",
 }
 assert module.main(["--", "caddy", "validate"]) == 0
-assert not any(arg.startswith("--setenv=HOME=") for arg in captured), captured
+assert not any(arg.endswith("=HOME=/var/lib/caddy") for arg in captured), captured
 PY
 
 : >"$MOCK_SYSTEMD_RUN_LOG"

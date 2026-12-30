@@ -25,6 +25,14 @@ backup_managed_target() {
   TXN_EXISTED+=("$existing")
 }
 
+restore_managed_target() {
+  local index=$1 target=${TXN_TARGETS[$1]}
+  rm -f -- "$target" || return 1
+  if [[ ${TXN_EXISTED[$index]} == 1 ]] && ! cp -a -- "${TXN_BACKUPS[$index]}" "$target"; then
+    return 1
+  fi
+}
+
 # web_service stays local even though this function does not read it: bash
 # locals are visible to the functions it calls.
 # shellcheck disable=SC2034
@@ -143,7 +151,7 @@ rollback_install() {
   if (( caddy_route_rollback_ok && ${#CADDY_DEFERRED_HELPER_INDEXES[@]} > 0 )); then
     for index in "${CADDY_DEFERRED_HELPER_INDEXES[@]}"; do
       temporary=${TXN_TARGETS[$index]}
-      if ! rm -f -- "$temporary" || { [[ ${TXN_EXISTED[$index]} != 1 ]] || ! cp -a -- "${TXN_BACKUPS[$index]}" "$temporary"; }; then
+      if ! restore_managed_target "$index"; then
         HOST_SERVICE_RESTORE_FAILURES+=(caddy-helper-library-restore)
         INSTALL_TXN_PRESERVE=1
         echo "Could not restore the pre-upgrade Caddy helper library at $temporary; installer transaction data is retained." >&2
