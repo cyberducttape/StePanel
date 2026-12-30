@@ -32,9 +32,11 @@ rollback_end = rollback.index('if (( STEPANEL_SERVICES_STOPPED && ! INSTALL_TXN_
 rollback_block = rollback[rollback_start:rollback_end]
 rollback_steps = [
     'TXN_TARGETS[$index]} == /usr/local/lib/stepanel/site-location.sh',
+    'TXN_TARGETS[$index]} == /usr/local/lib/stepanel/caddy-legacy-permissions.sh',
     'migrate-legacy --defer-stopped',
     'stepanel-caddy-vhostctl" verify-views',
-    'temporary=${TXN_TARGETS[$caddy_location_index]}',
+    'for index in "${CADDY_DEFERRED_HELPER_INDEXES[@]}"',
+    'temporary=${TXN_TARGETS[$index]}',
 ]
 positions = [rollback_block.find(step) for step in rollback_steps]
 if any(position < 0 for position in positions) or positions != sorted(positions):
