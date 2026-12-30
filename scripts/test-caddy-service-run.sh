@@ -9,17 +9,18 @@ cat >"$work/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 [[ ${MOCK_SYSTEMCTL_FAIL:-0} == 0 ]] || { echo 'mock systemctl failure' >&2; exit 1; }
+printf 'Environment=%s\n' "$MOCK_ENVIRONMENT"
 cat <<PROPERTIES
-Environment=DOCROOT=/home/customer/public_html SAFE=/srv/www SITE_NAME="my site"
-EnvironmentFiles="$MOCK_ENV_FILE" (ignore_errors=yes)
+EnvironmentFiles=$MOCK_ENV_FILE (ignore_errors=yes)
 EnvironmentFiles=/etc/caddy/service.env (ignore_errors=no)
 User=caddy
 Group=caddy
-WorkingDirectory=/var/lib/caddy
+SupplementaryGroups=caddy ssl-cert
+WorkingDirectory=${MOCK_WORKING_DIRECTORY:-/var/lib/caddy}
 RootDirectory=
 RootImage=
 PassEnvironment=${MOCK_PASS_ENVIRONMENT:-}
-UnsetEnvironment=REMOVE_THIS="old value"
+UnsetEnvironment=$MOCK_UNSET_ENVIRONMENT
 SetLoginEnvironment=
 NeedDaemonReload=${MOCK_NEED_DAEMON_RELOAD:-no}
 ExecStart={ path=$MOCK_CADDY_PATH ; argv[]=$MOCK_CADDY_PATH run ; ignore_errors=no ; }
@@ -51,9 +52,11 @@ esac
 EOF
 chmod 0755 "$work/bin/systemctl" "$work/bin/systemd-run" "$work/bin/caddy"
 export PATH="$work/bin:$PATH"
-export MOCK_ENV_FILE="$work/caddy service.env"
+export MOCK_ENV_FILE="$work/caddy 'service'.env"
 export MOCK_CADDY_PATH="$work/bin/caddy"
 export MOCK_SYSTEMD_RUN_LOG="$work/systemd-run.log"
+export MOCK_ENVIRONMENT='DOCROOT=/home/customer/public_html SAFE=/srv/www SITE_NAME="my site" DOLLAR="cost\$5" BACKTICK="use \`now\`" BACKSLASH="path\\tname" QUOTED="say \"hi\""'
+export MOCK_UNSET_ENVIRONMENT='REMOVE_THIS="old value" PERCENT=100% DOLLAR="cost\$5" BACKTICK="use \`now\`" BACKSLASH="path\\tname" QUOTED="say \"hi\""'
 
 output=$(python3 "$root/deploy/lib/caddy-service-run.py" -- caddy adapt --config /etc/caddy/Caddyfile)
 [[ $output == '{"root":"/home/customer/public_html"}' ]]
@@ -65,8 +68,71 @@ grep -Fq -- '--property=ProtectHome=true' "$MOCK_SYSTEMD_RUN_LOG"
 grep -Fxq -- "--property=EnvironmentFile=-$MOCK_ENV_FILE" "$MOCK_SYSTEMD_RUN_LOG"
 grep -Fxq -- '--property=EnvironmentFile=/etc/caddy/service.env' "$MOCK_SYSTEMD_RUN_LOG"
 grep -Fq -- '--property=WorkingDirectory=/var/lib/caddy' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--property=SupplementaryGroups=caddy ssl-cert' "$MOCK_SYSTEMD_RUN_LOG"
 grep -Fxq -- '--setenv=SITE_NAME=my site' "$MOCK_SYSTEMD_RUN_LOG"
-grep -Fxq -- '--property=UnsetEnvironment=REMOVE_THIS=old\x20value' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--setenv=DOLLAR=cost$5' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--setenv=BACKTICK=use `now`' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--setenv=BACKSLASH=path\tname' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--setenv=QUOTED=say "hi"' "$MOCK_SYSTEMD_RUN_LOG"
+grep -Fxq -- '--property=UnsetEnvironment=REMOVE_THIS=old\x20value PERCENT=100% DOLLAR=cost$5 BACKTICK=use\x20`now` BACKSLASH=path\\tname QUOTED=say\x20\"hi\"' "$MOCK_SYSTEMD_RUN_LOG"
+python3 - "$root/deploy/lib/caddy-service-run.py" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("caddy_service_run", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+expected = [
+    "REMOVE_THIS=old value",
+    "PERCENT=100%",
+    "DOLLAR=cost$5",
+    "BACKTICK=use `now`",
+    "BACKSLASH=path\\tname",
+    'QUOTED=say "hi"',
+]
+encoded = module.systemd_property_words("UnsetEnvironment", expected)
+value = encoded.split("=", 2)[2]
+parsed = []
+word = []
+i = 0
+while i < len(value):
+    if value[i] == " ":
+        parsed.append("".join(word))
+        word = []
+        i += 1
+        continue
+    if value[i] != "\\":
+        word.append(value[i])
+        i += 1
+        continue
+    i += 1
+    if value[i] == "x":
+        word.append(chr(int(value[i + 1:i + 3], 16)))
+        i += 3
+    else:
+        word.append({"\\": "\\", '"': '"', "'": "'"}.get(value[i], value[i]))
+        i += 1
+parsed.append("".join(word))
+assert parsed == expected, (parsed, expected)
+
+environment = {
+    "REMOVE_THIS": "old value",
+    "PERCENT": "100%",
+    "DOLLAR": "cost$5",
+    "BACKTICK": "use `now`",
+    "BACKSLASH": "path\\tname",
+    "QUOTED": 'say "hi"',
+}
+for assignment in parsed:
+    name, _, expected_value = assignment.partition("=")
+    if environment.get(name) == expected_value:
+        del environment[name]
+assert not environment, environment
+PY
+
+: >"$MOCK_SYSTEMD_RUN_LOG"
+MOCK_WORKING_DIRECTORY='!/var/lib/caddy' python3 "$root/deploy/lib/caddy-service-run.py" -- caddy validate >/dev/null
+grep -Fq -- '--property=WorkingDirectory=-/var/lib/caddy' "$MOCK_SYSTEMD_RUN_LOG"
 
 if MOCK_PASS_ENVIRONMENT=HOST_SETTING python3 "$root/deploy/lib/caddy-service-run.py" -- caddy validate >"$work/out" 2>&1; then
   echo 'PassEnvironment was accepted without reproducing manager environment' >&2
