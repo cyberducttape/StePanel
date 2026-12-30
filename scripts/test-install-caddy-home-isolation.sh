@@ -43,6 +43,14 @@ if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&
 fi
 grep -Fq 'unix//home/customer/.stepanel/app.sock' "$work/out"
 
+export MOCK_CADDY_OUTPUT='not-json'
+export MOCK_CADDY_STATUS=0
+if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
+  echo 'Malformed adapted Caddy configuration was accepted' >&2
+  exit 1
+fi
+grep -Fq 'adapted configuration could not be inspected' "$work/out"
+
 export MOCK_CADDY_OUTPUT='parse failed'
 export MOCK_CADDY_STATUS=1
 if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
