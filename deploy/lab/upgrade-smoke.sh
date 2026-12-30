@@ -445,11 +445,23 @@ fi
 systemctl start "${legacy_audit_services[@]}"
 wait_ready "release $previous_version after pre-upgrade audit verification"
 
-# Exercise the previous release's state path before the candidate opens the durable database.
+# Exercise the previous release's state path with the versioned object format
+# actually written by v0.6.0 and v0.7.0. An empty top-level array is accepted
+# by newer candidates as a much older legacy format, but those historical
+# binaries reject it when rollback restarts them; using it here made an
+# interruption test fail on its synthetic fixture before it could test the
+# candidate's rollback. The candidate's empty-array migration remains covered
+# independently by TestOpenJobsImportsEmptyLegacyArray.
 install -d -m 0750 -o stepanel -g stepanel /var/lib/ste-panel
-printf '%s\n' '[]' > /var/lib/ste-panel/jobs.json
+printf '%s\n' '{"version":1,"jobs":[]}' > /var/lib/ste-panel/jobs.json
 chown stepanel:stepanel /var/lib/ste-panel/jobs.json
 chmod 0600 /var/lib/ste-panel/jobs.json
+if ! systemctl restart "${legacy_audit_services[@]}"; then
+  echo "historical release $previous_version could not restart with its versioned job-state fixture" >&2
+  journalctl -u stepanel.service -u stepanel-worker.service -n 80 --no-pager >&2 || true
+  exit 1
+fi
+wait_ready "release $previous_version with versioned durable job state"
 fi
 
 # Upgrade a host containing actual customer-like data, not only an empty

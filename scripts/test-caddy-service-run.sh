@@ -13,8 +13,8 @@ printf 'Environment=%s\n' "$MOCK_ENVIRONMENT"
 cat <<PROPERTIES
 EnvironmentFiles=$MOCK_ENV_FILE (ignore_errors=yes)
 EnvironmentFiles=/etc/caddy/service.env (ignore_errors=no)
-User=caddy
-Group=caddy
+User=${MOCK_USER:-}
+Group=${MOCK_GROUP:-}
 SupplementaryGroups=caddy ssl-cert
 WorkingDirectory=${MOCK_WORKING_DIRECTORY:-/var/lib/caddy}
 RootDirectory=
@@ -77,7 +77,11 @@ grep -Fxq -- '--setenv=QUOTED=say "hi"' "$MOCK_SYSTEMD_RUN_LOG"
 grep -Fxq -- '--property=UnsetEnvironment=REMOVE_THIS=old\x20value PERCENT=100% DOLLAR=cost$5 BACKTICK=use\x20`now` BACKSLASH=path\\tname QUOTED=say\x20\"hi\"' "$MOCK_SYSTEMD_RUN_LOG"
 python3 - "$root/deploy/lib/caddy-service-run.py" <<'PY'
 import importlib.util
+import io
+import pwd
+import subprocess
 import sys
+from types import SimpleNamespace
 
 spec = importlib.util.spec_from_file_location("caddy_service_run", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
@@ -144,6 +148,59 @@ for assignment in parsed:
     if environment.get(name) == expected_value:
         del environment[name]
 assert not environment, environment
+
+# Verify that the transient validation unit receives the service account's
+# login HOME, while preserving explicit Environment= and systemd properties.
+captured = []
+base_properties = {
+    "ExecStart": "{ path=/usr/bin/caddy ; argv[]=/usr/bin/caddy run ; }",
+    "User": "caddy",
+    "Group": "caddy",
+    "WorkingDirectory": "/var/lib/caddy",
+    "SetLoginEnvironment": "",
+    "Environment": "DOCROOT=/srv/www",
+    "EnvironmentFiles": [],
+    "SupplementaryGroups": "",
+    "UnsetEnvironment": "REMOVE_ME",
+}
+module.get_service_properties = lambda: dict(base_properties)
+module.service_binary_matches = lambda _raw, _binary: None
+module.shutil.which = lambda _command: "/usr/bin/caddy"
+module.pwd.getpwnam = lambda _user: SimpleNamespace(pw_dir="/var/lib/caddy")
+module.subprocess.run = lambda args, **_kwargs: (
+    captured.extend(args) or SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+)
+module.sys.stdout = SimpleNamespace(buffer=io.BytesIO(), flush=lambda: None)
+assert module.main(["--", "caddy", "validate"]) == 0
+assert "--property=Environment=HOME=/var/lib/caddy" in captured, captured
+assert "--property=UnsetEnvironment=REMOVE_ME" in captured, captured
+assert "--setenv=DOCROOT=/srv/www" in captured, captured
+
+captured.clear()
+module.get_service_properties = lambda: {
+    **base_properties,
+    "Environment": "HOME=/custom/caddy DOCROOT=/srv/www",
+}
+assert module.main(["--", "caddy", "validate"]) == 0
+assert "--property=Environment=HOME=/var/lib/caddy" not in captured, captured
+assert "--setenv=HOME=/custom/caddy" in captured, captured
+
+captured.clear()
+module.get_service_properties = lambda: {
+    **base_properties,
+    "SetLoginEnvironment": "no",
+}
+assert module.main(["--", "caddy", "validate"]) == 0
+assert "--property=Environment=HOME=/var/lib/caddy" in captured, captured
+
+captured.clear()
+module.get_service_properties = lambda: {
+    **base_properties,
+    "User": "",
+    "Environment": "DOCROOT=/srv/www",
+}
+assert module.main(["--", "caddy", "validate"]) == 0
+assert not any(arg.endswith("=HOME=/var/lib/caddy") for arg in captured), captured
 PY
 
 : >"$MOCK_SYSTEMD_RUN_LOG"

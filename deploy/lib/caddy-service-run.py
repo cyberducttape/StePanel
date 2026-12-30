@@ -9,6 +9,7 @@ guess because a transient unit would otherwise validate a different config.
 """
 
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -283,6 +284,22 @@ def main(argv):
                     # transient D-Bus property expects the original dash.
                     value = "-" + value[1:]
                 run.append(f"--property={key}={value}")
+        # systemd supplies HOME from the service user's passwd entry for the
+        # packaged Caddy unit, but a transient systemd-run service does not
+        # reliably reproduce that default.  Caddy can otherwise try to create
+        # its local CA below the caller's working directory.  Keep an
+        # explicit unit Environment=HOME intact; EnvironmentFiles are still
+        # passed through and retain systemd's normal precedence.
+        environment = environment_assignments(props["Environment"])
+        if props["User"] and not any(name == "HOME" for name, _ in environment):
+            try:
+                service_home = pwd.getpwnam(props["User"]).pw_dir
+            except KeyError as exc:
+                raise PreflightError(
+                    f"cannot determine the home directory for caddy.service user {props['User']}"
+                ) from exc
+            if service_home and not any(char in service_home for char in "\x00\n\r"):
+                run.append(f"--property=Environment=HOME={service_home}")
         files = [
             ("-" if optional else "") + path
             for path, optional in environment_files(props["EnvironmentFiles"])
@@ -291,7 +308,7 @@ def main(argv):
             # systemd-run accepts each EnvironmentFile path as one property;
             # preserve literal path characters instead of unit-list escaping.
             run.append(f"--property=EnvironmentFile={path}")
-        for name, value in environment_assignments(props["Environment"]):
+        for name, value in environment:
             run.append(f"--setenv={name}={value}")
         supplementary_groups = systemd_show_words(
             props["SupplementaryGroups"], "SupplementaryGroups"

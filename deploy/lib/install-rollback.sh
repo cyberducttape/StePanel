@@ -25,12 +25,20 @@ backup_managed_target() {
   TXN_EXISTED+=("$existing")
 }
 
+restore_managed_target() {
+  local index=$1 target=${TXN_TARGETS[$1]}
+  rm -f -- "$target" || return 1
+  if [[ ${TXN_EXISTED[$index]} == 1 ]] && ! cp -a -- "${TXN_BACKUPS[$index]}" "$target"; then
+    return 1
+  fi
+}
+
 # web_service stays local even though this function does not read it: bash
 # locals are visible to the functions it calls.
 # shellcheck disable=SC2034
 rollback_install() {
-  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped apache_service apache_lifecycle_file apache_config_valid
-  local -a HOST_SERVICE_RESTORE_FAILURES=()
+  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped apache_service apache_lifecycle_file apache_config_valid caddy_route_rollback_ok=1
+  local -a HOST_SERVICE_RESTORE_FAILURES=() CADDY_DEFERRED_HELPER_INDEXES=()
   trap - ERR EXIT INT TERM
   if (( INSTALL_COMMITTED )); then exit "$status"; fi
   install_journal_record recovery started partial "restoring registered StePanel files, control-plane database and core service state" || echo 'Could not append installer recovery-start journal record.' >&2
@@ -98,6 +106,16 @@ rollback_install() {
     fi
   done
   for (( index=${#TXN_TARGETS[@]}-1; index>=0; index-- )); do
+    # Keep the candidate's trusted location resolver until historical Caddy
+    # routes have been migrated. Supported older releases may not have shipped
+    # this library, so restoring its original absence first makes filesystem
+    # migration recovery impossible.
+    if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 &&
+          ( ${TXN_TARGETS[$index]} == /usr/local/lib/stepanel/site-location.sh ||
+            ${TXN_TARGETS[$index]} == /usr/local/lib/stepanel/caddy-legacy-permissions.sh ) ]]; then
+      CADDY_DEFERRED_HELPER_INDEXES+=("$index")
+      continue
+    fi
     rm -f "${TXN_TARGETS[$index]}"
     if [[ ${TXN_EXISTED[$index]} == 1 ]]; then cp -a "${TXN_BACKUPS[$index]}" "${TXN_TARGETS[$index]}"; fi
   done
@@ -111,7 +129,9 @@ rollback_install() {
   if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
     if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped; then
       HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback)
-      echo 'Could not migrate restored historical Caddy routes to the isolated view; inspect Caddy routing before serving sites.' >&2
+      caddy_route_rollback_ok=0
+      INSTALL_TXN_PRESERVE=1
+      echo 'Could not migrate restored historical Caddy routes to the isolated view; candidate Caddy helper libraries and installer transaction are retained for operator recovery.' >&2
     fi
   fi
   for host_service in "${INSTALL_HOST_SERVICES[@]}"; do
@@ -123,8 +143,20 @@ rollback_install() {
   if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
     if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" verify-views; then
       HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback-verification)
-      echo 'Caddy was restored, but one or more historical site views could not be verified; inspect Caddy routing before serving sites.' >&2
+      caddy_route_rollback_ok=0
+      INSTALL_TXN_PRESERVE=1
+      echo 'Caddy was restored, but one or more historical site views could not be verified; candidate Caddy helper libraries and installer transaction are retained for operator recovery.' >&2
     fi
+  fi
+  if (( caddy_route_rollback_ok && ${#CADDY_DEFERRED_HELPER_INDEXES[@]} > 0 )); then
+    for index in "${CADDY_DEFERRED_HELPER_INDEXES[@]}"; do
+      temporary=${TXN_TARGETS[$index]}
+      if ! restore_managed_target "$index"; then
+        HOST_SERVICE_RESTORE_FAILURES+=(caddy-helper-library-restore)
+        INSTALL_TXN_PRESERVE=1
+        echo "Could not restore the pre-upgrade Caddy helper library at $temporary; installer transaction data is retained." >&2
+      fi
+    done
   fi
   if (( STEPANEL_SERVICES_STOPPED && ! INSTALL_TXN_PRESERVE )); then
     # Restore the broker, then the panel, then the worker. Starting the panel
