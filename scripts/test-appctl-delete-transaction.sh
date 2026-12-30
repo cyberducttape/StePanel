@@ -472,4 +472,24 @@ fi
 DELETE_TEST_FAIL_START_ONCE=1 recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'deletion recovery did not succeed on retry after a transient restart failure'
 [[ $(<"$state.stepanel-app-demo.service.active") == active ]] || fail 'successful retry did not restore the original service availability'
 [[ ! -e $retry_stage ]] || fail 'successful runtime recovery retry left its journal behind'
+
+# Recovery must not activate the restored service before the original unit
+# path is durable, and it must retain the journal when that sync fails.
+recovery_sync_stage=$(mktemp -d "$unit_root/.stepanel-delete-demo.XXXXXX")
+mv -T -- "$unit_root/stepanel-app-demo.service" "$recovery_sync_stage/item.0"
+printf 'version=1\nsite=demo\npath=%s\nrunning=stepanel-app-demo.service\nenabled=stepanel-app-demo.service\n' \
+  "$unit_root/stepanel-app-demo.service" >"$recovery_sync_stage/manifest"
+chmod 0600 "$recovery_sync_stage/manifest"
+printf 'inactive\n' >"$state.stepanel-app-demo.service.active"
+printf 'disabled\n' >"$state.stepanel-app-demo.service.enabled"
+sync() { return 1; }
+if recover_site_unit_deletion "$unit_root" demo "$work/systemctl"; then
+  fail 'unit path sync failure during recovery returned success'
+fi
+[[ -f $unit_root/stepanel-app-demo.service && -f $recovery_sync_stage/manifest ]] || fail 'recovery sync failure discarded the journal or unit file'
+[[ $(<"$state.stepanel-app-demo.service.active") == inactive ]] || fail 'service started before restored unit durability was confirmed'
+unset -f sync
+recover_site_unit_deletion "$unit_root" demo "$work/systemctl" || fail 'recovery sync failure did not recover on retry'
+[[ $(<"$state.stepanel-app-demo.service.active") == active && $(<"$state.stepanel-app-demo.service.enabled") == enabled ]] || fail 'recovery sync retry did not restore service availability'
+[[ ! -e $recovery_sync_stage ]] || fail 'recovery sync retry left its journal behind'
 echo 'appctl delete transaction checks passed'
