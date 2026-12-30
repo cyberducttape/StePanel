@@ -41,7 +41,8 @@ exec "$@"
 EOF
 chmod 0755 "$work/bin/systemctl" "$work/bin/systemd-run"
 export PATH="$work/bin:$PATH"
-export MOCK_CADDY_PATH=$(realpath "$work/bin/caddy")
+MOCK_CADDY_PATH=$(realpath "$work/bin/caddy")
+export MOCK_CADDY_PATH
 # shellcheck source=../deploy/lib/install-caddy-home-isolation.sh
 . "$root/deploy/lib/install-caddy-home-isolation.sh"
 config="$work/Caddyfile"
