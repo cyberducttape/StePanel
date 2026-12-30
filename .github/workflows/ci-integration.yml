@@ -260,6 +260,8 @@ jobs:
         run: bash scripts/test-caddy-mount-lifecycle-failures.sh
       - name: Test Caddy route rollback availability
         run: bash scripts/test-caddy-route-rollback.sh
+      - name: Test Caddy upgrade activation and rollback ordering
+        run: bash scripts/test-install-caddy-activation-order.sh
       - name: Test scheduled task disable failure handling
         run: bash scripts/test-task-disable-failures.sh
       - name: Test scheduled task crash-safe publication ordering

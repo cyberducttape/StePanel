@@ -29,7 +29,7 @@ backup_managed_target() {
 # locals are visible to the functions it calls.
 # shellcheck disable=SC2034
 rollback_install() {
-  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped apache_service apache_lifecycle_file apache_config_valid
+  local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped apache_service apache_lifecycle_file apache_config_valid caddy_location_index=-1 caddy_route_rollback_ok=1
   local -a HOST_SERVICE_RESTORE_FAILURES=()
   trap - ERR EXIT INT TERM
   if (( INSTALL_COMMITTED )); then exit "$status"; fi
@@ -98,6 +98,15 @@ rollback_install() {
     fi
   done
   for (( index=${#TXN_TARGETS[@]}-1; index>=0; index-- )); do
+    # Keep the candidate's trusted location resolver until historical Caddy
+    # routes have been migrated. Supported older releases may not have shipped
+    # this library, so restoring its original absence first makes filesystem
+    # migration recovery impossible.
+    if [[ ${TXN_TARGETS[$index]} == /usr/local/lib/stepanel/site-location.sh &&
+          ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
+      caddy_location_index=$index
+      continue
+    fi
     rm -f "${TXN_TARGETS[$index]}"
     if [[ ${TXN_EXISTED[$index]} == 1 ]]; then cp -a "${TXN_BACKUPS[$index]}" "${TXN_TARGETS[$index]}"; fi
   done
@@ -111,7 +120,9 @@ rollback_install() {
   if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
     if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped; then
       HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback)
-      echo 'Could not migrate restored historical Caddy routes to the isolated view; inspect Caddy routing before serving sites.' >&2
+      caddy_route_rollback_ok=0
+      INSTALL_TXN_PRESERVE=1
+      echo 'Could not migrate restored historical Caddy routes to the isolated view; the candidate location resolver and installer transaction are retained for operator recovery.' >&2
     fi
   fi
   for host_service in "${INSTALL_HOST_SERVICES[@]}"; do
@@ -123,7 +134,17 @@ rollback_install() {
   if [[ ${WEB_SERVER:-} == caddy && ${INSTALL_HOST_SERVICE_WAS_ACTIVE[caddy]:-0} == 1 ]]; then
     if ! bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" verify-views; then
       HOST_SERVICE_RESTORE_FAILURES+=(caddy-route-rollback-verification)
-      echo 'Caddy was restored, but one or more historical site views could not be verified; inspect Caddy routing before serving sites.' >&2
+      caddy_route_rollback_ok=0
+      INSTALL_TXN_PRESERVE=1
+      echo 'Caddy was restored, but one or more historical site views could not be verified; the candidate location resolver and installer transaction are retained for operator recovery.' >&2
+    fi
+  fi
+  if (( caddy_location_index >= 0 && caddy_route_rollback_ok )); then
+    temporary=${TXN_TARGETS[$caddy_location_index]}
+    if ! rm -f -- "$temporary" || { [[ ${TXN_EXISTED[$caddy_location_index]} != 1 ]] || ! cp -a -- "${TXN_BACKUPS[$caddy_location_index]}" "$temporary"; }; then
+      HOST_SERVICE_RESTORE_FAILURES+=(site-location-library-restore)
+      INSTALL_TXN_PRESERVE=1
+      echo "Could not restore the pre-upgrade site-location library at $temporary; installer transaction data is retained." >&2
     fi
   fi
   if (( STEPANEL_SERVICES_STOPPED && ! INSTALL_TXN_PRESERVE )); then

@@ -1714,9 +1714,38 @@ EOF
   elif ! grep -Fqx 'import /etc/caddy/stepanel.d/*.caddy' /etc/caddy/Caddyfile; then
     printf '\nimport /etc/caddy/stepanel.d/*.caddy\n' >> /etc/caddy/Caddyfile
   fi
-  echo 'Migrating historical StePanel Caddy site routes before service restart.'
-  bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
+  # The installed executable and the Caddy service drop-in now describe the
+  # candidate runtime. Stop an active old process before migration so the
+  # helper cannot reload candidate routes into a daemon that still runs the
+  # previous Caddy version or uses its previous admin socket.
   systemctl daemon-reload
+  caddy_active_state=$(systemctl show caddy.service -p ActiveState --value) || {
+    echo 'Could not inspect Caddy state before activating the upgraded runtime.' >&2
+    exit 1
+  }
+  case $caddy_active_state in
+    active)
+      systemctl stop caddy.service || {
+        echo 'Could not stop the previous Caddy process before route migration; its configuration was left intact.' >&2
+        exit 1
+      }
+      caddy_active_state=$(systemctl show caddy.service -p ActiveState --value) || {
+        echo 'Could not verify that the previous Caddy process stopped before route migration.' >&2
+        exit 1
+      }
+      [[ $caddy_active_state == inactive ]] || {
+        echo "Caddy did not stop before route migration (state: ${caddy_active_state:-unknown}); refusing to modify live routes." >&2
+        exit 1
+      }
+      ;;
+    inactive|failed) ;;
+    *)
+      echo "Caddy is in a transitional or unknown state before route migration (${caddy_active_state:-unknown}); refusing to modify routes." >&2
+      exit 1
+      ;;
+  esac
+  echo 'Migrating historical StePanel Caddy site routes while the previous Caddy process is stopped.'
+  bash "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" migrate-legacy --defer-stopped
   stepanel_caddy_home_isolation_preflight /etc/caddy/Caddyfile \
     "$ROOT_DIR/deploy/lib/caddy-home-isolation-check.py" \
     "$ROOT_DIR/deploy/lib/caddy-service-run.py" || exit 1
