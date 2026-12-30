@@ -10,6 +10,7 @@ cat > "$work/bin/caddy" <<'EOF'
 set -Eeuo pipefail
 [[ ${1:-} == adapt && ${2:-} == --config && ${4:-} == --adapter && ${5:-} == caddyfile ]] || exit 64
 printf '%s\n' "${MOCK_CADDY_OUTPUT}"
+if [[ -n ${MOCK_CADDY_STDERR:-} ]]; then printf '%s\n' "$MOCK_CADDY_STDERR" >&2; fi
 exit "${MOCK_CADDY_STATUS:-0}"
 EOF
 chmod 0755 "$work/bin/caddy"
@@ -21,7 +22,10 @@ config="$work/Caddyfile"
 checker="$root/deploy/lib/caddy-home-isolation-check.py"
 
 export MOCK_CADDY_OUTPUT='{"apps":{"http":{"servers":{}}}}'
-stepanel_caddy_home_isolation_preflight "$config" "$checker"
+export MOCK_CADDY_STDERR='non-fatal caddy adaptation warning'
+stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>"$work/err"
+grep -Fq 'non-fatal caddy adaptation warning' "$work/err"
+unset MOCK_CADDY_STDERR
 
 export MOCK_CADDY_OUTPUT='{"handler":"file_server","root":"/home/customer/public_html"}'
 if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
@@ -42,6 +46,13 @@ if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&
   exit 1
 fi
 grep -Fq 'unix//home/customer/.stepanel/app.sock' "$work/out"
+
+export MOCK_CADDY_OUTPUT='{"apps":{"tls":{"certificates":{"load_folders":["/home/customer/certificates"]}}}}'
+if stepanel_caddy_home_isolation_preflight "$config" "$checker" >"$work/out" 2>&1; then
+  echo 'Caddy certificate loader under /home was not rejected before ProtectHome migration' >&2
+  exit 1
+fi
+grep -Fq '/home/customer/certificates' "$work/out"
 
 export MOCK_CADDY_OUTPUT='not-json'
 export MOCK_CADDY_STATUS=0

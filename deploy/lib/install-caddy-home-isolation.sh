@@ -1,14 +1,24 @@
 # shellcheck shell=bash
 stepanel_caddy_home_isolation_preflight() {
-  local config=$1 checker=$2 adapted conflicts
+  local config=$1 checker=$2 adapted conflicts diagnostics adapt_status
   [[ -f $config ]] || return 0
 
-  if ! adapted=$(caddy adapt --config "$config" --adapter caddyfile 2>&1); then
-    echo 'Cannot safely hide /home from Caddy because its current configuration could not be inspected.' >&2
-    printf '%s\n' "$adapted" >&2
-    echo 'Keep the existing Caddy configuration available and resolve the adaptation error before retrying the upgrade.' >&2
+  diagnostics=$(mktemp "${TMPDIR:-/tmp}/stepanel-caddy-adapt.XXXXXX") || {
+    echo 'Cannot allocate a private temporary file for Caddy adaptation diagnostics.' >&2
     return 1
+  }
+  if adapted=$(caddy adapt --config "$config" --adapter caddyfile 2>"$diagnostics"); then
+    if [[ -s $diagnostics ]]; then cat "$diagnostics" >&2; fi
+  else
+    adapt_status=$?
+    echo 'Cannot safely hide /home from Caddy because its current configuration could not be inspected.' >&2
+    if [[ -n $adapted ]]; then printf '%s\n' "$adapted" >&2; fi
+    cat "$diagnostics" >&2
+    echo 'Keep the existing Caddy configuration available and resolve the adaptation error before retrying the upgrade.' >&2
+    rm -f -- "$diagnostics"
+    return "$adapt_status"
   fi
+  rm -f -- "$diagnostics"
   if ! conflicts=$(python3 "$checker" <<< "$adapted"); then
     echo 'Cannot safely hide customer homes from Caddy because the adapted configuration could not be inspected.' >&2
     echo 'Keep the existing Caddy configuration available and resolve the inspection error before retrying the upgrade.' >&2

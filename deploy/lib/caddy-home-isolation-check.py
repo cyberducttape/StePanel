@@ -15,6 +15,7 @@ PATH_FIELDS = {
     "certificate_file",
     "cert_file",
     "key_file",
+    "load_folders",
 }
 UNIX_PREFIXES = ("unix/", "unixgram/", "unixpacket/")
 
