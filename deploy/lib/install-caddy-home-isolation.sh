@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 stepanel_caddy_home_isolation_preflight() {
   local config=$1 adapted
   [[ -f $config ]] || return 0
