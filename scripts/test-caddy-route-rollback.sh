@@ -251,7 +251,7 @@ pass 'existing route is restored before Caddy reload and keeps its view'
 reset_case
 root="$work/batch-new-view"
 mkdir -p "$root/views/site-a"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=0
 batch_paths=("$root/site-site-a-one_example.test.caddy" "$root/site-site-a-two_example.test.caddy")
@@ -267,7 +267,7 @@ pass 'failed first batch removes only staged routes, then removes its unused new
 reset_case
 root="$work/batch-existing-view"
 mkdir -p "$root/views/site-a"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=1
 batch_paths=("$root/site-site-a-one_example.test.caddy")
@@ -283,7 +283,7 @@ pass 'failed batch preserves a view that existed before staging'
 reset_case
 root="$work/batch-final-route-failure"
 mkdir -p "$root/views/site-a"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=0
 batch_paths=("$root/site-site-a-one_example.test.caddy" "$root/site-site-a-two_example.test.caddy")
@@ -300,7 +300,7 @@ pass 'failed final batch member removes all staged routes and the unused new vie
 reset_case
 root="$work/batch-preserve-view"
 mkdir -p "$root/views/site-a"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=0
 batch_paths=("$root/site-site-a-one_example.test.caddy")
@@ -317,7 +317,7 @@ pass 'failed batch preserves its new view when another route still uses it'
 reset_case
 root="$work/batch-reload-failure"
 mkdir -p "$root/views/site-a"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=0
 batch_paths=("$root/site-site-a-one_example.test.caddy")
@@ -334,7 +334,7 @@ pass 'failed batch reload preserves its view while live route state is uncertain
 reset_case
 root="$work/batch-expired-recovery"
 mkdir -p "$root/views/site-a"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=0
 batch_paths=("$root/site-site-a-one_example.test.caddy")
@@ -357,7 +357,7 @@ SECONDS=0
 reset_case
 root="$work/batch-preflight-failure"
 mkdir -p "$root"
-batch_site=site-a
+batch_site='site-a'
 batch_view_path="$root/views/site-a"
 batch_view_path_existed=0
 batch_paths=()
