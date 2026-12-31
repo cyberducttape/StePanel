@@ -2,11 +2,19 @@
 set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-# Caddy route-batch recovery must run before the Caddy service reads its
-# imported route files. Calling the Apache helper here would ignore a pending
-# Caddy journal and allow a restart to load a partially staged group.
-grep -Fq "'ExecStartPre=+/usr/local/sbin/stepanel-caddy-vhostctl recover-batch'" "$ROOT_DIR/install.sh" || {
-  echo 'Caddy systemd startup must recover its own pending route batch before loading configuration' >&2
+# The installer puts the selected web-server helper at the shared vhostctl
+# path. For Caddy, that path must point at the Caddy implementation before its
+# service startup hook runs grouped recovery.
+caddy_helper_line=$(grep -nF 'install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" /usr/local/sbin/stepanel-vhostctl' \
+  "$ROOT_DIR/install.sh" | cut -d: -f1)
+caddy_recovery_line=$(grep -nF "'ExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch'" \
+  "$ROOT_DIR/install.sh" | cut -d: -f1)
+[[ $caddy_helper_line =~ ^[0-9]+$ && $caddy_recovery_line =~ ^[0-9]+$ && $caddy_helper_line -lt $caddy_recovery_line ]] || {
+  echo 'Caddy startup must run grouped recovery through the installed Caddy vhostctl helper' >&2
+  exit 1
+}
+grep -Fq 'caddy_recover_pending_batch' "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" || {
+  echo 'the Caddy vhostctl helper does not provide pending route-batch recovery' >&2
   exit 1
 }
 # Durable lock and audit identities read the boot ID from procfs. Keep the

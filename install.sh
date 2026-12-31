@@ -1656,7 +1656,7 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
       fi
       printf 'ExecStartPre=+%s -RF /run/caddy\n' "$(command -v restorecon)"
     fi
-    printf '%s\n' 'ExecStartPre=+/usr/local/sbin/stepanel-caddy-vhostctl recover-batch'
+    printf '%s\n' 'ExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch'
   } > /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chmod 0644 /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chown root:root /etc/systemd/system/caddy.service.d/stepanel-admin.conf
