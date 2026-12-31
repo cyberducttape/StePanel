@@ -3,6 +3,7 @@ package stepanel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,6 +32,51 @@ func TestRouteFileMissingDistinguishesInspectionFailure(t *testing.T) {
 	if err == nil || missing {
 		t.Fatalf("uninspectable route path = %t, %v; want an inspection error", missing, err)
 	}
+}
+
+func BenchmarkRouteStateLookup(b *testing.B) {
+	for _, count := range []int{100, 1_000, 10_000} {
+		b.Run(fmt.Sprintf("routes_%d/direct_get", count), func(b *testing.B) {
+			store := benchmarkRouteStore(b, count)
+			app := &App{Routes: store}
+			name := fmt.Sprintf("site-demo-route-%05d_example_com.caddy", count-1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, ok := app.routeStateFor(name); !ok {
+					b.Fatal("route not found")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("routes_%d/list_scan_baseline", count), func(b *testing.B) {
+			store := benchmarkRouteStore(b, count)
+			name := fmt.Sprintf("site-demo-route-%05d_example_com.caddy", count-1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				found := false
+				for _, route := range store.list() {
+					if route.Name == name {
+						found = true
+						break
+					}
+				}
+				if !found {
+					b.Fatal("route not found")
+				}
+			}
+		})
+	}
+}
+
+func benchmarkRouteStore(b *testing.B, count int) *RouteStore {
+	b.Helper()
+	values := make(map[string]RouteDesired, count)
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("site-demo-route-%05d_example_com.caddy", i)
+		values[name] = RouteDesired{Name: name, Site: "demo", Domain: fmt.Sprintf("route-%05d.example.com", i), State: "applied"}
+	}
+	return &RouteStore{values: values}
 }
 
 func TestRouteStoreTransitionManyPersistsBatchTogether(t *testing.T) {

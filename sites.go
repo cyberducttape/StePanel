@@ -170,14 +170,10 @@ func openManagedVhost(rootPath, name string) (*os.File, os.FileInfo, error) {
 }
 
 func (a *App) routeStateFor(name string) (RouteDesired, bool) {
-	if a.Routes != nil {
-		for _, route := range a.Routes.list() {
-			if route.Name == name {
-				return route, true
-			}
-		}
+	if a.Routes == nil {
+		return RouteDesired{}, false
 	}
-	return RouteDesired{}, false
+	return a.Routes.get(name)
 }
 
 // siteOverview is the read-only, site-centric view consumed by the dashboard

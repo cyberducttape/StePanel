@@ -355,16 +355,14 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 	for _, route := range a.Routes.list() {
 		path, pathErr := safePath(a.Config.VHostRoot, route.Name)
 		if pathErr != nil {
-			route.LastError = pathErr.Error()
-			failed[route.Name] = recordFailure(route, pathErr)
+			failed[route.Name] = pathErr.Error()
 			continue
 		}
 		if route.State == "applied" {
 			missing, err := routeFileMissing(path)
 			if err != nil {
 				cause := fmt.Errorf("inspect applied route %s: %w", route.Name, err)
-				route.LastError = cause.Error()
-				failed[route.Name] = recordFailure(route, cause)
+				failed[route.Name] = cause.Error()
 				continue
 			}
 			if !missing {
@@ -374,8 +372,11 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 		}
 		operationCtx, release, lockErr := a.acquireSiteMutationLocksContext(ctx, route.Site, "vhost:"+route.Name)
 		if lockErr != nil {
-			route.LastError = lockErr.Error()
-			failed[route.Name] = recordFailure(route, lockErr)
+			// The snapshot predates the failed lock acquisition. Another site
+			// mutation may have committed a newer lifecycle state while this
+			// reconciler waited, so failure to acquire the mutation lock must
+			// never write this snapshot back over that newer state.
+			failed[route.Name] = lockErr.Error()
 			continue
 		}
 		current, exists := a.Routes.get(route.Name)
