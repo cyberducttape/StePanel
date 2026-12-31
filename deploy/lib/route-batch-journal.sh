@@ -138,11 +138,28 @@ route_batch_budget_phase_has_time() {
   (( route_batch_phase_deadline - SECONDS >= needed ))
 }
 
+# Publish the grouped-route intent only after every requested member has been
+# validated and the complete record has been written, read back and synced. A
+# failed write must never leave a shorter list that still parses: recovery
+# would then overlook a route that staging later publishes. The bytes are
+# compared before the rename and the published membership is compared with the
+# request afterwards, so the caller never stages against a mismatched journal.
 route_batch_journal_begin() {
-  local directory=$1 server=$2 transaction=$3 site=$4 owner_id=$5 group_id=$6 view_existed=$7 view_mounted=$8 temporary domain path
+  local directory=$1 server=$2 transaction=$3 site=$4 owner_id=$5 group_id=$6 view_existed=$7 view_mounted=$8
+  local temporary domain path content written index
+  local -A requested=()
   shift 8
   [[ $server == apache || $server == caddy ]] || return 64
   [[ $transaction =~ ^[0-9a-f]{32}$ && $site =~ ^[a-z0-9_-]{1,32}$ && ( $view_existed == 0 || $view_existed == 1 ) && ( $view_mounted == 0 || $view_mounted == 1 ) && $# -ge 2 && $# -le 32 ]] || return 64
+  for domain in "$@"; do
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo "invalid route batch domain: $domain" >&2; return 64; }
+    [[ -z ${requested[$domain]+x} ]] || { echo "duplicate route batch domain: $domain" >&2; return 64; }
+    requested[$domain]=1
+  done
+  content="version=2"$'\n'"webserver=$server"$'\n'"transaction=$transaction"$'\n'"site=$site"$'\n'"view_existed=$view_existed"$'\n'"view_mounted=$view_mounted"$'\n'
+  for domain in "$@"; do
+    content+="domain=$domain"$'\n'
+  done
   install -d -m 0700 -o "$owner_id" -g "$group_id" -- "$directory" || return 1
   route_batch_journal_dir_safe "$directory" "$owner_id" || { echo "route batch journal directory is unsafe: $directory" >&2; return 1; }
   path=$(route_batch_journal_path "$directory" "$server")
@@ -153,22 +170,50 @@ route_batch_journal_begin() {
     rm -f -- "$temporary" || return 1
   done
   temporary=$(mktemp "$directory/.stepanel-route-batch-$server.XXXXXX") || return 1
-  if ! {
-    printf 'version=2\nwebserver=%s\ntransaction=%s\nsite=%s\nview_existed=%s\nview_mounted=%s\n' "$server" "$transaction" "$site" "$view_existed" "$view_mounted"
-    for domain in "$@"; do
-      [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { rm -f -- "$temporary"; return 64; }
-      printf 'domain=%s\n' "$domain"
-    done
-  } > "$temporary"; then
-    rm -f -- "$temporary"
+  # Each step is checked explicitly: callers invoke this helper in a
+  # conditional, where errexit is suspended and a compound command reports only
+  # its final status.
+  if ! printf '%s' "$content" > "$temporary"; then
+    rm -f -- "$temporary" # best-effort: the unpublished temporary is retried and swept by the next begin
     echo "could not durably record route batch publication intent at $path" >&2
     return 1
   fi
-  if ! chmod 0600 -- "$temporary" || ! chown "$owner_id:$group_id" -- "$temporary" || ! sync -- "$temporary" || ! mv -fT -- "$temporary" "$path" || ! sync -- "$directory"; then
-    rm -f -- "$temporary"
+  # Command substitution drops the trailing newline; append a sentinel so the
+  # comparison covers every byte, including a truncated final record.
+  written=$(cat -- "$temporary" && printf x) || written=''
+  if [[ $written != "${content}x" ]]; then
+    rm -f -- "$temporary" # best-effort: the unpublished temporary is retried and swept by the next begin
+    echo "route batch journal did not read back as written; refusing to publish $path" >&2
+    return 1
+  fi
+  if ! chmod 0600 -- "$temporary" || ! chown "$owner_id:$group_id" -- "$temporary" || ! sync -- "$temporary" || ! mv -fT -- "$temporary" "$path"; then
+    rm -f -- "$temporary" # best-effort: the unpublished temporary is retried and swept by the next begin
     echo "could not durably record route batch publication intent at $path" >&2
     return 1
   fi
+  # From here the record is visible. If it cannot be made durable or does not
+  # match the request, keep it for grouped recovery and stop: no route file has
+  # been created yet, so recovery has nothing to remove and clears it.
+  if ! sync -- "$directory"; then
+    echo "route batch journal $path is visible but its directory could not be synced; stopping before staging" >&2
+    return 1
+  fi
+  route_batch_journal_read "$directory" "$server" "$owner_id" || {
+    echo "published route batch journal $path could not be read back; stopping before staging" >&2
+    return 1
+  }
+  [[ $route_batch_journal_transaction == "$transaction" && $route_batch_journal_site == "$site" && ${#route_batch_journal_domains[@]} == "$#" ]] || {
+    echo "published route batch journal $path does not match the requested batch; stopping before staging" >&2
+    return 1
+  }
+  index=0
+  for domain in "$@"; do
+    [[ ${route_batch_journal_domains[$index]} == "$domain" ]] || {
+      echo "published route batch journal $path does not match the requested batch; stopping before staging" >&2
+      return 1
+    }
+    index=$((index + 1))
+  done
 }
 
 route_batch_journal_clear() {

@@ -133,3 +133,98 @@ if route_batch_journal_remove_routes "$journal_dir" apache "$route_root" .conf "
 fi
 [[ -f $route_file && -f $journal_dir/apache.pending ]]
 printf 'ok: ambiguous route remnants and their journal are preserved for review\n'
+
+# --- Publication failures must never leave a shorter journal that parses. ---
+journal_case=0
+fresh_journal_dir() {
+  journal_case=$((journal_case + 1))
+  dir="$work/journal-case-$journal_case"
+}
+assert_no_journal() {
+  local dir=$1 server=$2 label=$3 status=0
+  route_batch_journal_read "$dir" "$server" "$owner_id" 2>/dev/null || status=$?
+  [[ $status == 2 ]] || { echo "FAIL: $label left a readable or unsafe $server journal (status $status)" >&2; exit 1; }
+  if compgen -G "$dir/.stepanel-route-batch-$server.*" >/dev/null; then
+    echo "FAIL: $label left a $server journal temporary behind" >&2
+    exit 1
+  fi
+}
+for server in apache caddy; do
+  # A failed write of the record is reported and nothing is published.
+  for target in 'version=2' one.example.test two.example.test three.example.test; do
+    fresh_journal_dir
+    if (
+      printf() {
+        if [[ "$*" == *"$target"* ]]; then return 1; fi
+        builtin printf "$@"
+      }
+      route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+    ) 2>/dev/null; then
+      echo "FAIL: $server journal begin succeeded after the write containing $target failed" >&2
+      exit 1
+    fi
+    assert_no_journal "$dir" "$server" "failed write of $target"
+  done
+  # A silent short write (truncation at the header, first, middle or last
+  # record) is caught by the read-back before the rename.
+  for cut in 'webserver=' 'domain=one' 'domain=two' 'domain=three'; do
+    fresh_journal_dir
+    if (
+      printf() {
+        if [[ ${1:-} == '%s' && ${2:-} == version=2* ]]; then
+          builtin printf '%s' "${2%%"$cut"*}"
+          return 0
+        fi
+        builtin printf "$@"
+      }
+      route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+    ) 2>/dev/null; then
+      echo "FAIL: $server journal begin published a record truncated before $cut" >&2
+      exit 1
+    fi
+    assert_no_journal "$dir" "$server" "truncation before $cut"
+  done
+  # Invalid or duplicate input is refused before anything is written.
+  fresh_journal_dir
+  status=0
+  route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 one.example.test two.example.test one.example.test 2>/dev/null || status=$?
+  [[ $status == 64 ]] || { echo "FAIL: $server journal accepted duplicate domains (status $status)" >&2; exit 1; }
+  [[ ! -e $dir ]] || { echo "FAIL: duplicate $server input touched the journal directory" >&2; exit 1; }
+  status=0
+  route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 one.example.test 'Bad_Domain' 2>/dev/null || status=$?
+  [[ $status == 64 && ! -e $dir ]] || { echo "FAIL: $server journal accepted an invalid trailing domain (status $status)" >&2; exit 1; }
+  # Boundary sizes: 2 and 32 members succeed, 1 and 33 are refused.
+  for size in 2 32; do
+    fresh_journal_dir
+    members=()
+    for ((i = 1; i <= size; i++)); do members+=("m$i.example.test"); done
+    route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${members[@]}"
+    route_batch_journal_read "$dir" "$server" "$owner_id"
+    [[ "${route_batch_journal_domains[*]}" == "${members[*]}" ]] || { echo "FAIL: $server $size-member journal membership differs" >&2; exit 1; }
+  done
+  for size in 1 33; do
+    fresh_journal_dir
+    members=()
+    for ((i = 1; i <= size; i++)); do members+=("m$i.example.test"); done
+    status=0
+    route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${members[@]}" 2>/dev/null || status=$?
+    [[ $status == 64 ]] || { echo "FAIL: $server journal accepted $size members (status $status)" >&2; exit 1; }
+  done
+  # Directory sync failure after the rename: the record is visible, so it is
+  # retained for recovery and the caller is told to stop.
+  fresh_journal_dir
+  if (
+    sync() {
+      if [[ ${2:-} == "$dir" ]]; then return 1; fi
+      command sync "$@"
+    }
+    route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+  ) 2>/dev/null; then
+    echo "FAIL: $server journal begin succeeded although the directory sync failed" >&2
+    exit 1
+  fi
+  route_batch_journal_read "$dir" "$server" "$owner_id"
+  [[ "${route_batch_journal_domains[*]}" == "${domains[*]}" ]] || { echo "FAIL: $server visible journal was not retained after directory sync failure" >&2; exit 1; }
+done
+printf 'ok: journal write failures, truncation, duplicates and sync failures never publish a partial batch (apache, caddy)\n'
+
