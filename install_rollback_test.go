@@ -9,7 +9,7 @@ import (
 )
 
 // runControlPlaneTxn sources deploy/lib/control-plane-txn.sh and runs script
-// with DB and TXN set, as install.sh does.
+// with DB, TXN, and audit paths set, as install.sh does.
 func runControlPlaneTxn(t *testing.T, db, txn, script string) (string, error) {
 	t.Helper()
 	lib, err := filepath.Abs("deploy/lib/control-plane-txn.sh")
@@ -17,7 +17,7 @@ func runControlPlaneTxn(t *testing.T, db, txn, script string) (string, error) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-c", "set -Eeuo pipefail\n. \"$LIB\"\n"+script)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LIB=" + lib, "DB=" + db, "TXN=" + txn}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LIB=" + lib, "DB=" + db, "TXN=" + txn, "DIR=" + filepath.Dir(db), "AUDIT=" + filepath.Join(filepath.Dir(db), "audit.jsonl")}
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }
@@ -140,6 +140,128 @@ control_plane_txn_rollback
 	}
 }
 
+// A candidate can append signed audit events while its control-plane database
+// still contains the pre-upgrade audit outbox. Rollback must restore the log
+// and continuity state with SQLite, while retaining the candidate pair for
+// diagnosis instead of making the old outbox append into the newer chain.
+func TestInstallRollbackRestoresAuditLogAndContinuityStateTogether(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "stepanel-control.db")
+	auditLog := filepath.Join(dir, "audit.jsonl")
+	if err := os.WriteFile(db, []byte("schema v10 with pending audit outbox"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auditLog, []byte("previous signed event\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auditLog+".state", []byte("previous signed state\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runControlPlaneTxn(t, db, t.TempDir(), `
+control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
+printf 'schema v11 and old outbox restored later' > "$DB"
+printf 'candidate event whose sequence follows the pre-upgrade chain\n' >> "$AUDIT"
+printf 'candidate continuity state\n' > "$AUDIT.state"
+control_plane_txn_rollback
+`)
+	if err != nil {
+		t.Fatalf("rollback failed: %v\n%s", err, output)
+	}
+	if got := readOrMissing(t, auditLog); got != "previous signed event\n" {
+		t.Fatalf("restored audit log = %q, want pre-upgrade chain", got)
+	}
+	if got := readOrMissing(t, auditLog+".state"); got != "previous signed state\n" {
+		t.Fatalf("restored audit state = %q, want pre-upgrade continuity state", got)
+	}
+	if got := readOrMissing(t, db); got != "schema v10 with pending audit outbox" {
+		t.Fatalf("database = %q, want pre-upgrade outbox snapshot", got)
+	}
+	archives, err := filepath.Glob(auditLog + ".failed-upgrade-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archivedLog string
+	for _, path := range archives {
+		if strings.HasSuffix(path, ".state") {
+			continue
+		}
+		if got := readOrMissing(t, path); strings.Contains(got, "candidate event") {
+			archivedLog = path
+			break
+		}
+	}
+	if archivedLog == "" || readOrMissing(t, archivedLog+".state") != "candidate continuity state\n" {
+		t.Fatalf("candidate audit evidence was not retained as a log/state pair: %v", archives)
+	}
+	if !strings.Contains(output, "Restored the audit log and continuity state") {
+		t.Fatalf("rollback did not report audit restoration:\n%s", output)
+	}
+}
+
+func TestInstallRollbackRemovesAuditFilesCreatedByFailedFirstInstall(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "stepanel-control.db")
+	auditLog := filepath.Join(dir, "audit.jsonl")
+	output, err := runControlPlaneTxn(t, db, t.TempDir(), `
+control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
+printf 'fresh database' > "$DB"
+printf 'candidate event\n' > "$AUDIT"
+printf 'candidate state\n' > "$AUDIT.state"
+control_plane_txn_rollback
+`)
+	if err != nil {
+		t.Fatalf("rollback failed: %v\n%s", err, output)
+	}
+	if got := readOrMissing(t, auditLog); got != "<missing>" {
+		t.Fatalf("audit log created by failed first install remained: %q", got)
+	}
+	if got := readOrMissing(t, auditLog+".state"); got != "<missing>" {
+		t.Fatalf("audit state created by failed first install remained: %q", got)
+	}
+}
+
+func TestInstallRollbackRefusesSymlinkedAuditFileAndRetainsSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "stepanel-control.db")
+	auditLog := filepath.Join(dir, "audit.jsonl")
+	foreign := filepath.Join(dir, "foreign-audit.jsonl")
+	txn := t.TempDir()
+	if err := os.WriteFile(db, []byte("previous database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auditLog, []byte("previous audit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auditLog+".state", []byte("previous state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign, []byte("operator-owned audit destination"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runControlPlaneTxn(t, db, txn, `
+control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
+printf 'candidate database' > "$DB"
+rm -f -- "$AUDIT"
+ln -s "$DIR/foreign-audit.jsonl" "$AUDIT"
+control_plane_txn_rollback
+`)
+	if err == nil {
+		t.Fatalf("rollback accepted a replacement symlink:\n%s", output)
+	}
+	if got := readOrMissing(t, db); got != "previous database" {
+		t.Fatalf("database = %q, want restored pre-upgrade value", got)
+	}
+	if info, statErr := os.Lstat(auditLog); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("replacement audit symlink was unexpectedly changed: info=%v err=%v", info, statErr)
+	}
+	if got := readOrMissing(t, foreign); got != "operator-owned audit destination" {
+		t.Fatalf("foreign audit target = %q, want untouched", got)
+	}
+	if got := readOrMissing(t, filepath.Join(txn, "control-plane", "audit")); got != "previous audit" {
+		t.Fatalf("retained audit snapshot = %q, want previous audit", got)
+	}
+}
+
 func TestInstallTransactionRefusesSymlinkedDatabase(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "stepanel-control.db")
@@ -161,9 +283,13 @@ func TestInstallScriptWiresControlPlaneTransaction(t *testing.T) {
 	text := string(script)
 	stop := strings.Index(text, "install_stop_services_quiescent stepanel.service stepanel-worker.service stepanel-root-broker.service")
 	begin := strings.Index(text, `control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"`)
+	auditSnapshot := -1
+	if begin >= 0 {
+		auditSnapshot = strings.Index(text[begin:], `"$DATA_DIR/audit.jsonl"`)
+	}
 	start := strings.Index(text, `install_service_activation_start "$APP_USER" "$APP_DIR" "$APP_DIR/stepanel"`)
-	if stop < 0 || begin < 0 || start < 0 || !(stop < begin && begin < start) {
-		t.Fatal("install.sh must snapshot the control-plane database after stopping services and before starting the candidate")
+	if stop < 0 || begin < 0 || auditSnapshot < 0 || start < 0 || !(stop < begin && begin+auditSnapshot < start) {
+		t.Fatal("install.sh must snapshot the control-plane database and audit pair after stopping services and before starting the candidate")
 	}
 	appDirSetup := strings.Index(text, `install -d -m 0755 "$APP_DIR"`)
 	appCtlPreflight := strings.Index(text, "install_preflight_appctl_task_inventory \\")
