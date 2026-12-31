@@ -236,6 +236,9 @@ curl() {
     state_set recover_at_probe 0
   fi
   [[ $(state_get unit_state) == active ]] || return 7
+  if [[ ${STEPANEL_TEST_CAPTURE_PROBE_PID:-0} == 1 ]]; then
+    printf '%s\n' "$(state_get unit_pid)" >> "$probe_pid_file"
+  fi
   requested_domain=${*: -1}
   requested_domain=${requested_domain#*://}
   requested_domain=${requested_domain%%/*}
@@ -334,6 +337,21 @@ state_set live_revision_two.example.test 22222222222222222222222222222222
 state_set live_domain_two.example.test two.example.test
 apache_lifecycle_probe_batch one.example.test 11111111111111111111111111111111 two.example.test 22222222222222222222222222222222 || fail 'valid route batch did not verify within one shared stability window'
 pass 'all Apache batch routes are verified together against one stable systemd process and restart horizon'
+
+reset_case
+state_set live_revision_one.example.test 11111111111111111111111111111111
+state_set live_domain_one.example.test one.example.test
+state_set live_revision_two.example.test 22222222222222222222222222222222
+state_set live_domain_two.example.test two.example.test
+state_set recover_at_snapshot 4
+probe_pid_file=$work/batch-probe-pids
+STEPANEL_TEST_CAPTURE_PROBE_PID=1 apache_lifecycle_probe_batch one.example.test 11111111111111111111111111111111 two.example.test 22222222222222222222222222222222 || fail 'batch did not verify after a delayed Apache process transition'
+[[ $(state_get unit_pid) == 200 && $(state_get unit_restarts) == 1 ]] || fail 'batch verification did not observe the delayed Apache restart'
+if [[ -s $probe_pid_file ]] && [[ $(sort -u "$probe_pid_file") == 200 ]]; then
+  pass 'batch routes are first probed after the delayed Apache restart horizon'
+else
+  fail 'batch route responses were sampled from a process before restart stability'
+fi
 
 reset_case
 state_set live_revision_one.example.test 11111111111111111111111111111111

@@ -759,14 +759,15 @@ apache_lifecycle_probe_batch_routes() {
 # would repeat the full systemd RestartUSec horizon for every domain and erase
 # the time saved by a single batched reload.
 apache_lifecycle_probe_batch() {
-  # Four waves of eight probes, each bounded at two seconds, cost at most
-  # eight seconds. Add the maximum permitted systemd restart horizon, a final
-  # route pass, and manager/scheduling margin rather than serial per-domain
-  # curl deadlines.
-  local deadline=$((SECONDS + 45)) before after state pid restarts before_pid before_restarts final final_state final_pid final_restarts
+  # Wait for the complete systemd restart horizon before probing routes. A
+  # route response observed before that horizon can precede a delayed Apache
+  # exit, so it cannot count as stable evidence. The final eight-wide waves
+  # take at most eight seconds; the deadline includes the maximum permitted
+  # restart horizon and manager/scheduling margin.
+  local deadline=$((SECONDS + 30)) before after state pid restarts before_pid before_restarts final final_state final_pid final_restarts
   local stop_job_status
   local restart_policy restart_usec after_restart_policy after_restart_usec configured_restart_usec='' stable_samples=0 stable_pid='' stable_restarts=''
-  local stable_since='' stable_now stable_horizon stable_elapsed domain expected_revision route_ok route_verified=0
+  local stable_since='' stable_now stable_horizon stable_elapsed domain expected_revision
   local -a domains=() route_pairs=()
   (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache route batch probe requires 2 to 32 domain/revision pairs' >&2; return 1; }
   while (($#)); do
@@ -832,17 +833,8 @@ apache_lifecycle_probe_batch() {
       return 1
     fi
 
-    route_ok=1
-    if (( route_verified == 0 )); then
-      if apache_lifecycle_probe_batch_routes "${route_pairs[@]}"; then
-        route_verified=1
-      else
-        route_ok=0
-      fi
-    fi
-
     after=$(apache_lifecycle_snapshot) || {
-      apache_lifecycle_diagnostics 'could not inspect Apache after batch route responses'
+      apache_lifecycle_diagnostics 'could not inspect Apache after a process-stability observation'
       return 1
     }
     state=$(apache_lifecycle_value "$after" ActiveState)
@@ -863,7 +855,7 @@ apache_lifecycle_probe_batch() {
       apache_lifecycle_diagnostics 'Apache systemd restart policy changed during batch route verification'
       return 1
     fi
-    if (( route_ok )) && [[ $before_pid == "$pid" && $before_restarts == "$restarts" ]]; then
+    if [[ $before_pid == "$pid" && $before_restarts == "$restarts" ]]; then
       if [[ $stable_pid == "$pid" && $stable_restarts == "$restarts" ]]; then
         stable_samples=$((stable_samples + 1))
       else
