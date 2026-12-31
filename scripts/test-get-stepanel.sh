@@ -33,9 +33,58 @@ ID=ubuntu
 VERSION_ID=24.04
 PRETTY_NAME="Ubuntu 24.04"
 OS_RELEASE
+doctor_path_root_absent="$tmp/doctor host absent"
+doctor_path_root_present="$tmp/doctor host present"
+minimal_doctor_path="$tmp/minimal-doctor-path"
+mkdir -p "$doctor_path_root_absent/home" "$doctor_path_root_present/home" \
+  "$doctor_path_root_present/var/www" "$minimal_doctor_path"
+run_minimal_doctor() {
+  local label=$1 path_root=$2 mode=$3 rc=0 output="$tmp/minimal-$1.$3"
+  if [[ $mode == json ]]; then
+    HOME="$tmp/home" PATH="$minimal_doctor_path" \
+      STEPANEL_GET_OS_RELEASE="$doctor_os_release" STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" \
+      STEPANEL_GET_DOCTOR_PATH_ROOT="$path_root" STEPANEL_GET_VIRT=none \
+      /bin/bash "$get" --doctor --json >"$output" 2>"$output.err" || rc=$?
+    python3 - "$output" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as report_file:
+    report = json.load(report_file)
+assert report["schema_version"] == 1
+assert report["status"] == "UNSUPPORTED", report
+assert report["host_readiness"] == "UNSUPPORTED", report
+checks = {check["name"]: check for check in report["checks"]}
+assert checks["Linux distribution and package manager"]["status"] == "UNSUPPORTED", checks
+assert checks["Filesystem for /var/www"]["status"] == "INCOMPLETE", checks
+assert checks["User quotas for /var/www"]["status"] == "INCOMPLETE", checks
+PY
+  else
+    HOME="$tmp/home" PATH="$minimal_doctor_path" \
+      STEPANEL_GET_OS_RELEASE="$doctor_os_release" STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" \
+      STEPANEL_GET_DOCTOR_PATH_ROOT="$path_root" STEPANEL_GET_VIRT=none \
+      /bin/bash "$get" --doctor >"$output" 2>"$output.err" || rc=$?
+    grep -Fq 'StePanel bootstrap doctor (read-only)' "$output"
+    grep -Fq 'Linux distribution and package manager:' "$output"
+    grep -Fq 'Filesystem for /var/www:' "$output"
+    grep -Fq 'User quotas for /var/www:' "$output"
+    grep -Fq 'This host is unsupported. Nothing was installed or changed.' "$output"
+  fi
+  [[ $rc == 3 ]] || { echo "$label/$mode returned $rc, expected unsupported (3)" >&2; exit 1; }
+  if grep -Fq 'command not found' "$output.err"; then
+    echo "$label/$mode leaked a missing-tool failure instead of reporting the doctor result" >&2
+    cat "$output.err" >&2
+    exit 1
+  fi
+}
+# The PATH contains no external utilities: this covers missing dirname,
+# stat, findmnt, package managers, uname, and the complete minimal-shell case.
+# Filesystem roots make /var/www absent or present deterministically.
+run_minimal_doctor absent "$doctor_path_root_absent" json
+run_minimal_doctor absent "$doctor_path_root_absent" text
+run_minimal_doctor present "$doctor_path_root_present" json
+run_minimal_doctor present "$doctor_path_root_present" text
 doctor_rc=0
 HOME="$tmp/doctor-home" PATH="$doctor_stubs" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
-  STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+  STEPANEL_GET_OS_RELEASE="$doctor_os_release" STEPANEL_GET_DOCTOR_PATH_ROOT="$doctor_path_root_absent" \
   /bin/bash "$get" --doctor --json > "$tmp/doctor.json" || doctor_rc=$?
 [[ $doctor_rc == 3 ]] || { echo "Ubuntu doctor without apt-get returned $doctor_rc, expected unsupported (3)" >&2; exit 1; }
 python3 - "$tmp/doctor.json" <<'PY'
@@ -55,7 +104,7 @@ PY
 [[ ! -e $tmp/doctor-mutations ]] || { echo 'bootstrap doctor attempted installation or compilation' >&2; exit 1; }
 doctor_rc=0
 HOME="$tmp/doctor-home" PATH="$doctor_stubs" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
-  STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+  STEPANEL_GET_OS_RELEASE="$doctor_os_release" STEPANEL_GET_DOCTOR_PATH_ROOT="$doctor_path_root_absent" \
   /bin/bash "$get" --doctor > "$tmp/doctor.txt" || doctor_rc=$?
 [[ $doctor_rc == 3 ]] || { echo "text Ubuntu doctor without apt-get returned $doctor_rc, expected unsupported (3)" >&2; exit 1; }
 grep -Eq '^UNSUPPORTED[[:space:]]+Linux distribution and package manager:' "$tmp/doctor.txt"
@@ -74,7 +123,7 @@ for output_mode in json text; do
   doctor_rc=0
   if [[ $output_mode == json ]]; then
     HOME="$tmp/doctor-home" PATH="$doctor_apt_path" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
-      STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+      STEPANEL_GET_OS_RELEASE="$doctor_os_release" STEPANEL_GET_DOCTOR_PATH_ROOT="$doctor_path_root_absent" \
       /bin/bash "$get" --doctor --json > "$tmp/doctor-apt.json" || doctor_rc=$?
     python3 - "$tmp/doctor-apt.json" <<'PY'
 import json, sys
@@ -86,7 +135,7 @@ assert not check["remediation"], check
 PY
   else
     HOME="$tmp/doctor-home" PATH="$doctor_apt_path" DOCTOR_MUTATION_LOG="$tmp/doctor-mutations" \
-      STEPANEL_GET_OS_RELEASE="$doctor_os_release" \
+      STEPANEL_GET_OS_RELEASE="$doctor_os_release" STEPANEL_GET_DOCTOR_PATH_ROOT="$doctor_path_root_absent" \
       /bin/bash "$get" --doctor > "$tmp/doctor-apt.txt" || doctor_rc=$?
     grep -Eq '^PASS[[:space:]]+Linux distribution and package manager:' "$tmp/doctor-apt.txt"
   fi
