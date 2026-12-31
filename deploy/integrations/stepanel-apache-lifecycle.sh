@@ -698,7 +698,7 @@ apache_lifecycle_probe_batch() {
   (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache route batch probe requires 2 to 32 domain/revision pairs' >&2; return 1; }
   while (($#)); do
     domain=${1,,}; expected_revision=$2; shift 2
-    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && $expected_revision =~ ^[0-9a-f]{32}$ ]] || {
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && ( $expected_revision == absent || $expected_revision =~ ^[0-9a-f]{32}$ ) ]] || {
       echo 'invalid Apache route batch probe identity' >&2
       return 1
     }
@@ -772,7 +772,15 @@ apache_lifecycle_probe_batch() {
       headers=$(sed '/^STEPANEL_STATUS=/d' <<< "$response")
       revision=$(awk -F: 'tolower($1) == "x-stepanel-route-revision" { gsub(/[[:space:]]/, "", $2); print $2; exit }' <<< "$headers")
       route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print tolower($2); exit }' <<< "$headers")
-      if [[ $route_domain != "$domain" || $revision != "${revisions[$index]}" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+      if [[ ${revisions[$index]} == absent ]]; then
+        # During grouped rollback the domain did not exist before this
+        # transaction. Any other valid Apache vhost may answer the request,
+        # but this exact Host must no longer reach the newly published route.
+        if [[ $route_domain == "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+          route_ok=0
+          break
+        fi
+      elif [[ $route_domain != "$domain" || $revision != "${revisions[$index]}" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
         route_ok=0
         break
       fi

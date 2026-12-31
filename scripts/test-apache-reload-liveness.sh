@@ -283,6 +283,22 @@ fi
 pass 'route batch verification rejects a failed or misrouted member'
 
 reset_case
+state_set live_revision 0123456789abcdef0123456789abcdef
+state_set live_domain fallback.example.test
+apache_lifecycle_probe_batch one.example.test absent two.example.test absent || fail 'unrelated Apache fallback vhost was mistaken for a surviving batch member'
+pass 'group rollback verifies every new Apache domain absent within one shared stability window'
+
+reset_case
+state_set live_revision 0123456789abcdef0123456789abcdef
+state_set live_domain_one.example.test one.example.test
+state_set live_revision_one.example.test 11111111111111111111111111111111
+state_set live_domain_two.example.test fallback.example.test
+if apache_lifecycle_probe_batch one.example.test absent two.example.test absent >/dev/null 2>&1; then
+  fail 'a still-active route in the batch was accepted as absent'
+fi
+pass 'group rollback rejects a still-active member even when another domain reaches a fallback vhost'
+
+reset_case
 restore_target=$(mktemp)
 restore_backup=$(mktemp)
 restore_calls_before=$restorecon_called

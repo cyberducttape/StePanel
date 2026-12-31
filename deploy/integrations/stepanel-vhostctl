@@ -249,7 +249,8 @@ case "$action" in
     (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
     batch_activation_started=0
     rollback_apache_batch() {
-      local path domain revision index
+      local path domain
+      local -a absent_probe_args=()
       if route_batch_journal_read "$route_batch_journal_dir" apache; then
         route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf || batch_failed=1
       else
@@ -264,13 +265,13 @@ case "$action" in
           apache_lifecycle_diagnostics 'Apache route batch rollback restored files but could not restore service availability'
           batch_failed=1
         else
-          for index in "${!batch_domains[@]}"; do
-            domain=${batch_domains[$index]}
-            if ! apache_lifecycle_probe "$domain" absent; then
-              apache_lifecycle_diagnostics "Apache route batch rollback did not verify absence of $domain"
-              batch_failed=1
-            fi
+          for domain in "${batch_domains[@]}"; do
+            absent_probe_args+=("$domain" absent)
           done
+          if ! apache_lifecycle_probe_batch "${absent_probe_args[@]}"; then
+            apache_lifecycle_diagnostics 'Apache route batch rollback did not verify the complete group absent in one bounded process-stability window'
+            batch_failed=1
+          fi
         fi
       fi
       if (( batch_failed == 0 )) && [[ -n ${batch_transaction:-} ]]; then
