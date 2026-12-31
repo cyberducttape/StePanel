@@ -248,14 +248,22 @@ func validateTaskCalendarInterval(ctx context.Context, calendar string, minimumS
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		if strings.Contains(strings.ToLower(string(output)), "unknown option") {
-			// --iterations was added after systemd 249. Keep older supported
-			// distributions working by using the previous bounded interface.
+		if systemdAnalyzeRejectedOption(string(output)) {
+			// systemd-analyze gained --iterations in systemd 245. Keep an older
+			// systemd working through the previous bounded interface.
 			return validateTaskCalendarIntervalLegacy(ctx, calendar, minimumSeconds, base)
 		}
 		return fmt.Errorf("invalid systemd calendar expression: %s", strings.TrimSpace(string(output)))
 	}
 	return validateTaskCalendarOccurrences(string(output), minimumSeconds)
+}
+
+// systemdAnalyzeRejectedOption reports whether systemd-analyze refused a
+// command-line option rather than the calendar expression. getopt prints
+// "unrecognized option"; some builds say "unknown option".
+func systemdAnalyzeRejectedOption(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "unrecognized option") || strings.Contains(lower, "unknown option")
 }
 
 func validateTaskCalendarOccurrences(output string, minimumSeconds int) error {

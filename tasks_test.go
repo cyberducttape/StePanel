@@ -281,3 +281,15 @@ func tasksEqual(a, b ScheduledTask) bool {
 		a.LastError == b.LastError &&
 		a.Deleted == b.Deleted
 }
+
+func TestSystemdAnalyzeRejectedOptionMatchesGetoptWording(t *testing.T) {
+	for output, want := range map[string]bool{
+		"systemd-analyze: unrecognized option '--iterations=32'\n":           true,
+		"systemd-analyze: unknown option -- iterations\n":                    true,
+		"Failed to parse calendar specification 'bogus': Invalid argument\n": false,
+	} {
+		if got := systemdAnalyzeRejectedOption(output); got != want {
+			t.Errorf("systemdAnalyzeRejectedOption(%q) = %v, want %v", output, got, want)
+		}
+	}
+}
