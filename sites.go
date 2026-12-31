@@ -24,10 +24,13 @@ import (
 var siteVHostNamePattern = regexp.MustCompile(`^site-[a-z0-9_-]{1,32}-[a-z0-9_-]+\.(conf|caddy)$`)
 
 type siteRoute struct {
-	Site         string `json:"site"`
-	Domain       string `json:"domain"`
-	PreviewToken string `json:"preview_token,omitempty"`
+	Site         string   `json:"site"`
+	Domain       string   `json:"domain"`
+	Domains      []string `json:"domains,omitempty"`
+	PreviewToken string   `json:"preview_token,omitempty"`
 }
+
+const maxRouteBatchDomains = 32
 
 type vhostSnapshot struct {
 	Exists bool   `json:"exists"`
@@ -167,14 +170,10 @@ func openManagedVhost(rootPath, name string) (*os.File, os.FileInfo, error) {
 }
 
 func (a *App) routeStateFor(name string) (RouteDesired, bool) {
-	if a.Routes != nil {
-		for _, route := range a.Routes.list() {
-			if route.Name == name {
-				return route, true
-			}
-		}
+	if a.Routes == nil {
+		return RouteDesired{}, false
 	}
-	return RouteDesired{}, false
+	return a.Routes.get(name)
 }
 
 // siteOverview is the read-only, site-centric view consumed by the dashboard
@@ -812,8 +811,12 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input siteRoute
-	if err := decodeJSON(w, r, 4096, &input); err != nil {
+	if err := decodeJSON(w, r, 16<<10, &input); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	if len(input.Domains) != 0 {
+		a.siteDeployBatch(w, r, input)
 		return
 	}
 	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
@@ -875,6 +878,10 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	previousRoute, hasPreviousRoute := a.routeStateFor(name)
+	if hasPreviousRoute && previousRoute.BatchID != "" {
+		http.Error(w, "this route belongs to a pending grouped deployment; reconcile or resolve the complete batch before changing one member", http.StatusConflict)
+		return
+	}
 	if beforeFile.Exists && !hasPreviousRoute {
 		http.Error(w, "a vhost file already exists without managed route state; refusing to overwrite it", http.StatusConflict)
 		return
@@ -962,6 +969,192 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// siteDeployBatch publishes a bounded group of new routes for one site with
+// one web-server activation. Existing routes are deliberately excluded from
+// this path: the batch is an all-or-nothing create operation, while updates
+// continue through siteDeploy's per-route recovery transaction.
+func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input siteRoute) {
+	if input.Domain != "" {
+		http.Error(w, "specify either domain or domains, not both", http.StatusUnprocessableEntity)
+		return
+	}
+	if safeUser(input.Site) == "" || len(input.Domains) < 2 || len(input.Domains) > maxRouteBatchDomains {
+		http.Error(w, fmt.Sprintf("a route batch requires 2 to %d domains and a valid site", maxRouteBatchDomains), http.StatusUnprocessableEntity)
+		return
+	}
+	domains := make([]string, len(input.Domains))
+	seenDomains := make(map[string]struct{}, len(input.Domains))
+	for index, domain := range input.Domains {
+		domain = strings.ToLower(strings.TrimSpace(domain))
+		if len(domain)+len(input.Site) > 220 || !domainname.Valid(domain) {
+			http.Error(w, "route batch contains an invalid domain", http.StatusUnprocessableEntity)
+			return
+		}
+		if _, duplicate := seenDomains[domain]; duplicate {
+			http.Error(w, "route batch contains a duplicate domain", http.StatusUnprocessableEntity)
+			return
+		}
+		seenDomains[domain] = struct{}{}
+		domains[index] = domain
+	}
+	access, ok := a.requireSiteAccess(w, r, input.Site, "site is not assigned to this account", http.StatusForbidden)
+	if !ok {
+		return
+	}
+	if !a.Auth.HasRequiredCustomerScope(r, "site:deploy") && !a.Auth.IsAdministrator(r) {
+		http.Error(w, "insufficient token scope for site deployment", http.StatusForbidden)
+		return
+	}
+	if !a.Auth.IsAdministrator(r) {
+		if a.Domains == nil {
+			http.Error(w, "domain ownership must be verified before route activation", http.StatusConflict)
+			return
+		}
+		verifyCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		for _, domain := range domains {
+			if err := a.verifyCustomerDomain(verifyCtx, input.Site, domain, access.TenantID()); err != nil {
+				http.Error(w, "domain ownership must be verified for every route before batch activation", http.StatusConflict)
+				return
+			}
+		}
+	}
+	publicRoot, err := siteDocRoot(a.Config, input.Site)
+	if err != nil {
+		http.Error(w, "invalid site root", http.StatusUnprocessableEntity)
+		return
+	}
+	if info, err := os.Stat(publicRoot); err != nil || !info.IsDir() {
+		http.Error(w, "site document root does not exist", http.StatusUnprocessableEntity)
+		return
+	}
+	names := make([]string, len(domains))
+	lockKeys := make([]string, 0, len(domains)+1)
+	lockKeys = append(lockKeys, input.Site)
+	for index, domain := range domains {
+		names[index] = siteVHostConfigName(a.Config.WebServer, input.Site, domain)
+		lockKeys = append(lockKeys, "vhost:"+names[index])
+	}
+	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLocksContext(r.Context(), lockKeys...)
+	if lockErr != nil {
+		http.Error(w, "site routes are busy", http.StatusConflict)
+		return
+	}
+	defer releaseUnlock()
+	if err := operationCtx.Err(); err != nil {
+		http.Error(w, "route batch cancelled because the mutation lock was lost", http.StatusConflict)
+		return
+	}
+	if !a.Auth.IsAdministrator(r) {
+		for _, domain := range domains {
+			if !a.customerRouteStillAuthorized(r, input.Site, domain) {
+				http.Error(w, "site access or domain ownership changed before batch activation", http.StatusConflict)
+				return
+			}
+		}
+	}
+	beforeFiles := make(map[string]vhostSnapshot, len(names))
+	proposedRoutes := make([]siteRoute, len(names))
+	for index, name := range names {
+		beforeFile, err := a.snapshotVhost(name)
+		if err != nil {
+			http.Error(w, "could not safely inspect current web-server configuration", http.StatusServiceUnavailable)
+			return
+		}
+		if beforeFile.Exists {
+			http.Error(w, "route batch includes an existing web-server configuration; publish existing routes individually", http.StatusConflict)
+			return
+		}
+		if _, exists := a.routeStateFor(name); exists {
+			http.Error(w, "route batch includes a route with existing desired state; publish existing routes individually", http.StatusConflict)
+			return
+		}
+		beforeFiles[name] = beforeFile
+		proposedRoutes[index] = siteRoute{Site: input.Site, Domain: domains[index]}
+	}
+	if a.Routes == nil {
+		http.Error(w, "durable route state is unavailable; no web-server changes were made", http.StatusServiceUnavailable)
+		return
+	}
+	proposedChange := struct {
+		Site      string      `json:"site"`
+		WebServer string      `json:"web_server"`
+		Routes    []siteRoute `json:"routes"`
+	}{input.Site, a.Config.WebServer, proposedRoutes}
+	previewAction := "domain.route.apply-batch:" + input.Site
+	if input.PreviewToken == "" {
+		preview, err := a.makeChangePreview(previewAction, beforeFiles, proposedChange,
+			[]string{fmt.Sprintf("Stage %d new managed route files.", len(domains)), "Validate and activate the combined web-server configuration once; DNS records are not changed."},
+			[]string{"If activation fails, the helper removes all newly staged routes and restores service availability. If the helper is interrupted, pending desired state can be reconciled from the site Domains page."})
+		if err != nil {
+			http.Error(w, "could not create route batch preview", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+		return
+	}
+	if err := changePreviewRequired(input.PreviewToken); err != nil || !a.verifyChangePreview(input.PreviewToken, previewAction, beforeFiles, proposedChange) {
+		http.Error(w, "route batch changed or its preview expired; generate a new preview", http.StatusConflict)
+		return
+	}
+	intent, err := BeginSecurityAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "site.routes.batch-deployed", input.Site, fmt.Sprintf("%d domains", len(domains)))
+	if err != nil {
+		refuseWithoutSecurityAudit(w)
+		return
+	}
+	outcome := "route batch was not published"
+	defer intent.Finish(&outcome, "route batch was not published")
+	for _, name := range names {
+		if _, err := a.preserveVhostForRecovery(name, beforeFiles[name]); err != nil {
+			intent.Failed("route batch recovery snapshot could not be created")
+			http.Error(w, "could not preserve route recovery state; no routes were changed", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	batchID := newRequestID()
+	transitions := make([]routeTransition, len(domains))
+	for index, domain := range domains {
+		transitions[index] = routeTransition{name: names[index], site: input.Site, domain: domain, state: "pending", batchID: batchID, batchSize: len(domains)}
+	}
+	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+		http.Error(w, "could not persist pending route batch state", http.StatusServiceUnavailable)
+		return
+	}
+	if err := runVhostBatchMutation(operationCtx, a.Config, input.Site, domains); err != nil {
+		requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+		log.Printf(`{"level":"error","request_id":%q,"path":"/api/sites/deploy","site":%q,"route_count":%d,"operation_error":%q}`, requestID, input.Site, len(domains), err.Error())
+		failed := make([]routeTransition, len(transitions))
+		copy(failed, transitions)
+		for index := range failed {
+			failed[index].lastError = err.Error()
+		}
+		if _, persistErr := a.Routes.transitionMany(operationCtx, failed); persistErr != nil {
+			log.Printf("route batch helper failed and desired-state update failed: %v", persistErr)
+		}
+		intent.Failed("combined web-server route activation failed")
+		http.Error(w, "route batch activation failed; desired state is pending reconciliation. Inspect web-server diagnostics before retrying.", http.StatusServiceUnavailable)
+		return
+	}
+	// Host activation is now confirmed by the helper. Keep the audit outcome
+	// truthful if lock fencing or the subsequent durable transition fails.
+	outcome = fmt.Sprintf("%d routes activated; durable applied state requires reconciliation", len(domains))
+	if err := operationCtx.Err(); err != nil {
+		http.Error(w, "route batch activation finished after its mutation lock was lost; desired state remains pending for reconciliation", http.StatusConflict)
+		return
+	}
+	for index := range transitions {
+		transitions[index].state = "applied"
+		transitions[index].batchID = ""
+		transitions[index].batchSize = 0
+	}
+	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+		http.Error(w, "routes activated but durable applied state could not be recorded; reconciliation is required", http.StatusServiceUnavailable)
+		return
+	}
+	outcome = fmt.Sprintf("%d routes activated", len(domains))
+	writeJSON(w, http.StatusAccepted, map[string]any{"site": input.Site, "domains": domains, "verification": map[string]any{"desired_state": "applied", "verified_at": time.Now().UTC(), "checks": []string{"Combined web-server configuration activation succeeded", "Applied route states were persisted"}}})
+}
+
 func siteVHostConfigName(webserver, site, domain string) string {
 	extension := ".conf"
 	if webserver == "caddy" {
@@ -1029,6 +1222,10 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	currentRoute, routeExists := a.routeStateFor(name)
+	if routeExists && currentRoute.BatchID != "" {
+		http.Error(w, "this route belongs to a pending grouped deployment; reconcile or resolve the complete batch before deleting one member", http.StatusConflict)
+		return
+	}
 	before := struct {
 		File  vhostSnapshot `json:"vhost"`
 		Route *RouteDesired `json:"route,omitempty"`

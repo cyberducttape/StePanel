@@ -303,23 +303,26 @@ type DBResponse struct {
 // --- Vhost Operations ---
 
 type VhostRequest struct {
-	Action        string `json:"action"` // apply, delete, apply-auth
-	Site          string `json:"site"`
-	Domain        string `json:"domain"`         // Validated domain name
-	Name          string `json:"name,omitempty"` // Managed config name for delete
-	SSLCertPath   string `json:"ssl_cert_path,omitempty"`
-	SSLKeyPath    string `json:"ssl_key_path,omitempty"`
-	WebServer     string `json:"webserver"` // caddy, apache, nginx, openlitespeed (or legacy ols)
-	BasicAuthUser string `json:"basic_auth_user,omitempty"`
-	BasicAuthHash string `json:"basic_auth_hash,omitempty"` // bcrypt hash
-	UpstreamPort  int    `json:"upstream_port,omitempty"`
-	Directives    string `json:"directives,omitempty"`
+	Action        string   `json:"action"` // apply, apply-batch, verify-batch, delete, apply-auth
+	Site          string   `json:"site"`
+	Domain        string   `json:"domain"`            // Validated domain name
+	Domains       []string `json:"domains,omitempty"` // apply-batch and verify-batch: a bounded group of routes for one site
+	Name          string   `json:"name,omitempty"`    // Managed config name for delete
+	SSLCertPath   string   `json:"ssl_cert_path,omitempty"`
+	SSLKeyPath    string   `json:"ssl_key_path,omitempty"`
+	WebServer     string   `json:"webserver"` // caddy, apache, nginx, openlitespeed (or legacy ols)
+	BasicAuthUser string   `json:"basic_auth_user,omitempty"`
+	BasicAuthHash string   `json:"basic_auth_hash,omitempty"` // bcrypt hash
+	UpstreamPort  int      `json:"upstream_port,omitempty"`
+	Directives    string   `json:"directives,omitempty"`
 }
 
 type VhostResponse struct {
-	Applied bool   `json:"applied,omitempty"`
-	Deleted bool   `json:"deleted,omitempty"`
-	Domain  string `json:"domain,omitempty"`
+	Applied  bool     `json:"applied,omitempty"`
+	Verified bool     `json:"verified,omitempty"`
+	Deleted  bool     `json:"deleted,omitempty"`
+	Domain   string   `json:"domain,omitempty"`
+	Domains  []string `json:"domains,omitempty"`
 }
 
 // --- Proxy Operations ---

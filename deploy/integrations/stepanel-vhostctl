@@ -37,11 +37,14 @@ else
   echo 'Apache configuration directory was not found' >&2
   exit 1
 fi
+apache_external_config_roots=(/etc/apache2/sites-enabled /etc/httpd/conf.d)
 
 install -d -m 0755 -o root -g root "$config_root" "$proxy_root"
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for Apache configuration locking' >&2; exit 1; }
 exec 9>/run/lock/stepanel-apache.lock
-flock -x 9
+if [[ ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]]; then
+  flock -x 9
+fi
 
 apache_test() {
   apache_lifecycle_config_test
@@ -56,8 +59,13 @@ apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
 # shellcheck source=stepanel-apache-lifecycle.sh
 . "$apache_lifecycle_file"
 
+apache_batch_route_matches_site() {
+  local path=$1 public_root=$2
+  [[ -f $path && ! -L $path ]] && grep -Fxq "    DocumentRoot $public_root" "$path"
+}
+
 case "$action" in
-  apply|apply-auth|delete|suspend|resume)
+  apply|apply-batch|verify-batch|apply-auth|delete|suspend|resume)
     apache_lifecycle_active || {
       apache_lifecycle_diagnostics 'Apache was not active before the requested StePanel route operation; no service was started'
       exit 1
@@ -67,10 +75,49 @@ esac
 
 domain_in_use() {
   local domain=$1 own=$2 candidate
-  for candidate in "$config_root"/*.conf "$proxy_root"/*.conf /etc/apache2/sites-enabled/*.conf /etc/httpd/conf.d/*.conf; do
+  if [[ $action == apply-staged &&
+        ${STEPANEL_APACHE_BATCH_TXN:-} == "${route_batch_journal_transaction:-}" &&
+        ${STEPANEL_APACHE_BATCH_PREFLIGHTED:-} == "${route_batch_journal_transaction:-}" &&
+        -n ${route_batch_journal_transaction:-} ]]; then
+    return 1
+  fi
+  for candidate in "$config_root"/*.conf "$proxy_root"/*.conf "${apache_external_config_roots[@]}"/*.conf; do
     [[ -f $candidate && $candidate != "$own" ]] || continue
     awk -v expected="$domain" 'tolower($1) == "servername" && tolower($2) == expected { found=1 } END { exit !found }' "$candidate" && return 0
   done
+  return 1
+}
+
+# Parse all existing Apache and proxy configurations in one awk invocation.
+# Batch staging calls this before publication and again before activation so
+# children do not launch one awk process per candidate file and domain.
+apache_domain_index_build() {
+  local candidate output domain path
+  local -a candidates=()
+  declare -gA apache_domain_owner=()
+  for candidate in "$config_root"/*.conf "$proxy_root"/*.conf "${apache_external_config_roots[@]}"/*.conf; do
+    [[ -f $candidate ]] || continue
+    candidates+=("$candidate")
+  done
+  (( ${#candidates[@]} > 0 )) || return 0
+  output=$(awk 'tolower($1) == "servername" && NF >= 2 { print tolower($2) "\t" FILENAME }' "${candidates[@]}") || {
+    echo 'could not inspect Apache domain ownership inventory' >&2
+    return 1
+  }
+  while IFS=$'\t' read -r domain path; do
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && -n $path ]] || continue
+    if [[ -n ${apache_domain_owner[$domain]+x} && ${apache_domain_owner[$domain]} != "$path" ]]; then
+      apache_domain_owner[$domain]='multiple Apache configurations'
+    else
+      apache_domain_owner[$domain]=$path
+    fi
+  done <<< "$output"
+}
+
+apache_domain_batch_check() {
+  local domain=$1 expected_path=$2 owner=${apache_domain_owner[$1]:-}
+  [[ -z $owner || $owner == "$expected_path" ]] && return 0
+  echo "domain $domain already appears in Apache configuration $owner" >&2
   return 1
 }
 
@@ -79,9 +126,288 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 # shellcheck source=stepanel-site-location.sh
 . "$location_lib"
 
+route_batch_journal_file=/usr/local/lib/stepanel/route-batch-journal.sh
+if [[ ! -f $route_batch_journal_file ]]; then route_batch_journal_file="$(dirname -- "$0")/../lib/route-batch-journal.sh"; fi
+[[ -f $route_batch_journal_file && ! -L $route_batch_journal_file && $(stat -c '%u' -- "$route_batch_journal_file") == 0 && $(( 8#$(stat -c '%a' -- "$route_batch_journal_file") & 022 )) == 0 ]] || { echo 'trusted route batch journal library is missing or unsafe' >&2; exit 1; }
+# shellcheck source=../lib/route-batch-journal.sh
+. "$route_batch_journal_file"
+route_batch_journal_dir=/var/lib/ste-panel/route-batches
+
+apache_batch_routes_live() {
+  local site=$1 domain path revision
+  shift
+  local -a probe_args=()
+  stepanel_site_location "$site" || return 1
+  for domain in "$@"; do
+    path="$config_root/site-${site}-${domain//./_}.conf"
+    apache_batch_route_matches_site "$path" "$public_root" || return 1
+    revision=$(apache_lifecycle_read_revision "$path") || return 1
+    [[ $revision =~ ^[0-9a-f]{32}$ ]] || return 1
+    probe_args+=("$domain" "$revision")
+  done
+  apache_lifecycle_probe_batch "${probe_args[@]}"
+}
+
+apache_recover_pending_batch() {
+  local journal_status state domain transaction
+  local -a domains=() absent_probe_args=()
+  if route_batch_journal_read "$route_batch_journal_dir" apache; then
+    transaction=$route_batch_journal_transaction
+    domains=("${route_batch_journal_domains[@]}")
+  else
+    journal_status=$?
+    (( journal_status == 2 )) && return 0
+    echo 'Apache route batch journal is invalid; inspect it before starting Apache' >&2
+    return 1
+  fi
+  if route_batch_journal_routes_owned "$route_batch_journal_dir" apache "$config_root" .conf; then
+    # Preserve a complete transaction that may have been acknowledged by
+    # Apache before durable lifecycle persistence failed. During systemd
+    # startup, validation establishes that the full group is coherent before
+    # the service loads it; post-start reconciliation verifies all routes and
+    # finalizes the batch as one operation.
+    if ! apache_test; then
+      echo 'complete interrupted Apache route batch is invalid; removing the transaction before Apache starts' >&2
+      route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf || return 1
+      apache_test || {
+        echo 'the previous Apache configuration is also invalid; journal retained for operator recovery' >&2
+        return 1
+      }
+      route_batch_journal_clear "$route_batch_journal_dir" apache "$transaction" || return 1
+      return 0
+    fi
+    local snapshot state
+    snapshot=$(apache_lifecycle_snapshot) || { echo 'could not inspect Apache while recovering a route batch' >&2; return 1; }
+    state=$(apache_lifecycle_value "$snapshot" ActiveState)
+    if [[ $state == activating ]]; then
+      echo 'validated complete Apache route batch retained for post-start grouped verification'
+      return 0
+    fi
+    if [[ $state == active ]] && apache_batch_routes_live "$route_batch_journal_site" "${domains[@]}"; then
+      route_batch_journal_clear "$route_batch_journal_dir" apache "$transaction"
+      return $?
+    fi
+  fi
+  route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf || return 1
+  local snapshot
+  snapshot=$(apache_lifecycle_snapshot) || { echo 'could not inspect Apache while recovering an interrupted route batch' >&2; return 1; }
+  state=$(apache_lifecycle_value "$snapshot" ActiveState)
+  case $state in
+    active)
+      apache_test && apache_lifecycle_recover && STEPANEL_APACHE_BATCH_TXN="$transaction" apache_lifecycle_reload || {
+        apache_lifecycle_diagnostics 'interrupted route batch files were removed, but Apache could not reload the previous route set'
+        return 1
+      }
+      for domain in "${domains[@]}"; do
+        absent_probe_args+=("$domain" absent)
+      done
+      apache_lifecycle_probe_batch "${absent_probe_args[@]}" || {
+        apache_lifecycle_diagnostics 'interrupted Apache route batch remains active or unstable after grouped rollback'
+        return 1
+      }
+      ;;
+    inactive|failed|dead|activating) ;;
+    *) echo "Apache state $state is ambiguous during interrupted route batch recovery; journal retained" >&2; return 1 ;;
+  esac
+  route_batch_journal_clear "$route_batch_journal_dir" apache "$transaction"
+}
+
+if route_batch_journal_read "$route_batch_journal_dir" apache; then
+  if [[ $action == apply-staged && ${STEPANEL_APACHE_BATCH_TXN:-} == "$route_batch_journal_transaction" ]]; then
+    :
+  elif [[ $action != apply-batch && $action != verify-batch && $action != recover-batch ]]; then
+    echo 'an interrupted Apache route batch is pending; run grouped reconciliation before another route mutation' >&2
+    exit 1
+  fi
+else
+  journal_read_status=$?
+  (( journal_read_status == 2 )) || { echo 'Apache route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
+fi
+
 case "$action" in
-  apply|apply-auth)
-    [[ ( $action == "apply-auth" && $# -eq 5 ) || ( $action == "apply" && $# -eq 3 ) ]] || { echo 'invalid vhost arguments' >&2; exit 64; }
+  recover-batch)
+    (( $# == 1 )) || { echo 'usage: stepanel-vhostctl recover-batch' >&2; exit 64; }
+    apache_recover_pending_batch
+    exit $?
+    ;;
+  verify-batch)
+    (( $# == 2 )) || { echo 'usage: stepanel-vhostctl verify-batch SITE < domains.txt' >&2; exit 64; }
+    batch_site=$2
+    [[ $batch_site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+    declare -a verify_domains=()
+    declare -A verify_seen=()
+    while IFS= read -r batch_domain || [[ -n $batch_domain ]]; do
+      batch_domain=${batch_domain,,}
+      [[ $batch_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Apache route verification' >&2; exit 1; }
+      [[ -z ${verify_seen[$batch_domain]+x} ]] || { echo 'duplicate domain in Apache route verification' >&2; exit 1; }
+      verify_seen[$batch_domain]=1
+      verify_domains+=("$batch_domain")
+    done
+    (( ${#verify_domains[@]} >= 2 && ${#verify_domains[@]} <= 32 )) || { echo 'Apache route verification requires 2 to 32 domains' >&2; exit 1; }
+    if route_batch_journal_read "$route_batch_journal_dir" apache; then
+      journal_matches=1
+      [[ $route_batch_journal_site == "$batch_site" && ${#route_batch_journal_domains[@]} == "${#verify_domains[@]}" ]] || journal_matches=0
+      if (( journal_matches )); then
+        declare -A journal_domains=()
+        for batch_domain in "${route_batch_journal_domains[@]}"; do journal_domains[$batch_domain]=1; done
+        for batch_domain in "${verify_domains[@]}"; do [[ -n ${journal_domains[$batch_domain]+x} ]] || journal_matches=0; done
+      fi
+      (( journal_matches )) || { echo 'a different Apache route batch is pending reconciliation' >&2; exit 1; }
+      if apache_batch_routes_live "$batch_site" "${verify_domains[@]}"; then
+        route_batch_journal_clear "$route_batch_journal_dir" apache "$route_batch_journal_transaction" || exit 1
+        printf 'Verified all %s Apache routes already active.\n' "${#verify_domains[@]}"
+        exit 0
+      fi
+      apache_recover_pending_batch || exit 1
+      echo 'interrupted Apache route batch was rolled back; retry grouped activation' >&2
+      exit 1
+    else
+      journal_read_status=$?
+      (( journal_read_status == 2 )) || { echo 'Apache route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
+    fi
+    apache_batch_routes_live "$batch_site" "${verify_domains[@]}" || exit 1
+    printf 'Verified all %s Apache routes already active.\n' "${#verify_domains[@]}"
+    ;;
+  apply-batch)
+    (( $# == 2 )) || { echo 'usage: stepanel-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
+    route_batch_budget_begin 540 180 180 || { echo 'could not establish bounded Apache route batch phase budgets' >&2; exit 1; }
+    batch_site=$2
+    [[ $batch_site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+    [[ ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]] || { echo 'nested Apache route batches are not allowed' >&2; exit 1; }
+    declare -a batch_domains=() batch_paths=() batch_cleanup_paths=() batch_revisions=()
+    declare -A batch_seen=()
+    batch_failed=0
+    while IFS= read -r batch_domain || [[ -n $batch_domain ]]; do
+      batch_domain=${batch_domain,,}
+      [[ $batch_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Apache route batch' >&2; batch_failed=1; break; }
+      (( ${#batch_site} + ${#batch_domain} <= 220 )) || { echo 'site and domain combination is too long' >&2; batch_failed=1; break; }
+      [[ -z ${batch_seen[$batch_domain]+x} ]] || { echo 'duplicate domain in Apache route batch' >&2; batch_failed=1; break; }
+      batch_seen[$batch_domain]=1
+      batch_path="$config_root/site-${batch_site}-${batch_domain//./_}.conf"
+      [[ ! -e $batch_path && ! -L $batch_path ]] || { echo "Apache route batch refuses existing configuration $batch_path" >&2; batch_failed=1; break; }
+      batch_domains+=("$batch_domain")
+      batch_paths+=("$batch_path")
+    done
+    (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
+    if (( batch_failed == 0 )); then
+      if ! apache_domain_index_build; then
+        batch_failed=1
+      else
+        for batch_domain in "${batch_domains[@]}"; do
+          apache_domain_batch_check "$batch_domain" '' || { batch_failed=1; break; }
+        done
+      fi
+    fi
+    batch_activation_started=0
+    rollback_apache_batch() {
+      local path domain
+      local -a absent_probe_args=()
+      route_batch_budget_begin_recovery || {
+        batch_failed=1
+        return 1
+      }
+      # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
+      apache_lifecycle_operation_deadline=$route_batch_phase_deadline
+      if route_batch_journal_read "$route_batch_journal_dir" apache; then
+        route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf || batch_failed=1
+      else
+        local journal_status=$?
+        (( journal_status == 2 )) || batch_failed=1
+        for path in "${batch_cleanup_paths[@]}"; do
+          if [[ -e $path || -L $path ]]; then rm -f -- "$path" || { echo "could not remove staged Apache route $path" >&2; batch_failed=1; }; fi
+        done
+      fi
+      if (( batch_activation_started )); then
+        if ! apache_test || ! apache_lifecycle_recover || ! STEPANEL_APACHE_BATCH_TXN="$batch_transaction" apache_lifecycle_reload; then
+          apache_lifecycle_diagnostics 'Apache route batch rollback restored files but could not restore service availability'
+          batch_failed=1
+        else
+          for domain in "${batch_domains[@]}"; do
+            absent_probe_args+=("$domain" absent)
+          done
+          if ! apache_lifecycle_probe_batch "${absent_probe_args[@]}"; then
+            apache_lifecycle_diagnostics 'Apache route batch rollback did not verify the complete group absent in one bounded process-stability window'
+            batch_failed=1
+          fi
+        fi
+      fi
+      if (( batch_failed == 0 )) && [[ -n ${batch_transaction:-} ]]; then
+        route_batch_journal_clear "$route_batch_journal_dir" apache "$batch_transaction" || batch_failed=1
+      fi
+    }
+    if (( batch_failed )); then rollback_apache_batch; exit 1; fi
+    batch_transaction=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || { echo 'could not create Apache route batch identity' >&2; exit 1; }
+    route_batch_journal_begin "$route_batch_journal_dir" apache "$batch_transaction" "$batch_site" 0 0 1 1 "${batch_domains[@]}" || exit 1
+    batch_cleanup_paths=("${batch_paths[@]}")
+    for batch_index in "${!batch_domains[@]}"; do
+      if ! route_batch_budget_before_staging; then
+        echo 'Apache route batch exhausted its preparation window; removing staged routes before activation' >&2
+        rollback_apache_batch
+        exit 1
+      fi
+      batch_domain=${batch_domains[$batch_index]}
+      if ! STEPANEL_APACHE_BATCH_STAGE=1 STEPANEL_APACHE_BATCH_TXN="$batch_transaction" STEPANEL_APACHE_BATCH_PREFLIGHTED="$batch_transaction" "$0" apply-staged "$batch_site" "$batch_domain"; then
+        echo "could not stage Apache route $batch_domain; removing the incomplete batch" >&2
+        rollback_apache_batch
+        exit 1
+      fi
+      batch_revisions[$batch_index]=$(apache_lifecycle_read_revision "${batch_paths[$batch_index]}") || {
+        echo "could not read staged Apache route revision for $batch_domain" >&2
+        rollback_apache_batch
+        exit 1
+      }
+    done
+    if ! apache_domain_index_build; then
+      echo 'could not revalidate Apache domain ownership after staging; removing staged routes' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    for batch_index in "${!batch_domains[@]}"; do
+      if ! apache_domain_batch_check "${batch_domains[$batch_index]}" "${batch_paths[$batch_index]}"; then
+        echo 'Apache domain ownership changed during batch staging; removing staged routes' >&2
+        rollback_apache_batch
+        exit 1
+      fi
+    done
+    if ! apache_test; then
+      echo 'combined Apache route configuration failed validation; removing staged routes' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    if ! route_batch_budget_begin_activation; then
+      echo 'Apache route batch has insufficient time left to activate and preserve the full rollback window' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
+    apache_lifecycle_operation_deadline=$route_batch_phase_deadline
+    batch_activation_started=1
+    if ! STEPANEL_APACHE_BATCH_TXN="$batch_transaction" apache_lifecycle_reload; then
+      echo 'Apache did not complete the single route-batch graceful reload; rolling back the whole batch' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    batch_probe_args=()
+    for batch_index in "${!batch_domains[@]}"; do
+      batch_probe_args+=("${batch_domains[$batch_index]}" "${batch_revisions[$batch_index]}")
+    done
+    if ! apache_lifecycle_probe_batch "${batch_probe_args[@]}"; then
+      echo 'Apache did not verify every route in the batch; restoring the previous route set' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    if ! route_batch_budget_phase_has_time 1; then
+      echo 'Apache route batch verification exceeded its activation window; restoring the previous route set' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    route_batch_journal_clear "$route_batch_journal_dir" apache "$batch_transaction" || { echo 'Apache routes are active but the route-batch journal could not be cleared; reconciliation is required' >&2; exit 1; }
+    printf 'Applied %s Apache routes with one validated graceful reload.\n' "${#batch_domains[@]}"
+    ;;
+  apply|apply-auth|apply-staged)
+    [[ ( $action == "apply-auth" && $# -eq 5 ) || ( ( $action == "apply" || $action == "apply-staged" ) && $# -eq 3 ) ]] || { echo 'invalid vhost arguments' >&2; exit 64; }
+    if [[ $action == apply-staged && ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]]; then echo 'staged route application is restricted to an active batch helper' >&2; exit 1; fi
+    if [[ $action == apply-staged && ! ${STEPANEL_APACHE_BATCH_TXN:-} =~ ^[0-9a-f]{32}$ ]]; then echo 'staged route application lacks a valid batch transaction identity' >&2; exit 1; fi
     site=$2; domain=${3,,}
     auth_user=${4:-}; auth_hash=${5:-}
     bcrypt_pattern='^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
@@ -154,7 +480,9 @@ case "$action" in
     route_revision=$(apache_lifecycle_new_revision "$site" "$domain") || { echo 'could not create route revision marker' >&2; exit 1; }
     staged=$(mktemp "$config_root/.stepanel-site.XXXXXX")
     trap 'rm -f "$backup" "$staged" "$auth_backup" "$auth_staged"' EXIT
-    cat > "$staged" <<EOF
+    : > "$staged"
+    if [[ $action == apply-staged ]]; then printf '# StePanel Batch Transaction: %s\n' "$STEPANEL_APACHE_BATCH_TXN" > "$staged"; fi
+    cat >> "$staged" <<EOF
 <VirtualHost *:80>
     ServerName $domain
     DocumentRoot $public_root
@@ -199,6 +527,9 @@ EOF
       fi
       apache_lifecycle_diagnostics 'could not safely label the new Apache virtual host configuration'
       exit 1
+    fi
+    if [[ $action == apply-staged ]]; then
+      exit 0
     fi
     if ! apache_test; then
       apache_lifecycle_restore_file "$backup" "$path" "$existed" || { apache_lifecycle_diagnostics 'route rollback could not restore the prior configuration'; exit 1; }

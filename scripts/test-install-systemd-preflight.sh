@@ -2,6 +2,21 @@
 set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# The installer puts the selected web-server helper at the shared vhostctl
+# path. For Caddy, that path must point at the Caddy implementation before its
+# service startup hook runs grouped recovery.
+caddy_helper_line=$(grep -nF 'install -m 0755 "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" /usr/local/sbin/stepanel-vhostctl' \
+  "$ROOT_DIR/install.sh" | cut -d: -f1)
+caddy_recovery_line=$(grep -nF "'ExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch'" \
+  "$ROOT_DIR/install.sh" | cut -d: -f1)
+[[ $caddy_helper_line =~ ^[0-9]+$ && $caddy_recovery_line =~ ^[0-9]+$ && $caddy_helper_line -lt $caddy_recovery_line ]] || {
+  echo 'Caddy startup must run grouped recovery through the installed Caddy vhostctl helper' >&2
+  exit 1
+}
+grep -Fq 'caddy_recover_pending_batch' "$ROOT_DIR/deploy/integrations/stepanel-caddy-vhostctl" || {
+  echo 'the Caddy vhostctl helper does not provide pending route-batch recovery' >&2
+  exit 1
+}
 # Durable lock and audit identities read the boot ID from procfs. Keep the
 # systemd sandbox's kernel-tunable protection and explicitly expose only that
 # file, read-only, to each service that needs it.
@@ -93,7 +108,7 @@ restart_uid=$(id -u)
 restart_gid=$(id -g)
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
 restart_policy="$restart_policy_root/httpd.service.d/stepanel-restart.conf"
-[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
 [[ $(stat -c '%a' -- "$restart_policy") == 644 ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == unchanged ]]
 chmod 0700 "$restart_policy_root/httpd.service.d"
@@ -109,7 +124,7 @@ mkdir -p "$restart_policy_root/httpd.service.d"
 printf '%s\n' '# Managed by StePanel: recover from a clean Apache exit after reload.' \
   '[Service]' 'Restart=on-success' 'RestartSec=1s' >"$restart_policy"
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
-[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid") == changed ]]
 
 printf '%s\n' 'operator override' > "$restart_policy"

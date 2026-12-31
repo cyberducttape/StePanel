@@ -49,16 +49,55 @@ func TestRequestTimeoutCoversPanelTimeoutClasses(t *testing.T) {
 		{"python apply", &Request{RequestType: "app", App: &AppRequest{Action: "python-apply"}}, 15 * time.Minute},
 		{"node tool", &Request{RequestType: "app", App: &AppRequest{Action: "node-tool"}}, 15 * time.Minute},
 		{"worker restart typed", &Request{RequestType: "worker", Worker: &WorkerRequest{Action: "restart"}}, 60 * time.Second},
-		// Route changes reload or restart the web server (installed-host
-		// smoke: a Caddy restart plus view unmount outlasted 30 seconds).
-		{"proxy apply", &Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, 60 * time.Second},
-		{"vhost delete", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "delete"}}, 60 * time.Second},
+		// Route mutations may need one bounded systemd service timeout for
+		// activation and another for rollback, with route verification in both.
+		{"proxy apply", &Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, 6 * time.Minute},
+		{"vhost apply", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply"}}, 6 * time.Minute},
+		{"vhost delete", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "delete"}}, 6 * time.Minute},
+		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 10 * time.Minute},
+		{"vhost verify batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "verify-batch"}}, 6 * time.Minute},
 		{"file listing", &Request{RequestType: "files", Files: &FilesRequest{Action: "list"}}, 10 * time.Second},
 		{"file download", &Request{RequestType: "files", Files: &FilesRequest{Action: "download"}}, 12 * time.Hour},
 	}
 	for _, tc := range cases {
 		if got := RequestTimeout(tc.req); got != tc.want {
 			t.Errorf("%s timeout = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRouteBatchHelperBudgetFitsBrokerDeadline(t *testing.T) {
+	budgetPattern := regexp.MustCompile(`(?m)^\s+route_batch_budget_begin ([0-9]+) ([0-9]+) ([0-9]+) `)
+	brokerDeadline := RequestTimeout(&Request{
+		RequestType: "vhost",
+		Vhost:       &VhostRequest{Action: "apply-batch"},
+	})
+	for _, helper := range []string{
+		"../../deploy/integrations/stepanel-vhostctl",
+		"../../deploy/integrations/stepanel-caddy-vhostctl",
+	} {
+		source, err := os.ReadFile(helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := budgetPattern.FindSubmatch(source)
+		if match == nil {
+			t.Fatalf("%s does not declare a route batch budget", helper)
+		}
+		values := make([]time.Duration, 3)
+		for i := range values {
+			value, err := time.ParseDuration(string(match[i+1]) + "s")
+			if err != nil {
+				t.Fatalf("parse %s budget field %d: %v", helper, i, err)
+			}
+			values[i] = value
+		}
+		total, activation, recovery := values[0], values[1], values[2]
+		if activation+recovery > total {
+			t.Errorf("%s helper budget %s cannot contain activation %s and recovery %s", helper, total, activation, recovery)
+		}
+		if brokerDeadline < total+time.Minute {
+			t.Errorf("broker deadline %s leaves less than one minute beyond %s helper budget in %s", brokerDeadline, total, helper)
 		}
 	}
 }

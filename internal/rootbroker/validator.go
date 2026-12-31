@@ -914,6 +914,26 @@ func (v *Validator) validateVhostRequest(req *VhostRequest) error {
 		}
 		return v.validateRouteOwner(req.Site, req.Domain, req.Name, SiteRouteName(req.WebServer, req.Site, req.Domain))
 	}
+	if req.Action == "apply-batch" || req.Action == "verify-batch" {
+		if err := v.ValidateSiteName(req.Site); err != nil {
+			return err
+		}
+		if req.Domain != "" || len(req.Domains) < 2 || len(req.Domains) > 32 || req.Name != "" || req.Directives != "" || req.BasicAuthUser != "" || req.BasicAuthHash != "" {
+			return errors.New("invalid bounded vhost batch")
+		}
+		seen := make(map[string]struct{}, len(req.Domains))
+		for _, domain := range req.Domains {
+			if err := v.ValidateDomain(domain); err != nil {
+				return err
+			}
+			domain = strings.ToLower(domain)
+			if _, duplicate := seen[domain]; duplicate {
+				return errors.New("duplicate domain in vhost batch")
+			}
+			seen[domain] = struct{}{}
+		}
+		return nil
+	}
 	if req.Action == "import-htaccess" {
 		if err := v.ValidateSiteName(req.Site); err != nil {
 			return err

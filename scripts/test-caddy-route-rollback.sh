@@ -1,18 +1,172 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034 # fixture globals are read by sourced Caddy helper functions
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+# rollback_caddy_batch now consults the same durable journal used by the
+# production helper. Keep its state isolated from the host and other tests.
+# shellcheck disable=SC1091
+source "$root/deploy/lib/route-batch-journal.sh"
+route_batch_journal_dir="$work/journals"
+mkdir -p "$route_batch_journal_dir"
+# Production journals are root-owned. The extracted shell contract test uses
+# a private user-owned journal, so adapt only the expected owner argument.
+eval "$(declare -f route_batch_journal_read | sed '1s/route_batch_journal_read/route_batch_journal_read_original/')"
+eval "$(declare -f route_batch_journal_clear | sed '1s/route_batch_journal_clear/route_batch_journal_clear_original/')"
+eval "$(declare -f route_batch_journal_routes_owned | sed '1s/route_batch_journal_routes_owned/route_batch_journal_routes_owned_original/')"
+eval "$(declare -f route_batch_journal_remove_routes | sed '1s/route_batch_journal_remove_routes/route_batch_journal_remove_routes_original/')"
+route_batch_journal_read() { route_batch_journal_read_original "$1" "$2" "${3:-$(id -u)}"; }
+route_batch_journal_clear() { route_batch_journal_clear_original "$1" "$2" "$3" "${4:-$(id -u)}"; }
+route_batch_journal_routes_owned() { route_batch_journal_routes_owned_original "$1" "$2" "$3" "$4" "${5:-$(id -u)}"; }
+route_batch_journal_remove_routes() { route_batch_journal_remove_routes_original "$1" "$2" "$3" "$4" "${5:-$(id -u)}"; }
 sed -n '/^restore_caddy_route_after_failed_apply() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/restore.sh"
 sed -n '/^restore_caddy_route_after_failed_delete() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^stage_caddy_route_delete_snapshot() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_response_route_domain() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^verify_caddy_batch_routes() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_batch_routes_absent() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_site_has_route() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^rollback_caddy_batch() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_cleanup_interrupted_batch_view() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_recover_pending_batch() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^index_caddy_batch_routes() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_batch_route_matches_site() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_site_tree_scan_required() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_site_tree_symlink() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
+pass() { printf 'ok: %s\n' "$1"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+route_domain=$(caddy_response_route_domain $'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: expected.example\r\n\r\n') || {
+  echo 'single Caddy route marker was rejected' >&2
+  exit 1
+}
+[[ $route_domain == expected.example ]] || { echo 'Caddy route marker was parsed incorrectly' >&2; exit 1; }
+if caddy_response_route_domain $'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: expected.example\r\nX-StePanel-Route-Domain: attacker.example\r\n\r\n' >/dev/null; then
+  echo 'duplicate Caddy route markers must be rejected' >&2
+  exit 1
+fi
+if caddy_response_route_domain $'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n' >/dev/null; then
+  echo 'missing Caddy route marker must be rejected' >&2
+  exit 1
+fi
+grep -Fq 'header >X-StePanel-Route-Domain' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" || {
+    echo 'Caddy route marker must be deferred until after upstream response headers' >&2
+    exit 1
+  }
+printf 'ok: Caddy route verification rejects spoofable and ambiguous markers\n'
+
+mkdir -p "$work/bin"
+cat > "$work/bin/curl" <<'CURL_STUB'
+#!/usr/bin/env bash
+set -eu
+url=${!#}
+domain=${url#http://}
+domain=${domain%%/*}
+sleep 0.3
+if [[ ${FAIL_ROUTE:-} == "$domain" ]]; then
+  echo 'simulated route probe failure' >&2
+  exit 22
+fi
+if [[ ${CADDY_ABSENT:-0} == 1 ]]; then
+  printf 'HTTP/1.1 404 Not Found\r\n\r\n\nSTEPANEL_STATUS=404'
+  exit 0
+fi
+printf 'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: %s\r\n\r\n\nSTEPANEL_STATUS=200' "$domain"
+CURL_STUB
+chmod 0755 "$work/bin/curl"
+batch_domains=()
+for (( i=0; i<32; i++ )); do batch_domains+=("route-$i.example"); done
+start_ns=$(date +%s%N)
+PATH="$work/bin:$PATH" verify_caddy_batch_routes "$work" "${batch_domains[@]}" || fail 'bounded Caddy route verification rejected valid routes'
+elapsed_ns=$(( $(date +%s%N) - start_ns ))
+(( elapsed_ns < 6000000000 )) || { echo "FAIL: 32 route checks were not bounded in parallel (${elapsed_ns}ns)" >&2; exit 1; }
+printf 'ok: 32 Caddy route checks complete in bounded parallel waves\n'
+if PATH="$work/bin:$PATH" FAIL_ROUTE=route-3.example verify_caddy_batch_routes "$work" "${batch_domains[@]}"; then
+  echo 'FAIL: Caddy route verification hid a failed route probe' >&2
+  exit 1
+fi
+printf 'ok: failed Caddy route probes remain visible to batch rollback\n'
+
+route_file="$work/site-demo-expected_example_test.caddy"
+printf '# Managed by StePanel. Manual changes will be replaced.\nexpected.example.test {\n\troot * /var/www/.stepanel-caddy-views/demo/public_html\n\theader >X-StePanel-Route-Domain "expected.example.test"\n}\n' > "$route_file"
+caddy_batch_route_matches_site "$route_file" expected.example.test /var/www/.stepanel-caddy-views/demo/public_html || fail 'Caddy route identity and site root were not accepted'
+if caddy_batch_route_matches_site "$route_file" expected.example.test /var/www/.stepanel-caddy-views/other/public_html; then fail 'Caddy route with another site root was accepted'; fi
+if caddy_batch_route_matches_site "$route_file" other.example.test /var/www/.stepanel-caddy-views/demo/public_html; then fail 'Caddy route with another domain identity was accepted'; fi
+ln -s "$route_file" "$work/unsafe-route.caddy"
+if caddy_batch_route_matches_site "$work/unsafe-route.caddy" expected.example.test /var/www/.stepanel-caddy-views/demo/public_html; then fail 'symlinked Caddy route configuration was accepted'; fi
+printf 'ok: Caddy recovery validates route domain, site root, and regular-file identity\n'
+
+route_batch_journal_transaction=0123456789abcdef0123456789abcdef
+STEPANEL_CADDY_BATCH_PREFLIGHTED=$route_batch_journal_transaction
+if caddy_site_tree_scan_required; then
+  fail 'transaction-matched batch child repeated the parent site-tree scan'
+fi
+STEPANEL_CADDY_BATCH_PREFLIGHTED=ffffffffffffffffffffffffffffffff
+caddy_site_tree_scan_required || fail 'a different batch transaction skipped its site-tree scan'
+unset STEPANEL_CADDY_BATCH_PREFLIGHTED route_batch_journal_transaction
+batch_preflight_line=$(grep -n 'batch_symlink=$(caddy_site_tree_symlink "\$public_root")' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+batch_journal_line=$(grep -n 'route_batch_journal_begin .* caddy "\$batch_transaction"' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+batch_child_line=$(grep -n 'STEPANEL_CADDY_BATCH_PREFLIGHTED="\$batch_transaction"' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+[[ $batch_preflight_line =~ ^[0-9]+$ && $batch_journal_line =~ ^[0-9]+$ && $batch_child_line =~ ^[0-9]+$ && $batch_preflight_line -lt $batch_journal_line && $batch_journal_line -lt $batch_child_line ]] || {
+  fail 'Caddy batch must scan once before journaling and pass the exact identity to each staged child'
+}
+printf 'ok: only a transaction-matched Caddy batch child skips the repeated site-tree scan\n'
+
+root="$work/caddy-route-index"
+mkdir -p "$root"
+declare -A batch_existing_domains=()
+for (( index=0; index<100; index++ )); do
+  domain=$(printf 'existing-%03d.example.test' "$index")
+  printf '%s {\n}\n' "$domain" > "$root/site-demo-${domain//./_}.caddy"
+done
+awk_calls=0
+awk_count_file="$work/awk-count"
+real_awk=$(command -v awk)
+mkdir -p "$work/awk-bin"
+cat > "$work/awk-bin/awk" <<AWK_STUB
+#!/usr/bin/env bash
+printf 'parse\n' >> '$awk_count_file'
+exec '$real_awk' "\$@"
+AWK_STUB
+chmod 0755 "$work/awk-bin/awk"
+PATH="$work/awk-bin:$PATH" index_caddy_batch_routes || fail 'valid existing Caddy routes were rejected by the batch index'
+awk_calls=$(wc -l < "$awk_count_file")
+[[ ${#batch_existing_domains[@]} == 100 && $awk_calls == 100 ]] || fail "existing Caddy routes were rescanned: indexed=${#batch_existing_domains[@]} awk_calls=$awk_calls"
+[[ ${batch_existing_domains[existing-099.example.test]} == "$root/site-demo-existing-099_example_test.caddy" ]] || fail 'Caddy batch index mapped a domain to the wrong route'
+printf 'ok: Caddy batch indexes 100 existing routes with one parse per file\n'
+
+root="$work/caddy-route-index-duplicate"
+mkdir -p "$root"
+printf 'same.example.test {\n}\n' > "$root/site-demo-same_example_test.caddy"
+printf 'same.example.test {\n}\n' > "$root/site-other-same_example_test.caddy"
+if index_caddy_batch_routes; then fail 'duplicate existing Caddy domains were accepted'; fi
+printf 'ok: Caddy batch rejects ambiguous duplicate domain ownership\n'
+
+root="$work/caddy-route-index-malformed"
+mkdir -p "$root"
+printf 'not a site block\n' > "$root/site-demo-malformed.caddy"
+if index_caddy_batch_routes; then fail 'malformed existing Caddy route was accepted'; fi
+printf 'ok: Caddy batch rejects malformed existing route configuration\n'
 
 events=()
 validation_fails=0
@@ -28,12 +182,17 @@ view_removed=0
 caddy() {
   [[ $1 == validate && $2 == --config && $3 == /etc/caddy/Caddyfile ]] || return 97
   events+=(validate)
-  (( validation_fails == 0 ))
+  if (( validation_fails > 0 )); then
+    validation_fails=$((validation_fails - 1))
+    return 1
+  fi
+  return 0
 }
 activate_caddy() {
   events+=(reload)
   (( reload_fails == 0 ))
 }
+validate_and_activate_caddy() { activate_caddy; }
 remove_view() {
   events+=(remove-view)
   (( remove_fails == 0 )) || return 1
@@ -64,8 +223,6 @@ cp() {
   command cp "$@" || return 1
   events+=(copy-route)
 }
-pass() { printf 'ok: %s\n' "$1"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
 reset_case() {
   events=()
   validation_fails=0
@@ -90,6 +247,127 @@ restore_caddy_route_after_failed_apply existing "$route" "$backup" 1 1 || fail '
 [[ $(cat "$route") == 'previous route' ]] || fail 'existing route snapshot was not restored'
 [[ ${events[*]} == 'move-route validate reload' && $view_removed == 0 ]] || fail "existing route rollback order or view preservation was wrong: ${events[*]}"
 pass 'existing route is restored before Caddy reload and keeps its view'
+
+reset_case
+root="$work/batch-new-view"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy" "$root/site-site-a-two_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+batch_view_was_mounted=0
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'new view was not cleaned after pre-activation batch failure'
+[[ ! -e ${batch_paths[0]} && $view_removed == 1 && ${events[*]} == remove-view ]] || fail "new view cleanup after staging failure was unsafe: ${events[*]}"
+pass 'failed first batch removes only staged routes, then removes its unused new view'
+
+reset_case
+root="$work/batch-existing-view"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=1
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+batch_view_was_mounted=1
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'existing view batch rollback failed'
+[[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${#events[@]} == 0 ]] || fail "rollback removed an existing site view: ${events[*]}"
+pass 'failed batch preserves a view that existed before staging'
+
+reset_case
+root="$work/batch-final-route-failure"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy" "$root/site-site-a-two_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+printf 'final staged route\n' > "${batch_paths[1]}"
+batch_view_was_mounted=0
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'final route staging failure rollback failed'
+[[ ! -e ${batch_paths[0]} && ! -e ${batch_paths[1]} && $view_removed == 1 ]] || fail 'final route staging failure left a route or unused view behind'
+pass 'failed final batch member removes all staged routes and the unused new view'
+
+reset_case
+root="$work/batch-preserve-view"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+printf 'surviving site route\n' > "$root/site-site-a-existing_example.test.caddy"
+batch_view_was_mounted=0
+batch_activation_started=1
+batch_failed=0
+CADDY_ABSENT=1 PATH="$work/bin:$PATH" rollback_caddy_batch || fail 'rollback with a surviving site route failed'
+[[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${events[*]} == reload ]] || fail "surviving route lost its site view: ${events[*]}"
+pass 'failed batch preserves its new view when another route still uses it'
+
+reset_case
+root="$work/batch-reload-failure"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+batch_view_was_mounted=0
+batch_activation_started=1
+batch_failed=0
+reload_fails=1
+if rollback_caddy_batch; then fail 'failed rollback activation was reported as success'; fi
+[[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${events[*]} == reload ]] || fail "view was removed despite uncertain live Caddy config: ${events[*]}"
+pass 'failed batch reload preserves its view while live route state is uncertain'
+
+reset_case
+root="$work/batch-expired-recovery"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'route must remain for reconciliation\n' > "${batch_paths[0]}"
+batch_view_was_mounted=0
+batch_activation_started=1
+batch_failed=0
+transaction=abcdef0123456789abcdef0123456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" "$batch_site" "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test || fail 'could not persist expired rollback journal fixture'
+events=()
+route_batch_budget_begin 540 180 180 || fail 'could not initialize expired rollback budget fixture'
+SECONDS=$((SECONDS + 540))
+if rollback_caddy_batch; then fail 'expired Caddy recovery budget was reported as successful'; fi
+[[ -f ${batch_paths[0]} && -f $route_batch_journal_dir/caddy.pending && $batch_failed == 1 && ${#events[@]} == 0 ]] || fail "expired recovery budget changed state (route=$( [[ -f ${batch_paths[0]} ]] && echo present || echo missing ), journal=$( [[ -f $route_batch_journal_dir/caddy.pending ]] && echo present || echo missing ), failed=$batch_failed, events=${events[*]})"
+pass 'expired Caddy recovery budget retains route files and journal for reconciliation'
+route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction" "$(id -u)" || fail 'could not clean up expired rollback journal fixture'
+SECONDS=0
+
+reset_case
+root="$work/batch-preflight-failure"
+mkdir -p "$root"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=()
+batch_cleanup_paths=()
+batch_view_was_mounted=0
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'empty preflight rollback unexpectedly failed'
+[[ $view_removed == 0 && ${#events[@]} == 0 ]] || fail "preflight failure tried to remove an untouched view: ${events[*]}"
+pass 'preflight failure does not mutate an untouched site view'
 
 reset_case
 site_root="$work/existing-route-unmounted-view"
@@ -223,5 +501,58 @@ cp_fails=1
 if stage_caddy_route_delete_snapshot "$route" "$backup" "$site_root"; then fail 'snapshot copy failure was reported as success'; fi
 [[ ! -e $backup && $(cat "$route") == 'previous route' && ${events[*]} == '' ]] || fail 'route changed after snapshot copy failure'
 pass 'snapshot copy failure leaves the route unchanged'
+
+reset_case
+root="$work/recover-caddy-batch"
+mkdir -p "$root"
+service=caddy
+view_root="$root/views"
+mkdir -p "$view_root"
+view_path() { printf '%s/%s\n' "$view_root" "$1"; }
+systemd_state=activating
+systemctl() {
+  [[ $1 == show && $2 == caddy && $3 == --property=ActiveState && $4 == --value && $5 == --no-pager ]] || return 97
+  printf '%s\n' "$systemd_state"
+}
+transaction=abcdef0123456789abcdef0123456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
+mkdir -p "$view_root/site-a"
+for domain in one.example.test two.example.test; do
+  printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
+done
+caddy_recover_pending_batch || fail 'complete staged batch could not pass startup recovery'
+[[ -f $route_batch_journal_dir/caddy.pending && -f $root/site-site-a-one_example_test.caddy && -f $root/site-site-a-two_example_test.caddy ]] || fail 'startup recovery discarded a complete batch before grouped verification'
+pass 'validated complete Caddy batch remains journaled through service startup for grouped verification'
+
+rm -f -- "$root/site-site-a-two_example_test.caddy"
+systemd_state=inactive
+caddy_recover_pending_batch || fail 'partial Caddy batch cleanup failed'
+[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending && $view_removed == 1 ]] || fail 'partial Caddy batch remnants, journal, or unused new view survived verified cleanup'
+pass 'partial Caddy batch and its newly created unused view are removed before startup'
+
+transaction=0123abcdef4567890123abcdef456789
+reset_case
+mkdir -p "$view_root/site-a"
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" 1 1 one.example.test two.example.test
+for domain in one.example.test two.example.test; do
+  printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
+done
+systemd_state=inactive
+caddy_recover_pending_batch || fail 'recovery with an existing site view failed'
+[[ $view_removed == 0 && -d $view_root/site-a ]] || fail 'a site view that predated the batch was removed'
+pass 'interrupted batch preserves a pre-existing site view'
+
+reset_case
+mkdir -p "$view_root/site-a"
+transaction=0123abcdef4567890123abcdef456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
+for domain in one.example.test two.example.test; do
+  printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
+done
+systemd_state=activating
+validation_fails=1
+caddy_recover_pending_batch || fail 'invalid complete Caddy batch prevented restoration of a valid prior configuration'
+[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $root/site-site-a-two_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending && $view_removed == 1 ]] || fail 'invalid batch or its unused new view was not removed before service startup'
+pass 'invalid complete Caddy batch and its unused new view are rolled back before service startup'
 
 echo 'PASS: Caddy route rollback preserves live views until the previous route is validated and reloaded'

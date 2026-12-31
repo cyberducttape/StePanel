@@ -797,6 +797,30 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 		_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS api_tokens_oauth_grant_idx ON api_tokens(oauth_grant_id) WHERE oauth_grant_id <> ''`)
 		return err
 	}),
+	migration.NewMigrationWithCheck(54, "retain grouped route recovery identity", func(tx *sql.Tx) (bool, error) {
+		batchID, err := controlPlaneColumnExists(tx, "desired_routes", "batch_id")
+		if err != nil || !batchID {
+			return false, err
+		}
+		return controlPlaneColumnExists(tx, "desired_routes", "batch_size")
+	}, func(tx *sql.Tx) error {
+		for _, column := range []struct{ name, definition string }{
+			{"batch_id", `TEXT NOT NULL DEFAULT ''`},
+			{"batch_size", `INTEGER NOT NULL DEFAULT 0`},
+		} {
+			exists, err := controlPlaneColumnExists(tx, "desired_routes", column.name)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+			if _, err := tx.Exec(`ALTER TABLE desired_routes ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
+				return err
+			}
+		}
+		return nil
+	}),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

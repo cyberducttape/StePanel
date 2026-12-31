@@ -5,6 +5,15 @@ root=/etc/caddy/stepanel.d
 service=caddy
 install -d -m 0755 -o root -g root "$root"
 exec 9>/run/lock/stepanel-caddy.lock; flock -x 9
+action=${1:-}
+if [[ $action == apply || $action == delete ]]; then
+  route_batch_journal_file=/usr/local/lib/stepanel/route-batch-journal.sh
+  if [[ ! -f $route_batch_journal_file ]]; then route_batch_journal_file="$(dirname -- "${BASH_SOURCE[0]}")/../lib/route-batch-journal.sh"; fi
+  [[ -f $route_batch_journal_file && ! -L $route_batch_journal_file && $(stat -c '%u' -- "$route_batch_journal_file") == 0 && $(( 8#$(stat -c '%a' -- "$route_batch_journal_file") & 022 )) == 0 ]] || { echo 'trusted Caddy route-batch journal library is missing or unsafe' >&2; exit 1; }
+  # shellcheck source=../lib/route-batch-journal.sh
+  . "$route_batch_journal_file"
+  route_batch_journal_guard_action /var/lib/ste-panel/route-batches caddy "$action" || exit 1
+fi
 valid_backend() {
   local backend=$1 host port first second third fourth
   port=${backend##*:}
@@ -18,7 +27,7 @@ valid_backend() {
   (( first <= 255 && second <= 255 && third <= 255 && fourth <= 255 )) || return 1
   (( first == 10 || first == 127 || first == 192 && second == 168 || first == 172 && second >= 16 && second <= 31 ))
 }
-case "${1:-}" in
+case "$action" in
 cache-clear)
   (( $# == 1 )) || { echo 'usage: stepanel-caddy-proxyctl cache-clear' >&2; exit 64; }
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to clear the Caddy response cache' >&2; exit 1; }

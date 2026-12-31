@@ -1548,6 +1548,7 @@ install_preflight_appctl_task_inventory \
   /usr/local/sbin/stepanel-appctl \
   "$ROOT_DIR/deploy/integrations/stepanel-appctl"
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-apache-lifecycle.sh" /usr/local/lib/stepanel/apache-lifecycle.sh
+install -m 0644 -o root -g root "$ROOT_DIR/deploy/lib/route-batch-journal.sh" /usr/local/lib/stepanel/route-batch-journal.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/lib/caddy-legacy-permissions.sh" /usr/local/lib/stepanel/caddy-legacy-permissions.sh
 install -m 0644 -o root -g root "$ROOT_DIR/deploy/integrations/stepanel-quota-state.sh" /usr/local/lib/stepanel/quota-state.sh
 # The tenant egress policy that app and task units include (stepanel-appctl).
@@ -1655,6 +1656,7 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
       fi
       printf 'ExecStartPre=+%s -RF /run/caddy\n' "$(command -v restorecon)"
     fi
+    printf '%s\n' 'ExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch'
   } > /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chmod 0644 /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chown root:root /etc/systemd/system/caddy.service.d/stepanel-admin.conf

@@ -697,6 +697,8 @@ def new_route_provision_metrics():
         "attempted": 0,
         "completed": 0,
         "failed": 0,
+        "activation_batches_attempted": 0,
+        "activation_batches_completed": 0,
         "elapsed_s": 0.0,
         "preview_elapsed_s": 0.0,
         "apply_elapsed_s": 0.0,
@@ -704,6 +706,7 @@ def new_route_provision_metrics():
         "apply_failed": 0,
         "_preview_samples_s": [],
         "_apply_samples_s": [],
+        "_apply_batch_samples_s": [],
     }
 
 
@@ -735,6 +738,8 @@ def add_route(panel, name, domain, metrics=None):
             metrics["attempted"] += 1
             metrics["completed"] += int(succeeded)
             metrics["failed"] += int(not succeeded)
+            metrics["activation_batches_attempted"] += 1
+            metrics["activation_batches_completed"] += int(succeeded)
             metrics["elapsed_s"] += time.monotonic() - started
             metrics["preview_elapsed_s"] += preview_elapsed
             metrics["apply_elapsed_s"] += apply_elapsed
@@ -742,6 +747,53 @@ def add_route(panel, name, domain, metrics=None):
             metrics["_apply_samples_s"].append(apply_elapsed)
             if not succeeded:
                 metrics[f"{phase}_failed"] += 1
+
+
+def add_route_batch(panel, name, domains, metrics=None):
+    """Preview and atomically publish 2–32 new domains for one site."""
+    domains = list(domains)
+    if not 2 <= len(domains) <= 32 or len({domain.lower() for domain in domains}) != len(domains):
+        raise SystemExit(f"route batch {name}: expected 2–32 distinct domains")
+    started = time.monotonic()
+    preview_elapsed = 0.0
+    apply_elapsed = 0.0
+    phase = "preview"
+    succeeded = False
+    try:
+        phase_started = time.monotonic()
+        try:
+            status, preview = panel.call(
+                "POST", "/api/sites/deploy", {"site": name, "domains": domains})
+        finally:
+            preview_elapsed = time.monotonic() - phase_started
+        if status != 200:
+            raise SystemExit(f"route batch preview {name}: HTTP {status} {preview!r}")
+        phase = "apply"
+        phase_started = time.monotonic()
+        try:
+            status, applied = panel.call(
+                "POST", "/api/sites/deploy",
+                {"site": name, "domains": domains,
+                 "preview_token": preview["preview_token"]})
+        finally:
+            apply_elapsed = time.monotonic() - phase_started
+        if status != 202:
+            raise SystemExit(f"route batch apply {name}: HTTP {status} {applied!r}")
+        succeeded = True
+    finally:
+        if metrics is not None:
+            metrics["attempted"] += len(domains)
+            metrics["completed"] += len(domains) if succeeded else 0
+            metrics["failed"] += 0 if succeeded else len(domains)
+            metrics["activation_batches_attempted"] += 1
+            metrics["activation_batches_completed"] += int(succeeded)
+            metrics["elapsed_s"] += time.monotonic() - started
+            metrics["preview_elapsed_s"] += preview_elapsed
+            metrics["apply_elapsed_s"] += apply_elapsed
+            metrics["_preview_samples_s"].append(preview_elapsed)
+            metrics["_apply_batch_samples_s"].append(apply_elapsed)
+            if not succeeded:
+                metrics[f"{phase}_failed"] += len(domains)
 
 
 def create_site(panel, name, domain, route_metrics=None):
@@ -1316,13 +1368,18 @@ def main():
         heavy.append(name)
     site_names = [f"cap-{index:03d}" for index in range(SITES)]
     aliases = alias_domains(site_names, DOMAINS)
-    for count, (name, domain) in enumerate(aliases, 1):
-        add_route(panel, name, domain, route_metrics)
-        domains.append(domain)
+    aliases_by_site = {}
+    for name, domain in aliases:
+        aliases_by_site.setdefault(name, []).append(domain)
+    alias_count = 0
+    for name, site_domains in aliases_by_site.items():
+        add_route_batch(panel, name, site_domains, route_metrics)
+        domains.extend(site_domains)
+        alias_count += len(site_domains)
         if caddy_identity_before_scale is not None and caddy_service_identity() != caddy_identity_before_scale:
-            raise SystemExit(f"Caddy restarted while adding unrelated alias route {domain}")
-        if count % 100 == 0:
-            log(f"added {count}/{len(aliases)} alias domains")
+            raise SystemExit(f"Caddy restarted while adding alias route batch for {name}")
+        if alias_count % 100 == 0 or alias_count == len(aliases):
+            log(f"added {alias_count}/{len(aliases)} alias domains in {route_metrics['activation_batches_completed']} combined activations")
     continuity_stop.set()
     continuity_thread.join(timeout=17)
     if continuity_thread.is_alive():
@@ -1820,7 +1877,8 @@ def main():
             "routes_per_second": round(route_metrics["completed"] / route_elapsed, 2) if route_elapsed > 0 else None,
             "phase_latency_s": {
                 "preview": summarize_seconds(route_metrics["_preview_samples_s"]),
-                "apply": summarize_seconds(route_metrics["_apply_samples_s"]),
+                "apply_single": summarize_seconds(route_metrics["_apply_samples_s"]),
+                "apply_batch": summarize_seconds(route_metrics["_apply_batch_samples_s"]),
             },
             "continuity_probe": {
                 "domain": domains[0],
@@ -1958,6 +2016,7 @@ def main():
         f"Route provisioning: {route_metrics['completed']}/{route_metrics['attempted']} routes "
         f"in {route_elapsed}s ({report['route_provisioning']['routes_per_second']} routes/s; "
         f"preview {preview_elapsed}s, apply {apply_elapsed}s; "
+        f"activations={route_metrics['activation_batches_completed']}/{route_metrics['activation_batches_attempted']}; "
         f"phase failures preview={route_metrics['preview_failed']} "
         f"apply={route_metrics['apply_failed']}).\n"
     )

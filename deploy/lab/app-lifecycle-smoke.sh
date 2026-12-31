@@ -361,7 +361,20 @@ except OSError:
   # service rebuilds them, including the stopped application's port.
   nft delete table inet stepanel_app_ports
   systemctl restart stepanel-app-ports.service
-  nft list table inet stepanel_app_ports | grep -q "tcp dport $port reject" || { echo "the boot service did not protect stopped port $port" >&2; exit 1; }
+  if ! nft list table inet stepanel_app_ports | grep -q "tcp dport $port reject"; then
+    echo "the boot service did not protect stopped port $port" >&2
+    echo 'Application port routing service state:' >&2
+    systemctl status stepanel-app-ports.service --no-pager >&2 || true
+    journalctl -u stepanel-app-ports.service --no-pager -n 100 >&2 || true
+    echo "Application unit $unit:" >&2
+    systemctl show "$unit" --property=LoadState --property=ActiveState --property=FragmentPath --property=Description --no-pager >&2 || true
+    sed -n '/^Description=/p;/^Environment=PORT=/p' "/etc/systemd/system/$unit" >&2 || true
+    echo "Application manifest $manifest:" >&2
+    cat "$manifest" >&2 2>/dev/null || true
+    echo 'Current application port routing table:' >&2
+    nft list table inet stepanel_app_ports >&2 || true
+    exit 1
+  fi
   if curl --silent --max-time 3 "http://127.0.0.1:$port/" | grep -q SQUATTER; then
     kill "$squatter" 2>/dev/null || true
     echo "a process outside the application received traffic for port $port" >&2
