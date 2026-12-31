@@ -45,6 +45,9 @@ PrivateDevices=true
 PrivateTmp=true
 ProtectProc=invisible
 ProtectKernelTunables=true
+# Process fencing needs the kernel's boot identity. Expose only this read-only
+# procfs value instead of making the wider kernel-tunable namespace available.
+BindReadOnlyPaths=/proc/sys/kernel/random/boot_id
 ProtectKernelModules=true
 ProtectKernelLogs=true
 ProtectControlGroups=true
