@@ -18,9 +18,13 @@ sed -n '/^caddy_site_has_route() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^rollback_caddy_batch() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^index_caddy_batch_routes() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
+pass() { printf 'ok: %s\n' "$1"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
 
 route_domain=$(caddy_response_route_domain $'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: expected.example\r\n\r\n') || {
   echo 'single Caddy route marker was rejected' >&2
@@ -69,6 +73,42 @@ if PATH="$work/bin:$PATH" FAIL_ROUTE=route-3.example verify_caddy_batch_routes "
   exit 1
 fi
 printf 'ok: failed Caddy route probes remain visible to batch rollback\n'
+
+root="$work/caddy-route-index"
+mkdir -p "$root"
+declare -A batch_existing_domains=()
+for (( index=0; index<100; index++ )); do
+  domain=$(printf 'existing-%03d.example.test' "$index")
+  printf '%s {\n}\n' "$domain" > "$root/site-demo-${domain//./_}.caddy"
+done
+awk_calls=0
+awk_count_file="$work/awk-count"
+real_awk=$(command -v awk)
+mkdir -p "$work/awk-bin"
+cat > "$work/awk-bin/awk" <<AWK_STUB
+#!/usr/bin/env bash
+printf 'parse\n' >> '$awk_count_file'
+exec '$real_awk' "\$@"
+AWK_STUB
+chmod 0755 "$work/awk-bin/awk"
+PATH="$work/awk-bin:$PATH" index_caddy_batch_routes || fail 'valid existing Caddy routes were rejected by the batch index'
+awk_calls=$(wc -l < "$awk_count_file")
+[[ ${#batch_existing_domains[@]} == 100 && $awk_calls == 100 ]] || fail "existing Caddy routes were rescanned: indexed=${#batch_existing_domains[@]} awk_calls=$awk_calls"
+[[ ${batch_existing_domains[existing-099.example.test]} == "$root/site-demo-existing-099_example_test.caddy" ]] || fail 'Caddy batch index mapped a domain to the wrong route'
+printf 'ok: Caddy batch indexes 100 existing routes with one parse per file\n'
+
+root="$work/caddy-route-index-duplicate"
+mkdir -p "$root"
+printf 'same.example.test {\n}\n' > "$root/site-demo-same_example_test.caddy"
+printf 'same.example.test {\n}\n' > "$root/site-other-same_example_test.caddy"
+if index_caddy_batch_routes; then fail 'duplicate existing Caddy domains were accepted'; fi
+printf 'ok: Caddy batch rejects ambiguous duplicate domain ownership\n'
+
+root="$work/caddy-route-index-malformed"
+mkdir -p "$root"
+printf 'not a site block\n' > "$root/site-demo-malformed.caddy"
+if index_caddy_batch_routes; then fail 'malformed existing Caddy route was accepted'; fi
+printf 'ok: Caddy batch rejects malformed existing route configuration\n'
 
 events=()
 validation_fails=0
@@ -121,8 +161,6 @@ cp() {
   command cp "$@" || return 1
   events+=(copy-route)
 }
-pass() { printf 'ok: %s\n' "$1"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
 reset_case() {
   events=()
   validation_fails=0

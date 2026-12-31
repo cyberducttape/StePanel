@@ -676,6 +676,34 @@ rollback_caddy_batch() {
   (( batch_failed == 0 ))
 }
 
+# Build the existing Caddy domain index once per batch. Each managed route is
+# generated with one site address; malformed or duplicate ownership records
+# are ambiguous and block publication instead of being skipped.
+index_caddy_batch_routes() {
+  local candidate candidate_domain
+  batch_existing_domains=()
+  for candidate in "$root"/site-*.caddy; do
+    [[ -e $candidate || -L $candidate ]] || continue
+    [[ -f $candidate && ! -L $candidate ]] || {
+      echo "refusing unsafe existing Caddy route $candidate" >&2
+      return 1
+    }
+    candidate_domain=$(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$candidate") || {
+      echo "could not inspect existing Caddy route $candidate" >&2
+      return 1
+    }
+    [[ $candidate_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || {
+      echo "existing Caddy route has a malformed or missing domain: $candidate" >&2
+      return 1
+    }
+    [[ -z ${batch_existing_domains[$candidate_domain]+x} ]] || {
+      echo "domain $candidate_domain appears in multiple existing Caddy routes" >&2
+      return 1
+    }
+    batch_existing_domains[$candidate_domain]=$candidate
+  done
+}
+
 # Restore the previous route before retiring a view. Caddy may have accepted a
 # candidate configuration even when the systemd reload client reported an
 # error; removing the view first could leave that still-live route without its
@@ -1266,7 +1294,7 @@ if [[ $action == apply-batch ]]; then
   stepanel_site_location "$site" || exit 1
   view=$(view_path "$site")
   declare -a batch_domains=() batch_paths=() batch_cleanup_paths=()
-  declare -A batch_seen=()
+  declare -A batch_seen=() batch_existing_domains=()
   batch_failed=0
   batch_site=$site
   batch_view_path=$(view_path "$site")
@@ -1280,6 +1308,7 @@ if [[ $action == apply-batch ]]; then
     exit 1
   }
   [[ $batch_view_target != "$batch_view_path" ]] || batch_view_was_mounted=1
+  index_caddy_batch_routes || exit 1
   while IFS= read -r domain || [[ -n $domain ]]; do
     domain=${domain,,}
     [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Caddy route batch' >&2; batch_failed=1; break; }
@@ -1288,17 +1317,11 @@ if [[ $action == apply-batch ]]; then
     batch_seen[$domain]=1
     path="$root/site-${site}-${domain//./_}.caddy"
     [[ ! -e $path && ! -L $path ]] || { echo "Caddy route batch refuses existing configuration $path" >&2; batch_failed=1; break; }
-    for candidate in "$root"/site-*.caddy; do
-      [[ -e $candidate || -L $candidate ]] || continue
-      [[ -f $candidate && ! -L $candidate ]] || { echo "refusing unsafe existing Caddy route $candidate" >&2; batch_failed=1; break; }
-      candidate_domain=$(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$candidate") || { batch_failed=1; break; }
-      if [[ $candidate_domain == "$domain" ]]; then
-        echo "domain $domain already appears in Caddy route $candidate" >&2
-        batch_failed=1
-        break
-      fi
-    done
-    (( batch_failed )) && break
+    if [[ -n ${batch_existing_domains[$domain]+x} ]]; then
+      echo "domain $domain already appears in Caddy route ${batch_existing_domains[$domain]}" >&2
+      batch_failed=1
+      break
+    fi
     batch_domains+=("$domain")
     batch_paths+=("$path")
   done
