@@ -598,12 +598,14 @@ probe_pairs=()
 for ((probe_index=0; probe_index<32; probe_index++)); do
   probe_pairs+=("site-${probe_index}.example.test" 0123456789abcdef0123456789abcdef)
 done
-probe_started=$(date +%s%N)
-PATH="$probe_bin:$PATH" apache_lifecycle_probe_batch_routes "${probe_pairs[@]}" || fail '32-domain parallel route verification failed'
-probe_finished=$(date +%s%N)
-probe_elapsed_ms=$(((probe_finished - probe_started) / 1000000))
-(( probe_elapsed_ms < 2500 )) || fail "32-domain probes exceeded bounded-wave budget (${probe_elapsed_ms}ms)"
-pass "32-domain Apache route probes complete in bounded parallel waves (${probe_elapsed_ms}ms)"
+for probe_count in 2 4 8 16 32; do
+  probe_started=$(date +%s%N)
+  PATH="$probe_bin:$PATH" apache_lifecycle_probe_batch_routes "${probe_pairs[@]:0:probe_count*2}" || fail "$probe_count-domain parallel route verification failed"
+  probe_finished=$(date +%s%N)
+  probe_elapsed_ms=$(((probe_finished - probe_started) / 1000000))
+  (( probe_elapsed_ms < 2500 )) || fail "$probe_count-domain probes exceeded bounded-wave budget (${probe_elapsed_ms}ms)"
+  pass "$probe_count-domain Apache route probes complete in bounded parallel waves (${probe_elapsed_ms}ms)"
+done
 if APACHE_PROBE_FAIL_DOMAIN=site-31.example.test PATH="$probe_bin:$PATH" apache_lifecycle_probe_batch_routes "${probe_pairs[@]}"; then
   fail 'a mismatched final-domain response was accepted by batch verification'
 fi
