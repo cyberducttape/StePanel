@@ -83,11 +83,13 @@ database by earlier releases, are removed at the next migration.
 
 ## Upgrade rollback
 
-`install.sh` treats the binary and the control-plane database as one
+`install.sh` treats the binary, control-plane database, and audit continuity
+pair as one rollback transaction. It treats systemd `activating` and other transitional live
 transaction. It treats systemd `activating` and other transitional live
 states as running, drains the panel and worker, then stops and verifies the
 panel, worker, and root broker have no live process before copying the
-database file set (database, `-wal`, `-shm`) into the install transaction.
+database file set (database, `-wal`, `-shm`) and the configured audit log plus
+its `.state` file into the install transaction.
 `LoadState=not-found` alone does not prove that no runtime process remains.
 For an absent unit, the installer also verifies `ActiveState` and `MainPID`;
 it stops a live orphaned service and will not snapshot until the service is
@@ -97,12 +99,17 @@ If a stop or state check fails, the transaction does not take a SQLite file
 snapshot. This needs no StePanel binary and runs no migration. If the candidate then fails its
 post-install health check, the installer stops it, moves the candidate's
 database aside as `stepanel-control.db.failed-upgrade-<UTC time>` for
-diagnosis, restores the copied files exactly, and restarts the previous
-release with its own files, units and configuration. Writes the failed
-candidate made are discarded with its database. Delete the
-`failed-upgrade` files once diagnosed; they hold the same secrets as the
-database. `deploy/lab/upgrade-smoke.sh` proves this on a disposable host with
-a candidate that damages the database before failing.
+diagnosis, restores the copied database and audit pair, then restarts the
+previous release with its own files, units and configuration. The candidate's
+audit log and matching state are retained together at
+`<audit-log>.failed-upgrade-<UTC time>` and that path plus `.state`; this
+preserves failed-candidate audit evidence without making the restored database
+replay its older audit outbox against a newer active chain. Keep these files
+with the install journal until the failed upgrade has been investigated; they
+may contain the same sensitive event details as the active audit log. If the
+audit pair cannot be restored or made durable, rollback retains the installer
+transaction and does not restart StePanel services.
+`deploy/lab/upgrade-smoke.sh` exercises a disposable upgrade and rollback.
 
 To roll back an upgrade that succeeded, stop the panel and worker, reinstall
 the previous release, then restore the pre-migration snapshot for its schema

@@ -1384,14 +1384,15 @@ if [[ -f "$DATA_DIR/stepanel-control.db" ]] && (( STEPANEL_WAS_ACTIVE || STEPANE
 fi
 STEPANEL_SERVICES_STOPPED=1
 install_stop_services_quiescent stepanel.service stepanel-worker.service stepanel-root-broker.service || exit 1
-# With every StePanel process stopped, snapshot the control-plane database so
-# a failed upgrade restores binary and database together.
-control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN"
+# With every StePanel process stopped, snapshot the control-plane database
+# and audit chain so a failed upgrade restores binary, durable state, and audit
+# continuity together.
+control_plane_txn_begin "$DATA_DIR/stepanel-control.db" "$INSTALL_TXN" "$DATA_DIR/audit.jsonl"
 # Releases before per-site backup directories read backups only from the
 # backup root. The candidate moves them into per-site directories when it
 # starts, so a revert of this upgrade moves them back (rollback_install).
 if [[ -d $BACKUP_ROOT_DIR && ! -L $BACKUP_ROOT_DIR && ! -e $BACKUP_ROOT_DIR/sites ]]; then BACKUP_LAYOUT_INTRODUCED=1; fi
-install_journal_record configuration transaction_ready reversible "registered file targets and control-plane database are snapshotted under $INSTALL_TXN"
+install_journal_record configuration transaction_ready reversible "registered files, control-plane database, and audit chain are snapshotted under $INSTALL_TXN"
 
 # v0.6.0 predates several runtime keys required by current production startup.
 # Persist missing generated keys after the environment file has been snapshotted
