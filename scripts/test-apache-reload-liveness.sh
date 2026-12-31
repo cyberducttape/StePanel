@@ -653,6 +653,9 @@ apache_lifecycle_reload() { return 0; }
 apache_lifecycle_probe_batch() {
   printf '%s\n' "$@" >> "$work/recovery-probes"
 }
+route_batch_journal_read "$route_batch_journal_dir" apache || fail 'Apache recovery journal fixture was unreadable'
+[[ $route_batch_journal_site == demo && ${#route_batch_journal_domains[@]} == 3 ]] ||
+  fail 'Apache recovery journal fixture did not preserve its grouped site and member set'
 apache_recover_pending_batch || fail 'interrupted Apache route batch recovery failed'
 [[ $(wc -l < "$work/recovery-probes") == 6 ]] || fail 'interrupted Apache rollback did not verify all three domains in one grouped call'
 [[ $(cat "$work/recovery-probes") == $'one.example.test\nabsent\ntwo.example.test\nabsent\nthree.example.test\nabsent' ]] ||
