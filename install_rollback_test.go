@@ -262,7 +262,7 @@ if control_plane_txn_rollback; then
   echo 'injected second audit publication failure unexpectedly succeeded' >&2
   exit 1
 fi
-[[ $(cat "$AUDIT") == 'previous log' ]]
+[[ $(cat "$AUDIT") == 'candidate log' ]]
 [[ $(cat "$AUDIT.state") == 'candidate state' ]]
 unset -f mv
 control_plane_txn_rollback

@@ -115,7 +115,7 @@ control_plane_txn_unchanged() {
 
 control_plane_txn_rollback() {
   (( CONTROL_PLANE_TXN_ACTIVE )) || return 0
-  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0 parent audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG audit_aside stage index
+  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0 parent audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG audit_aside stage index rollback_index restore_stage restore_failed
   local -a audit_stages=() audit_targets=()
   if control_plane_txn_unchanged; then
     CONTROL_PLANE_TXN_ACTIVE=0
@@ -207,6 +207,30 @@ control_plane_txn_rollback() {
         if [[ -n ${audit_stages[index]} ]]; then
           if ! mv -fT -- "${audit_stages[index]}" "${audit_targets[index]}"; then
             for stage in "${audit_stages[@]}"; do [[ -z $stage ]] || rm -f -- "$stage"; done
+            # Keep the active candidate pair coherent when a later member
+            # cannot be published. Only earlier members were replaced; put
+            # those back from the preserved candidate evidence before
+            # returning. The old pair remains in the transaction snapshot for
+            # an idempotent retry.
+            restore_failed=0
+            for ((rollback_index = 0; rollback_index < index; rollback_index++)); do
+              suffix=
+              if (( rollback_index == 1 )); then suffix=.state; fi
+              if [[ -e $audit_aside$suffix ]]; then
+                restore_stage=$(mktemp "$(dirname -- "$audit_log")/.stepanel-audit-candidate.XXXXXX") || { restore_failed=1; break; }
+                if ! cp -a -- "$audit_aside$suffix" "$restore_stage" || ! mv -fT -- "$restore_stage" "${audit_targets[rollback_index]}"; then
+                  rm -f -- "$restore_stage"
+                  restore_failed=1
+                  break
+                fi
+              elif ! rm -f -- "${audit_targets[rollback_index]}"; then
+                restore_failed=1
+                break
+              fi
+            done
+            if (( restore_failed )); then
+              echo "Could not restore the candidate audit pair after partial rollback publication; candidate evidence is at $audit_aside and the installer transaction is retained." >&2
+            fi
             echo "Could not restore audit file ${audit_targets[index]}; candidate evidence and installer transaction are retained for retry." >&2
             return 1
           fi
