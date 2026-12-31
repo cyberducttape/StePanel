@@ -120,6 +120,11 @@ systemctl() {
       reloading_from=$(state_get reloading_from_snapshot)
       reloading_through=$(state_get reloading_through_snapshot)
       stop_at_snapshot=$(state_get stop_at_snapshot)
+      if (( $(state_get reload_ack_pending) )) &&
+         (( snapshot_calls >= $(state_get reload_ack_at_snapshot) )); then
+        printf '[notice] [pid 100] AH00163: Apache configured -- resuming normal operations\n' >> "$reload_error_log"
+        state_set reload_ack_pending 0
+      fi
       if (( stop_at_snapshot > 0 && snapshot_calls == stop_at_snapshot )); then
         shown_state=deactivating
         state_set unit_state inactive
@@ -132,10 +137,11 @@ systemctl() {
       shown_substate=$shown_state
       [[ $shown_state == active ]] && shown_substate=running
       [[ $shown_state == inactive ]] && shown_substate=dead
-      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nRestart=%s\nRestartUSec=%s\nResult=%s\n' \
+      printf 'ActiveState=%s\nSubState=%s\nMainPID=%s\nNRestarts=%s\nRestart=%s\nRestartUSec=%s\nTimeoutStartUSec=%s\nResult=%s\n' \
         "$shown_state" "$shown_substate" \
         "$(state_get unit_pid)" "$(state_get unit_restarts)" \
-        "$(state_get unit_restart)" "$(state_get restart_usec)" "$(state_get unit_result)"
+        "$(state_get unit_restart)" "$(state_get restart_usec)" \
+        "$(state_get timeout_start_usec)" "$(state_get unit_result)"
       ;;
     list-jobs)
       (( $(state_get list_jobs_fails) == 0 )) || {
@@ -153,7 +159,11 @@ systemctl() {
       }
       state_set reload_calls "$(($(state_get reload_calls) + 1))"
       if (( $(state_get reload_ack_after_signal) )) && [[ $(state_get reload_ack_mode) == file ]]; then
-        printf '[notice] [pid 100] AH00163: Apache configured -- resuming normal operations\n' >> "$reload_error_log"
+        if (( $(state_get reload_ack_at_snapshot) == 0 )); then
+          printf '[notice] [pid 100] AH00163: Apache configured -- resuming normal operations\n' >> "$reload_error_log"
+        else
+          state_set reload_ack_pending 1
+        fi
       fi
       if (( $(state_get signal_fails) )); then
         # Model Apache exiting after the pre-signal snapshot but before
@@ -215,6 +225,8 @@ systemd-analyze() {
     1s) printf 'Original: 1s\n      us: 1000000\n   Human: 1s\n' ;;
     250ms) printf 'Original: 250ms\n      us: 250000\n   Human: 250ms\n' ;;
     '1s 250ms') printf 'Original: 1s 250ms\n      us: 1250000\n   Human: 1s 250ms\n' ;;
+    20s) printf 'Original: 20s\n      us: 20000000\n   Human: 20s\n' ;;
+    90s) printf 'Original: 90s\n      us: 90000000\n   Human: 1min 30s\n' ;;
     *) printf 'Failed to parse time span %s\n' "$2" >&2; return 1 ;;
   esac
 }
@@ -283,11 +295,13 @@ pass() { echo "ok: $*"; }
 reset_case() {
   unset apache_lifecycle_recovery_allowed
   unset apache_lifecycle_config_dump_valid apache_lifecycle_main_error_log
+  unset apache_lifecycle_reload_ack_deadline
   cat > "$state_file" <<'EOF'
 unit_state=active
 unit_pid=100
 unit_restarts=0
 restart_usec=1s
+timeout_start_usec=90s
 unit_restart=on-success
 fake_monotonic=0.000
 unit_result=success
@@ -297,6 +311,8 @@ start_fails=0
 reload_stops=0
 signal_fails=0
 reload_ack_after_signal=1
+reload_ack_at_snapshot=0
+reload_ack_pending=0
 reload_ack_mode=file
 apachectl_calls=0
 httpd_calls=0
@@ -546,6 +562,20 @@ state_set start_fails 1
 if apache_lifecycle_reload; then fail 'failed systemd recovery was accepted'; fi
 [[ $(state_get start_calls) == 1 && $(state_get unit_state) == inactive ]] || fail 'failed recovery did not preserve the failed state for diagnostics'
 pass 'failed restart is attempted and reported'
+
+reset_case
+state_set timeout_start_usec 20s
+state_set reload_ack_at_snapshot 17
+reload_started=$SECONDS
+apache_lifecycle_reload || fail 'Apache reload taking longer than the old fixed 12-second limit was rejected despite the unit timeout'
+(( SECONDS - reload_started >= 15 )) || fail 'delayed Apache acknowledgement fixture did not cross the former fixed timeout'
+pass 'graceful reload acknowledgement uses the bounded systemd unit timeout under slow configuration loading'
+
+reset_case
+state_set timeout_start_usec infinity
+if apache_lifecycle_reload; then fail 'an unbounded systemd reload timeout was accepted'; fi
+[[ $(state_get reload_calls) == 0 ]] || fail 'Apache was signaled despite an unbounded reload budget'
+pass 'unbounded Apache reload timeout fails before signaling the service'
 
 reset_case
 state_set live_revision new

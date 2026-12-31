@@ -7,6 +7,7 @@ apache_lifecycle_snapshot() {
   systemctl show "$apache_service" \
     --property=ActiveState --property=SubState --property=MainPID \
     --property=NRestarts --property=Restart --property=RestartUSec \
+    --property=TimeoutStartUSec \
     --property=Result --no-pager
 }
 
@@ -123,15 +124,15 @@ apache_lifecycle_error_log_from_dump() {
 apache_lifecycle_timespan_usec() {
   local value=${1:-} output
   [[ -n $value && $value != infinity ]] || {
-    echo 'Apache systemd restart interval is empty or unbounded' >&2
+    echo 'Apache systemd time span is empty or unbounded' >&2
     return 1
   }
   command -v systemd-analyze >/dev/null 2>&1 || {
-    echo 'systemd-analyze is required to verify Apache restart timing' >&2
+    echo 'systemd-analyze is required to parse Apache systemd time spans' >&2
     return 1
   }
   output=$(LC_ALL=C systemd-analyze timespan "$value" 2>&1) || {
-    printf 'Could not parse Apache systemd restart interval %q: %s\n' "$value" "$output" >&2
+    printf 'Could not parse Apache systemd time span %q: %s\n' "$value" "$output" >&2
     return 1
   }
   awk -F: '
@@ -144,8 +145,39 @@ apache_lifecycle_timespan_usec() {
   ' <<< "$output"
 }
 
+# Apache's graceful reload is asynchronous. On large or SELinux-enforcing
+# hosts it can take materially longer than a small fixed polling window. Use
+# systemd's finite start/reload timeout as the operation bound, with a small
+# notification margin. Refuse unbounded or unusually large unit policies so
+# a privileged route mutation always has a predictable recovery budget.
+apache_lifecycle_reload_timeout_seconds() {
+  local value=${1:-} usec
+  usec=$(apache_lifecycle_timespan_usec "$value") || return 1
+  [[ $usec =~ ^[1-9][0-9]*$ ]] && (( usec <= 120000000 )) || {
+    printf 'Apache TimeoutStartUSec is outside the supported bounded reload window: %s\n' "${value:-unavailable}" >&2
+    return 1
+  }
+  printf '%s\n' "$(((usec + 999999) / 1000000 + 2))"
+}
+
+apache_lifecycle_set_reload_ack_deadline() {
+  local snapshot=$1 timeout deadline
+  timeout=$(apache_lifecycle_reload_timeout_seconds \
+    "$(apache_lifecycle_value "$snapshot" TimeoutStartUSec)") || return 1
+  deadline=$((SECONDS + timeout))
+  if [[ ${apache_lifecycle_operation_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
+     (( apache_lifecycle_operation_deadline < deadline )); then
+    deadline=$apache_lifecycle_operation_deadline
+  fi
+  apache_lifecycle_reload_ack_deadline=$deadline
+}
+
 apache_lifecycle_wait_reload_ack() {
-  local deadline=$((SECONDS + 12)) snapshot state pid restarts stop_job_status
+  local deadline=${apache_lifecycle_reload_ack_deadline:-0} snapshot state pid restarts stop_job_status
+  [[ $deadline =~ ^[1-9][0-9]*$ && $deadline -gt $SECONDS ]] || {
+    apache_lifecycle_diagnostics 'Apache graceful-reload acknowledgement has no remaining bounded deadline'
+    return 1
+  }
   while (( SECONDS < deadline )); do
     snapshot=$(apache_lifecycle_snapshot) || {
       apache_lifecycle_diagnostics 'could not read Apache systemd state while waiting for graceful-reload completion'
@@ -386,6 +418,10 @@ apache_lifecycle_reload() {
     apache_lifecycle_diagnostics 'could not establish an Apache graceful-reload completion cursor'
     return 1
   }
+  apache_lifecycle_set_reload_ack_deadline "$before" || {
+    apache_lifecycle_diagnostics 'could not establish a finite Apache graceful-reload deadline from systemd'
+    return 1
+  }
 
   # `systemctl reload` invokes the distribution unit's ExecReload. On EL that
   # is `httpd -k graceful`, which can spawn an unmanaged daemon if Apache's
@@ -414,6 +450,10 @@ apache_lifecycle_reload() {
         apache_lifecycle_diagnostics 'systemd could not recover Apache after an unacknowledged graceful reload'
         return 1
       fi
+      apache_lifecycle_set_reload_ack_deadline "$after" || {
+        apache_lifecycle_diagnostics 'could not establish a finite Apache recovery deadline from systemd'
+        return 1
+      }
       if ! apache_lifecycle_wait_reload_ack; then
         apache_lifecycle_diagnostics 'Apache service recovery did not acknowledge loading the changed configuration'
         return 1
@@ -769,6 +809,10 @@ apache_lifecycle_probe_batch() {
   local restart_policy restart_usec after_restart_policy after_restart_usec configured_restart_usec='' stable_samples=0 stable_pid='' stable_restarts=''
   local stable_since='' stable_now stable_horizon stable_elapsed domain expected_revision
   local -a domains=() route_pairs=()
+  if [[ ${apache_lifecycle_operation_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
+     (( apache_lifecycle_operation_deadline < deadline )); then
+    deadline=$apache_lifecycle_operation_deadline
+  fi
   (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache route batch probe requires 2 to 32 domain/revision pairs' >&2; return 1; }
   while (($#)); do
     domain=${1,,}; expected_revision=$2; shift 2

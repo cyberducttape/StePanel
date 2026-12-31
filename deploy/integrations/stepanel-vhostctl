@@ -246,7 +246,7 @@ case "$action" in
     (( ${#verify_domains[@]} >= 2 && ${#verify_domains[@]} <= 32 )) || { echo 'Apache route verification requires 2 to 32 domains' >&2; exit 1; }
     if route_batch_journal_read "$route_batch_journal_dir" apache; then
       journal_matches=1
-      [[ $route_batch_journal_site == "$batch_site" && ${#route_batch_journal_domains[@]} == ${#verify_domains[@]} ]] || journal_matches=0
+      [[ $route_batch_journal_site == "$batch_site" && ${#route_batch_journal_domains[@]} == "${#verify_domains[@]}" ]] || journal_matches=0
       if (( journal_matches )); then
         declare -A journal_domains=()
         for batch_domain in "${route_batch_journal_domains[@]}"; do journal_domains[$batch_domain]=1; done
@@ -270,6 +270,7 @@ case "$action" in
     ;;
   apply-batch)
     (( $# == 2 )) || { echo 'usage: stepanel-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
+    route_batch_budget_begin 540 180 180 || { echo 'could not establish bounded Apache route batch phase budgets' >&2; exit 1; }
     batch_site=$2
     [[ $batch_site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
     [[ ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]] || { echo 'nested Apache route batches are not allowed' >&2; exit 1; }
@@ -301,6 +302,9 @@ case "$action" in
     rollback_apache_batch() {
       local path domain
       local -a absent_probe_args=()
+      route_batch_budget_begin_recovery || batch_failed=1
+      # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
+      apache_lifecycle_operation_deadline=$route_batch_phase_deadline
       if route_batch_journal_read "$route_batch_journal_dir" apache; then
         route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf || batch_failed=1
       else
@@ -333,6 +337,11 @@ case "$action" in
     route_batch_journal_begin "$route_batch_journal_dir" apache "$batch_transaction" "$batch_site" 0 0 1 1 "${batch_domains[@]}" || exit 1
     batch_cleanup_paths=("${batch_paths[@]}")
     for batch_index in "${!batch_domains[@]}"; do
+      if ! route_batch_budget_before_staging; then
+        echo 'Apache route batch exhausted its preparation window; removing staged routes before activation' >&2
+        rollback_apache_batch
+        exit 1
+      fi
       batch_domain=${batch_domains[$batch_index]}
       if ! STEPANEL_APACHE_BATCH_STAGE=1 STEPANEL_APACHE_BATCH_TXN="$batch_transaction" STEPANEL_APACHE_BATCH_PREFLIGHTED="$batch_transaction" "$0" apply-staged "$batch_site" "$batch_domain"; then
         echo "could not stage Apache route $batch_domain; removing the incomplete batch" >&2
@@ -362,6 +371,13 @@ case "$action" in
       rollback_apache_batch
       exit 1
     fi
+    if ! route_batch_budget_begin_activation; then
+      echo 'Apache route batch has insufficient time left to activate and preserve the full rollback window' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
+    apache_lifecycle_operation_deadline=$route_batch_phase_deadline
     batch_activation_started=1
     if ! apache_lifecycle_reload; then
       echo 'Apache did not complete the single route-batch graceful reload; rolling back the whole batch' >&2
@@ -374,6 +390,11 @@ case "$action" in
     done
     if ! apache_lifecycle_probe_batch "${batch_probe_args[@]}"; then
       echo 'Apache did not verify every route in the batch; restoring the previous route set' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    if ! route_batch_budget_phase_has_time 1; then
+      echo 'Apache route batch verification exceeded its activation window; restoring the previous route set' >&2
       rollback_apache_batch
       exit 1
     fi

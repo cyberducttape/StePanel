@@ -78,6 +78,11 @@ verify_caddy_batch_routes() {
   local parallelism=4
 
   for (( start=0; start<${#domains[@]}; start+=parallelism )); do
+    if [[ ${route_batch_phase_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
+       ! route_batch_budget_phase_has_time 5; then
+      echo 'Caddy route verification stopped before a new wave because its bounded phase deadline is near' >&2
+      return 1
+    fi
     end=$((start + parallelism))
     (( end > ${#domains[@]} )) && end=${#domains[@]}
     pids=()
@@ -794,6 +799,7 @@ caddy_site_has_route() {
 # batch if no route for the site remains.
 rollback_caddy_batch() {
   local route
+  route_batch_budget_begin_recovery || batch_failed=1
   if route_batch_journal_read "$route_batch_journal_dir" caddy; then
     route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy || batch_failed=1
   else
@@ -1493,7 +1499,7 @@ if [[ $action == verify-batch ]]; then
   (( ${#verify_domains[@]} >= 2 && ${#verify_domains[@]} <= 32 )) || { echo 'Caddy route verification requires 2 to 32 domains' >&2; exit 1; }
   if route_batch_journal_read "$route_batch_journal_dir" caddy; then
     journal_matches=1
-    [[ $route_batch_journal_site == "$site" && ${#route_batch_journal_domains[@]} == ${#verify_domains[@]} ]] || journal_matches=0
+    [[ $route_batch_journal_site == "$site" && ${#route_batch_journal_domains[@]} == "${#verify_domains[@]}" ]] || journal_matches=0
     if (( journal_matches )); then
       declare -A journal_domains=()
       for domain in "${route_batch_journal_domains[@]}"; do journal_domains[$domain]=1; done
@@ -1518,6 +1524,7 @@ fi
 
 if [[ $action == apply-batch ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
+  route_batch_budget_begin 540 180 180 || { echo 'could not establish bounded Caddy route batch phase budgets' >&2; exit 1; }
   if route_batch_journal_read "$route_batch_journal_dir" caddy; then
     echo 'an interrupted Caddy route batch still needs reconciliation' >&2
     exit 1
@@ -1576,12 +1583,22 @@ if [[ $action == apply-batch ]]; then
   route_batch_journal_begin "$route_batch_journal_dir" caddy "$batch_transaction" "$site" 0 0 "$batch_view_path_existed" "$batch_view_was_mounted" "${batch_domains[@]}" || exit 1
   batch_cleanup_paths=("${batch_paths[@]}")
   for domain in "${batch_domains[@]}"; do
+    if ! route_batch_budget_before_staging; then
+      echo 'Caddy route batch exhausted its preparation window; removing staged routes before activation' >&2
+      rollback_caddy_batch
+      exit 1
+    fi
     if ! STEPANEL_CADDY_BATCH_STAGE=1 STEPANEL_CADDY_BATCH_TXN="$batch_transaction" STEPANEL_CADDY_BATCH_PREFLIGHTED="$batch_transaction" "$0" apply-staged "$site" "$domain"; then
       echo "could not stage Caddy route $domain; removing the incomplete batch" >&2
       rollback_caddy_batch
       exit 1
     fi
   done
+  if ! route_batch_budget_begin_activation; then
+    echo 'Caddy route batch has insufficient time left to activate and preserve the full rollback window' >&2
+    rollback_caddy_batch
+    exit 1
+  fi
   batch_activation_started=1
   if ! validate_and_activate_caddy; then
     echo 'Caddy rejected the combined route configuration; rolling back the batch' >&2
@@ -1595,6 +1612,12 @@ if [[ $action == apply-batch ]]; then
   }
   if ! verify_caddy_batch_routes "$verify_dir" "${batch_domains[@]}"; then
     rm -rf -- "$verify_dir"
+    rollback_caddy_batch
+    exit 1
+  fi
+  if ! route_batch_budget_phase_has_time 1; then
+    rm -rf -- "$verify_dir"
+    echo 'Caddy route batch verification exceeded its activation window; restoring the previous route set' >&2
     rollback_caddy_batch
     exit 1
   fi

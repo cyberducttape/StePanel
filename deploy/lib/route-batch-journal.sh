@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034 # journal fields are returned to the sourced helper caller
 # Small durable journal for the host-side publication window of a grouped
 # route change. The caller holds the web-server configuration lock.
 
@@ -88,6 +89,53 @@ route_batch_journal_guard_action() {
     echo "cannot safely inspect the $server route batch journal before action '$action'" >&2
     return 1
   fi
+}
+
+# Batch helpers reserve time for rollback before activation begins. The broker
+# gives apply-batch 540 seconds: at most 180 seconds for inspection/staging,
+# 180 for one service timeout plus route verification, and 180 for restoring
+# and verifying the previous configuration. A slow staging pass stops before
+# activation rather than consuming the recovery window.
+route_batch_budget_begin() {
+  local total=$1 activation=$2 recovery=$3
+  [[ $total =~ ^[1-9][0-9]*$ && $activation =~ ^[1-9][0-9]*$ && $recovery =~ ^[1-9][0-9]*$ ]] || return 64
+  (( activation + recovery <= total )) || return 64
+  route_batch_budget_deadline=$((SECONDS + total))
+  route_batch_budget_activation=$activation
+  route_batch_budget_recovery=$recovery
+  route_batch_phase_deadline=0
+}
+
+route_batch_budget_before_staging() {
+  local remaining=$((route_batch_budget_deadline - SECONDS))
+  (( remaining >= route_batch_budget_activation + route_batch_budget_recovery )) || {
+    printf 'route batch stopped staging with %ss remaining; %ss activation and %ss recovery must remain\n' \
+      "$remaining" "$route_batch_budget_activation" "$route_batch_budget_recovery" >&2
+    return 1
+  }
+}
+
+route_batch_budget_begin_activation() {
+  route_batch_budget_before_staging || return 1
+  route_batch_phase_deadline=$((SECONDS + route_batch_budget_activation))
+}
+
+route_batch_budget_begin_recovery() {
+  if [[ ! ${route_batch_budget_deadline:-} =~ ^[1-9][0-9]*$ ]]; then
+    route_batch_phase_deadline=0
+    return 0
+  fi
+  route_batch_phase_deadline=$route_batch_budget_deadline
+  (( route_batch_phase_deadline > SECONDS )) || {
+    echo 'route batch recovery budget has expired; durable journal retained for startup reconciliation' >&2
+    return 1
+  }
+}
+
+route_batch_budget_phase_has_time() {
+  local needed=$1
+  [[ $needed =~ ^[0-9]+$ && $route_batch_phase_deadline =~ ^[1-9][0-9]*$ ]] || return 1
+  (( route_batch_phase_deadline - SECONDS >= needed ))
 }
 
 route_batch_journal_begin() {

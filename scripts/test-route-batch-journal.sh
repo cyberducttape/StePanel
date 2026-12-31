@@ -1,11 +1,34 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # values are populated by route-batch-journal.sh
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-# shellcheck source=deploy/lib/route-batch-journal.sh
+# shellcheck source=../deploy/lib/route-batch-journal.sh
 source "$root/deploy/lib/route-batch-journal.sh"
+
+SECONDS=100
+route_batch_budget_begin 540 180 180 || { echo 'FAIL: could not initialize route batch phase budgets' >&2; exit 1; }
+route_batch_budget_before_staging || { echo 'FAIL: initial route staging budget was unavailable' >&2; exit 1; }
+SECONDS=280
+route_batch_budget_before_staging || { echo 'FAIL: staging proceeded without the reserved activation and rollback budgets' >&2; exit 1; }
+route_batch_budget_begin_activation || { echo 'FAIL: route activation budget did not start' >&2; exit 1; }
+[[ $route_batch_phase_deadline == 460 ]] || { echo 'FAIL: activation phase deadline was not bounded' >&2; exit 1; }
+SECONDS=281
+if route_batch_budget_phase_has_time 180; then
+  echo 'FAIL: activation phase was allowed to start with less than its declared budget' >&2
+  exit 1
+fi
+route_batch_budget_begin_recovery || { echo 'FAIL: recovery reserve was not available' >&2; exit 1; }
+route_batch_budget_phase_has_time 160 || { echo 'FAIL: recovery phase did not retain its reserved time' >&2; exit 1; }
+SECONDS=641
+if route_batch_budget_begin_recovery; then
+  echo 'FAIL: expired route batch recovery deadline was accepted' >&2
+  exit 1
+fi
+SECONDS=0
+printf 'ok: route batches reserve separate bounded activation and recovery windows before publication\n'
 
 journal_dir="$work/journals"
 route_root="$work/routes"
@@ -74,7 +97,7 @@ printf 'ok: recovery rejects a symlinked journal directory\n'
 
 route_batch_journal_begin "$journal_dir" apache "$transaction" demo "$owner_id" "$group_id" 1 1 "${domains[@]}"
 route_file="$route_root/site-demo-one_example_test.conf"
-printf '# Managed by StePanel. Manual changes will be replaced.\n%s\n' "$domains[0]" > "$route_file"
+printf '# Managed by StePanel. Manual changes will be replaced.\n%s\n' "${domains[0]}" > "$route_file"
 if route_batch_journal_remove_routes "$journal_dir" apache "$route_root" .conf "$owner_id"; then
   echo 'FAIL: changed route was removed despite a missing transaction identity marker' >&2
   exit 1

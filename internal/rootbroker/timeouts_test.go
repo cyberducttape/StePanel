@@ -49,12 +49,13 @@ func TestRequestTimeoutCoversPanelTimeoutClasses(t *testing.T) {
 		{"python apply", &Request{RequestType: "app", App: &AppRequest{Action: "python-apply"}}, 15 * time.Minute},
 		{"node tool", &Request{RequestType: "app", App: &AppRequest{Action: "node-tool"}}, 15 * time.Minute},
 		{"worker restart typed", &Request{RequestType: "worker", Worker: &WorkerRequest{Action: "restart"}}, 60 * time.Second},
-		// Route changes reload or restart the web server (installed-host
-		// smoke: a Caddy restart plus view unmount outlasted 30 seconds).
-		{"proxy apply", &Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, 60 * time.Second},
-		{"vhost delete", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "delete"}}, 60 * time.Second},
-		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 2 * time.Minute},
-		{"vhost verify batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "verify-batch"}}, 2 * time.Minute},
+		// Route mutations may need one bounded systemd service timeout for
+		// activation and another for rollback, with route verification in both.
+		{"proxy apply", &Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, 6 * time.Minute},
+		{"vhost apply", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply"}}, 6 * time.Minute},
+		{"vhost delete", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "delete"}}, 6 * time.Minute},
+		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 9 * time.Minute},
+		{"vhost verify batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "verify-batch"}}, 6 * time.Minute},
 		{"file listing", &Request{RequestType: "files", Files: &FilesRequest{Action: "list"}}, 10 * time.Second},
 		{"file download", &Request{RequestType: "files", Files: &FilesRequest{Action: "download"}}, 12 * time.Hour},
 	}
