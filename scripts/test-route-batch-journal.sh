@@ -14,9 +14,22 @@ owner_id=$(id -u)
 group_id=$(id -g)
 domains=(one.example.test two.example.test three.example.test)
 transaction=0123456789abcdef0123456789abcdef
+route_batch_journal_require_clear "$journal_dir" caddy 'Caddy cache policy update' "$owner_id"
 route_batch_journal_begin "$journal_dir" caddy "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
 route_batch_journal_read "$journal_dir" caddy "$owner_id"
 [[ $route_batch_journal_transaction == "$transaction" && $route_batch_journal_site == demo && ${#route_batch_journal_domains[@]} == 3 && $route_batch_journal_view_existed == 0 && $route_batch_journal_view_mounted == 0 ]]
+if route_batch_journal_require_clear "$journal_dir" caddy 'Caddy cache policy update' "$owner_id" 2>"$work/pending-cache-sync.err"; then
+  echo 'FAIL: cache policy update was allowed to reload an incomplete Caddy route batch' >&2
+  exit 1
+fi
+grep -Fq 'interrupted caddy route batch is pending' "$work/pending-cache-sync.err"
+cache_guard_line=$(grep -n "route_batch_journal_require_clear \"\$route_batch_journal_dir\" caddy 'Caddy cache policy update'" "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+cache_mutation_line=$(grep -n '^  cache_files=()' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+[[ $cache_guard_line =~ ^[0-9]+$ && $cache_mutation_line =~ ^[0-9]+$ && $cache_guard_line -lt $cache_mutation_line ]] || {
+  echo 'FAIL: the live Caddy cache-sync action does not check the batch journal before mutation or reload' >&2
+  exit 1
+}
+printf 'ok: cache-sync refuses pending route batches before changing files or reloading Caddy\n'
 printf 'ok: route batch journal is atomically persisted with complete membership\n'
 
 for domain in "${domains[@]}"; do

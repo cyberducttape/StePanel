@@ -1393,6 +1393,7 @@ fi
 
 if [[ $action == cache-sync ]]; then
   (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl cache-sync' >&2; exit 64; }
+  route_batch_journal_require_clear "$route_batch_journal_dir" caddy 'Caddy cache policy update' || exit 1
   cache_files=()
   cache_backups=()
   cache_enabled=1

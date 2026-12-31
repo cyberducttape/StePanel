@@ -66,6 +66,23 @@ route_batch_journal_read() {
   fi
 }
 
+# Actions that can reload the shared web server must refuse to run while a
+# grouped publication is incomplete. Keep this callable from maintenance
+# actions that are dispatched before the route helper's normal mutation gate.
+route_batch_journal_require_clear() {
+  local directory=$1 server=$2 operation=$3 expected_owner=${4:-0} status
+  if route_batch_journal_read "$directory" "$server" "$expected_owner"; then
+    echo "$operation refused: an interrupted $server route batch is pending; recover the grouped operation first" >&2
+    return 1
+  else
+    status=$?
+  fi
+  if (( status != 2 )); then
+    echo "$operation refused: the $server route batch journal could not be safely inspected" >&2
+    return 1
+  fi
+}
+
 route_batch_journal_begin() {
   local directory=$1 server=$2 transaction=$3 site=$4 owner_id=$5 group_id=$6 view_existed=$7 view_mounted=$8 temporary domain path
   shift 8
