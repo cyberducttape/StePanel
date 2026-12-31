@@ -1292,10 +1292,8 @@ except Exception as exc:
 PY
     exit 1
   fi
-  if [[ -f $previous_root/deploy/stepanel-worker.service ]]; then
-    systemctl start stepanel.service stepanel-worker.service
-  else
-    systemctl start stepanel.service
+  start_legacy_services_serially "release $previous_version after rollback"
+  if [[ ! -f $previous_root/deploy/stepanel-worker.service ]]; then
     ! systemctl is-active --quiet stepanel-worker.service || {
       echo "release $previous_version unexpectedly activated a worker unit it does not provide" >&2
       exit 1
