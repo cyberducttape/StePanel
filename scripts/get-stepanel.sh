@@ -358,6 +358,21 @@ bootstrap_package_manager_available() {
   esac
 }
 
+bootstrap_nearest_existing_parent() {
+  local existing=${1:-} parent
+  [[ -n $existing ]] || return 1
+  while [[ ! -e $existing && ! -L $existing && $existing != / ]]; do
+    parent=${existing%/*}
+    if [[ $parent == "$existing" ]]; then
+      # A relative single-component path has the current directory as parent.
+      existing=.
+      break
+    fi
+    existing=${parent:-/}
+  done
+  printf '%s\n' "$existing"
+}
+
 bootstrap_doctor() {
   local json=$1 os_release=${STEPANEL_GET_OS_RELEASE:-/etc/os-release}
   local id='' id_like='' version='' family='' arch virt mem_kib=0 swap_kib=0 key value path existing fstype mount source options status detail remediation quota_state quota_rc
@@ -474,9 +489,18 @@ bootstrap_doctor() {
     else doctor_add 'Build resources' INFO "$(( (mem_kib + swap_kib) / 1024 )) MiB combined RAM and swap; source fallback may require adding memory/swap." 'A source build needs at least 2 GiB RAM plus swap; prebuilt availability is checked during setup.'; fi
   else doctor_add 'Build resources' INFO 'Memory and swap totals could not be read.' 'Check /proc/meminfo.'; fi
 
+  local doctor_path_root=${STEPANEL_GET_DOCTOR_PATH_ROOT:-} probe_path
   for path in /var/www /home; do
-    existing=$path
-    while [[ ! -e $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
+    if [[ -n $doctor_path_root ]]; then
+      probe_path="${doctor_path_root%/}$path"
+    else
+      probe_path=$path
+    fi
+    if ! existing=$(bootstrap_nearest_existing_parent "$probe_path"); then
+      doctor_add "Filesystem for $path" INCOMPLETE "Could not determine an existing parent for $path." 'Check the configured absolute path and rerun the doctor.'
+      doctor_add "User quotas for $path" INCOMPLETE "Could not inspect quota state because no existing parent for $path could be determined." 'Check the configured absolute path and rerun the doctor.'
+      continue
+    fi
     fstype=''
     if command -v stat >/dev/null 2>&1; then fstype=$(stat -f -c %T -- "$existing" 2>/dev/null) || fstype=; fi
     case $fstype in
@@ -812,7 +836,8 @@ bootstrap_source_build_resource_issues() {
         # enabled. Walk up to find any imposed ancestor limit; the mount root
         # itself may not expose the controller file.
         [[ $current_cgroup == "$cgroup_root" ]] && break
-        parent_cgroup=$(dirname -- "$current_cgroup")
+        parent_cgroup=${current_cgroup%/*}
+        parent_cgroup=${parent_cgroup:-/}
         if [[ $parent_cgroup == "$current_cgroup" || $current_cgroup != "$cgroup_root"/* ]]; then
           cgroup_problem="could not walk cgroup memory limits from $current_cgroup to $cgroup_root"
           break
@@ -835,7 +860,8 @@ bootstrap_source_build_resource_issues() {
         break
       fi
       [[ $current_cgroup == "$cgroup_root" ]] && break
-      parent_cgroup=$(dirname -- "$current_cgroup")
+      parent_cgroup=${current_cgroup%/*}
+      parent_cgroup=${parent_cgroup:-/}
       if [[ $parent_cgroup == "$current_cgroup" || $current_cgroup != "$cgroup_root"/* ]]; then
         cgroup_problem="could not walk cgroup memory limits from $current_cgroup to $cgroup_root"
         break
@@ -852,8 +878,10 @@ bootstrap_source_build_resource_issues() {
     path=${paths[index]}
     is_temp=0
     [[ ${labels[index]} != temporary* ]] || is_temp=1
-    existing=$path
-    while [[ ! -e $existing && ! -L $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
+    existing=$(bootstrap_nearest_existing_parent "$path") || {
+      missing+=("could not find an existing parent for ${labels[index]} at $path")
+      continue
+    }
     if ! record=$(df -Pk -- "$existing" 2>/dev/null | awk 'NR == 2 { print $1 "\t" $4 }'); then
       missing+=("could not inspect free space for ${labels[index]} at $path")
       continue
@@ -986,8 +1014,10 @@ check_host_compatibility() {
     value=STEPANEL_GET_FSTYPE_${path//[^a-z]/_}
     fstype=${!value:-}
     if [[ -z $fstype ]] && command -v stat >/dev/null 2>&1; then
-      existing=$path
-      while [[ ! -e $existing && $existing != / ]]; do existing=$(dirname -- "$existing"); done
+      existing=$(bootstrap_nearest_existing_parent "$path") || {
+        note "Could not find an existing parent for $path while checking its filesystem type."
+        continue
+      }
       fstype=$(stat -f -c %T -- "$existing" 2>/dev/null) || fstype=
     fi
     case $fstype in

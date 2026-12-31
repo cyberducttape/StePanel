@@ -22,16 +22,16 @@ for tool in git curl tar sha256sum python3 flock sudo; do
 done
 write_stub uname 'case ${1:-} in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 2 ;; esac'
 write_stub stat '[[ $1 == -f && $2 == -c && $3 == %T ]] || exit 2; echo ext4'
-write_stub findmnt 'case ${2:-} in TARGET) echo / ;; OPTIONS) echo rw,usrquota ;; SOURCE) echo /dev/fixture ;; FSTYPE) echo "${DOCTOR_FIXTURE_FS:-ext4}" ;; *) exit 2 ;; esac'
+write_stub findmnt 'printf "%s\\n" "${@: -1}" >>"$DOCTOR_FINDMNT_PATHS"; case ${2:-} in TARGET) echo / ;; OPTIONS) echo rw,usrquota ;; SOURCE) echo /dev/fixture ;; FSTYPE) echo "${DOCTOR_FIXTURE_FS:-ext4}" ;; *) exit 2 ;; esac'
 write_stub quotaon 'source=${@: -1}; case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "quotaon: permission denied" >&2; exit 1 ;; off) printf "user quota on %s (%s) is off\\n" "$source" "$source" ;; unknown) printf "localized quota status\\n" ;; on|on-fail) printf "user quota on %s (%s) is on\\n" "$source" "$source"; exit 1 ;; *) printf "user quota on %s (%s) is on\\n" "$source" "$source" ;; esac'
 write_stub xfs_quota 'case ${DOCTOR_QUOTA_MODE:-on} in fail) echo "xfs_quota: permission denied" >&2; exit 1 ;; off) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: OFF\\n" "${@: -1}" ;; unknown) printf "localized quota status\\n" ;; *) printf "User quota state on %s (/dev/fixture)\\nAccounting: ON\\nEnforcement: ON\\n" "${@: -1}" ;; esac'
 write_stub df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/fixture 20000000 100 19999900 1%% /\\n"'
 write_stub ss 'exit 0'
 write_stub apt-get 'printf "apt-get\\n" >>"$DOCTOR_FORBIDDEN_CALLS"; exit 97'
 write_stub dnf 'printf "dnf\\n" >>"$DOCTOR_FORBIDDEN_CALLS"; exit 97'
-# The quota probe and df pipeline need awk, and doctor path checks need
-# dirname. Link only these read-only host utilities into the hermetic PATH.
-for tool in awk dirname; do
+# The quota probe and df pipeline need awk. Filesystem path traversal must not
+# depend on dirname being present in the hermetic doctor PATH.
+for tool in awk; do
   source=$(command -v "$tool")
   ln -s "$source" "$bin/$tool"
 done
@@ -44,15 +44,18 @@ MEMINFO
 run_case() {
   local id=$1 version=$2 manager=$3 expected_check=$4 expected_overall=$5 expected_rc=$6 mode=$7
   local quota_mode=${8:-on} expected_quota=${9:-PASS} filesystem=${10:-ext4}
-  local case_dir="$tmp/$id-$version-$manager-$mode-$quota_mode-$filesystem" casebin="$tmp/bin-$id-$version-$manager-$mode-$quota_mode-$filesystem" release="$tmp/os-$id-$version"
+  local webroot_state=${11:-absent}
+  local case_dir="$tmp/$id-$version-$manager-$mode-$quota_mode-$filesystem-$webroot_state" casebin="$tmp/bin-$id-$version-$manager-$mode-$quota_mode-$filesystem-$webroot_state" release="$tmp/os-$id-$version"
+  local path_root="$case_dir/host root"
   local rc=0 before after output="$tmp/report-$id-$version-$manager-$mode-$quota_mode-$filesystem"
-  mkdir -p "$case_dir" "$casebin"
+  mkdir -p "$case_dir" "$casebin" "$path_root/home"
+  if [[ $webroot_state == present ]]; then mkdir -p "$path_root/var/www"; fi
   printf 'ID=%s\nVERSION_ID=%s\nPRETTY_NAME="%s %s"\n' "$id" "$version" "$id" "$version" >"$release"
 
   # Copy the read-only probe and required-command fixtures. Add exactly one
   # package manager when requested; the unrelated manager and the host PATH
   # are unavailable to the doctor process.
-  for tool in awk dirname curl df findmnt flock git python3 quotaon rclone sha256sum ss stat sudo tar uname xfs_quota; do
+  for tool in awk curl df findmnt flock git python3 quotaon rclone sha256sum ss stat sudo tar uname xfs_quota; do
     [[ -x $bin/$tool ]] && ln -s "$bin/$tool" "$casebin/$tool"
   done
   case $manager in
@@ -60,12 +63,13 @@ run_case() {
     dnf) ln -s "$bin/dnf" "$casebin/dnf" ;;
   esac
 
-  before=$(find "$tmp/host" "$tmp/home" -printf '%P %y %s\\n' | LC_ALL=C sort)
+  before=$(find "$tmp/host" "$tmp/home" "$path_root" -printf '%P %y %s\\n' | LC_ALL=C sort)
   if [[ $mode == json ]]; then
     rc=0
-    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" DOCTOR_QUOTA_MODE="$quota_mode" \
+    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" DOCTOR_FINDMNT_PATHS="$case_dir/findmnt-paths" DOCTOR_QUOTA_MODE="$quota_mode" \
       DOCTOR_FIXTURE_FS="$filesystem" STEPANEL_GET_OS_RELEASE="$release" \
       STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_ROOT="$tmp/host" \
+      STEPANEL_GET_DOCTOR_PATH_ROOT="$path_root" \
       STEPANEL_GET_VIRT=none STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
       /bin/bash "$doctor" --doctor --json >"$output" || rc=$?
     python3 - "$output" "$id" "$version" "$expected_check" "$expected_overall" "$expected_rc" "$expected_quota" <<'PY'
@@ -89,9 +93,10 @@ quota = next(item for item in report["checks"] if item["name"] == "User quotas f
 assert quota["status"] == sys.argv[7], (quota, sys.argv[7])
 PY
   else
-    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" DOCTOR_QUOTA_MODE="$quota_mode" \
+    env HOME="$tmp/home" PATH="$casebin" DOCTOR_FORBIDDEN_CALLS="$tmp/forbidden" DOCTOR_FINDMNT_PATHS="$case_dir/findmnt-paths" DOCTOR_QUOTA_MODE="$quota_mode" \
       DOCTOR_FIXTURE_FS="$filesystem" STEPANEL_GET_OS_RELEASE="$release" \
       STEPANEL_GET_SYSTEMD_DIR="$tmp/systemd" STEPANEL_GET_ROOT="$tmp/host" \
+      STEPANEL_GET_DOCTOR_PATH_ROOT="$path_root" \
       STEPANEL_GET_VIRT=none STEPANEL_GET_ARCH=x86_64 STEPANEL_GET_MEMINFO="$tmp/meminfo" \
       /bin/bash "$doctor" --doctor >"$output" || rc=$?
     grep -Eq "^${expected_check}[[:space:]]+Linux distribution and package manager:" "$output"
@@ -105,9 +110,18 @@ PY
     [[ $rc == "$expected_rc" ]] || { echo "$id $version $manager/$mode returned $rc, expected $expected_rc" >&2; exit 1; }
   fi
   [[ $rc == "$expected_rc" ]] || { echo "$id $version $manager/$mode returned $rc, expected $expected_rc" >&2; exit 1; }
-  after=$(find "$tmp/host" "$tmp/home" -printf '%P %y %s\\n' | LC_ALL=C sort)
+  after=$(find "$tmp/host" "$tmp/home" "$path_root" -printf '%P %y %s\\n' | LC_ALL=C sort)
   [[ $before == "$after" ]] || { echo "$id $version $manager/$mode modified the host fixture" >&2; exit 1; }
   [[ ! -s $tmp/forbidden ]] || { echo "$id $version $manager/$mode executed a package manager or network tool" >&2; cat "$tmp/forbidden" >&2; exit 1; }
+  if [[ $webroot_state == present ]]; then
+    grep -Fxq "$path_root/var/www" "$case_dir/findmnt-paths" || { echo "$id $version $manager/$mode did not inspect the present /var/www fixture" >&2; exit 1; }
+  else
+    grep -Fxq "$path_root" "$case_dir/findmnt-paths" || { echo "$id $version $manager/$mode did not walk absent /var/www to its existing parent" >&2; exit 1; }
+    if grep -Fxq "$path_root/var/www" "$case_dir/findmnt-paths"; then
+      echo "$id $version $manager/$mode inspected absent /var/www instead of its existing parent" >&2
+      exit 1
+    fi
+  fi
 
 }
 
@@ -131,5 +145,8 @@ for mode in json text; do
   run_case almalinux 9 dnf PASS INCOMPLETE 2 "$mode" fail INCOMPLETE xfs
   run_case almalinux 9 dnf PASS NEEDS_ATTENTION 1 "$mode" off ACTION_REQUIRED xfs
   run_case almalinux 9 dnf PASS INCOMPLETE 2 "$mode" unknown INCOMPLETE xfs
+  if [[ $mode == json ]]; then
+    run_case ubuntu 24.04 apt PASS READY 0 "$mode" on PASS ext4 present
+  fi
 done
 echo 'bootstrap package-manager distribution contract passed'
