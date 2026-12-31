@@ -14,6 +14,10 @@ sed -n '/^caddy_response_route_domain() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^verify_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_site_has_route() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^rollback_caddy_batch() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
@@ -86,6 +90,7 @@ activate_caddy() {
   events+=(reload)
   (( reload_fails == 0 ))
 }
+validate_and_activate_caddy() { activate_caddy; }
 remove_view() {
   events+=(remove-view)
   (( remove_fails == 0 )) || return 1
@@ -142,6 +147,104 @@ restore_caddy_route_after_failed_apply existing "$route" "$backup" 1 1 || fail '
 [[ $(cat "$route") == 'previous route' ]] || fail 'existing route snapshot was not restored'
 [[ ${events[*]} == 'move-route validate reload' && $view_removed == 0 ]] || fail "existing route rollback order or view preservation was wrong: ${events[*]}"
 pass 'existing route is restored before Caddy reload and keeps its view'
+
+reset_case
+root="$work/batch-new-view"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy" "$root/site-site-a-two_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+batch_view_was_mounted=0
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'new view was not cleaned after pre-activation batch failure'
+[[ ! -e ${batch_paths[0]} && $view_removed == 1 && ${events[*]} == remove-view ]] || fail "new view cleanup after staging failure was unsafe: ${events[*]}"
+pass 'failed first batch removes only staged routes, then removes its unused new view'
+
+reset_case
+root="$work/batch-existing-view"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=1
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+batch_view_was_mounted=1
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'existing view batch rollback failed'
+[[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${#events[@]} == 0 ]] || fail "rollback removed an existing site view: ${events[*]}"
+pass 'failed batch preserves a view that existed before staging'
+
+reset_case
+root="$work/batch-final-route-failure"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy" "$root/site-site-a-two_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+printf 'final staged route\n' > "${batch_paths[1]}"
+batch_view_was_mounted=0
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'final route staging failure rollback failed'
+[[ ! -e ${batch_paths[0]} && ! -e ${batch_paths[1]} && $view_removed == 1 ]] || fail 'final route staging failure left a route or unused view behind'
+pass 'failed final batch member removes all staged routes and the unused new view'
+
+reset_case
+root="$work/batch-preserve-view"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+printf 'surviving site route\n' > "$root/site-site-a-existing_example.test.caddy"
+batch_view_was_mounted=0
+batch_activation_started=1
+batch_failed=0
+rollback_caddy_batch || fail 'rollback with a surviving site route failed'
+[[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${events[*]} == reload ]] || fail "surviving route lost its site view: ${events[*]}"
+pass 'failed batch preserves its new view when another route still uses it'
+
+reset_case
+root="$work/batch-reload-failure"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'first staged route\n' > "${batch_paths[0]}"
+batch_view_was_mounted=0
+batch_activation_started=1
+batch_failed=0
+reload_fails=1
+if rollback_caddy_batch; then fail 'failed rollback activation was reported as success'; fi
+[[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${events[*]} == reload ]] || fail "view was removed despite uncertain live Caddy config: ${events[*]}"
+pass 'failed batch reload preserves its view while live route state is uncertain'
+
+reset_case
+root="$work/batch-preflight-failure"
+mkdir -p "$root"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=()
+batch_cleanup_paths=()
+batch_view_was_mounted=0
+batch_activation_started=0
+batch_failed=0
+rollback_caddy_batch || fail 'empty preflight rollback unexpectedly failed'
+[[ $view_removed == 0 && ${#events[@]} == 0 ]] || fail "preflight failure tried to remove an untouched view: ${events[*]}"
+pass 'preflight failure does not mutate an untouched site view'
 
 reset_case
 site_root="$work/existing-route-unmounted-view"

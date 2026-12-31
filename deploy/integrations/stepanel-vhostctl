@@ -87,7 +87,7 @@ case "$action" in
     batch_site=$2
     [[ $batch_site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
     [[ ${STEPANEL_APACHE_BATCH_STAGE:-0} != 1 ]] || { echo 'nested Apache route batches are not allowed' >&2; exit 1; }
-    declare -a batch_domains=() batch_paths=() batch_revisions=()
+    declare -a batch_domains=() batch_paths=() batch_cleanup_paths=() batch_revisions=()
     declare -A batch_seen=()
     batch_failed=0
     while IFS= read -r batch_domain || [[ -n $batch_domain ]]; do
@@ -105,7 +105,7 @@ case "$action" in
     batch_activation_started=0
     rollback_apache_batch() {
       local path domain revision index
-      for path in "${batch_paths[@]}"; do
+      for path in "${batch_cleanup_paths[@]}"; do
         if [[ -e $path || -L $path ]]; then rm -f -- "$path" || { echo "could not remove staged Apache route $path" >&2; batch_failed=1; }; fi
       done
       if (( batch_activation_started )); then
@@ -131,6 +131,7 @@ case "$action" in
         rollback_apache_batch
         exit 1
       fi
+      batch_cleanup_paths+=("${batch_paths[$batch_index]}")
       batch_revisions[$batch_index]=$(apache_lifecycle_read_revision "${batch_paths[$batch_index]}") || {
         echo "could not read staged Apache route revision for $batch_domain" >&2
         rollback_apache_batch

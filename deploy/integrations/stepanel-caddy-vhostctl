@@ -631,6 +631,51 @@ validate_and_activate_caddy_after_route_delete() {
   activate_caddy_after_route_delete
 }
 
+# Treat any remaining route file for a site as a reason to preserve its view.
+# A symlink or malformed file is ambiguous and must also keep customer content
+# mounted until an operator or the normal route validator resolves it.
+caddy_site_has_route() {
+  local site=$1 route
+  for route in "$root"/site-"$site"-*.caddy; do
+    [[ -e $route || -L $route ]] || continue
+    return 0
+  done
+  return 1
+}
+
+# Batch state is initialized by apply-batch before any staged helper can make
+# a site view. Roll back files first, reload the previous configuration when
+# activation may have started, and only then retire a view created by this
+# batch if no route for the site remains.
+rollback_caddy_batch() {
+  local route
+  for route in "${batch_cleanup_paths[@]}"; do
+    if [[ -e $route || -L $route ]]; then
+      rm -f -- "$route" || {
+        echo "could not remove staged Caddy route $route" >&2
+        batch_failed=1
+      }
+    fi
+  done
+  if (( batch_activation_started )); then
+    if ! validate_and_activate_caddy; then
+      echo 'Caddy route batch rollback restored files but Caddy could not adopt the previous configuration; keep the site view in place and reconcile' >&2
+      batch_failed=1
+      return 1
+    fi
+  fi
+  if (( ! batch_view_path_existed && ! batch_view_was_mounted )) && ! caddy_site_has_route "$batch_site"; then
+    if [[ -e $batch_view_path || -L $batch_view_path ]]; then
+      if ! remove_view "$batch_site"; then
+        echo "Caddy route batch rollback restored routing, but the new site view could not be removed for $batch_site" >&2
+        batch_failed=1
+        return 1
+      fi
+    fi
+  fi
+  (( batch_failed == 0 ))
+}
+
 # Restore the previous route before retiring a view. Caddy may have accepted a
 # candidate configuration even when the systemd reload client reported an
 # error; removing the view first could leave that still-live route without its
@@ -1220,9 +1265,21 @@ if [[ $action == apply-batch ]]; then
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the activated Caddy route batch' >&2; exit 1; }
   stepanel_site_location "$site" || exit 1
   view=$(view_path "$site")
-  declare -a batch_domains=() batch_paths=()
+  declare -a batch_domains=() batch_paths=() batch_cleanup_paths=()
   declare -A batch_seen=()
   batch_failed=0
+  batch_site=$site
+  batch_view_path=$(view_path "$site")
+  batch_view_path_existed=0
+  if [[ -e $batch_view_path || -L $batch_view_path ]]; then
+    batch_view_path_existed=1
+  fi
+  batch_view_was_mounted=0
+  batch_view_target=$(host_mount_target "$batch_view_path") || {
+    echo 'could not inspect the site view mount before route batching' >&2
+    exit 1
+  }
+  [[ $batch_view_target != "$batch_view_path" ]] || batch_view_was_mounted=1
   while IFS= read -r domain || [[ -n $domain ]]; do
     domain=${domain,,}
     [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Caddy route batch' >&2; batch_failed=1; break; }
@@ -1247,18 +1304,6 @@ if [[ $action == apply-batch ]]; then
   done
   (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
   batch_activation_started=0
-  rollback_caddy_batch() {
-    local route
-    for route in "${batch_paths[@]}"; do
-      if [[ -e $route || -L $route ]]; then rm -f -- "$route" || { echo "could not remove staged Caddy route $route" >&2; batch_failed=1; }; fi
-    done
-    if (( batch_activation_started )); then
-      if ! validate_and_activate_caddy; then
-        echo 'Caddy route batch rollback restored files but Caddy could not adopt the previous configuration; keep the site view in place and reconcile' >&2
-        batch_failed=1
-      fi
-    fi
-  }
   if (( batch_failed )); then rollback_caddy_batch; exit 1; fi
   for domain in "${batch_domains[@]}"; do
     if ! STEPANEL_CADDY_BATCH_STAGE=1 "$0" apply-staged "$site" "$domain"; then
@@ -1266,6 +1311,7 @@ if [[ $action == apply-batch ]]; then
       rollback_caddy_batch
       exit 1
     fi
+    batch_cleanup_paths+=("$root/site-${site}-${domain//./_}.caddy")
   done
   batch_activation_started=1
   if ! validate_and_activate_caddy; then
