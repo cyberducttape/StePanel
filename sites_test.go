@@ -115,6 +115,33 @@ func TestSiteDeployBatchUsesOneHelperActivationAndCommitsRoutesTogether(t *testi
 	}
 }
 
+func TestSiteDeployBatchRefusesToActivateWithoutDurableRouteStore(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "www", "sites", "account", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "vhosts"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	calledPath := filepath.Join(root, "helper-called")
+	helper := filepath.Join(root, "vhostctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nprintf called > \"$TEST_BATCH_HELPER_CALLED\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_BATCH_HELPER_CALLED", calledPath)
+	app := &App{Config: Config{WebRoot: filepath.Join(root, "www"), VHostRoot: filepath.Join(root, "vhosts"), VHostCtl: helper, WebServer: "caddy"}}
+	response := httptest.NewRecorder()
+	app.siteDeployBatch(response, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", nil), siteRoute{
+		Site: "account", Domains: []string{"one.example.com", "two.example.com"},
+	})
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("batch without durable route store status = %d, body = %s; want service unavailable", response.Code, response.Body.String())
+	}
+	if _, err := os.Stat(calledPath); !os.IsNotExist(err) {
+		t.Fatalf("web-server helper ran without durable grouped recovery state; stat error = %v", err)
+	}
+}
+
 func TestSiteDeployRefusesToDetachPendingBatchMember(t *testing.T) {
 	root := t.TempDir()
 	webRoot := filepath.Join(root, "www")

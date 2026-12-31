@@ -974,6 +974,10 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 // this path: the batch is an all-or-nothing create operation, while updates
 // continue through siteDeploy's per-route recovery transaction.
 func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input siteRoute) {
+	if a.Routes == nil {
+		http.Error(w, "durable route state is unavailable; no web-server changes were made", http.StatusServiceUnavailable)
+		return
+	}
 	if input.Domain != "" {
 		http.Error(w, "specify either domain or domains, not both", http.StatusUnprocessableEntity)
 		return
@@ -1112,11 +1116,9 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 	for index, domain := range domains {
 		transitions[index] = routeTransition{name: names[index], site: input.Site, domain: domain, state: "pending", batchID: batchID, batchSize: len(domains)}
 	}
-	if a.Routes != nil {
-		if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
-			http.Error(w, "could not persist pending route batch state", http.StatusServiceUnavailable)
-			return
-		}
+	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+		http.Error(w, "could not persist pending route batch state", http.StatusServiceUnavailable)
+		return
 	}
 	if err := runVhostBatchMutation(operationCtx, a.Config, input.Site, domains); err != nil {
 		requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
@@ -1126,10 +1128,8 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		for index := range failed {
 			failed[index].lastError = err.Error()
 		}
-		if a.Routes != nil {
-			if _, persistErr := a.Routes.transitionMany(operationCtx, failed); persistErr != nil {
-				log.Printf("route batch helper failed and desired-state update failed: %v", persistErr)
-			}
+		if _, persistErr := a.Routes.transitionMany(operationCtx, failed); persistErr != nil {
+			log.Printf("route batch helper failed and desired-state update failed: %v", persistErr)
 		}
 		intent.Failed("combined web-server route activation failed")
 		http.Error(w, "route batch activation failed; desired state is pending reconciliation. Inspect web-server diagnostics before retrying.", http.StatusServiceUnavailable)
@@ -1147,11 +1147,9 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		transitions[index].batchID = ""
 		transitions[index].batchSize = 0
 	}
-	if a.Routes != nil {
-		if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
-			http.Error(w, "routes activated but durable applied state could not be recorded; reconciliation is required", http.StatusServiceUnavailable)
-			return
-		}
+	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+		http.Error(w, "routes activated but durable applied state could not be recorded; reconciliation is required", http.StatusServiceUnavailable)
+		return
 	}
 	outcome = fmt.Sprintf("%d routes activated", len(domains))
 	writeJSON(w, http.StatusAccepted, map[string]any{"site": input.Site, "domains": domains, "verification": map[string]any{"desired_state": "applied", "verified_at": time.Now().UTC(), "checks": []string{"Combined web-server configuration activation succeeded", "Applied route states were persisted"}}})
