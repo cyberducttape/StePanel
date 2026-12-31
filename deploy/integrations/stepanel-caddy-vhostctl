@@ -799,7 +799,10 @@ caddy_site_has_route() {
 # batch if no route for the site remains.
 rollback_caddy_batch() {
   local route
-  route_batch_budget_begin_recovery || batch_failed=1
+  route_batch_budget_begin_recovery || {
+    batch_failed=1
+    return 1
+  }
   if route_batch_journal_read "$route_batch_journal_dir" caddy; then
     route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy || batch_failed=1
   else

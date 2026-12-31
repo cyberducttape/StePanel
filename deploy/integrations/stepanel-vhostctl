@@ -302,7 +302,10 @@ case "$action" in
     rollback_apache_batch() {
       local path domain
       local -a absent_probe_args=()
-      route_batch_budget_begin_recovery || batch_failed=1
+      route_batch_budget_begin_recovery || {
+        batch_failed=1
+        return 1
+      }
       # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
       apache_lifecycle_operation_deadline=$route_batch_phase_deadline
       if route_batch_journal_read "$route_batch_journal_dir" apache; then

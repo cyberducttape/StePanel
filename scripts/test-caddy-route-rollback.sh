@@ -332,6 +332,25 @@ if rollback_caddy_batch; then fail 'failed rollback activation was reported as s
 pass 'failed batch reload preserves its view while live route state is uncertain'
 
 reset_case
+root="$work/batch-expired-recovery"
+mkdir -p "$root/views/site-a"
+batch_site=site-a
+batch_view_path="$root/views/site-a"
+batch_view_path_existed=0
+batch_paths=("$root/site-site-a-one_example.test.caddy")
+batch_cleanup_paths=("${batch_paths[@]}")
+printf 'route must remain for reconciliation\n' > "${batch_paths[0]}"
+batch_view_was_mounted=0
+batch_activation_started=1
+batch_failed=0
+route_batch_budget_begin 540 180 180 || fail 'could not initialize expired rollback budget fixture'
+SECONDS=$((SECONDS + 540))
+if rollback_caddy_batch; then fail 'expired Caddy recovery budget was reported as successful'; fi
+[[ -f ${batch_paths[0]} && $batch_failed == 1 && ${#events[@]} == 0 ]] || fail 'expired recovery budget changed route files or started activation'
+pass 'expired Caddy recovery budget retains route files and journal for reconciliation'
+SECONDS=0
+
+reset_case
 root="$work/batch-preflight-failure"
 mkdir -p "$root"
 batch_site=site-a
