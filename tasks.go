@@ -248,9 +248,18 @@ func validateTaskCalendarInterval(ctx context.Context, calendar string, minimumS
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if strings.Contains(strings.ToLower(string(output)), "unknown option") {
+			// --iterations was added after systemd 249. Keep older supported
+			// distributions working by using the previous bounded interface.
+			return validateTaskCalendarIntervalLegacy(ctx, calendar, minimumSeconds, base)
+		}
 		return fmt.Errorf("invalid systemd calendar expression: %s", strings.TrimSpace(string(output)))
 	}
-	matches := taskCalendarOccurrence.FindAllStringSubmatch(string(output), -1)
+	return validateTaskCalendarOccurrences(string(output), minimumSeconds)
+}
+
+func validateTaskCalendarOccurrences(output string, minimumSeconds int) error {
+	matches := taskCalendarOccurrence.FindAllStringSubmatch(output, -1)
 	if len(matches) != 32 {
 		return errors.New("scheduled task calendar must recur")
 	}
@@ -267,6 +276,32 @@ func validateTaskCalendarInterval(ctx context.Context, calendar string, minimumS
 			return fmt.Errorf("calendar runs more frequently than the configured minimum interval of %d seconds", minimumSeconds)
 		}
 		previous = occurrence
+	}
+	return nil
+}
+
+func validateTaskCalendarIntervalLegacy(ctx context.Context, calendar string, minimumSeconds int, base time.Time) error {
+	var previous time.Time
+	for range 32 {
+		cmd := exec.CommandContext(ctx, "systemd-analyze", "--base-time=@"+strconv.FormatInt(base.Unix(), 10), "calendar", calendar)
+		cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("invalid systemd calendar expression: %s", strings.TrimSpace(string(output)))
+		}
+		matches := taskCalendarOccurrence.FindStringSubmatch(string(output))
+		if len(matches) < 2 {
+			return errors.New("scheduled task calendar must recur")
+		}
+		occurrence, parseErr := time.Parse("Mon 2006-01-02 15:04:05", strings.TrimSpace(matches[1]))
+		if parseErr != nil {
+			return fmt.Errorf("could not inspect calendar recurrence: %w", parseErr)
+		}
+		if !previous.IsZero() && int(occurrence.Sub(previous).Seconds()) < minimumSeconds {
+			return fmt.Errorf("calendar runs more frequently than the configured minimum interval of %d seconds", minimumSeconds)
+		}
+		previous = occurrence
+		base = occurrence.Add(time.Second)
 	}
 	return nil
 }
