@@ -138,6 +138,11 @@ for workflow in "${workflows[@]}"; do
         echo "$workflow is missing the N-1 upgrade step deadline" >&2
         exit 1
       }
+      if ! grep -Fq 'legacy_release_has_worker() {' deploy/lab/upgrade-smoke.sh ||
+         ! grep -Fq '[[ -f $previous_root/deploy/stepanel-worker.service && ! -L $previous_root/deploy/stepanel-worker.service ]]' deploy/lab/upgrade-smoke.sh; then
+        echo 'N-1 worker capability must come from the selected historical release tree, not stale systemd state' >&2
+        exit 1
+      fi
       state_line=$(grep -nF 'interrupted_journal=%q' deploy/lab/upgrade-smoke.sh | cut -d: -f1)
       sync_line=$(grep -nF 'sync -- "$smoke_state" /var/lib' deploy/lab/upgrade-smoke.sh | cut -d: -f1)
       ready_line=$(grep -nF '/run/stepanel-upgrade-guest-loss-ready' deploy/lab/upgrade-smoke.sh | tail -n 1 | cut -d: -f1)
@@ -147,7 +152,7 @@ for workflow in "${workflows[@]}"; do
         exit 1
       }
       audit_block=$(sed -n '/^legacy_audit_services=/,/^start_legacy_services_serially "release .* after pre-upgrade audit verification"$/p' deploy/lab/upgrade-smoke.sh)
-      audit_worker_probe_line=$(grep -nF 'if systemctl cat stepanel-worker.service' <<<"$audit_block" | cut -d: -f1)
+      audit_worker_probe_line=$(grep -nF 'if legacy_release_has_worker;' <<<"$audit_block" | cut -d: -f1)
       audit_stop_line=$(grep -nF 'systemctl stop "${legacy_audit_services[@]}"' <<<"$audit_block" | cut -d: -f1)
       audit_verify_line=$(grep -nF '"$candidate_root/stepanel" verify-audit "$legacy_audit"' <<<"$audit_block" | cut -d: -f1)
       [[ $audit_worker_probe_line =~ ^[0-9]+$ && $audit_stop_line =~ ^[0-9]+$ && $audit_verify_line =~ ^[0-9]+$ &&
