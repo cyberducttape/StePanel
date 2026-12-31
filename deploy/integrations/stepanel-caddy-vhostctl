@@ -20,6 +20,12 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
 # shellcheck source=stepanel-site-location.sh
 . "$location_lib"
+route_batch_journal_file=/usr/local/lib/stepanel/route-batch-journal.sh
+if [[ ! -f $route_batch_journal_file ]]; then route_batch_journal_file="$(dirname -- "$0")/../lib/route-batch-journal.sh"; fi
+[[ -f $route_batch_journal_file && ! -L $route_batch_journal_file && $(stat -c '%u' -- "$route_batch_journal_file") == 0 && $(( 8#$(stat -c '%a' -- "$route_batch_journal_file") & 022 )) == 0 ]] || { echo 'trusted route batch journal library is missing or unsafe' >&2; exit 1; }
+# shellcheck source=../lib/route-batch-journal.sh
+. "$route_batch_journal_file"
+route_batch_journal_dir=/var/lib/ste-panel/route-batches
 # Prefer the installed, root-owned helper. During installation this script is
 # still invoked from the source checkout, whose files may belong to the
 # invoking administrator rather than root; that checkout copy must not shadow
@@ -631,6 +637,128 @@ validate_and_activate_caddy_after_route_delete() {
   activate_caddy_after_route_delete
 }
 
+caddy_batch_routes_live() {
+  local site=$1 domain path expected_document_root verify_dir
+  shift
+  systemctl is-active --quiet "$service" || return 1
+  stepanel_site_location "$site" || return 1
+  view_root_path=$(view_path "$site")
+  verify_caddy_view_visible "$view_root_path" "$site_home" || return 1
+  expected_document_root="$view_root_path/$site_directory"
+  index_caddy_batch_routes || return 1
+  for domain in "$@"; do
+    path="$root/site-${site}-${domain//./_}.caddy"
+    caddy_batch_route_matches_site "$path" "$domain" "$expected_document_root" || return 1
+    [[ -n ${batch_existing_domains[$domain]+x} && ${batch_existing_domains[$domain]} == "$path" ]] || return 1
+  done
+  verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-verify.XXXXXX") || return 1
+  if ! verify_caddy_batch_routes "$verify_dir" "$@"; then
+    rm -rf -- "$verify_dir"
+    return 1
+  fi
+  rm -rf -- "$verify_dir"
+}
+
+caddy_batch_routes_absent() {
+  local output_dir=$1
+  shift
+  local -a domains=("$@") pids=()
+  local start end index domain response status route_domain failed
+  local parallelism=4
+  for (( start=0; start<${#domains[@]}; start+=parallelism )); do
+    end=$((start + parallelism))
+    (( end > ${#domains[@]} )) && end=${#domains[@]}
+    pids=()
+    for (( index=start; index<end; index++ )); do
+      domain=${domains[index]}
+      curl --noproxy '*' --silent --show-error --insecure --connect-timeout 1 --max-time 5 \
+        --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
+        --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/absent-$index" 2>&1 &
+      pids+=("$!")
+    done
+    failed=0
+    for (( index=start; index<end; index++ )); do
+      domain=${domains[index]}
+      if ! wait "${pids[index-start]}"; then
+        echo "could not verify rolled-back Caddy route absence for $domain" >&2
+        failed=1
+        continue
+      fi
+      response=$(cat -- "$output_dir/absent-$index") || return 1
+      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+      route_domain=$(caddy_response_route_domain "$response") || route_domain=''
+      if [[ ! $status =~ ^[1-5][0-9][0-9]$ || $route_domain == "$domain" ]]; then
+        echo "Caddy rollback did not establish route absence for $domain (status: ${status:-missing}, route marker: ${route_domain:-missing})" >&2
+        failed=1
+      fi
+    done
+    (( failed == 0 )) || return 1
+  done
+}
+
+caddy_recover_pending_batch() {
+  local journal_status transaction state verify_dir domain
+  local -a domains=()
+  if route_batch_journal_read "$route_batch_journal_dir" caddy; then
+    transaction=$route_batch_journal_transaction
+    domains=("${route_batch_journal_domains[@]}")
+    batch_site=$route_batch_journal_site
+  else
+    journal_status=$?
+    (( journal_status == 2 )) && return 0
+    echo 'Caddy route batch journal is invalid; inspect it before starting Caddy' >&2
+    return 1
+  fi
+  if route_batch_journal_routes_owned "$route_batch_journal_dir" caddy "$root" .caddy; then
+    # A complete transaction may have reached Caddy before the broker lost
+    # the durable applied-state write. Validate the complete set before a
+    # startup can adopt it, then leave the journal for verify-batch to prove
+    # live routing and finalize the grouped state. Never split this recovery.
+    if ! caddy validate --config /etc/caddy/Caddyfile; then
+      echo 'complete interrupted Caddy route batch is invalid; removing the transaction before Caddy starts' >&2
+      route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy || return 1
+      caddy validate --config /etc/caddy/Caddyfile || {
+        echo 'the previous Caddy configuration is also invalid; journal retained for operator recovery' >&2
+        return 1
+      }
+      route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction" || return 1
+      return 0
+    fi
+    state=$(systemctl show "$service" --property=ActiveState --value --no-pager 2>&1) || {
+      echo "could not inspect Caddy state while recovering a route batch: $state" >&2
+      return 1
+    }
+    if [[ $state == activating ]]; then
+      echo 'validated complete Caddy route batch retained for post-start grouped verification'
+      return 0
+    fi
+    if [[ $state == active ]] && caddy_batch_routes_live "$batch_site" "${domains[@]}"; then
+      route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction"
+      return $?
+    fi
+  fi
+  route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy || return 1
+  state=$(systemctl show "$service" --property=ActiveState --value --no-pager 2>&1) || {
+    echo "could not inspect Caddy state while recovering a route batch: $state" >&2
+    return 1
+  }
+  case $state in
+    active)
+      validate_and_activate_caddy || { echo 'interrupted Caddy route batch was removed, but the previous route set could not be activated' >&2; return 1; }
+      command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify Caddy route rollback' >&2; return 1; }
+      verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-rollback-verify.XXXXXX") || return 1
+      if ! caddy_batch_routes_absent "$verify_dir" "${domains[@]}"; then
+        rm -rf -- "$verify_dir"
+        return 1
+      fi
+      rm -rf -- "$verify_dir" || return 1
+      ;;
+    inactive|failed|dead|activating) ;;
+    *) echo "Caddy state $state is ambiguous during interrupted route batch recovery; journal retained" >&2; return 1 ;;
+  esac
+  route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction"
+}
+
 # Treat any remaining route file for a site as a reason to preserve its view.
 # A symlink or malformed file is ambiguous and must also keep customer content
 # mounted until an operator or the normal route validator resolves it.
@@ -649,20 +777,35 @@ caddy_site_has_route() {
 # batch if no route for the site remains.
 rollback_caddy_batch() {
   local route
-  for route in "${batch_cleanup_paths[@]}"; do
-    if [[ -e $route || -L $route ]]; then
-      rm -f -- "$route" || {
-        echo "could not remove staged Caddy route $route" >&2
-        batch_failed=1
-      }
-    fi
-  done
+  if route_batch_journal_read "$route_batch_journal_dir" caddy; then
+    route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy || batch_failed=1
+  else
+    local journal_status=$?
+    (( journal_status == 2 )) || batch_failed=1
+    for route in "${batch_cleanup_paths[@]}"; do
+      if [[ -e $route || -L $route ]]; then
+        rm -f -- "$route" || {
+          echo "could not remove staged Caddy route $route" >&2
+          batch_failed=1
+        }
+      fi
+    done
+  fi
   if (( batch_activation_started )); then
     if ! validate_and_activate_caddy; then
       echo 'Caddy route batch rollback restored files but Caddy could not adopt the previous configuration; keep the site view in place and reconcile' >&2
       batch_failed=1
       return 1
     fi
+    local rollback_verify_dir
+    rollback_verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-rollback-verify.XXXXXX") || { echo 'could not create Caddy route rollback verification storage' >&2; batch_failed=1; return 1; }
+    if ! caddy_batch_routes_absent "$rollback_verify_dir" "${batch_domains[@]}"; then
+      rm -rf -- "$rollback_verify_dir"
+      echo 'Caddy route batch rollback completed reload but route absence could not be verified; journal retained' >&2
+      batch_failed=1
+      return 1
+    fi
+    rm -rf -- "$rollback_verify_dir" || { echo 'Caddy route rollback verification files could not be removed; journal retained' >&2; batch_failed=1; return 1; }
   fi
   if (( ! batch_view_path_existed && ! batch_view_was_mounted )) && ! caddy_site_has_route "$batch_site"; then
     if [[ -e $batch_view_path || -L $batch_view_path ]]; then
@@ -672,6 +815,9 @@ rollback_caddy_batch() {
         return 1
       fi
     fi
+  fi
+  if (( batch_failed == 0 )) && [[ -n ${batch_transaction:-} ]]; then
+    route_batch_journal_clear "$route_batch_journal_dir" caddy "$batch_transaction" || batch_failed=1
   fi
   (( batch_failed == 0 ))
 }
@@ -1291,42 +1437,72 @@ if [[ $action == cache-sync ]]; then
   exit 0
 fi
 
+if route_batch_journal_read "$route_batch_journal_dir" caddy; then
+  if [[ $action == apply-staged && ${STEPANEL_CADDY_BATCH_TXN:-} == "$route_batch_journal_transaction" ]]; then
+    :
+  elif [[ $action != apply-batch && $action != verify-batch && $action != recover-batch ]]; then
+    echo 'an interrupted Caddy route batch is pending; run grouped reconciliation before another route mutation' >&2
+    exit 1
+  fi
+else
+  journal_read_status=$?
+  (( journal_read_status == 2 )) || { echo 'Caddy route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
+fi
+
+if [[ $action == recover-batch ]]; then
+  (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl recover-batch' >&2; exit 64; }
+  caddy_recover_pending_batch
+  exit $?
+fi
+
 if [[ $action == verify-batch ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl verify-batch SITE < domains.txt' >&2; exit 64; }
   site=$2
   [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
-  systemctl is-active --quiet "$service" || { echo 'Caddy is not active; cannot verify an already activated route batch' >&2; exit 1; }
-  command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the activated Caddy route batch' >&2; exit 1; }
-  stepanel_site_location "$site" || exit 1
-  view_root_path=$(view_path "$site")
-  verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1
-  expected_document_root="$view_root_path/$site_directory"
   declare -a verify_domains=()
   declare -A verify_seen=()
-  index_caddy_batch_routes || exit 1
   while IFS= read -r domain || [[ -n $domain ]]; do
     domain=${domain,,}
     [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Caddy route verification' >&2; exit 1; }
     [[ -z ${verify_seen[$domain]+x} ]] || { echo 'duplicate domain in Caddy route verification' >&2; exit 1; }
     verify_seen[$domain]=1
-    path="$root/site-${site}-${domain//./_}.caddy"
-    caddy_batch_route_matches_site "$path" "$domain" "$expected_document_root" || { echo "Caddy route configuration is absent, unsafe, or does not match site $site for $domain" >&2; exit 1; }
-    [[ -n ${batch_existing_domains[$domain]+x} && ${batch_existing_domains[$domain]} == "$path" ]] || { echo "Caddy route ownership is ambiguous for $domain" >&2; exit 1; }
     verify_domains+=("$domain")
   done
   (( ${#verify_domains[@]} >= 2 && ${#verify_domains[@]} <= 32 )) || { echo 'Caddy route verification requires 2 to 32 domains' >&2; exit 1; }
-  verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-verify.XXXXXX") || { echo 'could not create temporary storage for Caddy route verification' >&2; exit 1; }
-  if ! verify_caddy_batch_routes "$verify_dir" "${verify_domains[@]}"; then
-    rm -rf -- "$verify_dir"
+  if route_batch_journal_read "$route_batch_journal_dir" caddy; then
+    journal_matches=1
+    [[ $route_batch_journal_site == "$site" && ${#route_batch_journal_domains[@]} == ${#verify_domains[@]} ]] || journal_matches=0
+    if (( journal_matches )); then
+      declare -A journal_domains=()
+      for domain in "${route_batch_journal_domains[@]}"; do journal_domains[$domain]=1; done
+      for domain in "${verify_domains[@]}"; do [[ -n ${journal_domains[$domain]+x} ]] || journal_matches=0; done
+    fi
+    (( journal_matches )) || { echo 'a different Caddy route batch is pending reconciliation' >&2; exit 1; }
+    if caddy_batch_routes_live "$site" "${verify_domains[@]}"; then
+      route_batch_journal_clear "$route_batch_journal_dir" caddy "$route_batch_journal_transaction" || exit 1
+      printf 'Verified all %s Caddy routes already active.\n' "${#verify_domains[@]}"
+      exit 0
+    fi
+    caddy_recover_pending_batch || exit 1
+    echo 'interrupted Caddy route batch was rolled back; retry grouped activation' >&2
     exit 1
   fi
-  rm -rf -- "$verify_dir" || { echo "could not remove Caddy route verification files at $verify_dir" >&2; exit 1; }
+  journal_read_status=$?
+  (( journal_read_status == 2 )) || { echo 'Caddy route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
+  caddy_batch_routes_live "$site" "${verify_domains[@]}" || exit 1
   printf 'Verified all %s Caddy routes already active.\n' "${#verify_domains[@]}"
   exit 0
 fi
 
 if [[ $action == apply-batch ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
+  if route_batch_journal_read "$route_batch_journal_dir" caddy; then
+    echo 'an interrupted Caddy route batch still needs reconciliation' >&2
+    exit 1
+  else
+    journal_read_status=$?
+    (( journal_read_status == 2 )) || { echo 'Caddy route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
+  fi
   site=$2
   [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
   [[ ${STEPANEL_CADDY_BATCH_STAGE:-0} != 1 ]] || { echo 'nested Caddy route batches are not allowed' >&2; exit 1; }
@@ -1369,13 +1545,15 @@ if [[ $action == apply-batch ]]; then
   (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
   batch_activation_started=0
   if (( batch_failed )); then rollback_caddy_batch; exit 1; fi
+  batch_transaction=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || { echo 'could not create Caddy route batch identity' >&2; exit 1; }
+  route_batch_journal_begin "$route_batch_journal_dir" caddy "$batch_transaction" "$site" 0 0 "${batch_domains[@]}" || exit 1
+  batch_cleanup_paths=("${batch_paths[@]}")
   for domain in "${batch_domains[@]}"; do
-    if ! STEPANEL_CADDY_BATCH_STAGE=1 "$0" apply-staged "$site" "$domain"; then
+    if ! STEPANEL_CADDY_BATCH_STAGE=1 STEPANEL_CADDY_BATCH_TXN="$batch_transaction" "$0" apply-staged "$site" "$domain"; then
       echo "could not stage Caddy route $domain; removing the incomplete batch" >&2
       rollback_caddy_batch
       exit 1
     fi
-    batch_cleanup_paths+=("$root/site-${site}-${domain//./_}.caddy")
   done
   batch_activation_started=1
   if ! validate_and_activate_caddy; then
@@ -1398,6 +1576,7 @@ if [[ $action == apply-batch ]]; then
     rollback_caddy_batch
     exit 1
   }
+  route_batch_journal_clear "$route_batch_journal_dir" caddy "$batch_transaction" || { echo 'Caddy routes are active but the route-batch journal could not be cleared; reconciliation is required' >&2; exit 1; }
   printf 'Applied and verified %s Caddy routes with one configuration reload.\n' "${#batch_domains[@]}"
   exit 0
 fi
@@ -1472,8 +1651,11 @@ case "$action" in
     bcrypt_pattern='^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
     if [[ $action == apply-auth ]]; then [[ $auth_user =~ ^[A-Za-z0-9._-]{1,64}$ && $auth_hash =~ $bcrypt_pattern ]] || { echo 'invalid Basic Auth credentials' >&2; exit 1; }; fi
     if [[ $action == apply-staged && ${STEPANEL_CADDY_BATCH_STAGE:-0} != 1 ]]; then echo 'staged route application is restricted to an active batch helper' >&2; exit 1; fi
+    if [[ $action == apply-staged && ! ${STEPANEL_CADDY_BATCH_TXN:-} =~ ^[0-9a-f]{32}$ ]]; then echo 'staged route application lacks a valid batch transaction identity' >&2; exit 1; fi
     {
-      printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n\troot * %s\n\tencode zstd gzip\n\theader >X-StePanel-Route-Domain "%s"\n' "$domain" "$document_root" "$domain"
+      printf '# Managed by StePanel. Manual changes will be replaced.\n'
+      if [[ $action == apply-staged ]]; then printf '# StePanel Batch Transaction: %s\n' "$STEPANEL_CADDY_BATCH_TXN"; fi
+      printf '%s {\n\troot * %s\n\tencode zstd gzip\n\theader >X-StePanel-Route-Domain "%s"\n' "$domain" "$document_root" "$domain"
       if [[ ! -e /etc/caddy/stepanel-cache-disabled ]]; then
         write_static_cache_block
       fi

@@ -37,7 +37,7 @@ install_apache_restart_policy() {
 
   dir="$systemd_root/$service.service.d"
   target="$dir/stepanel-restart.conf"
-  policy=$'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536'
+  policy=$'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536'
   legacy_policy=$'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s'
 
   if [[ -L $dir || ( -e $dir && ! -d $dir ) ]]; then

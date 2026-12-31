@@ -4,6 +4,22 @@ set -Eeuo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+# rollback_caddy_batch now consults the same durable journal used by the
+# production helper. Keep its state isolated from the host and other tests.
+# shellcheck disable=SC1091
+source "$root/deploy/lib/route-batch-journal.sh"
+route_batch_journal_dir="$work/journals"
+mkdir -p "$route_batch_journal_dir"
+# Production journals are root-owned. The extracted shell contract test uses
+# a private user-owned journal, so adapt only the expected owner argument.
+eval "$(declare -f route_batch_journal_read | sed '1s/route_batch_journal_read/route_batch_journal_read_original/')"
+eval "$(declare -f route_batch_journal_clear | sed '1s/route_batch_journal_clear/route_batch_journal_clear_original/')"
+eval "$(declare -f route_batch_journal_routes_owned | sed '1s/route_batch_journal_routes_owned/route_batch_journal_routes_owned_original/')"
+eval "$(declare -f route_batch_journal_remove_routes | sed '1s/route_batch_journal_remove_routes/route_batch_journal_remove_routes_original/')"
+route_batch_journal_read() { route_batch_journal_read_original "$1" "$2" "${3:-$(id -u)}"; }
+route_batch_journal_clear() { route_batch_journal_clear_original "$1" "$2" "$3" "${4:-$(id -u)}"; }
+route_batch_journal_routes_owned() { route_batch_journal_routes_owned_original "$1" "$2" "$3" "$4" "${5:-$(id -u)}"; }
+route_batch_journal_remove_routes() { route_batch_journal_remove_routes_original "$1" "$2" "$3" "$4" "${5:-$(id -u)}"; }
 sed -n '/^restore_caddy_route_after_failed_apply() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" > "$work/restore.sh"
 sed -n '/^restore_caddy_route_after_failed_delete() {/,/^}/p' \
@@ -14,9 +30,13 @@ sed -n '/^caddy_response_route_domain() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^verify_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_batch_routes_absent() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_site_has_route() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^rollback_caddy_batch() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_recover_pending_batch() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^index_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
@@ -59,6 +79,10 @@ sleep 0.3
 if [[ ${FAIL_ROUTE:-} == "$domain" ]]; then
   echo 'simulated route probe failure' >&2
   exit 22
+fi
+if [[ ${CADDY_ABSENT:-0} == 1 ]]; then
+  printf 'HTTP/1.1 404 Not Found\r\n\r\n\nSTEPANEL_STATUS=404'
+  exit 0
 fi
 printf 'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: %s\r\n\r\n\nSTEPANEL_STATUS=200' "$domain"
 CURL_STUB
@@ -135,7 +159,11 @@ view_removed=0
 caddy() {
   [[ $1 == validate && $2 == --config && $3 == /etc/caddy/Caddyfile ]] || return 97
   events+=(validate)
-  (( validation_fails == 0 ))
+  if (( validation_fails > 0 )); then
+    validation_fails=$((validation_fails - 1))
+    return 1
+  fi
+  return 0
 }
 activate_caddy() {
   events+=(reload)
@@ -259,7 +287,7 @@ printf 'surviving site route\n' > "$root/site-site-a-existing_example.test.caddy
 batch_view_was_mounted=0
 batch_activation_started=1
 batch_failed=0
-rollback_caddy_batch || fail 'rollback with a surviving site route failed'
+CADDY_ABSENT=1 PATH="$work/bin:$PATH" rollback_caddy_batch || fail 'rollback with a surviving site route failed'
 [[ ! -e ${batch_paths[0]} && $view_removed == 0 && ${events[*]} == reload ]] || fail "surviving route lost its site view: ${events[*]}"
 pass 'failed batch preserves its new view when another route still uses it'
 
@@ -427,5 +455,40 @@ cp_fails=1
 if stage_caddy_route_delete_snapshot "$route" "$backup" "$site_root"; then fail 'snapshot copy failure was reported as success'; fi
 [[ ! -e $backup && $(cat "$route") == 'previous route' && ${events[*]} == '' ]] || fail 'route changed after snapshot copy failure'
 pass 'snapshot copy failure leaves the route unchanged'
+
+reset_case
+root="$work/recover-caddy-batch"
+mkdir -p "$root"
+service=caddy
+systemd_state=activating
+systemctl() {
+  [[ $1 == show && $2 == caddy && $3 == --property=ActiveState && $4 == --value && $5 == --no-pager ]] || return 97
+  printf '%s\n' "$systemd_state"
+}
+transaction=abcdef0123456789abcdef0123456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" one.example.test two.example.test
+for domain in one.example.test two.example.test; do
+  printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
+done
+caddy_recover_pending_batch || fail 'complete staged batch could not pass startup recovery'
+[[ -f $route_batch_journal_dir/caddy.pending && -f $root/site-site-a-one_example_test.caddy && -f $root/site-site-a-two_example_test.caddy ]] || fail 'startup recovery discarded a complete batch before grouped verification'
+pass 'validated complete Caddy batch remains journaled through service startup for grouped verification'
+
+rm -f -- "$root/site-site-a-two_example_test.caddy"
+systemd_state=inactive
+caddy_recover_pending_batch || fail 'partial Caddy batch cleanup failed'
+[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending ]] || fail 'partial Caddy batch remnants or journal survived verified cleanup'
+pass 'partial Caddy batch is removed before startup and its journal is cleared'
+
+transaction=0123abcdef4567890123abcdef456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" one.example.test two.example.test
+for domain in one.example.test two.example.test; do
+  printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
+done
+systemd_state=activating
+validation_fails=1
+caddy_recover_pending_batch || fail 'invalid complete Caddy batch prevented restoration of a valid prior configuration'
+[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $root/site-site-a-two_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending ]] || fail 'invalid batch was not removed before service startup'
+pass 'invalid complete Caddy batch is rolled back and prior valid configuration remains startable'
 
 echo 'PASS: Caddy route rollback preserves live views until the previous route is validated and reloaded'

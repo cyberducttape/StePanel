@@ -78,7 +78,7 @@ restart_uid=$(id -u)
 restart_gid=$(id -g)
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
 restart_policy="$restart_policy_root/httpd.service.d/stepanel-restart.conf"
-[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
 [[ $(stat -c '%a' -- "$restart_policy") == 644 ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == unchanged ]]
 chmod 0700 "$restart_policy_root/httpd.service.d"
@@ -94,7 +94,7 @@ mkdir -p "$restart_policy_root/httpd.service.d"
 printf '%s\n' '# Managed by StePanel: recover from a clean Apache exit after reload.' \
   '[Service]' 'Restart=on-success' 'RestartSec=1s' >"$restart_policy"
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd ensure "$restart_uid" "$restart_gid") == changed ]]
-[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
+[[ $(<"$restart_policy") == $'# Managed by StePanel: recover from a clean Apache exit after reload.\n[Service]\nExecStartPre=+/usr/local/sbin/stepanel-vhostctl recover-batch\nRestart=on-success\nRestartSec=1s\nLimitNOFILE=65536' ]]
 [[ $(install_apache_restart_policy "$restart_policy_root" httpd remove "$restart_uid" "$restart_gid") == changed ]]
 
 printf '%s\n' 'operator override' > "$restart_policy"
