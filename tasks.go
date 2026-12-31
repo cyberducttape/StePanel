@@ -244,17 +244,20 @@ func validateTaskCalendarInterval(ctx context.Context, calendar string, minimumS
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	base := time.Now().UTC().Truncate(time.Second)
+	cmd := exec.CommandContext(ctx, "systemd-analyze", "--base-time=@"+strconv.FormatInt(base.Unix(), 10), "calendar", "--iterations=32", calendar)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("invalid systemd calendar expression: %s", strings.TrimSpace(string(output)))
+	}
+	matches := taskCalendarOccurrence.FindAllStringSubmatch(string(output), -1)
+	if len(matches) != 32 {
+		return errors.New("scheduled task calendar must recur")
+	}
 	var previous time.Time
-	for range 32 {
-		cmd := exec.CommandContext(ctx, "systemd-analyze", "--base-time=@"+strconv.FormatInt(base.Unix(), 10), "calendar", calendar)
-		cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("invalid systemd calendar expression: %s", strings.TrimSpace(string(output)))
-		}
-		match := taskCalendarOccurrence.FindStringSubmatch(string(output))
+	for _, match := range matches {
 		if len(match) < 2 {
-			return errors.New("scheduled task calendar must recur")
+			return errors.New("could not inspect scheduled task calendar recurrence")
 		}
 		occurrence, parseErr := time.Parse("Mon 2006-01-02 15:04:05", strings.TrimSpace(match[1]))
 		if parseErr != nil {
@@ -264,7 +267,6 @@ func validateTaskCalendarInterval(ctx context.Context, calendar string, minimumS
 			return fmt.Errorf("calendar runs more frequently than the configured minimum interval of %d seconds", minimumSeconds)
 		}
 		previous = occurrence
-		base = occurrence.Add(time.Second)
 	}
 	return nil
 }
