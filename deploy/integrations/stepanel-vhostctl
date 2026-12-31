@@ -194,7 +194,7 @@ apache_recover_pending_batch() {
   state=$(apache_lifecycle_value "$snapshot" ActiveState)
   case $state in
     active)
-      apache_test && apache_lifecycle_recover && apache_lifecycle_reload || {
+      apache_test && apache_lifecycle_recover && STEPANEL_APACHE_BATCH_TXN="$transaction" apache_lifecycle_reload || {
         apache_lifecycle_diagnostics 'interrupted route batch files were removed, but Apache could not reload the previous route set'
         return 1
       }
@@ -318,7 +318,7 @@ case "$action" in
         done
       fi
       if (( batch_activation_started )); then
-        if ! apache_test || ! apache_lifecycle_recover || ! apache_lifecycle_reload; then
+        if ! apache_test || ! apache_lifecycle_recover || ! STEPANEL_APACHE_BATCH_TXN="$batch_transaction" apache_lifecycle_reload; then
           apache_lifecycle_diagnostics 'Apache route batch rollback restored files but could not restore service availability'
           batch_failed=1
         else
@@ -382,7 +382,7 @@ case "$action" in
     # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
     apache_lifecycle_operation_deadline=$route_batch_phase_deadline
     batch_activation_started=1
-    if ! apache_lifecycle_reload; then
+    if ! STEPANEL_APACHE_BATCH_TXN="$batch_transaction" apache_lifecycle_reload; then
       echo 'Apache did not complete the single route-batch graceful reload; rolling back the whole batch' >&2
       rollback_apache_batch
       exit 1

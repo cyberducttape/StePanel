@@ -3,6 +3,9 @@ set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
+# shellcheck source=deploy/lib/route-batch-journal.sh
+source "$root/deploy/lib/route-batch-journal.sh"
+route_batch_journal_dir="$work/route-batches"
 # shellcheck source=deploy/integrations/stepanel-apache-lifecycle.sh
 source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
 sed -n '/^apache_batch_route_matches_site() {/,/^}/p' \

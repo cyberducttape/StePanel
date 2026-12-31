@@ -19,6 +19,15 @@ apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
 }
 # shellcheck source=stepanel-apache-lifecycle.sh
 . "$apache_lifecycle_file"
+route_batch_journal_file=/usr/local/lib/stepanel/route-batch-journal.sh
+if [[ ! -f $route_batch_journal_file ]]; then route_batch_journal_file="$(dirname -- "${BASH_SOURCE[0]}")/../lib/route-batch-journal.sh"; fi
+[[ -f $route_batch_journal_file && ! -L $route_batch_journal_file && $(stat -c '%u' -- "$route_batch_journal_file") == 0 && $(( 8#$(stat -c '%a' -- "$route_batch_journal_file") & 022 )) == 0 ]] || {
+  echo 'trusted Apache route-batch journal library is missing or unsafe' >&2
+  exit 1
+}
+# shellcheck source=../lib/route-batch-journal.sh
+. "$route_batch_journal_file"
+route_batch_journal_dir=/var/lib/ste-panel/route-batches
 apache_config_test() {
   if command -v apachectl >/dev/null 2>&1; then apachectl -t
   else httpd -t
@@ -26,6 +35,7 @@ apache_config_test() {
 }
 exec 9>/run/lock/stepanel-apache.lock
 flock -x 9
+apache_lifecycle_route_batch_guard || exit 1
 apache_lifecycle_active || {
   apache_lifecycle_diagnostics 'Apache was not active before certificate configuration; Certbot was not started'
   exit 1

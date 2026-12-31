@@ -68,6 +68,30 @@ done
   exit 1
 }
 printf 'ok: every Caddy action is guarded before pending route batches can be mutated or reloaded\n'
+
+for action in apply delete; do
+  if route_batch_journal_guard_action "$journal_dir" caddy "$action" '' "$owner_id" 2>"$work/guard-caddy-proxy-$action.err"; then
+    echo "FAIL: Caddy proxy $action bypassed the pending route batch journal" >&2
+    exit 1
+  fi
+done
+for helper in stepanel-proxyctl stepanel-certbot; do
+  grep -Fq 'apache_lifecycle_route_batch_guard || exit 1' "$root/deploy/integrations/$helper" || {
+    echo "FAIL: Apache helper $helper does not reject reloads while a route batch is pending" >&2
+    exit 1
+  }
+done
+grep -Fq 'route_batch_journal_guard_action /var/lib/ste-panel/route-batches caddy "$action"' \
+  "$root/deploy/integrations/stepanel-caddy-proxyctl" || {
+  echo 'FAIL: Caddy proxy apply/delete do not reject a pending route batch' >&2
+  exit 1
+}
+grep -Fq 'apache_lifecycle_route_batch_guard || {' \
+  "$root/deploy/integrations/stepanel-apache-lifecycle.sh" || {
+  echo 'FAIL: Apache lifecycle reload does not check pending route batches' >&2
+  exit 1
+}
+printf 'ok: proxy and certificate reload paths refuse incomplete route batches\n'
 printf 'ok: route batch journal is atomically persisted with complete membership\n'
 
 for domain in "${domains[@]}"; do
@@ -96,6 +120,11 @@ fi
 printf 'ok: recovery rejects a symlinked journal directory\n'
 
 route_batch_journal_begin "$journal_dir" apache "$transaction" demo "$owner_id" "$group_id" 1 1 "${domains[@]}"
+if route_batch_journal_guard_action "$journal_dir" apache apply-staged '' "$owner_id" 2>/dev/null; then
+  echo 'FAIL: Apache reload path was accepted without a route-batch transaction identity' >&2
+  exit 1
+fi
+route_batch_journal_guard_action "$journal_dir" apache apply-staged "$transaction" "$owner_id"
 route_file="$route_root/site-demo-one_example_test.conf"
 printf '# Managed by StePanel. Manual changes will be replaced.\n%s\n' "${domains[0]}" > "$route_file"
 if route_batch_journal_remove_routes "$journal_dir" apache "$route_root" .conf "$owner_id"; then

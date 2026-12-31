@@ -391,6 +391,10 @@ apache_lifecycle_recover() {
 
 apache_lifecycle_reload() {
   local before after before_pid before_restarts state pid restarts deadline stop_job_status
+  apache_lifecycle_route_batch_guard || {
+    apache_lifecycle_diagnostics 'a grouped Apache route batch is pending; reconcile it before reloading Apache'
+    return 1
+  }
   before=$(apache_lifecycle_snapshot) || {
     apache_lifecycle_diagnostics 'could not read Apache systemd state before reload'
     return 1
@@ -520,6 +524,19 @@ apache_lifecycle_reload() {
   fi
   apache_lifecycle_diagnostics "Apache did not return to an active state after reload (last state: $state, MainPID: $pid, NRestarts: $restarts)"
   return 1
+}
+
+# Route batches stage several individually valid vhosts before one activation.
+# Every other Apache writer shares this lifecycle library, so a pending batch
+# must block its reload unless the caller holds that exact batch identity.
+apache_lifecycle_route_batch_guard() {
+  local directory=${route_batch_journal_dir:-/var/lib/ste-panel/route-batches}
+  declare -F route_batch_journal_guard_action >/dev/null || {
+    echo 'trusted Apache route-batch journal guard is unavailable' >&2
+    return 1
+  }
+  route_batch_journal_guard_action \
+    "$directory" apache apply-staged "${STEPANEL_APACHE_BATCH_TXN:-}"
 }
 
 apache_lifecycle_new_revision() {
