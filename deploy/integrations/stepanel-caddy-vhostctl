@@ -20,12 +20,14 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 [[ -f $location_lib && ! -L $location_lib && $(stat -c '%u' -- "$location_lib") == 0 && $(( 8#$(stat -c '%a' -- "$location_lib") & 022 )) == 0 ]] || { echo 'site location library is missing or unsafe' >&2; exit 1; }
 # shellcheck source=stepanel-site-location.sh
 . "$location_lib"
-route_batch_journal_file=/usr/local/lib/stepanel/route-batch-journal.sh
-if [[ ! -f $route_batch_journal_file ]]; then route_batch_journal_file="$(dirname -- "$0")/../lib/route-batch-journal.sh"; fi
-[[ -f $route_batch_journal_file && ! -L $route_batch_journal_file && $(stat -c '%u' -- "$route_batch_journal_file") == 0 && $(( 8#$(stat -c '%a' -- "$route_batch_journal_file") & 022 )) == 0 ]] || { echo 'trusted route batch journal library is missing or unsafe' >&2; exit 1; }
-# shellcheck source=../lib/route-batch-journal.sh
-. "$route_batch_journal_file"
-route_batch_journal_dir=/var/lib/ste-panel/route-batches
+if [[ $action != plan-apache ]]; then
+  route_batch_journal_file=/usr/local/lib/stepanel/route-batch-journal.sh
+  if [[ ! -f $route_batch_journal_file ]]; then route_batch_journal_file="$(dirname -- "$0")/../lib/route-batch-journal.sh"; fi
+  [[ -f $route_batch_journal_file && ! -L $route_batch_journal_file && $(stat -c '%u' -- "$route_batch_journal_file") == 0 && $(( 8#$(stat -c '%a' -- "$route_batch_journal_file") & 022 )) == 0 ]] || { echo 'trusted route batch journal library is missing or unsafe' >&2; exit 1; }
+  # shellcheck source=../lib/route-batch-journal.sh
+  . "$route_batch_journal_file"
+  route_batch_journal_dir=/var/lib/ste-panel/route-batches
+fi
 # Prefer the installed, root-owned helper. During installation this script is
 # still invoked from the source checkout, whose files may belong to the
 # invoking administrator rather than root; that checkout copy must not shadow
