@@ -365,6 +365,41 @@ wait_ready() {
   curl --silent --show-error --max-time 5 http://127.0.0.1:8090/readyz >&2 || true
   return 1
 }
+# v0.6/v0.7 launch a separate worker that shares SQLite and the audit log with
+# the control plane. Bring the control plane to readiness before starting the
+# worker so this compatibility fixture does not create concurrent legacy
+# startup writes while verifying the versioned jobs.json format.
+start_legacy_services_serially() {
+  local label=$1
+  systemctl start stepanel.service || return 1
+  wait_ready "$label (control plane)" || return 1
+  if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+    systemctl start stepanel-worker.service || return 1
+    systemctl is-active --quiet stepanel-worker.service || {
+      echo "$label: historical worker did not remain active after startup" >&2
+      journalctl -u stepanel-worker.service -n 40 --no-pager >&2 || true
+      return 1
+    }
+    wait_ready "$label (worker)" || return 1
+  fi
+}
+restart_legacy_services_serially() {
+  local label=$1
+  if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+    systemctl stop stepanel-worker.service || return 1
+  fi
+  systemctl restart stepanel.service || return 1
+  wait_ready "$label (control plane)" || return 1
+  if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+    systemctl start stepanel-worker.service || return 1
+    systemctl is-active --quiet stepanel-worker.service || {
+      echo "$label: historical worker did not remain active after restart" >&2
+      journalctl -u stepanel-worker.service -n 40 --no-pager >&2 || true
+      return 1
+    }
+    wait_ready "$label (worker)" || return 1
+  fi
+}
 
 if (( ! resume )); then
 # Test-only OpenSSH packages provide an isolated server/client for proving
@@ -435,15 +470,14 @@ if ! "$candidate_root/stepanel" verify-audit "$legacy_audit"; then
     "$legacy_audit" /etc/stepanel-audit.key /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
   sha256sum -- "$legacy_audit" /etc/stepanel-audit.key \
     /var/lib/ste-panel/audit.jsonl.state 2>&1 >&2 || true
-  systemctl start "${legacy_audit_services[@]}" || \
+  start_legacy_services_serially "release $previous_version recovery after audit verification" || \
     echo 'Could not restart historical StePanel services after audit verification failed.' >&2
   exit 1
 fi
 if ! "$previous_root/stepanel" verify-audit "$legacy_audit"; then
   echo 'Historical release verifier rejected the chain; the candidate verifier validated it and upgrade testing will continue.' >&2
 fi
-systemctl start "${legacy_audit_services[@]}"
-wait_ready "release $previous_version after pre-upgrade audit verification"
+start_legacy_services_serially "release $previous_version after pre-upgrade audit verification"
 
 # Exercise the previous release's state path with the versioned object format
 # actually written by v0.6.0 and v0.7.0. An empty top-level array is accepted
@@ -456,12 +490,11 @@ install -d -m 0750 -o stepanel -g stepanel /var/lib/ste-panel
 printf '%s\n' '{"version":1,"jobs":[]}' > /var/lib/ste-panel/jobs.json
 chown stepanel:stepanel /var/lib/ste-panel/jobs.json
 chmod 0600 /var/lib/ste-panel/jobs.json
-if ! systemctl restart "${legacy_audit_services[@]}"; then
+if ! restart_legacy_services_serially "release $previous_version with versioned durable job state"; then
   echo "historical release $previous_version could not restart with its versioned job-state fixture" >&2
   journalctl -u stepanel.service -u stepanel-worker.service -n 80 --no-pager >&2 || true
   exit 1
 fi
-wait_ready "release $previous_version with versioned durable job state"
 fi
 
 # Upgrade a host containing actual customer-like data, not only an empty
