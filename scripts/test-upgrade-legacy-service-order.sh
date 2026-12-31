@@ -16,13 +16,18 @@ trap 'rm -rf -- "$work"' EXIT
 source "$work/functions"
 
 events="$work/events"
-worker_present=1
+previous_root="$work/previous-release"
+mkdir -p "$previous_root/deploy"
+worker_unit="$previous_root/deploy/stepanel-worker.service"
+: > "$worker_unit"
 worker_active=0
 fail_worker_start=0
 systemctl() {
   printf 'systemctl %s\n' "$*" >> "$events"
   case "$*" in
-    'cat stepanel-worker.service') (( worker_present )) ;;
+    # Simulate a stale disabled candidate unit remaining visible after a
+    # downgrade. Capability detection must use the selected release tree.
+    'cat stepanel-worker.service') return 0 ;;
     'start stepanel.service'|'restart stepanel.service') return 0 ;;
     'start stepanel-worker.service')
       (( fail_worker_start )) && return 1
@@ -47,16 +52,16 @@ assert_events() {
 }
 
 start_legacy_services_serially 'initial legacy start'
-assert_events $'systemctl start stepanel.service\nreadyz\nsystemctl cat stepanel-worker.service\nsystemctl start stepanel-worker.service\nsystemctl is-active --quiet stepanel-worker.service\nreadyz'
+assert_events $'systemctl start stepanel.service\nreadyz\nsystemctl start stepanel-worker.service\nsystemctl is-active --quiet stepanel-worker.service\nreadyz'
 
 restart_legacy_services_serially 'legacy fixture restart'
-assert_events $'systemctl cat stepanel-worker.service\nsystemctl stop stepanel-worker.service\nsystemctl restart stepanel.service\nreadyz\nsystemctl cat stepanel-worker.service\nsystemctl start stepanel-worker.service\nsystemctl is-active --quiet stepanel-worker.service\nreadyz'
+assert_events $'systemctl stop stepanel-worker.service\nsystemctl restart stepanel.service\nreadyz\nsystemctl start stepanel-worker.service\nsystemctl is-active --quiet stepanel-worker.service\nreadyz'
 
-worker_present=0
+rm -- "$worker_unit"
 start_legacy_services_serially 'legacy release without a worker'
-assert_events $'systemctl start stepanel.service\nreadyz\nsystemctl cat stepanel-worker.service'
+assert_events $'systemctl start stepanel.service\nreadyz'
 
-worker_present=1
+: > "$worker_unit"
 fail_worker_start=1
 if start_legacy_services_serially 'failed legacy worker start'; then
   echo 'legacy service start reported success after the worker failed to start' >&2

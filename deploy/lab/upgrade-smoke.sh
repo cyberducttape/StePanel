@@ -365,6 +365,13 @@ wait_ready() {
   curl --silent --show-error --max-time 5 http://127.0.0.1:8090/readyz >&2 || true
   return 1
 }
+# A previous release can leave a disabled candidate unit file behind after a
+# documented downgrade. systemctl cat reports that stale file as present, but
+# it does not mean the historical release owns or supports the worker. The
+# release tree is the authoritative capability record for these N-1 fixtures.
+legacy_release_has_worker() {
+  [[ -f $previous_root/deploy/stepanel-worker.service && ! -L $previous_root/deploy/stepanel-worker.service ]]
+}
 # v0.6/v0.7 launch a separate worker that shares SQLite and the audit log with
 # the control plane. Bring the control plane to readiness before starting the
 # worker so this compatibility fixture does not create concurrent legacy
@@ -373,7 +380,7 @@ start_legacy_services_serially() {
   local label=$1
   systemctl start stepanel.service || return 1
   wait_ready "$label (control plane)" || return 1
-  if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+  if legacy_release_has_worker; then
     systemctl start stepanel-worker.service || return 1
     systemctl is-active --quiet stepanel-worker.service || {
       echo "$label: historical worker did not remain active after startup" >&2
@@ -385,12 +392,12 @@ start_legacy_services_serially() {
 }
 restart_legacy_services_serially() {
   local label=$1
-  if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+  if legacy_release_has_worker; then
     systemctl stop stepanel-worker.service || return 1
   fi
   systemctl restart stepanel.service || return 1
   wait_ready "$label (control plane)" || return 1
-  if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+  if legacy_release_has_worker; then
     systemctl start stepanel-worker.service || return 1
     systemctl is-active --quiet stepanel-worker.service || {
       echo "$label: historical worker did not remain active after restart" >&2
@@ -455,7 +462,7 @@ curl --fail --silent --max-time 5 http://127.0.0.1:8090/readyz >/dev/null
 # and v0.7.0 serialize audit writes only within one process, so stop both legacy
 # writers before taking this verification snapshot.
 legacy_audit_services=(stepanel.service)
-if systemctl cat stepanel-worker.service >/dev/null 2>&1; then
+if legacy_release_has_worker; then
   legacy_audit_services+=(stepanel-worker.service)
 fi
 legacy_audit=/var/lib/ste-panel/audit.jsonl
