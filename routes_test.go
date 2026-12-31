@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cyberducttape/StePanel/internal/operations"
 )
 
 func TestRouteFileMissingDistinguishesInspectionFailure(t *testing.T) {
@@ -31,6 +33,55 @@ func TestRouteFileMissingDistinguishesInspectionFailure(t *testing.T) {
 	missing, err = routeFileMissing(filepath.Join(parentFile, "route.conf"))
 	if err == nil || missing {
 		t.Fatalf("uninspectable route path = %t, %v; want an inspection error", missing, err)
+	}
+}
+
+func TestRouteReconcileLockFailureDoesNotPersistSnapshotDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "control-plane.db")
+	busyDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busyDB.Close()
+	reconcileDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reconcileDB.Close()
+	busyLocks, err := operations.NewDBLocks(busyDB, "route-mutation", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconcileLocks, err := operations.NewDBLocks(reconcileDB, "route-reconciler", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenRouteStore(filepath.Join(root, "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := routeState("site-demo-example_com.caddy", "demo", "example.com", "pending")
+	if err := store.save(route); err != nil {
+		t.Fatal(err)
+	}
+	busyApp := &App{dbLocks: busyLocks}
+	_, releaseBusy, err := busyApp.acquireSiteMutationLocksContext(context.Background(), route.Site, "vhost:"+route.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseBusy()
+
+	reconcileApp := &App{Config: Config{VHostRoot: filepath.Join(root, "vhosts")}, Routes: store, dbLocks: reconcileLocks}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	_, failures := reconcileApp.reconcileRoutes(ctx)
+	if _, ok := failures[route.Name]; !ok {
+		t.Fatalf("reconciliation failures = %#v, want lock failure for %s", failures, route.Name)
+	}
+	got, ok := store.get(route.Name)
+	if !ok || got.State != "pending" || got.LastError != "" {
+		t.Fatalf("failed lock acquisition persisted the stale route snapshot: %+v, present=%t", got, ok)
 	}
 }
 
