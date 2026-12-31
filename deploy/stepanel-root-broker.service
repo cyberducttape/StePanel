@@ -34,6 +34,9 @@ SystemCallFilter=~@raw-io
 # helpers (ADR-0007).
 ProtectHome=false
 ProtectKernelTunables=true
+# The broker's audit records include a boot-scoped process identity. Expose
+# only the boot-ID procfs value read-only while keeping other tunables hidden.
+BindReadOnlyPaths=/proc/sys/kernel/random/boot_id
 ProtectKernelModules=true
 ProtectKernelLogs=true
 ProtectControlGroups=true

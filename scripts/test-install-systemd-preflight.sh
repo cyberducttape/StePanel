@@ -2,6 +2,21 @@
 set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# Durable lock and audit identities read the boot ID from procfs. Keep the
+# systemd sandbox's kernel-tunable protection and explicitly expose only that
+# file, read-only, to each service that needs it.
+boot_id_path=/proc/sys/kernel/random/boot_id
+for unit in stepanel.service stepanel-worker.service stepanel-root-broker.service; do
+  unit_path="$ROOT_DIR/deploy/$unit"
+  grep -Fxq 'ProtectKernelTunables=true' "$unit_path" || {
+    echo "$unit dropped kernel-tunable protection" >&2
+    exit 1
+  }
+  grep -Fxq "BindReadOnlyPaths=$boot_id_path" "$unit_path" || {
+    echo "$unit does not expose the boot ID read-only for process identity" >&2
+    exit 1
+  }
+done
 # shellcheck source=../deploy/lib/install-systemd-preflight.sh
 . "$ROOT_DIR/deploy/lib/install-systemd-preflight.sh"
 systemd_check_line=$(grep -n 'install_preflight_systemd); then' "$ROOT_DIR/install.sh" | sed -n '1p' | cut -d: -f1)
