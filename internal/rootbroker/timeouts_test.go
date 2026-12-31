@@ -54,7 +54,7 @@ func TestRequestTimeoutCoversPanelTimeoutClasses(t *testing.T) {
 		{"proxy apply", &Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, 6 * time.Minute},
 		{"vhost apply", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply"}}, 6 * time.Minute},
 		{"vhost delete", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "delete"}}, 6 * time.Minute},
-		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 9 * time.Minute},
+		{"vhost apply batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, 10 * time.Minute},
 		{"vhost verify batch", &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "verify-batch"}}, 6 * time.Minute},
 		{"file listing", &Request{RequestType: "files", Files: &FilesRequest{Action: "list"}}, 10 * time.Second},
 		{"file download", &Request{RequestType: "files", Files: &FilesRequest{Action: "download"}}, 12 * time.Hour},

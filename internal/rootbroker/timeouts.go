@@ -19,7 +19,7 @@ const (
 	timeoutConfig     = stepanelhelper.ConfigMutationTimeout    // 30s: config writes and reads
 	timeoutLifecycle  = stepanelhelper.ServiceLifecycleTimeout  // 60s: service start/stop/restart
 	timeoutRoute      = 6 * time.Minute                         // two bounded service reloads, validation, and route verification
-	timeoutRouteBatch = 9 * time.Minute                         // 3m preparation, 3m activation, 3m reserved recovery
+	timeoutRouteBatch = 10 * time.Minute                        // 9m helper budget plus 1m for broker startup and IPC overhead
 	timeoutAccount    = 2 * time.Minute                         // up to three 30s account-lock waits plus provisioning
 	timeoutBuild      = stepanelhelper.PackageBuildTimeout      // 15m: dependency installs
 	timeoutDatabase   = stepanelhelper.DatabaseOperationTimeout // 60m: database mutations
