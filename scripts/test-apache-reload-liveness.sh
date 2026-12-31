@@ -73,15 +73,15 @@ apache_domain_batch_check existing-001.example.test "$config_root/route-1.conf" 
   echo 'FAIL: Apache post-stage inventory rejected the batch-owned route' >&2
   exit 1
 }
-action=apply-staged
+export action=apply-staged
 route_batch_journal_transaction=0123456789abcdef0123456789abcdef
-STEPANEL_APACHE_BATCH_TXN=$route_batch_journal_transaction
-STEPANEL_APACHE_BATCH_PREFLIGHTED=$route_batch_journal_transaction
+export STEPANEL_APACHE_BATCH_TXN=$route_batch_journal_transaction
+export STEPANEL_APACHE_BATCH_PREFLIGHTED=$route_batch_journal_transaction
 if domain_in_use existing-001.example.test "$config_root/new-route.conf"; then
   echo 'FAIL: matching staged Apache batch child repeated the full conflict scan' >&2
   exit 1
 fi
-STEPANEL_APACHE_BATCH_PREFLIGHTED=ffffffffffffffffffffffffffffffff
+export STEPANEL_APACHE_BATCH_PREFLIGHTED=ffffffffffffffffffffffffffffffff
 if ! domain_in_use existing-001.example.test "$config_root/new-route.conf"; then
   echo 'FAIL: mismatched Apache batch identity skipped the domain conflict scan' >&2
   exit 1
