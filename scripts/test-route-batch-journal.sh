@@ -39,7 +39,7 @@ domains=(one.example.test two.example.test three.example.test)
 transaction=0123456789abcdef0123456789abcdef
 route_batch_journal_begin "$journal_dir" caddy "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
 route_batch_journal_read "$journal_dir" caddy "$owner_id"
-[[ $route_batch_journal_transaction == "$transaction" && $route_batch_journal_site == demo && ${#route_batch_journal_domains[@]} == 3 && $route_batch_journal_view_existed == 0 && $route_batch_journal_view_mounted == 0 ]]
+[[ $route_batch_journal_transaction == "$transaction" && $route_batch_journal_site == demo && ${#route_batch_journal_domains[@]} == 3 && $route_batch_journal_view_existed == 0 && $route_batch_journal_view_mounted == 0 && $route_batch_journal_version == 3 ]]
 for action in delete migrate-legacy cache-sync; do
   if route_batch_journal_guard_action "$journal_dir" caddy "$action" '' "$owner_id" 2>"$work/guard-$action.err"; then
     echo "FAIL: Caddy $action bypassed the pending batch journal" >&2
@@ -93,6 +93,122 @@ grep -Fq 'apache_lifecycle_route_batch_guard || {' \
 }
 printf 'ok: proxy and certificate reload paths refuse incomplete route batches\n'
 printf 'ok: route batch journal is atomically persisted with complete membership\n'
+
+# A failed header or domain record write must not be masked by a later
+# successful printf in the same journal writer. The helper is exercised in a
+# subshell so the printf fault injection cannot affect the remainder of this
+# contract test.
+for fail_write in 1 2 3 4; do
+  failure_dir="$work/journal-write-failure-$fail_write"
+  mkdir -m 0700 "$failure_dir"
+  if (
+    journal_domain_calls=0
+    printf() {
+      if [[ ${1:-} == version=* ]] && (( fail_write == 1 )); then
+        return 1
+      fi
+      if [[ ${1:-} == 'domain=%s\n' ]]; then
+        journal_domain_calls=$((journal_domain_calls + 1))
+        if (( journal_domain_calls + 1 == fail_write )); then
+          return 1
+        fi
+      fi
+      builtin printf "$@"
+    }
+    route_batch_journal_begin "$failure_dir" apache "$transaction" demo "$owner_id" "$group_id" 0 0 \
+      one.example.test two.example.test three.example.test
+  ); then
+    echo "FAIL: route journal write failure at record $fail_write was reported as success" >&2
+    exit 1
+  fi
+  [[ ! -e $failure_dir/apache.pending ]] || {
+    echo "FAIL: incomplete route journal was published after write failure at record $fail_write" >&2
+    exit 1
+  }
+  [[ -z $(find "$failure_dir" -mindepth 1 -maxdepth 1 -print -quit) ]] || {
+    echo "FAIL: temporary route journal remained after write failure at record $fail_write" >&2
+    exit 1
+  }
+done
+printf 'ok: failed route journal header and member writes abort without publishing partial state\n'
+
+duplicate_dir="$work/journal-duplicate"
+mkdir -m 0700 "$duplicate_dir"
+if route_batch_journal_begin "$duplicate_dir" apache "$transaction" demo "$owner_id" "$group_id" 0 0 \
+  one.example.test two.example.test one.example.test 2>/dev/null; then
+  echo 'FAIL: duplicate route batch members were accepted' >&2
+  exit 1
+fi
+[[ ! -e $duplicate_dir/apache.pending && -z $(find "$duplicate_dir" -mindepth 1 -maxdepth 1 -print -quit) ]] || {
+  echo 'FAIL: duplicate route batch input created journal state' >&2
+  exit 1
+}
+printf 'ok: duplicate route batch members are rejected before journal publication\n'
+
+for member_count in 2 32; do
+  count_dir="$work/journal-count-$member_count"
+  mkdir -m 0700 "$count_dir"
+  count_domains=()
+  for (( index = 0; index < member_count; index++ )); do count_domains+=("route-$index.example.test"); done
+  route_batch_journal_begin "$count_dir" apache "$transaction" demo "$owner_id" "$group_id" 0 0 "${count_domains[@]}"
+  route_batch_journal_read "$count_dir" apache "$owner_id"
+  [[ ${#route_batch_journal_domains[@]} == "$member_count" ]] || {
+    echo "FAIL: journal member count ${#route_batch_journal_domains[@]} != $member_count" >&2
+    exit 1
+  }
+done
+printf 'ok: versioned route journals preserve exact membership for 2 and 32 members\n'
+
+for legacy_version in 1 2; do
+  legacy_dir="$work/journal-legacy-$legacy_version"
+  mkdir -m 0700 "$legacy_dir"
+  {
+    printf 'version=%s\nwebserver=apache\ntransaction=%s\nsite=demo\n' "$legacy_version" "$transaction"
+    if [[ $legacy_version == 2 ]]; then printf 'view_existed=1\nview_mounted=0\n'; fi
+    printf 'domain=one.example.test\ndomain=two.example.test\n'
+  } > "$legacy_dir/apache.pending"
+  chmod 0600 "$legacy_dir/apache.pending"
+  chown "$owner_id:$group_id" "$legacy_dir/apache.pending"
+  route_batch_journal_read "$legacy_dir" apache "$owner_id"
+  [[ $route_batch_journal_version == "$legacy_version" && ${#route_batch_journal_domains[@]} == 2 ]] || {
+    echo "FAIL: legacy version $legacy_version journal did not recover" >&2
+    exit 1
+  }
+done
+printf 'ok: valid version 1 and version 2 journals remain recoverable\n'
+
+truncated_dir="$work/journal-truncated"
+mkdir -m 0700 "$truncated_dir"
+route_batch_journal_begin "$truncated_dir" caddy "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+sed -i '/^domain=two\.example\.test$/d' "$truncated_dir/caddy.pending"
+if route_batch_journal_read "$truncated_dir" caddy "$owner_id" 2>/dev/null; then
+  echo 'FAIL: versioned route journal accepted missing batch membership' >&2
+  exit 1
+fi
+printf 'ok: truncated versioned journal membership is rejected\n'
+
+sync_failure_dir="$work/journal-directory-sync-failure"
+mkdir -m 0700 "$sync_failure_dir"
+if (
+  sync() {
+    if [[ ${2:-} == "$sync_failure_dir" ]]; then return 1; fi
+    command sync "$@"
+  }
+  route_batch_journal_begin "$sync_failure_dir" caddy "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+); then
+  echo 'FAIL: route journal directory sync failure was reported as success' >&2
+  exit 1
+fi
+[[ -f $sync_failure_dir/caddy.pending ]] || {
+  echo 'FAIL: visible recovery journal was removed after directory sync failure' >&2
+  exit 1
+}
+route_batch_journal_read "$sync_failure_dir" caddy "$owner_id"
+[[ ${#route_batch_journal_domains[@]} == 3 ]] || {
+  echo 'FAIL: directory-sync failure left a malformed visible journal' >&2
+  exit 1
+}
+printf 'ok: post-rename directory sync failure retains a complete recovery record\n'
 
 for domain in "${domains[@]}"; do
   printf '# Managed by StePanel. Manual changes will be replaced.\n# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$route_root/site-demo-${domain//./_}.caddy"
