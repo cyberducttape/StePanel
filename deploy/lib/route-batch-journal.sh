@@ -66,19 +66,26 @@ route_batch_journal_read() {
   fi
 }
 
-# Actions that can reload the shared web server must refuse to run while a
-# grouped publication is incomplete. Keep this callable from maintenance
-# actions that are dispatched before the route helper's normal mutation gate.
-route_batch_journal_require_clear() {
-  local directory=$1 server=$2 operation=$3 expected_owner=${4:-0} status
+# This gate must run before every helper action, including migration, deletion,
+# and maintenance actions that can activate the shared server configuration.
+route_batch_journal_guard_action() {
+  local directory=$1 server=$2 action=$3 transaction=${4:-} expected_owner=${5:-0} status
   if route_batch_journal_read "$directory" "$server" "$expected_owner"; then
-    echo "$operation refused: an interrupted $server route batch is pending; recover the grouped operation first" >&2
+    case $action in
+      apply-staged)
+        [[ $transaction == "$route_batch_journal_transaction" ]] && return 0
+        ;;
+      apply-batch|verify-batch|recover-batch)
+        return 0
+        ;;
+    esac
+    echo "an interrupted $server route batch is pending; action '$action' is refused until grouped recovery" >&2
     return 1
   else
     status=$?
   fi
   if (( status != 2 )); then
-    echo "$operation refused: the $server route batch journal could not be safely inspected" >&2
+    echo "cannot safely inspect the $server route batch journal before action '$action'" >&2
     return 1
   fi
 }

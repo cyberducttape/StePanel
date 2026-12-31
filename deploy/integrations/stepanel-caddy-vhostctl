@@ -27,6 +27,7 @@ if [[ $action != plan-apache ]]; then
   # shellcheck source=../lib/route-batch-journal.sh
   . "$route_batch_journal_file"
   route_batch_journal_dir=/var/lib/ste-panel/route-batches
+  route_batch_journal_guard_action "$route_batch_journal_dir" caddy "$action" "${STEPANEL_CADDY_BATCH_TXN:-}" || exit 1
 fi
 # Prefer the installed, root-owned helper. During installation this script is
 # still invoked from the source checkout, whose files may belong to the
@@ -1393,7 +1394,6 @@ fi
 
 if [[ $action == cache-sync ]]; then
   (( $# == 1 )) || { echo 'usage: stepanel-caddy-vhostctl cache-sync' >&2; exit 64; }
-  route_batch_journal_require_clear "$route_batch_journal_dir" caddy 'Caddy cache policy update' || exit 1
   cache_files=()
   cache_backups=()
   cache_enabled=1
@@ -1452,18 +1452,6 @@ if [[ $action == cache-sync ]]; then
   fi
   for backup in "${cache_backups[@]}"; do rm -f "$backup"; done
   exit 0
-fi
-
-if route_batch_journal_read "$route_batch_journal_dir" caddy; then
-  if [[ $action == apply-staged && ${STEPANEL_CADDY_BATCH_TXN:-} == "$route_batch_journal_transaction" ]]; then
-    :
-  elif [[ $action != apply-batch && $action != verify-batch && $action != recover-batch ]]; then
-    echo 'an interrupted Caddy route batch is pending; run grouped reconciliation before another route mutation' >&2
-    exit 1
-  fi
-else
-  journal_read_status=$?
-  (( journal_read_status == 2 )) || { echo 'Caddy route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
 fi
 
 if [[ $action == recover-batch ]]; then
