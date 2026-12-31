@@ -295,6 +295,20 @@ func BenchmarkRouteStateLookup(b *testing.B) {
 				}
 			}
 		})
+		b.Run(fmt.Sprintf("routes_%d/direct_get_parallel", count), func(b *testing.B) {
+			store := benchmarkRouteStore(b, count)
+			name := fmt.Sprintf("site-demo-route-%05d_example_com.caddy", count-1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					if _, ok := store.get(name); !ok {
+						b.Error("route not found")
+						return
+					}
+				}
+			})
+		})
 		b.Run(fmt.Sprintf("routes_%d/list_scan_baseline", count), func(b *testing.B) {
 			store := benchmarkRouteStore(b, count)
 			name := fmt.Sprintf("site-demo-route-%05d_example_com.caddy", count-1)
