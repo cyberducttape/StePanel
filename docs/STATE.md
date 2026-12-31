@@ -84,12 +84,11 @@ database by earlier releases, are removed at the next migration.
 ## Upgrade rollback
 
 `install.sh` treats the binary, control-plane database, and audit continuity
-pair as one rollback transaction. It treats systemd `activating` and other transitional live
-transaction. It treats systemd `activating` and other transitional live
-states as running, drains the panel and worker, then stops and verifies the
-panel, worker, and root broker have no live process before copying the
-database file set (database, `-wal`, `-shm`) and the configured audit log plus
-its `.state` file into the install transaction.
+pair as one rollback transaction. It treats systemd `activating` and other
+transitional live states as running, drains the panel and worker, then stops
+and verifies the panel, worker, and root broker have no live process before
+copying the database file set (database, `-wal`, `-shm`) and the configured
+audit log plus its `.state` file into the install transaction.
 `LoadState=not-found` alone does not prove that no runtime process remains.
 For an absent unit, the installer also verifies `ActiveState` and `MainPID`;
 it stops a live orphaned service and will not snapshot until the service is
