@@ -214,19 +214,41 @@ route_batch_journal_clear() {
 # Remove only route files carrying this transaction's private marker. Any
 # changed or unmarked file is left untouched and keeps the journal for review.
 route_batch_journal_remove_routes() {
-  local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0} transaction site domain path marker
+  local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0} transaction site domain path marker removed=0
   route_batch_journal_read "$directory" "$server" "$owner_id" || return 1
   transaction=$route_batch_journal_transaction
   site=$route_batch_journal_site
   marker="# StePanel Batch Transaction: $transaction"
+  # Inspect the entire set before unlinking anything. A changed later member
+  # must not make recovery delete earlier members and then stop at the conflict.
   for domain in "${route_batch_journal_domains[@]}"; do
     path="$route_root/site-${site}-${domain//./_}$extension"
     [[ -e $path || -L $path ]] || continue
     [[ -f $path && ! -L $path ]] || { echo "ambiguous route batch remnant; refusing to remove $path" >&2; return 1; }
     grep -Fxq -- "$marker" "$path" || { echo "route batch remnant changed; refusing to remove $path" >&2; return 1; }
-    rm -f -- "$path" || return 1
   done
-  sync -- "$route_root"
+  # The caller serializes route writers. Revalidate immediately before each
+  # unlink as a defense against external edits between preflight and removal.
+  for domain in "${route_batch_journal_domains[@]}"; do
+    path="$route_root/site-${site}-${domain//./_}$extension"
+    [[ -e $path || -L $path ]] || continue
+    if [[ ! -f $path || -L $path ]] || ! grep -Fxq -- "$marker" "$path"; then
+      if (( removed )) && ! sync -- "$route_root"; then
+        echo "could not sync already removed route batch members in $route_root; journal retained" >&2
+      fi
+      echo "route batch remnant changed after preflight; refusing to remove $path" >&2
+      return 1
+    fi
+    if ! rm -f -- "$path"; then
+      if ! sync -- "$route_root"; then
+        echo "could not sync partial route batch cleanup in $route_root; journal retained" >&2
+      fi
+      echo "could not remove route batch remnant $path; journal retained" >&2
+      return 1
+    fi
+    removed=1
+  done
+  sync -- "$route_root" || { echo "could not sync removed route batch members in $route_root; journal retained" >&2; return 1; }
 }
 
 # Return success only when every member is still present as a regular file

@@ -249,3 +249,100 @@ if route_batch_journal_remove_routes "$journal_dir" apache "$route_root" .conf "
 fi
 [[ -f $route_file && -f $journal_dir/apache.pending ]]
 printf 'ok: ambiguous route remnants and their journal are preserved for review\n'
+
+for server in apache caddy; do
+  if [[ $server == apache ]]; then extension=.conf; else extension=.caddy; fi
+  for conflict_index in 0 1 2; do
+    cleanup_dir="$work/cleanup-conflict-$server-$conflict_index"
+    cleanup_root="$cleanup_dir/routes"
+    cleanup_journals="$cleanup_dir/journals"
+    mkdir -m 0700 "$cleanup_dir"
+    mkdir -m 0700 "$cleanup_root" "$cleanup_journals"
+    route_batch_journal_begin "$cleanup_journals" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+    for member_index in 0 1 2; do
+      route_path="$cleanup_root/site-demo-${domains[$member_index]//./_}$extension"
+      route_marker=$transaction
+      if (( member_index == conflict_index )); then route_marker=ffffffffffffffffffffffffffffffff; fi
+      printf '# StePanel Batch Transaction: %s\n%s\n' "$route_marker" "${domains[$member_index]}" > "$route_path"
+    done
+    if route_batch_journal_remove_routes "$cleanup_journals" "$server" "$cleanup_root" "$extension" "$owner_id" 2>/dev/null; then
+      echo "FAIL: $server cleanup ignored the member-$conflict_index ownership conflict" >&2
+      exit 1
+    fi
+    for member_index in 0 1 2; do
+      route_path="$cleanup_root/site-demo-${domains[$member_index]//./_}$extension"
+      [[ -f $route_path ]] || {
+        echo "FAIL: $server cleanup removed member $member_index before discovering conflict $conflict_index" >&2
+        exit 1
+      }
+    done
+    [[ -f $cleanup_journals/$server.pending ]] || {
+      echo "FAIL: $server cleanup removed its journal on conflict $conflict_index" >&2
+      exit 1
+    }
+  done
+done
+printf 'ok: Apache and Caddy cleanup preserve every member when an entry-time conflict occurs at any position\n'
+
+# Model an external editor replacing a later file after whole-set preflight,
+# while the writer lock protects StePanel operations. Revalidation must stop
+# the next unlink, retain the journal, and sync the already removed first file.
+race_dir="$work/cleanup-replacement-between-passes"
+race_root="$race_dir/routes"
+race_journals="$race_dir/journals"
+mkdir -m 0700 "$race_dir"
+mkdir -m 0700 "$race_root" "$race_journals"
+route_batch_journal_begin "$race_journals" caddy "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+for member_index in 0 1 2; do
+  route_path="$race_root/site-demo-${domains[$member_index]//./_}.caddy"
+  printf '# StePanel Batch Transaction: %s\n%s\n' "$transaction" "${domains[$member_index]}" > "$route_path"
+done
+replacement_target="$race_root/site-demo-${domains[1]//./_}.caddy"
+if (
+  grep_calls=0
+  grep() {
+    grep_calls=$((grep_calls + 1))
+    if (( grep_calls == 4 )); then
+      printf '# operator replacement\n%s\n' "${domains[1]}" > "$replacement_target"
+    fi
+    command grep "$@"
+  }
+  route_batch_journal_remove_routes "$race_journals" caddy "$race_root" .caddy "$owner_id"
+); then
+  echo 'FAIL: Caddy cleanup ignored a replacement between preflight and unlink' >&2
+  exit 1
+fi
+[[ ! -e $race_root/site-demo-one_example_test.caddy && -f $replacement_target &&
+   -f $race_root/site-demo-three_example_test.caddy && -f $race_journals/caddy.pending ]] || {
+  echo 'FAIL: replacement race did not stop cleanup with its journal retained' >&2
+  exit 1
+}
+printf 'ok: an external replacement between cleanup passes is rechecked and keeps the journal for reconciliation\n'
+
+unlink_failure_dir="$work/cleanup-unlink-failure"
+unlink_failure_root="$unlink_failure_dir/routes"
+unlink_failure_journals="$unlink_failure_dir/journals"
+mkdir -m 0700 "$unlink_failure_dir"
+mkdir -m 0700 "$unlink_failure_root" "$unlink_failure_journals"
+route_batch_journal_begin "$unlink_failure_journals" apache "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+for member_index in 0 1 2; do
+  route_path="$unlink_failure_root/site-demo-${domains[$member_index]//./_}.conf"
+  printf '# StePanel Batch Transaction: %s\n%s\n' "$transaction" "${domains[$member_index]}" > "$route_path"
+done
+failed_unlink="$unlink_failure_root/site-demo-${domains[1]//./_}.conf"
+if (
+  rm() {
+    if [[ ${!#} == "$failed_unlink" ]]; then return 1; fi
+    command rm "$@"
+  }
+  route_batch_journal_remove_routes "$unlink_failure_journals" apache "$unlink_failure_root" .conf "$owner_id"
+); then
+  echo 'FAIL: Apache cleanup ignored a second-member unlink failure' >&2
+  exit 1
+fi
+[[ ! -e $unlink_failure_root/site-demo-one_example_test.conf && -f $failed_unlink &&
+   -f $unlink_failure_root/site-demo-three_example_test.conf && -f $unlink_failure_journals/apache.pending ]] || {
+  echo 'FAIL: partial unlink failure did not retain remaining routes and journal' >&2
+  exit 1
+}
+printf 'ok: second-member unlink failure syncs partial cleanup and retains remaining routes and journal\n'
