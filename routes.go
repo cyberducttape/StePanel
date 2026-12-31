@@ -110,26 +110,42 @@ func (s *RouteStore) save(route RouteDesired) error {
 // invalidateVisitorConfirmations clears every browser confirmation as one
 // durable store transaction. It is used after an unclean panel exit, when a
 // contradictory observation may have failed both the database and spool.
+//
+// A revision conflict reloads the peer's rows into s.values; that refreshed
+// snapshot is kept (never replaced by the pre-attempt map, which would leave
+// the persisted baseline newer than the live values and let a later save
+// revert the peer's edits) and the invalidation is recomputed from it under
+// the store lock, with the usual bounded retry. Exhaustion returns the error
+// with s.values still the coherent refreshed snapshot.
 func (s *RouteStore) invalidateVisitorConfirmations() (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	before := make(map[string]RouteDesired, len(s.values))
 	count := 0
-	for name, route := range s.values {
-		before[name] = route
-		if route.VisitorAccessVerifiedAt.IsZero() && route.VisitorAccessEvidence == "" {
-			continue
+	err := retryRefreshedStateChange(func() error {
+		before := make(map[string]RouteDesired, len(s.values))
+		count = 0
+		for name, route := range s.values {
+			before[name] = route
+			if route.VisitorAccessVerifiedAt.IsZero() && route.VisitorAccessEvidence == "" {
+				continue
+			}
+			count++
+			route.VisitorAccessVerifiedAt = time.Time{}
+			route.VisitorAccessEvidence = ""
+			s.values[name] = route
 		}
-		count++
-		route.VisitorAccessVerifiedAt = time.Time{}
-		route.VisitorAccessEvidence = ""
-		s.values[name] = route
-	}
-	if count == 0 {
-		return 0, nil
-	}
-	if err := s.persistLocked(); err != nil {
-		s.values = before
+		if count == 0 {
+			return nil
+		}
+		if err := s.persistLocked(); err != nil {
+			if !errors.Is(err, errControlPlaneStateRefreshed) {
+				s.values = before
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	return count, nil
