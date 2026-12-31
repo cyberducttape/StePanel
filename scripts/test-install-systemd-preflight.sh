@@ -2,6 +2,13 @@
 set -Eeuo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# Caddy route-batch recovery must run before the Caddy service reads its
+# imported route files. Calling the Apache helper here would ignore a pending
+# Caddy journal and allow a restart to load a partially staged group.
+grep -Fq "'ExecStartPre=+/usr/local/sbin/stepanel-caddy-vhostctl recover-batch'" "$ROOT_DIR/install.sh" || {
+  echo 'Caddy systemd startup must recover its own pending route batch before loading configuration' >&2
+  exit 1
+}
 # Durable lock and audit identities read the boot ID from procfs. Keep the
 # systemd sandbox's kernel-tunable protection and explicitly expose only that
 # file, read-only, to each service that needs it.
