@@ -323,15 +323,15 @@ func TestCPMoveMailboxEvidenceDoesNotInventStagedMail(t *testing.T) {
 }
 
 func TestCPMoveOmittedComponentsPreserveMixedDispositions(t *testing.T) {
-	info := CPMoveInfo{Mailboxes: make([]string, maxMigrationEvidenceItems+3)}
+	info := CPMoveInfo{Mailboxes: make([]string, maxMigrationEvidenceItems+4)}
 	for i := range info.Mailboxes {
 		info.Mailboxes[i] = fmt.Sprintf("example.test/user-%04d", i)
 	}
-	staged := append([]string(nil), info.Mailboxes[:maxMigrationEvidenceItems]...)
+	staged := append([]string(nil), info.Mailboxes[:maxMigrationEvidenceItems+1]...)
 	result := ImportResult{MailStaged: true, MailboxesStaged: staged, MailErrors: []string{"one mailbox failed"}}
 	components, omitted := buildMigrationComponents(info, result, true, nil)
-	if omitted != 3 {
-		t.Fatalf("omitted count = %d, want 3", omitted)
+	if omitted != 4 {
+		t.Fatalf("omitted count = %d, want 4", omitted)
 	}
 	var stagedSummary, failedSummary int
 	for _, item := range components {
@@ -345,7 +345,7 @@ func TestCPMoveOmittedComponentsPreserveMixedDispositions(t *testing.T) {
 			failedSummary++
 		}
 	}
-	if stagedSummary != 0 || failedSummary != 1 {
+	if stagedSummary != 1 || failedSummary != 1 {
 		t.Fatalf("omitted mailbox dispositions: staged=%d failed=%d, components=%+v", stagedSummary, failedSummary, components)
 	}
 }
