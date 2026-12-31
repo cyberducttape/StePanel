@@ -380,6 +380,25 @@ func runVhostBatchMutation(ctx context.Context, cfg Config, site string, domains
 	return nil
 }
 
+// runVhostBatchVerification checks whether a complete grouped activation is
+// already live. It is intentionally read-only: a partial or unavailable
+// result causes the caller to attempt the normal all-or-nothing batch helper.
+func runVhostBatchVerification(ctx context.Context, cfg Config, site string, domains []string) error {
+	if len(domains) < 2 || len(domains) > maxRouteBatchDomains {
+		return errors.New("invalid route batch size")
+	}
+	if cfg.Production {
+		return runTypedVhostOperation(ctx, cfg, rootbroker.VhostRequest{Action: "verify-batch", Site: site, Domains: append([]string(nil), domains...), WebServer: cfg.WebServer})
+	}
+	cmd := helperCommandContext(ctx, cfg, cfg.VHostCtl, "verify-batch", site)
+	input := strings.Join(domains, "\n") + "\n"
+	output, err := runBoundedCommandInput(ctx, cmd, strings.NewReader(input))
+	if err != nil {
+		return fmt.Errorf("vhost batch verification failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
 func runProxyMutation(ctx context.Context, cfg Config, action string, args ...string) error {
 	if cfg.Production {
 		request := rootbroker.ProxyRequest{Action: action, WebServer: cfg.WebServer}

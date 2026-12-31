@@ -59,7 +59,7 @@ apache_lifecycle_file=/usr/local/lib/stepanel/apache-lifecycle.sh
 . "$apache_lifecycle_file"
 
 case "$action" in
-  apply|apply-batch|apply-auth|delete|suspend|resume)
+  apply|apply-batch|verify-batch|apply-auth|delete|suspend|resume)
     apache_lifecycle_active || {
       apache_lifecycle_diagnostics 'Apache was not active before the requested StePanel route operation; no service was started'
       exit 1
@@ -82,6 +82,28 @@ location_lib=/usr/local/lib/stepanel/site-location.sh
 . "$location_lib"
 
 case "$action" in
+  verify-batch)
+    (( $# == 2 )) || { echo 'usage: stepanel-vhostctl verify-batch SITE < domains.txt' >&2; exit 64; }
+    batch_site=$2
+    [[ $batch_site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+    declare -a verify_args=() verify_domains=()
+    declare -A verify_seen=()
+    while IFS= read -r batch_domain || [[ -n $batch_domain ]]; do
+      batch_domain=${batch_domain,,}
+      [[ $batch_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Apache route verification' >&2; exit 1; }
+      [[ -z ${verify_seen[$batch_domain]+x} ]] || { echo 'duplicate domain in Apache route verification' >&2; exit 1; }
+      verify_seen[$batch_domain]=1
+      batch_path="$config_root/site-${batch_site}-${batch_domain//./_}.conf"
+      [[ -f $batch_path && ! -L $batch_path ]] || { echo "Apache route configuration is absent or unsafe for $batch_domain" >&2; exit 1; }
+      batch_revision=$(apache_lifecycle_read_revision "$batch_path") || { echo "could not read Apache route revision for $batch_domain" >&2; exit 1; }
+      [[ $batch_revision =~ ^[0-9a-f]{32}$ ]] || { echo "Apache route revision is missing or invalid for $batch_domain" >&2; exit 1; }
+      verify_domains+=("$batch_domain")
+      verify_args+=("$batch_domain" "$batch_revision")
+    done
+    (( ${#verify_domains[@]} >= 2 && ${#verify_domains[@]} <= 32 )) || { echo 'Apache route verification requires 2 to 32 domains' >&2; exit 1; }
+    apache_lifecycle_probe_batch "${verify_args[@]}" || exit 1
+    printf 'Verified all %s Apache routes already active.\n' "${#verify_domains[@]}"
+    ;;
   apply-batch)
     (( $# == 2 )) || { echo 'usage: stepanel-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
     batch_site=$2

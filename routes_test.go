@@ -93,7 +93,7 @@ func TestRouteBatchReconciliationRetainsGroupedSemanticsAfterRestart(t *testing.
 			callsPath := filepath.Join(root, "calls")
 			domainsPath := filepath.Join(root, "domains")
 			helper := filepath.Join(root, "vhostctl")
-			script := "#!/usr/bin/env bash\nset -eu\nprintf '%s:%s\\n' \"$1\" \"$2\" >> \"$STEPANEL_TEST_CALLS\"\ncat > \"$STEPANEL_TEST_DOMAINS\"\nexit 1\n"
+			script := "#!/usr/bin/env bash\nset -eu\nprintf '%s:%s\\n' \"$1\" \"$2\" >> \"$STEPANEL_TEST_CALLS\"\ncat > \"$STEPANEL_TEST_DOMAINS\"\n[[ $1 != verify-batch ]] || exit 1\nexit 1\n"
 			if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestRouteBatchReconciliationRetainsGroupedSemanticsAfterRestart(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := string(calls); got != "apply-batch:demo\n" {
+			if got := string(calls); got != "verify-batch:demo\napply-batch:demo\n" {
 				t.Fatalf("reconciliation split or duplicated the route batch: helper calls %q", got)
 			}
 			input, err := os.ReadFile(domainsPath)
@@ -157,7 +157,7 @@ func TestRouteBatchReconciliationRetainsGroupedSemanticsAfterRestart(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := string(calls); got != "apply-batch:demo\napply-batch:demo\n" {
+			if got := string(calls); got != "verify-batch:demo\napply-batch:demo\nverify-batch:demo\napply-batch:demo\n" {
 				t.Fatalf("restarted reconciliation split the route batch: helper calls %q", got)
 			}
 		})
@@ -196,7 +196,7 @@ func TestRouteBatchReconciliationCompletesWholeGroup(t *testing.T) {
 	callsPath := filepath.Join(root, "calls")
 	domainsPath := filepath.Join(root, "domains")
 	helper := filepath.Join(root, "vhostctl")
-	script := "#!/usr/bin/env bash\nset -eu\nprintf '%s:%s\\n' \"$1\" \"$2\" >> \"$STEPANEL_TEST_CALLS\"\ncat > \"$STEPANEL_TEST_DOMAINS\"\n"
+	script := "#!/usr/bin/env bash\nset -eu\nprintf '%s:%s\\n' \"$1\" \"$2\" >> \"$STEPANEL_TEST_CALLS\"\ncat > \"$STEPANEL_TEST_DOMAINS\"\n[[ $1 != verify-batch ]] || exit 1\n"
 	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestRouteBatchReconciliationCompletesWholeGroup(t *testing.T) {
 	if len(failures) != 0 || len(reconciled) != len(domains) {
 		t.Fatalf("group recovery reconciled=%v failures=%v", reconciled, failures)
 	}
-	if calls, err := os.ReadFile(callsPath); err != nil || string(calls) != "apply-batch:demo\n" {
+	if calls, err := os.ReadFile(callsPath); err != nil || string(calls) != "verify-batch:demo\napply-batch:demo\n" {
 		t.Fatalf("group activation calls=%q err=%v", calls, err)
 	}
 	if input, err := os.ReadFile(domainsPath); err != nil || len(strings.Fields(string(input))) != len(domains) {
@@ -234,6 +234,49 @@ func TestRouteBatchReconciliationCompletesWholeGroup(t *testing.T) {
 		route, ok := store.get(transition.name)
 		if !ok || route.State != "applied" || route.BatchID != "" || route.BatchSize != 0 {
 			t.Fatalf("recovered route did not finalize grouped state: %+v present=%t", route, ok)
+		}
+	}
+}
+
+func TestRouteBatchReconciliationFinalizesAlreadyActiveGroupWithoutReapplying(t *testing.T) {
+	root := t.TempDir()
+	callsPath := filepath.Join(root, "calls")
+	domainsPath := filepath.Join(root, "domains")
+	helper := filepath.Join(root, "vhostctl")
+	script := "#!/usr/bin/env bash\nset -eu\nprintf '%s:%s\\n' \"$1\" \"$2\" >> \"$STEPANEL_TEST_CALLS\"\ncat > \"$STEPANEL_TEST_DOMAINS\"\n[[ $1 == verify-batch ]] || { echo 'activation must not be repeated' >&2; exit 9; }\n"
+	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STEPANEL_TEST_CALLS", callsPath)
+	t.Setenv("STEPANEL_TEST_DOMAINS", domainsPath)
+	store, err := OpenRouteStore(filepath.Join(root, "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const batchID = "batch-activation-persist-failure"
+	domains := []string{"one.example.test", "two.example.test"}
+	transitions := make([]routeTransition, len(domains))
+	for index, domain := range domains {
+		transitions[index] = routeTransition{name: siteVHostConfigName("caddy", "demo", domain), site: "demo", domain: domain, state: "pending", lastError: "host activated; durable commit was interrupted", batchID: batchID, batchSize: len(domains)}
+	}
+	if _, err := store.transitionMany(context.Background(), transitions); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{VHostRoot: filepath.Join(root, "routes"), VHostCtl: helper, WebServer: "caddy"}, Routes: store}
+	reconciled, failures := app.reconcileRoutes(context.Background())
+	if len(failures) != 0 || len(reconciled) != len(domains) {
+		t.Fatalf("reconciliation = %v, failures = %v", reconciled, failures)
+	}
+	if calls, err := os.ReadFile(callsPath); err != nil || string(calls) != "verify-batch:demo\n" {
+		t.Fatalf("helper calls = %q, err=%v; want read-only verification without reactivation", calls, err)
+	}
+	if input, err := os.ReadFile(domainsPath); err != nil || len(strings.Fields(string(input))) != len(domains) {
+		t.Fatalf("verified domains = %q, err=%v", input, err)
+	}
+	for _, transition := range transitions {
+		route, ok := store.get(transition.name)
+		if !ok || route.State != "applied" || route.BatchID != "" || route.BatchSize != 0 {
+			t.Fatalf("already active route was not finalized: %+v present=%t", route, ok)
 		}
 	}
 }

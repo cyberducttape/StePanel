@@ -1135,6 +1135,9 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		http.Error(w, "route batch activation failed; desired state is pending reconciliation. Inspect web-server diagnostics before retrying.", http.StatusServiceUnavailable)
 		return
 	}
+	// Host activation is now confirmed by the helper. Keep the audit outcome
+	// truthful if lock fencing or the subsequent durable transition fails.
+	outcome = fmt.Sprintf("%d routes activated; durable applied state requires reconciliation", len(domains))
 	if err := operationCtx.Err(); err != nil {
 		http.Error(w, "route batch activation finished after its mutation lock was lost; desired state remains pending for reconciliation", http.StatusConflict)
 		return

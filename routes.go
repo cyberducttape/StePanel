@@ -527,15 +527,25 @@ func (a *App) reconcileRouteBatch(ctx context.Context, snapshot []RouteDesired) 
 			return failBatch(fmt.Sprintf("route batch %s changed while recovery acquired its locks; inspect route state before retrying", first.BatchID))
 		}
 	}
-	if err := runVhostBatchMutation(operationCtx, a.Config, first.Site, domains); err != nil {
-		failedTransitions := make([]routeTransition, len(members))
-		for index, route := range members {
-			failedTransitions[index] = routeTransition{name: route.Name, site: route.Site, domain: route.Domain, state: "pending", lastError: err.Error(), batchID: first.BatchID, batchSize: first.BatchSize}
+	// The host activation and the durable applied-state write cannot be one
+	// transaction. On a retry, first establish whether the complete intended
+	// group is already live. This is the recovery path for a helper that
+	// activated every route but whose caller lost its lease or could not commit
+	// the final durable transition. A partial or ambiguous result is never
+	// accepted as success; the batch helper then refuses existing configs and
+	// leaves the group pending for operator review.
+	verifiedActive := runVhostBatchVerification(operationCtx, a.Config, first.Site, domains) == nil
+	if !verifiedActive {
+		if err := runVhostBatchMutation(operationCtx, a.Config, first.Site, domains); err != nil {
+			failedTransitions := make([]routeTransition, len(members))
+			for index, route := range members {
+				failedTransitions[index] = routeTransition{name: route.Name, site: route.Site, domain: route.Domain, state: "pending", lastError: err.Error(), batchID: first.BatchID, batchSize: first.BatchSize}
+			}
+			if _, persistErr := a.Routes.transitionMany(operationCtx, failedTransitions); persistErr != nil {
+				err = fmt.Errorf("%w; grouped failure diagnostics could not be saved: %v", err, persistErr)
+			}
+			return failBatch(fmt.Sprintf("route batch %s could not be activated as a group: %v", first.BatchID, err))
 		}
-		if _, persistErr := a.Routes.transitionMany(operationCtx, failedTransitions); persistErr != nil {
-			err = fmt.Errorf("%w; grouped failure diagnostics could not be saved: %v", err, persistErr)
-		}
-		return failBatch(fmt.Sprintf("route batch %s could not be activated as a group: %v", first.BatchID, err))
 	}
 	if err := operationCtx.Err(); err != nil {
 		return failBatch(fmt.Sprintf("route batch %s activation completed after its mutation lock was lost; grouped state remains pending: %v", first.BatchID, err))

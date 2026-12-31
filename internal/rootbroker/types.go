@@ -303,10 +303,10 @@ type DBResponse struct {
 // --- Vhost Operations ---
 
 type VhostRequest struct {
-	Action        string   `json:"action"` // apply, delete, apply-auth
+	Action        string   `json:"action"` // apply, apply-batch, verify-batch, delete, apply-auth
 	Site          string   `json:"site"`
 	Domain        string   `json:"domain"`            // Validated domain name
-	Domains       []string `json:"domains,omitempty"` // apply-batch: a bounded group of new routes for one site
+	Domains       []string `json:"domains,omitempty"` // apply-batch and verify-batch: a bounded group of routes for one site
 	Name          string   `json:"name,omitempty"`    // Managed config name for delete
 	SSLCertPath   string   `json:"ssl_cert_path,omitempty"`
 	SSLKeyPath    string   `json:"ssl_key_path,omitempty"`
@@ -318,10 +318,11 @@ type VhostRequest struct {
 }
 
 type VhostResponse struct {
-	Applied bool     `json:"applied,omitempty"`
-	Deleted bool     `json:"deleted,omitempty"`
-	Domain  string   `json:"domain,omitempty"`
-	Domains []string `json:"domains,omitempty"`
+	Applied  bool     `json:"applied,omitempty"`
+	Verified bool     `json:"verified,omitempty"`
+	Deleted  bool     `json:"deleted,omitempty"`
+	Domain   string   `json:"domain,omitempty"`
+	Domains  []string `json:"domains,omitempty"`
 }
 
 // --- Proxy Operations ---

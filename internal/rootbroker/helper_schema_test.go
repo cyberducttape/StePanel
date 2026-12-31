@@ -80,6 +80,8 @@ func TestVhostApplyBatchIsBoundedAndRejectsAmbiguousInput(t *testing.T) {
 	}{
 		{name: "valid caddy batch", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "caddy"}, ok: true},
 		{name: "valid apache batch", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "apache"}, ok: true},
+		{name: "valid caddy verification", req: VhostRequest{Action: "verify-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "caddy"}, ok: true},
+		{name: "valid apache verification", req: VhostRequest{Action: "verify-batch", Site: "shop", Domains: []string{"shop.example.com", "www.shop.example.com"}, WebServer: "apache"}, ok: true},
 		{name: "too few", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com"}, WebServer: "caddy"}},
 		{name: "too many", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: make([]string, 33), WebServer: "caddy"}},
 		{name: "duplicate", req: VhostRequest{Action: "apply-batch", Site: "shop", Domains: []string{"shop.example.com", "SHOP.example.com"}, WebServer: "caddy"}},

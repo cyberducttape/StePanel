@@ -914,7 +914,7 @@ func (v *Validator) validateVhostRequest(req *VhostRequest) error {
 		}
 		return v.validateRouteOwner(req.Site, req.Domain, req.Name, SiteRouteName(req.WebServer, req.Site, req.Domain))
 	}
-	if req.Action == "apply-batch" {
+	if req.Action == "apply-batch" || req.Action == "verify-batch" {
 		if err := v.ValidateSiteName(req.Site); err != nil {
 			return err
 		}

@@ -1284,6 +1284,36 @@ if [[ $action == cache-sync ]]; then
   exit 0
 fi
 
+if [[ $action == verify-batch ]]; then
+  (( $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl verify-batch SITE < domains.txt' >&2; exit 64; }
+  site=$2
+  [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
+  systemctl is-active --quiet "$service" || { echo 'Caddy is not active; cannot verify an already activated route batch' >&2; exit 1; }
+  command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the activated Caddy route batch' >&2; exit 1; }
+  declare -a verify_domains=()
+  declare -A verify_seen=()
+  index_caddy_batch_routes || exit 1
+  while IFS= read -r domain || [[ -n $domain ]]; do
+    domain=${domain,,}
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid domain in Caddy route verification' >&2; exit 1; }
+    [[ -z ${verify_seen[$domain]+x} ]] || { echo 'duplicate domain in Caddy route verification' >&2; exit 1; }
+    verify_seen[$domain]=1
+    path="$root/site-${site}-${domain//./_}.caddy"
+    [[ -f $path && ! -L $path ]] || { echo "Caddy route configuration is absent or unsafe for $domain" >&2; exit 1; }
+    [[ -n ${batch_existing_domains[$domain]+x} && ${batch_existing_domains[$domain]} == "$path" ]] || { echo "Caddy route ownership is ambiguous for $domain" >&2; exit 1; }
+    verify_domains+=("$domain")
+  done
+  (( ${#verify_domains[@]} >= 2 && ${#verify_domains[@]} <= 32 )) || { echo 'Caddy route verification requires 2 to 32 domains' >&2; exit 1; }
+  verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-caddy-verify.XXXXXX") || { echo 'could not create temporary storage for Caddy route verification' >&2; exit 1; }
+  if ! verify_caddy_batch_routes "$verify_dir" "${verify_domains[@]}"; then
+    rm -rf -- "$verify_dir"
+    exit 1
+  fi
+  rm -rf -- "$verify_dir" || { echo "could not remove Caddy route verification files at $verify_dir" >&2; exit 1; }
+  printf 'Verified all %s Caddy routes already active.\n' "${#verify_domains[@]}"
+  exit 0
+fi
+
 if [[ $action == apply-batch ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-caddy-vhostctl apply-batch SITE < domains.txt' >&2; exit 64; }
   site=$2

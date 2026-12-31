@@ -1055,6 +1055,34 @@ func TestBrokerVhostApplyBatchUsesExactBoundedDomainInput(t *testing.T) {
 	}
 }
 
+func TestBrokerVhostVerifyBatchUsesExactBoundedDomainInput(t *testing.T) {
+	root := t.TempDir()
+	inputPath := filepath.Join(root, "domains")
+	helper := filepath.Join(root, "vhostctl")
+	script := "#!/bin/sh\n[ \"$1\" = verify-batch ] && [ \"$2\" = shop ] || exit 1\ncat > \"$VHOST_BATCH_INPUT\"\n"
+	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VHOST_BATCH_INPUT", inputPath)
+	broker, err := newTestBroker(t, root, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker.vhostctlPath = helper
+	domains := []string{"shop.example.com", "www.shop.example.com"}
+	response, err := broker.Execute(context.Background(), &Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "verify-batch", Site: "shop", Domains: domains, WebServer: "caddy"}})
+	if err != nil || response == nil || !response.OK {
+		t.Fatalf("vhost batch verification response = %#v, error = %v", response, err)
+	}
+	if got, want := string(response.Details), `{"verified":true,"domains":["shop.example.com","www.shop.example.com"]}`; got != want {
+		t.Fatalf("verification details = %s, want %s", got, want)
+	}
+	input, err := os.ReadFile(inputPath)
+	if err != nil || string(input) != "shop.example.com\nwww.shop.example.com\n" {
+		t.Fatalf("verification helper input = %q, error = %v", input, err)
+	}
+}
+
 func TestBrokerVhostImportHtaccessUsesConcreteInputContract(t *testing.T) {
 	root := t.TempDir()
 	inputPath := filepath.Join(root, "directives")
