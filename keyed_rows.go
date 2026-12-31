@@ -78,10 +78,19 @@ func (t keyedRowTable[V]) bind(state *keyedRowState[V], db *sql.DB, values map[s
 }
 
 func (t keyedRowTable[V]) loadWithTimeout(db *sql.DB) (map[string]V, map[string]int64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), controlPlaneStateReadTimeout)
+	return t.loadWithParentTimeout(context.Background(), db)
+}
+
+// loadWithParentTimeout bounds a conflict refresh by both the caller's
+// operation lifetime and the standard control-plane read limit.
+func (t keyedRowTable[V]) loadWithParentTimeout(parent context.Context, db *sql.DB) (map[string]V, map[string]int64, error) {
+	ctx, cancel := context.WithTimeout(parent, controlPlaneStateReadTimeout)
 	defer cancel()
 	loaded, revisions, err := t.load(ctx, db)
 	if err != nil {
+		if parent.Err() != nil {
+			return nil, nil, fmt.Errorf("load %s after caller cancellation: %w", t.name, parent.Err())
+		}
 		return nil, nil, fmt.Errorf("load %s: %w", t.name, classifyIfStorageError(err))
 	}
 	return loaded, revisions, nil
@@ -180,9 +189,11 @@ func (t keyedRowTable[V]) persistContext(parent context.Context, state *keyedRow
 		if err := tx.Rollback(); err != nil {
 			return storageFailure(err)
 		}
-		loaded, revisions, err := t.loadWithTimeout(state.db)
+		loaded, revisions, err := t.loadWithParentTimeout(parent, state.db)
 		if err != nil {
-			recordControlPlaneStorageResult(err)
+			if parent.Err() == nil {
+				recordControlPlaneStorageResult(err)
+			}
 			return fmt.Errorf("reload %s after a conflict on %s: %w", t.name, conflict, err)
 		}
 		t.replace(state, values, loaded, revisions)

@@ -20,6 +20,36 @@ import (
 	"github.com/cyberducttape/StePanel/internal/archivesafe"
 )
 
+func TestDiscoverCPMoveMailboxesStopsWhenCanceledDuringWalk(t *testing.T) {
+	root := t.TempDir()
+	mailbox := filepath.Join(root, "example.com", "alice")
+	if err := os.MkdirAll(mailbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	mailboxes, err := discoverCPMoveMailboxes(ctx, root, func(path string, visit filepath.WalkFunc) error {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			return statErr
+		}
+		if err := visit(path, info, nil); err != nil {
+			return err
+		}
+		cancel()
+		childInfo, statErr := os.Stat(mailbox)
+		if statErr != nil {
+			return statErr
+		}
+		return visit(mailbox, childInfo, nil)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("mailbox walk error = %v, want cancellation", err)
+	}
+	if len(mailboxes) != 0 {
+		t.Fatalf("canceled partial inventory = %v, want no inventory result", mailboxes)
+	}
+}
+
 func TestVerifyCPMoveUploadRejectsSameSizeMutation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upload.tar.gz")
 	original := []byte("original archive bytes")

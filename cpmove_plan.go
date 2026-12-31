@@ -100,6 +100,9 @@ func (a *App) makeCPMoveDestinationPlan(ctx context.Context, upload cpmoveUpload
 	plannedSites := map[string]bool{}
 	destinationSites := make([]string, len(p.Mappings))
 	for i := range p.Mappings {
+		if err := ctx.Err(); err != nil {
+			return p, err
+		}
 		m := &p.Mappings[i]
 		destinationSites[i] = user
 		if m.Kind == "main" || m.Kind == "parked" {
@@ -141,14 +144,25 @@ func (a *App) makeCPMoveDestinationPlan(ctx context.Context, upload cpmoveUpload
 	if a.Routes != nil {
 		routes := a.Routes.list()
 		sort.Slice(routes, func(i, j int) bool { return routes[i].Name < routes[j].Name })
+		ownersByDomain := make(map[string][]string, len(routes))
+		for _, route := range routes {
+			if err := ctx.Err(); err != nil {
+				return p, err
+			}
+			domain := strings.ToLower(route.Domain)
+			ownersByDomain[domain] = append(ownersByDomain[domain], route.Site)
+		}
 		for i, m := range p.Mappings {
+			if err := ctx.Err(); err != nil {
+				return p, err
+			}
 			destinationSite := destinationSites[i]
 			if destinationSite == "" {
 				continue
 			}
-			for _, route := range routes {
-				if strings.EqualFold(route.Domain, m.SourceDomain) && route.Site != destinationSite {
-					p.Blockers = append(p.Blockers, fmt.Sprintf("Domain %s is already routed to site %s (planned destination %s).", m.SourceDomain, route.Site, destinationSite))
+			for _, owner := range ownersByDomain[strings.ToLower(m.SourceDomain)] {
+				if owner != destinationSite {
+					p.Blockers = append(p.Blockers, fmt.Sprintf("Domain %s is already routed to site %s (planned destination %s).", m.SourceDomain, owner, destinationSite))
 				}
 			}
 		}

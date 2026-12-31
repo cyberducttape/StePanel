@@ -89,9 +89,20 @@ func restoreMailContext(ctx context.Context, cfg Config, stage, user string) (bo
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, nil, []string{"inspect mail metadata: " + err.Error()}
 	}
-	mailboxes := []string{}
 	mailRoot := filepath.Join(root, "mail")
-	walkErr := filepath.Walk(mailRoot, func(path string, info os.FileInfo, err error) error {
+	mailboxes, walkErr := discoverCPMoveMailboxes(ctx, mailRoot, filepath.Walk)
+	if walkErr != nil {
+		return true, mailboxes, []string{"discover mailbox inventory: " + walkErr.Error()}
+	}
+	return true, mailboxes, nil
+}
+
+func discoverCPMoveMailboxes(ctx context.Context, mailRoot string, walk func(string, filepath.WalkFunc) error) ([]string, error) {
+	mailboxes := []string{}
+	walkErr := walk(mailRoot, func(path string, info os.FileInfo, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
 			return err
 		}
@@ -107,10 +118,7 @@ func restoreMailContext(ctx context.Context, cfg Config, stage, user string) (bo
 		return nil
 	})
 	sort.Strings(mailboxes)
-	if walkErr != nil {
-		return true, mailboxes, []string{"discover mailbox inventory: " + walkErr.Error()}
-	}
-	return true, mailboxes, nil
+	return mailboxes, walkErr
 }
 
 func extractArchive(archive, destination string) error {
