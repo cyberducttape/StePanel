@@ -356,10 +356,10 @@ func cpmovePostMigrationChecks(info CPMoveInfo, result ImportResult) []Migration
 	} else if info.DomainInventoryStatus == "complete" {
 		checks[2].Status, checks[2].Details = "warning", "Domain metadata was applied where supported, but no live route/HTTP check is implied. Request each destination hostname over HTTPS before cutover."
 	}
-	if !result.MailStaged {
-		checks[3].Status, checks[3].Details = "warning", "No mailbox data was staged. Validate whether mail is hosted elsewhere and record the chosen mail cutover plan."
-	} else if result.MailErrorCount > 0 || len(result.MailErrors) > 0 {
+	if result.MailErrorCount > 0 || len(result.MailErrors) > 0 {
 		checks[3].Status, checks[3].Details = "blocked", fmt.Sprintf("%d mailbox staging error(s) were recorded; validate the affected mailboxes before cutover.", max(result.MailErrorCount, len(result.MailErrors)))
+	} else if !result.MailStaged {
+		checks[3].Status, checks[3].Details = "warning", "No mailbox data was staged. Validate whether mail is hosted elsewhere and record the chosen mail cutover plan."
 	} else {
 		checks[3].Status, checks[3].Details = "warning", "Mailbox data was staged, but account authentication and end-to-end SMTP/IMAP delivery have not been verified."
 	}
