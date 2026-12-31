@@ -12,12 +12,18 @@ import (
 // with DB, TXN, and audit paths set, as install.sh does.
 func runControlPlaneTxn(t *testing.T, db, txn, script string) (string, error) {
 	t.Helper()
+	return runControlPlaneTxnEnv(t, db, txn, script)
+}
+
+func runControlPlaneTxnEnv(t *testing.T, db, txn, script string, extraEnv ...string) (string, error) {
+	t.Helper()
 	lib, err := filepath.Abs("deploy/lib/control-plane-txn.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", "-c", "set -Eeuo pipefail\n. \"$LIB\"\n"+script)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LIB=" + lib, "DB=" + db, "TXN=" + txn, "DIR=" + filepath.Dir(db), "AUDIT=" + filepath.Join(filepath.Dir(db), "audit.jsonl")}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }

@@ -804,7 +804,13 @@ rollback_caddy_batch() {
     return 1
   }
   if route_batch_journal_read "$route_batch_journal_dir" caddy; then
-    route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy || batch_failed=1
+    if ! route_batch_journal_remove_routes "$route_batch_journal_dir" caddy "$root" .caddy; then
+      # Ambiguous or partially removed remnants: neither reload nor retire the
+      # site view. Keep the journal for grouped reconciliation.
+      echo 'Caddy route batch rollback found ambiguous remnants; journal retained and no reload or view cleanup attempted' >&2
+      batch_failed=1
+      return 1
+    fi
   else
     local journal_status=$?
     (( journal_status == 2 )) || batch_failed=1

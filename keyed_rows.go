@@ -78,14 +78,29 @@ func (t keyedRowTable[V]) bind(state *keyedRowState[V], db *sql.DB, values map[s
 }
 
 func (t keyedRowTable[V]) loadWithTimeout(db *sql.DB) (map[string]V, map[string]int64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), controlPlaneStateReadTimeout)
+	return t.loadWithin(context.Background(), db)
+}
+
+// loadWithin loads the table within the earlier of parent's deadline and
+// controlPlaneStateReadTimeout. When parent itself ended, the error wraps
+// parent's error unclassified: the caller's cancellation is not a storage
+// verdict.
+func (t keyedRowTable[V]) loadWithin(parent context.Context, db *sql.DB) (map[string]V, map[string]int64, error) {
+	ctx, cancel := context.WithTimeout(parent, controlPlaneStateReadTimeout)
 	defer cancel()
 	loaded, revisions, err := t.load(ctx, db)
 	if err != nil {
+		if parent.Err() != nil {
+			return nil, nil, fmt.Errorf("load %s: %w", t.name, errors.Join(parent.Err(), err))
+		}
 		return nil, nil, fmt.Errorf("load %s: %w", t.name, classifyIfStorageError(err))
 	}
 	return loaded, revisions, nil
 }
+
+// keyedRowConflictReloadHook, when set by a test, runs after a conflicting
+// transaction is rolled back and before the durable state is reloaded.
+var keyedRowConflictReloadHook func()
 
 // replace sets values (in place, so callers holding the map see it) and the
 // persisted view to a freshly loaded table.
@@ -180,9 +195,17 @@ func (t keyedRowTable[V]) persistContext(parent context.Context, state *keyedRow
 		if err := tx.Rollback(); err != nil {
 			return storageFailure(err)
 		}
-		loaded, revisions, err := t.loadWithTimeout(state.db)
+		if keyedRowConflictReloadHook != nil {
+			keyedRowConflictReloadHook()
+		}
+		// The reload honours the caller's deadline, so a cancelled request
+		// releases the store lock promptly. A failed reload publishes nothing
+		// and never returns the refreshed-state sentinel.
+		loaded, revisions, err := t.loadWithin(parent, state.db)
 		if err != nil {
-			recordControlPlaneStorageResult(err)
+			if parent.Err() == nil {
+				recordControlPlaneStorageResult(err)
+			}
 			return fmt.Errorf("reload %s after a conflict on %s: %w", t.name, conflict, err)
 		}
 		t.replace(state, values, loaded, revisions)
