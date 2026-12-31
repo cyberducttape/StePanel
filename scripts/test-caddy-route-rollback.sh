@@ -20,6 +20,8 @@ sed -n '/^rollback_caddy_batch() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^index_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_batch_route_matches_site() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
@@ -73,6 +75,15 @@ if PATH="$work/bin:$PATH" FAIL_ROUTE=route-3.example verify_caddy_batch_routes "
   exit 1
 fi
 printf 'ok: failed Caddy route probes remain visible to batch rollback\n'
+
+route_file="$work/site-demo-expected_example_test.caddy"
+printf '# Managed by StePanel. Manual changes will be replaced.\nexpected.example.test {\n\troot * /var/www/.stepanel-caddy-views/demo/public_html\n\theader >X-StePanel-Route-Domain "expected.example.test"\n}\n' > "$route_file"
+caddy_batch_route_matches_site "$route_file" expected.example.test /var/www/.stepanel-caddy-views/demo/public_html || fail 'Caddy route identity and site root were not accepted'
+if caddy_batch_route_matches_site "$route_file" expected.example.test /var/www/.stepanel-caddy-views/other/public_html; then fail 'Caddy route with another site root was accepted'; fi
+if caddy_batch_route_matches_site "$route_file" other.example.test /var/www/.stepanel-caddy-views/demo/public_html; then fail 'Caddy route with another domain identity was accepted'; fi
+ln -s "$route_file" "$work/unsafe-route.caddy"
+if caddy_batch_route_matches_site "$work/unsafe-route.caddy" expected.example.test /var/www/.stepanel-caddy-views/demo/public_html; then fail 'symlinked Caddy route configuration was accepted'; fi
+printf 'ok: Caddy recovery validates route domain, site root, and regular-file identity\n'
 
 root="$work/caddy-route-index"
 mkdir -p "$root"

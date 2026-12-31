@@ -704,6 +704,13 @@ index_caddy_batch_routes() {
   done
 }
 
+caddy_batch_route_matches_site() {
+  local path=$1 domain=$2 expected_root=$3
+  [[ -f $path && ! -L $path ]] || return 1
+  grep -Fxq $'\troot * '"$expected_root" "$path" &&
+    grep -Fxq $'\theader >X-StePanel-Route-Domain "'"$domain"'"' "$path"
+}
+
 # Restore the previous route before retiring a view. Caddy may have accepted a
 # candidate configuration even when the systemd reload client reported an
 # error; removing the view first could leave that still-live route without its
@@ -1290,6 +1297,10 @@ if [[ $action == verify-batch ]]; then
   [[ $site =~ ^[a-z0-9_-]{1,32}$ ]] || { echo 'invalid site' >&2; exit 1; }
   systemctl is-active --quiet "$service" || { echo 'Caddy is not active; cannot verify an already activated route batch' >&2; exit 1; }
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the activated Caddy route batch' >&2; exit 1; }
+  stepanel_site_location "$site" || exit 1
+  view_root_path=$(view_path "$site")
+  verify_caddy_view_visible "$view_root_path" "$site_home" || exit 1
+  expected_document_root="$view_root_path/$site_directory"
   declare -a verify_domains=()
   declare -A verify_seen=()
   index_caddy_batch_routes || exit 1
@@ -1299,7 +1310,7 @@ if [[ $action == verify-batch ]]; then
     [[ -z ${verify_seen[$domain]+x} ]] || { echo 'duplicate domain in Caddy route verification' >&2; exit 1; }
     verify_seen[$domain]=1
     path="$root/site-${site}-${domain//./_}.caddy"
-    [[ -f $path && ! -L $path ]] || { echo "Caddy route configuration is absent or unsafe for $domain" >&2; exit 1; }
+    caddy_batch_route_matches_site "$path" "$domain" "$expected_document_root" || { echo "Caddy route configuration is absent, unsafe, or does not match site $site for $domain" >&2; exit 1; }
     [[ -n ${batch_existing_domains[$domain]+x} && ${batch_existing_domains[$domain]} == "$path" ]] || { echo "Caddy route ownership is ambiguous for $domain" >&2; exit 1; }
     verify_domains+=("$domain")
   done

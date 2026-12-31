@@ -2,13 +2,18 @@
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=$(mktemp -d)
 # shellcheck source=deploy/integrations/stepanel-apache-lifecycle.sh
 source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
+sed -n '/^apache_batch_route_matches_site() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-vhostctl" > "$work/apache-route-identity.sh"
+# shellcheck disable=SC1090
+source "$work/apache-route-identity.sh"
 
 export apache_service=httpd
 state_file=$(mktemp)
 reload_error_log=$(mktemp)
-trap 'rm -f -- "$state_file" "$reload_error_log"' EXIT
+trap 'rm -rf -- "$work"; rm -f -- "$state_file" "$reload_error_log"' EXIT
 state_get() { awk -F= -v key="$1" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$state_file"; }
 state_set() {
   local key=$1 value=$2
@@ -20,6 +25,18 @@ state_set() {
 }
 
 apache_lifecycle_diagnostics() { printf 'diagnostic: %s\n' "$*" >&2; }
+
+apache_route_identity_file=$(mktemp)
+printf '    DocumentRoot /home/demo/public_html\n' > "$apache_route_identity_file"
+apache_batch_route_matches_site "$apache_route_identity_file" /home/demo/public_html || {
+  echo 'Apache route matching the expected site root was rejected' >&2
+  exit 1
+}
+if apache_batch_route_matches_site "$apache_route_identity_file" /home/other/public_html; then
+  echo 'Apache route pointing at another site root was accepted' >&2
+  exit 1
+fi
+printf 'ok: Apache recovery validates the expected site document root\n'
 
 systemctl() {
   case "$1" in
