@@ -343,11 +343,15 @@ printf 'route must remain for reconciliation\n' > "${batch_paths[0]}"
 batch_view_was_mounted=0
 batch_activation_started=1
 batch_failed=0
+transaction=abcdef0123456789abcdef0123456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" "$batch_site" "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test || fail 'could not persist expired rollback journal fixture'
+events=()
 route_batch_budget_begin 540 180 180 || fail 'could not initialize expired rollback budget fixture'
 SECONDS=$((SECONDS + 540))
 if rollback_caddy_batch; then fail 'expired Caddy recovery budget was reported as successful'; fi
-[[ -f ${batch_paths[0]} && $batch_failed == 1 && ${#events[@]} == 0 ]] || fail 'expired recovery budget changed route files or started activation'
+[[ -f ${batch_paths[0]} && -f $route_batch_journal_dir/caddy.pending && $batch_failed == 1 && ${#events[@]} == 0 ]] || fail "expired recovery budget changed state (route=$( [[ -f ${batch_paths[0]} ]] && echo present || echo missing ), journal=$( [[ -f $route_batch_journal_dir/caddy.pending ]] && echo present || echo missing ), failed=$batch_failed, events=${events[*]})"
 pass 'expired Caddy recovery budget retains route files and journal for reconciliation'
+route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction" "$(id -u)" || fail 'could not clean up expired rollback journal fixture'
 SECONDS=0
 
 reset_case
