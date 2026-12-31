@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -89,24 +90,7 @@ func restoreMailContext(ctx context.Context, cfg Config, stage, user string) (bo
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, nil, []string{"inspect mail metadata: " + err.Error()}
 	}
-	mailboxes := []string{}
-	mailRoot := filepath.Join(root, "mail")
-	walkErr := filepath.Walk(mailRoot, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() && path != mailRoot {
-			rel, relErr := filepath.Rel(mailRoot, path)
-			if relErr != nil {
-				return relErr
-			}
-			if strings.Count(filepath.ToSlash(rel), "/") == 1 {
-				mailboxes = append(mailboxes, filepath.ToSlash(rel))
-			}
-		}
-		return nil
-	})
-	sort.Strings(mailboxes)
+	mailboxes, walkErr := discoverCPMoveMailboxes(ctx, filepath.Join(root, "mail"))
 	if walkErr != nil {
 		return true, mailboxes, []string{"discover mailbox inventory: " + walkErr.Error()}
 	}
@@ -535,4 +519,37 @@ func cpmoveRoot(stage string) (string, error) {
 		}
 	}
 	return "", errors.New("backup does not contain a cPanel homedir or mysql directory")
+}
+
+// discoverCPMoveMailboxes lists the mailbox directories (domain/user) under
+// mailRoot in sorted order. On error, including cancellation, it returns what
+// it found so far with the error, which callers report as a discovery failure
+// rather than a complete inventory.
+func discoverCPMoveMailboxes(ctx context.Context, mailRoot string) ([]string, error) {
+	mailboxes := []string{}
+	// Mailboxes are directories exactly two levels below mail/ (domain/user).
+	// Their message trees are irrelevant to the inventory, so discovery stops
+	// descending there; a cancelled worker stops between entries.
+	walkErr := filepath.WalkDir(mailRoot, func(path string, entry fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() || path == mailRoot {
+			return nil
+		}
+		rel, relErr := filepath.Rel(mailRoot, path)
+		if relErr != nil {
+			return relErr
+		}
+		if strings.Count(filepath.ToSlash(rel), "/") == 1 {
+			mailboxes = append(mailboxes, filepath.ToSlash(rel))
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	sort.Strings(mailboxes)
+	return mailboxes, walkErr
 }
