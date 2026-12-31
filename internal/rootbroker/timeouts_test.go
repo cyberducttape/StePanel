@@ -66,6 +66,42 @@ func TestRequestTimeoutCoversPanelTimeoutClasses(t *testing.T) {
 	}
 }
 
+func TestRouteBatchHelperBudgetFitsBrokerDeadline(t *testing.T) {
+	budgetPattern := regexp.MustCompile(`(?m)^\s+route_batch_budget_begin ([0-9]+) ([0-9]+) ([0-9]+) `)
+	brokerDeadline := RequestTimeout(&Request{
+		RequestType: "vhost",
+		Vhost:       &VhostRequest{Action: "apply-batch"},
+	})
+	for _, helper := range []string{
+		"../../deploy/integrations/stepanel-vhostctl",
+		"../../deploy/integrations/stepanel-caddy-vhostctl",
+	} {
+		source, err := os.ReadFile(helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := budgetPattern.FindSubmatch(source)
+		if match == nil {
+			t.Fatalf("%s does not declare a route batch budget", helper)
+		}
+		values := make([]time.Duration, 3)
+		for i := range values {
+			value, err := time.ParseDuration(string(match[i+1]) + "s")
+			if err != nil {
+				t.Fatalf("parse %s budget field %d: %v", helper, i, err)
+			}
+			values[i] = value
+		}
+		total, activation, recovery := values[0], values[1], values[2]
+		if activation+recovery > total {
+			t.Errorf("%s helper budget %s cannot contain activation %s and recovery %s", helper, total, activation, recovery)
+		}
+		if brokerDeadline < total+time.Minute {
+			t.Errorf("broker deadline %s leaves less than one minute beyond %s helper budget in %s", brokerDeadline, total, helper)
+		}
+	}
+}
+
 // Every action the broker accepts must have an explicit timeout class, so a
 // new long-running action cannot silently inherit the 30-second default and
 // be SIGKILLed mid-operation.
