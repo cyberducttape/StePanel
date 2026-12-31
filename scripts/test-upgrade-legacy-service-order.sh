@@ -60,6 +60,8 @@ assert_events $'systemctl stop stepanel-worker.service\nsystemctl restart stepan
 rm -- "$worker_unit"
 start_legacy_services_serially 'legacy release without a worker'
 assert_events $'systemctl start stepanel.service\nreadyz'
+restart_legacy_services_serially 'legacy release without a worker restart'
+assert_events $'systemctl restart stepanel.service\nreadyz'
 
 : > "$worker_unit"
 fail_worker_start=1
