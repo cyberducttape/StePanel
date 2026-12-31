@@ -529,9 +529,31 @@ apache_lifecycle_reload() {
 # Route batches stage several individually valid vhosts before one activation.
 # Every other Apache writer shares this lifecycle library, so a pending batch
 # must block its reload unless the caller holds that exact batch identity.
+apache_lifecycle_load_route_batch_journal() {
+  declare -F route_batch_journal_guard_action >/dev/null && return 0
+  local lifecycle_source=${BASH_SOURCE[0]} source_dir candidate owner mode
+  source_dir=${lifecycle_source%/*}
+  local -a candidates=(
+    "$source_dir/route-batch-journal.sh"
+    "$source_dir/../lib/route-batch-journal.sh"
+  )
+  for candidate in "${candidates[@]}"; do
+    [[ -f $candidate && ! -L $candidate ]] || continue
+    owner=$(stat -c '%u' -- "$candidate") || continue
+    [[ $owner == 0 || $owner == "$EUID" ]] || continue
+    mode=$(stat -c '%a' -- "$candidate") || continue
+    [[ $mode =~ ^[0-7]{3,4}$ ]] || continue
+    (( (8#$mode & 022) == 0 )) || continue
+    # shellcheck source=../lib/route-batch-journal.sh
+    . "$candidate" || continue
+    declare -F route_batch_journal_guard_action >/dev/null && return 0
+  done
+  return 1
+}
+
 apache_lifecycle_route_batch_guard() {
   local directory=${route_batch_journal_dir:-/var/lib/ste-panel/route-batches}
-  declare -F route_batch_journal_guard_action >/dev/null || {
+  apache_lifecycle_load_route_batch_journal || {
     echo 'trusted Apache route-batch journal guard is unavailable' >&2
     return 1
   }

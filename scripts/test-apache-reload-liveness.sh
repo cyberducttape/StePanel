@@ -25,6 +25,19 @@ export apache_service=httpd
 state_file=$(mktemp)
 reload_error_log=$(mktemp)
 trap 'rm -rf -- "$work"; rm -f -- "$state_file" "$reload_error_log"' EXIT
+if ! bash --noprofile --norc -c '
+  set -Eeuo pipefail
+  # Match install.sh and rollback callers, which source the lifecycle library
+  # directly before asking it to guard an Apache reload.
+  source "$1"
+  route_batch_journal_dir=$2
+  apache_lifecycle_route_batch_guard
+' _ "$root/deploy/integrations/stepanel-apache-lifecycle.sh" "$work/guard-empty"; then
+  echo 'FAIL: Apache lifecycle could not load its route-batch guard for a direct installer caller' >&2
+  exit 1
+fi
+printf 'ok: Apache lifecycle loads its route-batch guard for direct installer and rollback callers\n'
+
 state_get() { awk -F= -v key="$1" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$state_file"; }
 state_set() {
   local key=$1 value=$2
