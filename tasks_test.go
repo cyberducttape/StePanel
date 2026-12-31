@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cyberducttape/StePanel/internal/rootbroker"
@@ -162,6 +163,35 @@ func TestTaskCalendarMinimumInterval(t *testing.T) {
 	}
 }
 
+func TestTaskCalendarFallsBackForSystemdWithoutIterationsOption(t *testing.T) {
+	bin := t.TempDir()
+	countPath := filepath.Join(bin, "calls")
+	tool := filepath.Join(bin, "systemd-analyze")
+	script := `#!/bin/sh
+printf x >> "$STEPANEL_SYSTEMD_ANALYZE_CALLS"
+case " $* " in
+  *" --iterations=32 "*) echo 'Unknown option --iterations=32' >&2; exit 1 ;;
+esac
+printf 'Normalized form: *-*-* *:00:00\n    Next elapse: Wed 2025-01-01 01:00:00 UTC\n'
+`
+	if err := os.WriteFile(tool, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("STEPANEL_SYSTEMD_ANALYZE_CALLS", countPath)
+	err := validateTaskCalendarInterval(context.Background(), "*-*-* *:00:00", 3600)
+	if err == nil || !strings.Contains(err.Error(), "calendar runs more frequently") {
+		t.Fatalf("legacy calendar validation error = %v, want recurrence check after unsupported-option fallback", err)
+	}
+	calls, readErr := os.ReadFile(countPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if got := len(calls); got != 3 {
+		t.Fatalf("systemd-analyze calls = %d, want one probe and two fallback iterations", got)
+	}
+}
+
 func TestTaskStoreMigratesSafeguardDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tasks.json")
 	legacy := `{"demo/nightly":{"site":"demo","name":"nightly","runtime":"shell","command":"true","on_calendar":"*-*-* *:00:00","timeout_sec":300,"enabled":true,"state":"applied"}}`
@@ -250,4 +280,16 @@ func tasksEqual(a, b ScheduledTask) bool {
 		a.State == b.State &&
 		a.LastError == b.LastError &&
 		a.Deleted == b.Deleted
+}
+
+func TestSystemdAnalyzeRejectedOptionMatchesGetoptWording(t *testing.T) {
+	for output, want := range map[string]bool{
+		"systemd-analyze: unrecognized option '--iterations=32'\n":           true,
+		"systemd-analyze: unknown option -- iterations\n":                    true,
+		"Failed to parse calendar specification 'bogus': Invalid argument\n": false,
+	} {
+		if got := systemdAnalyzeRejectedOption(output); got != want {
+			t.Errorf("systemdAnalyzeRejectedOption(%q) = %v, want %v", output, got, want)
+		}
+	}
 }
