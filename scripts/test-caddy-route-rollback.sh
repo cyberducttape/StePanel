@@ -44,6 +44,10 @@ sed -n '/^index_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_batch_route_matches_site() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_site_tree_scan_required() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_site_tree_symlink() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 [[ -s $work/restore.sh ]] || { echo 'could not extract Caddy route rollback helper' >&2; exit 1; }
 # shellcheck disable=SC1091
 source "$work/restore.sh"
@@ -110,6 +114,22 @@ if caddy_batch_route_matches_site "$route_file" other.example.test /var/www/.ste
 ln -s "$route_file" "$work/unsafe-route.caddy"
 if caddy_batch_route_matches_site "$work/unsafe-route.caddy" expected.example.test /var/www/.stepanel-caddy-views/demo/public_html; then fail 'symlinked Caddy route configuration was accepted'; fi
 printf 'ok: Caddy recovery validates route domain, site root, and regular-file identity\n'
+
+route_batch_journal_transaction=0123456789abcdef0123456789abcdef
+STEPANEL_CADDY_BATCH_PREFLIGHTED=$route_batch_journal_transaction
+if caddy_site_tree_scan_required; then
+  fail 'transaction-matched batch child repeated the parent site-tree scan'
+fi
+STEPANEL_CADDY_BATCH_PREFLIGHTED=ffffffffffffffffffffffffffffffff
+caddy_site_tree_scan_required || fail 'a different batch transaction skipped its site-tree scan'
+unset STEPANEL_CADDY_BATCH_PREFLIGHTED route_batch_journal_transaction
+batch_preflight_line=$(grep -n 'batch_symlink=$(caddy_site_tree_symlink "\$public_root")' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+batch_journal_line=$(grep -n 'route_batch_journal_begin .* caddy "\$batch_transaction"' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+batch_child_line=$(grep -n 'STEPANEL_CADDY_BATCH_PREFLIGHTED="\$batch_transaction"' "$root/deploy/integrations/stepanel-caddy-vhostctl" | cut -d: -f1)
+[[ $batch_preflight_line =~ ^[0-9]+$ && $batch_journal_line =~ ^[0-9]+$ && $batch_child_line =~ ^[0-9]+$ && $batch_preflight_line -lt $batch_journal_line && $batch_journal_line -lt $batch_child_line ]] || {
+  fail 'Caddy batch must scan once before journaling and pass the exact identity to each staged child'
+}
+printf 'ok: only a transaction-matched Caddy batch child skips the repeated site-tree scan\n'
 
 root="$work/caddy-route-index"
 mkdir -p "$root"

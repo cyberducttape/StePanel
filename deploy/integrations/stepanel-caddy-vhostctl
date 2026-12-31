@@ -874,6 +874,23 @@ caddy_batch_route_matches_site() {
     grep -Fxq $'\theader >X-StePanel-Route-Domain "'"$domain"'"' "$path"
 }
 
+# Batch children may skip repeated recursive scans only after the parent has
+# inspected this site tree for the exact transaction recorded in the journal.
+caddy_site_tree_scan_required() {
+  [[ -n ${route_batch_journal_transaction:-} &&
+     ${STEPANEL_CADDY_BATCH_PREFLIGHTED:-} == "$route_batch_journal_transaction" ]] && return 1
+  return 0
+}
+
+caddy_site_tree_symlink() {
+  local public_root=$1
+  [[ -d $public_root && ! -L $public_root ]] || {
+    echo 'site document root is unavailable or unsafe' >&2
+    return 1
+  }
+  find -P "$public_root" -xdev -path "$public_root/node_modules" -prune -o -type l -print -quit
+}
+
 # Restore the previous route before retiring a view. Caddy may have accepted a
 # candidate configuration even when the systemd reload client reported an
 # error; removing the view first could leave that still-live route without its
@@ -1514,6 +1531,11 @@ if [[ $action == apply-batch ]]; then
   systemctl is-active --quiet "$service" || { echo 'Caddy must already be active; route batching does not start a stopped web server' >&2; exit 1; }
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify the activated Caddy route batch' >&2; exit 1; }
   stepanel_site_location "$site" || exit 1
+  if ! batch_symlink=$(caddy_site_tree_symlink "$public_root"); then
+    echo 'could not inspect the Caddy site tree before route batch staging' >&2
+    exit 1
+  fi
+  [[ -z $batch_symlink ]] || { echo "site document root contains a symlink: $batch_symlink" >&2; exit 1; }
   view=$(view_path "$site")
   declare -a batch_domains=() batch_paths=() batch_cleanup_paths=()
   declare -A batch_seen=() batch_existing_domains=()
@@ -1554,7 +1576,7 @@ if [[ $action == apply-batch ]]; then
   route_batch_journal_begin "$route_batch_journal_dir" caddy "$batch_transaction" "$site" 0 0 "$batch_view_path_existed" "$batch_view_was_mounted" "${batch_domains[@]}" || exit 1
   batch_cleanup_paths=("${batch_paths[@]}")
   for domain in "${batch_domains[@]}"; do
-    if ! STEPANEL_CADDY_BATCH_STAGE=1 STEPANEL_CADDY_BATCH_TXN="$batch_transaction" "$0" apply-staged "$site" "$domain"; then
+    if ! STEPANEL_CADDY_BATCH_STAGE=1 STEPANEL_CADDY_BATCH_TXN="$batch_transaction" STEPANEL_CADDY_BATCH_PREFLIGHTED="$batch_transaction" "$0" apply-staged "$site" "$domain"; then
       echo "could not stage Caddy route $domain; removing the incomplete batch" >&2
       rollback_caddy_batch
       exit 1
@@ -1600,8 +1622,11 @@ stepanel_site_location "$site" || exit 1
 # never serves it.
 # A suspended site's route (ADR-0008) serves only a static 503 page and no
 # file or PHP from the tree, so the symlink and PHP-FPM checks do not apply.
-if [[ $action != suspend ]]; then
-  symlink=$(find -P "$public_root" -xdev -path "$public_root/node_modules" -prune -o -type l -print -quit)
+if [[ $action != suspend ]] && caddy_site_tree_scan_required; then
+  if ! symlink=$(caddy_site_tree_symlink "$public_root"); then
+    echo 'could not inspect the Caddy site tree for symbolic links' >&2
+    exit 1
+  fi
   [[ -z $symlink ]] || { echo "site document root contains a symlink: $symlink" >&2; exit 1; }
 fi
 socket=
