@@ -109,8 +109,43 @@ func TestSiteDeployBatchUsesOneHelperActivationAndCommitsRoutesTogether(t *testi
 	assertTestFile(t, inputPath, "one.example.com\ntwo.example.com\n")
 	for _, name := range []string{"site-account-one_example_com.caddy", "site-account-two_example_com.caddy"} {
 		route, ok := routes.get(name)
-		if !ok || route.State != "applied" {
+		if !ok || route.State != "applied" || route.BatchID != "" || route.BatchSize != 0 {
 			t.Fatalf("batch route %q = %#v, present=%t", name, route, ok)
+		}
+	}
+}
+
+func TestSiteDeployRefusesToDetachPendingBatchMember(t *testing.T) {
+	root := t.TempDir()
+	webRoot := filepath.Join(root, "www")
+	if err := os.MkdirAll(filepath.Join(webRoot, "sites", "account", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	vhostRoot := filepath.Join(root, "vhosts")
+	if err := os.MkdirAll(vhostRoot, 0750); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := OpenRouteStore(filepath.Join(root, "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitions := []routeTransition{
+		{name: "site-account-one_example_com.caddy", site: "account", domain: "one.example.com", state: "pending", batchID: "batch-detach-test", batchSize: 2},
+		{name: "site-account-two_example_com.caddy", site: "account", domain: "two.example.com", state: "pending", batchID: "batch-detach-test", batchSize: 2},
+	}
+	if _, err := routes.transitionMany(context.Background(), transitions); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, WebServer: "caddy"}, Routes: routes}
+	response := httptest.NewRecorder()
+	app.siteDeploy(response, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(`{"site":"account","domain":"one.example.com"}`)))
+	if response.Code != http.StatusConflict {
+		t.Fatalf("single route deployment detached a pending batch member: status=%d body=%s", response.Code, response.Body.String())
+	}
+	for _, transition := range transitions {
+		route, ok := routes.get(transition.name)
+		if !ok || route.BatchID != "batch-detach-test" || route.State != "pending" {
+			t.Fatalf("single route deployment changed pending batch member: %+v, present=%t", route, ok)
 		}
 	}
 }

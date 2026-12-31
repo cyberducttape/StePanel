@@ -51,6 +51,45 @@ func TestDesiredRoutesMigrateFromTheStateBlob(t *testing.T) {
 	}
 }
 
+func TestDesiredRouteBatchIdentitySurvivesSQLiteReopen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "control-plane.db")
+	db, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &RouteStore{values: map[string]RouteDesired{}}
+	if err := bindRoutes(store, db); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	transitions := []routeTransition{
+		{name: "site-demo-one_example_org.caddy", site: "demo", domain: "one.example.org", state: "pending", batchID: "batch-persistent-test", batchSize: 2},
+		{name: "site-demo-two_example_org.caddy", site: "demo", domain: "two.example.org", state: "pending", batchID: "batch-persistent-test", batchSize: 2},
+	}
+	if _, err := store.transitionMany(t.Context(), transitions); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopenedDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopenedDB.Close()
+	reopened := &RouteStore{values: map[string]RouteDesired{}}
+	if err := bindRoutes(reopened, reopenedDB); err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range transitions {
+		route, ok := reopened.get(transition.name)
+		if !ok || route.BatchID != transition.batchID || route.BatchSize != transition.batchSize || route.State != "pending" {
+			t.Fatalf("reopened route batch member = %#v, present=%t", route, ok)
+		}
+	}
+}
+
 func TestDesiredRouteWritesConflictOnlyOnTheSameRoute(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "control-plane.db")
 	panelDB, err := openControlPlaneDB(dbPath)

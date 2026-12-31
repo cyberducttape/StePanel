@@ -878,6 +878,10 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	previousRoute, hasPreviousRoute := a.routeStateFor(name)
+	if hasPreviousRoute && previousRoute.BatchID != "" {
+		http.Error(w, "this route belongs to a pending grouped deployment; reconcile or resolve the complete batch before changing one member", http.StatusConflict)
+		return
+	}
 	if beforeFile.Exists && !hasPreviousRoute {
 		http.Error(w, "a vhost file already exists without managed route state; refusing to overwrite it", http.StatusConflict)
 		return
@@ -1103,9 +1107,10 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 			return
 		}
 	}
+	batchID := newRequestID()
 	transitions := make([]routeTransition, len(domains))
 	for index, domain := range domains {
-		transitions[index] = routeTransition{name: names[index], site: input.Site, domain: domain, state: "pending"}
+		transitions[index] = routeTransition{name: names[index], site: input.Site, domain: domain, state: "pending", batchID: batchID, batchSize: len(domains)}
 	}
 	if a.Routes != nil {
 		if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
@@ -1136,6 +1141,8 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 	}
 	for index := range transitions {
 		transitions[index].state = "applied"
+		transitions[index].batchID = ""
+		transitions[index].batchSize = 0
 	}
 	if a.Routes != nil {
 		if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
@@ -1214,6 +1221,10 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	currentRoute, routeExists := a.routeStateFor(name)
+	if routeExists && currentRoute.BatchID != "" {
+		http.Error(w, "this route belongs to a pending grouped deployment; reconcile or resolve the complete batch before deleting one member", http.StatusConflict)
+		return
+	}
 	before := struct {
 		File  vhostSnapshot `json:"vhost"`
 		Route *RouteDesired `json:"route,omitempty"`

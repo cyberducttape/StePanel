@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,9 +31,15 @@ type RouteDesired struct {
 	// confirmation vouched for (route state, network mode, DNS answers and
 	// certificate identity). The confirmation counts only while the current
 	// observation has the same fingerprint.
-	VisitorAccessEvidence string    `json:"visitor_access_evidence,omitempty"`
-	LastError             string    `json:"last_error,omitempty"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	VisitorAccessEvidence string `json:"visitor_access_evidence,omitempty"`
+	LastError             string `json:"last_error,omitempty"`
+	// BatchID and BatchSize keep a failed grouped route deployment together
+	// across process restarts. Reconciliation must verify the complete member
+	// set and retry it as one activation; it must never infer that each pending
+	// member can be applied independently.
+	BatchID   string    `json:"batch_id,omitempty"`
+	BatchSize int       `json:"batch_size,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type RouteStore struct {
@@ -68,6 +75,10 @@ func OpenRouteStore(path string) (*RouteStore, error) {
 		}
 		if route.NetworkMode != "" && !validDomainNetworkMode(route.NetworkMode) {
 			return nil, errors.New("invalid durable route network mode")
+		}
+		if route.BatchID == "" && route.BatchSize != 0 || route.BatchID != "" &&
+			(len(route.BatchID) > 128 || strings.ContainsAny(route.BatchID, " \t\r\n/\\") || route.State != "pending" || route.BatchSize < 2 || route.BatchSize > maxRouteBatchDomains) {
+			return nil, errors.New("invalid durable route batch identity")
 		}
 	}
 	return s, nil
@@ -202,6 +213,8 @@ type routeTransition struct {
 	domain    string
 	state     string
 	lastError string
+	batchID   string
+	batchSize int
 }
 
 // transitionMany records a compatible group of route lifecycle transitions as
@@ -221,6 +234,7 @@ func (s *RouteStore) transitionMany(ctx context.Context, transitions []routeTran
 		transition := transitions[0]
 		route := routeState(transition.name, transition.site, transition.domain, transition.state)
 		route.LastError = transition.lastError
+		route.BatchID, route.BatchSize = transition.batchID, transition.batchSize
 		if existing, ok := s.values[route.Name]; ok && existing.Site == route.Site && strings.EqualFold(existing.Domain, route.Domain) {
 			if existing.NetworkMode != "" {
 				route.NetworkMode = existing.NetworkMode
@@ -254,6 +268,7 @@ func (s *RouteStore) transitionMany(ctx context.Context, transitions []routeTran
 		seen[transition.name] = struct{}{}
 		route := routeState(transition.name, transition.site, transition.domain, transition.state)
 		route.LastError = transition.lastError
+		route.BatchID, route.BatchSize = transition.batchID, transition.batchSize
 		if existing, ok := next[route.Name]; ok && existing.Site == route.Site && strings.EqualFold(existing.Domain, route.Domain) {
 			if existing.NetworkMode != "" {
 				route.NetworkMode = existing.NetworkMode
@@ -346,13 +361,33 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 	if a.Routes == nil {
 		return nil, failed
 	}
+	routeSnapshot := a.Routes.list()
+	batches := make(map[string][]RouteDesired)
+	for _, route := range routeSnapshot {
+		if route.BatchID != "" {
+			batches[route.BatchID] = append(batches[route.BatchID], route)
+		}
+	}
 	recordFailure := func(route RouteDesired, cause error) string {
 		if saveErr := a.TransitionRouteState(route); saveErr != nil {
 			return fmt.Sprintf("%v; pending state persistence failed: %v", cause, saveErr)
 		}
 		return cause.Error()
 	}
-	for _, route := range a.Routes.list() {
+	processedBatches := make(map[string]struct{}, len(batches))
+	for _, route := range routeSnapshot {
+		if route.BatchID != "" {
+			if _, done := processedBatches[route.BatchID]; done {
+				continue
+			}
+			processedBatches[route.BatchID] = struct{}{}
+			batchReconciled, batchFailed := a.reconcileRouteBatch(ctx, batches[route.BatchID])
+			reconciled = append(reconciled, batchReconciled...)
+			for name, cause := range batchFailed {
+				failed[name] = cause
+			}
+			continue
+		}
 		path, pathErr := safePath(a.Config.VHostRoot, route.Name)
 		if pathErr != nil {
 			failed[route.Name] = pathErr.Error()
@@ -443,4 +478,78 @@ func (a *App) reconcileRoutes(ctx context.Context) (reconciled []string, failed 
 		reconciled = append(reconciled, route.Name)
 	}
 	return reconciled, failed
+}
+
+// reconcileRouteBatch retries a failed grouped deployment as the same unit
+// recorded before its first host mutation. Incomplete, changed, or conflicting
+// membership stays pending for operator review; member routes are never
+// silently handed to the per-route reconciler.
+func (a *App) reconcileRouteBatch(ctx context.Context, snapshot []RouteDesired) ([]string, map[string]string) {
+	failBatch := func(message string) ([]string, map[string]string) {
+		failed := make(map[string]string, len(snapshot))
+		for _, route := range snapshot {
+			failed[route.Name] = message
+		}
+		return nil, failed
+	}
+	if len(snapshot) == 0 {
+		return nil, nil
+	}
+	first := snapshot[0]
+	if first.BatchSize < 2 || first.BatchSize > maxRouteBatchDomains || len(snapshot) != first.BatchSize {
+		return failBatch(fmt.Sprintf("route batch %s has incomplete durable membership (%d of %d); inspect route state before recovery", first.BatchID, len(snapshot), first.BatchSize))
+	}
+	members := append([]RouteDesired(nil), snapshot...)
+	sort.Slice(members, func(i, j int) bool { return members[i].Name < members[j].Name })
+	domains := make([]string, len(members))
+	lockKeys := []string{first.Site}
+	for index, route := range members {
+		if route.BatchID != first.BatchID || route.BatchSize != first.BatchSize || route.Site != first.Site || route.State != "pending" || route.Name != siteVHostConfigName(a.Config.WebServer, route.Site, route.Domain) {
+			return failBatch(fmt.Sprintf("route batch %s has inconsistent member state; inspect route state before recovery", first.BatchID))
+		}
+		if _, err := safePath(a.Config.VHostRoot, route.Name); err != nil {
+			return failBatch(fmt.Sprintf("route batch %s contains an unsafe route path; inspect route state before recovery", first.BatchID))
+		}
+		domains[index] = route.Domain
+		lockKeys = append(lockKeys, "vhost:"+route.Name)
+	}
+	operationCtx, release, err := a.acquireSiteMutationLocksContext(ctx, lockKeys...)
+	if err != nil {
+		return failBatch(err.Error())
+	}
+	defer release()
+	if err := operationCtx.Err(); err != nil {
+		return failBatch(fmt.Sprintf("route batch %s was not activated because its mutation lock was lost: %v", first.BatchID, err))
+	}
+	for _, member := range members {
+		current, exists := a.Routes.get(member.Name)
+		if !exists || current.BatchID != first.BatchID || current.BatchSize != first.BatchSize || current.Site != member.Site || !strings.EqualFold(current.Domain, member.Domain) || current.State != "pending" {
+			return failBatch(fmt.Sprintf("route batch %s changed while recovery acquired its locks; inspect route state before retrying", first.BatchID))
+		}
+	}
+	if err := runVhostBatchMutation(operationCtx, a.Config, first.Site, domains); err != nil {
+		failedTransitions := make([]routeTransition, len(members))
+		for index, route := range members {
+			failedTransitions[index] = routeTransition{name: route.Name, site: route.Site, domain: route.Domain, state: "pending", lastError: err.Error(), batchID: first.BatchID, batchSize: first.BatchSize}
+		}
+		if _, persistErr := a.Routes.transitionMany(operationCtx, failedTransitions); persistErr != nil {
+			err = fmt.Errorf("%w; grouped failure diagnostics could not be saved: %v", err, persistErr)
+		}
+		return failBatch(fmt.Sprintf("route batch %s could not be activated as a group: %v", first.BatchID, err))
+	}
+	if err := operationCtx.Err(); err != nil {
+		return failBatch(fmt.Sprintf("route batch %s activation completed after its mutation lock was lost; grouped state remains pending: %v", first.BatchID, err))
+	}
+	transitions := make([]routeTransition, len(members))
+	for index, route := range members {
+		transitions[index] = routeTransition{name: route.Name, site: route.Site, domain: route.Domain, state: "applied"}
+	}
+	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+		return failBatch(fmt.Sprintf("route batch %s is active but applied state could not be recorded; grouped recovery is required: %v", first.BatchID, err))
+	}
+	reconciled := make([]string, len(members))
+	for index, route := range members {
+		reconciled[index] = route.Name
+	}
+	return reconciled, map[string]string{}
 }
