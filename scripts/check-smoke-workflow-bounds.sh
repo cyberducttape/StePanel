@@ -146,19 +146,43 @@ for workflow in "${workflows[@]}"; do
         echo 'QEMU upgrade guest-loss state must be synced before its ready marker is written' >&2
         exit 1
       }
-      audit_block=$(sed -n '/^legacy_audit_services=/,/^wait_ready "release .* after pre-upgrade audit verification"$/p' deploy/lab/upgrade-smoke.sh)
+      audit_block=$(sed -n '/^legacy_audit_services=/,/^start_legacy_services_serially "release .* after pre-upgrade audit verification"$/p' deploy/lab/upgrade-smoke.sh)
       audit_worker_probe_line=$(grep -nF 'if systemctl cat stepanel-worker.service' <<<"$audit_block" | cut -d: -f1)
       audit_stop_line=$(grep -nF 'systemctl stop "${legacy_audit_services[@]}"' <<<"$audit_block" | cut -d: -f1)
       audit_verify_line=$(grep -nF '"$candidate_root/stepanel" verify-audit "$legacy_audit"' <<<"$audit_block" | cut -d: -f1)
-      audit_start_line=$(grep -nF 'systemctl start "${legacy_audit_services[@]}"' <<<"$audit_block" | tail -n 1 | cut -d: -f1)
-      audit_ready_line=$(grep -nF 'wait_ready "release $previous_version after pre-upgrade audit verification"' <<<"$audit_block" | cut -d: -f1)
       [[ $audit_worker_probe_line =~ ^[0-9]+$ && $audit_stop_line =~ ^[0-9]+$ && $audit_verify_line =~ ^[0-9]+$ &&
-         $audit_start_line =~ ^[0-9]+$ && $audit_ready_line =~ ^[0-9]+$ &&
-         $audit_worker_probe_line -lt $audit_stop_line && $audit_stop_line -lt $audit_verify_line && $audit_verify_line -lt $audit_start_line &&
-         $audit_start_line -lt $audit_ready_line ]] || {
-        echo 'Upgrade admission must stop legacy audit writers, require candidate verification, and verify readiness after restart' >&2
+         $audit_worker_probe_line -lt $audit_stop_line && $audit_stop_line -lt $audit_verify_line ]] || {
+        echo 'Upgrade admission must stop legacy audit writers and require candidate verification before restart' >&2
         exit 1
       }
+      audit_restart_line=$(grep -nF 'start_legacy_services_serially "release $previous_version after pre-upgrade audit verification"' deploy/lab/upgrade-smoke.sh | cut -d: -f1)
+      [[ $audit_restart_line =~ ^[0-9]+$ && $audit_verify_line -lt $audit_restart_line ]] || {
+        echo 'Upgrade admission must restart historical services only after candidate audit verification' >&2
+        exit 1
+      }
+      legacy_start=$(sed -n '/^start_legacy_services_serially() {/,/^restart_legacy_services_serially() {/p' deploy/lab/upgrade-smoke.sh | sed '$d')
+      legacy_restart=$(sed -n '/^restart_legacy_services_serially() {/,/^if (( ! resume )); then$/p' deploy/lab/upgrade-smoke.sh | sed '$d')
+      main_start_line=$(grep -nF 'systemctl start stepanel.service' <<<"$legacy_start" | cut -d: -f1)
+      main_ready_line=$(grep -nF 'wait_ready "$label (control plane)"' <<<"$legacy_start" | cut -d: -f1)
+      worker_start_line=$(grep -nF 'systemctl start stepanel-worker.service' <<<"$legacy_start" | cut -d: -f1)
+      worker_active_line=$(grep -nF 'systemctl is-active --quiet stepanel-worker.service' <<<"$legacy_start" | cut -d: -f1)
+      [[ $main_start_line =~ ^[0-9]+$ && $main_ready_line =~ ^[0-9]+$ && $worker_start_line =~ ^[0-9]+$ &&
+         $worker_active_line =~ ^[0-9]+$ && $main_start_line -lt $main_ready_line &&
+         $main_ready_line -lt $worker_start_line && $worker_start_line -lt $worker_active_line ]] || {
+        echo 'Legacy control-plane readiness must precede worker startup and activation verification' >&2
+        exit 1
+      }
+      worker_stop_line=$(grep -nF 'systemctl stop stepanel-worker.service' <<<"$legacy_restart" | cut -d: -f1)
+      main_restart_line=$(grep -nF 'systemctl restart stepanel.service' <<<"$legacy_restart" | cut -d: -f1)
+      main_restart_ready_line=$(grep -nF 'wait_ready "$label (control plane)"' <<<"$legacy_restart" | cut -d: -f1)
+      worker_restart_line=$(grep -nF 'systemctl start stepanel-worker.service' <<<"$legacy_restart" | cut -d: -f1)
+      [[ $worker_stop_line =~ ^[0-9]+$ && $main_restart_line =~ ^[0-9]+$ && $main_restart_ready_line =~ ^[0-9]+$ &&
+         $worker_restart_line =~ ^[0-9]+$ && $worker_stop_line -lt $main_restart_line &&
+         $main_restart_line -lt $main_restart_ready_line && $main_restart_ready_line -lt $worker_restart_line ]] || {
+        echo 'Legacy restart must stop the worker and await control-plane readiness before worker restart' >&2
+        exit 1
+      }
+      bash scripts/test-upgrade-legacy-service-order.sh
       ;;
   esac
 done
