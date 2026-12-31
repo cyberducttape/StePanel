@@ -766,8 +766,8 @@ apache_lifecycle_probe_batch() {
   local deadline=$((SECONDS + 45)) before after state pid restarts before_pid before_restarts final final_state final_pid final_restarts
   local stop_job_status
   local restart_policy restart_usec after_restart_policy after_restart_usec configured_restart_usec='' stable_samples=0 stable_pid='' stable_restarts=''
-  local stable_since='' stable_now stable_horizon stable_elapsed index domain expected_revision route_ok route_verified=0
-  local -a domains=() revisions=() route_pairs=()
+  local stable_since='' stable_now stable_horizon stable_elapsed domain expected_revision route_ok route_verified=0
+  local -a domains=() route_pairs=()
   (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache route batch probe requires 2 to 32 domain/revision pairs' >&2; return 1; }
   while (($#)); do
     domain=${1,,}; expected_revision=$2; shift 2
@@ -776,7 +776,6 @@ apache_lifecycle_probe_batch() {
       return 1
     }
     domains+=("$domain")
-    revisions+=("$expected_revision")
     route_pairs+=("$domain" "$expected_revision")
   done
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify live Apache routes' >&2; return 1; }
