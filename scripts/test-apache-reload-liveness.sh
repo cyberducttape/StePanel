@@ -7,6 +7,12 @@ work=$(mktemp -d)
 source "$root/deploy/integrations/stepanel-apache-lifecycle.sh"
 sed -n '/^apache_batch_route_matches_site() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-vhostctl" > "$work/apache-route-identity.sh"
+sed -n '/^domain_in_use() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-vhostctl" >> "$work/apache-route-identity.sh"
+sed -n '/^apache_domain_index_build() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-vhostctl" >> "$work/apache-route-identity.sh"
+sed -n '/^apache_domain_batch_check() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-vhostctl" >> "$work/apache-route-identity.sh"
 # shellcheck disable=SC1090
 source "$work/apache-route-identity.sh"
 
@@ -37,6 +43,63 @@ if apache_batch_route_matches_site "$apache_route_identity_file" /home/other/pub
   exit 1
 fi
 printf 'ok: Apache recovery validates the expected site document root\n'
+
+config_root="$work/apache-sites"
+proxy_root="$work/apache-proxies"
+apache_external_config_roots=("$work/apache-sites-enabled" "$work/httpd-conf")
+mkdir -p "$config_root" "$proxy_root" "${apache_external_config_roots[@]}" "$work/awk-bin"
+for (( index=0; index<100; index++ )); do
+  printf 'ServerName existing-%03d.example.test\n' "$index" > "$config_root/route-$index.conf"
+done
+real_awk=$(command -v awk)
+awk_calls="$work/apache-domain-index-awk-calls"
+cat > "$work/awk-bin/awk" <<AWK_STUB
+#!/usr/bin/env bash
+printf 'parse\\n' >> '$awk_calls'
+[[ \${STEPANEL_APACHE_TEST_AWK_FAILURE:-0} != 1 ]] || exit 2
+exec '$real_awk' "\$@"
+AWK_STUB
+chmod 0755 "$work/awk-bin/awk"
+PATH="$work/awk-bin:$PATH" apache_domain_index_build || { echo 'Apache domain inventory could not be built' >&2; exit 1; }
+for (( index=0; index<32; index++ )); do
+  apache_domain_batch_check "new-$index.example.test" '' || { echo 'new Apache batch domain was incorrectly rejected' >&2; exit 1; }
+done
+[[ $(wc -l < "$awk_calls") == 1 ]] || { echo 'Apache batch inventory spawned more than one awk process' >&2; exit 1; }
+if apache_domain_batch_check existing-001.example.test ''; then
+  echo 'FAIL: Apache batch accepted a domain owned by an existing configuration' >&2
+  exit 1
+fi
+apache_domain_batch_check existing-001.example.test "$config_root/route-1.conf" || {
+  echo 'FAIL: Apache post-stage inventory rejected the batch-owned route' >&2
+  exit 1
+}
+action=apply-staged
+route_batch_journal_transaction=0123456789abcdef0123456789abcdef
+STEPANEL_APACHE_BATCH_TXN=$route_batch_journal_transaction
+STEPANEL_APACHE_BATCH_PREFLIGHTED=$route_batch_journal_transaction
+if domain_in_use existing-001.example.test "$config_root/new-route.conf"; then
+  echo 'FAIL: matching staged Apache batch child repeated the full conflict scan' >&2
+  exit 1
+fi
+STEPANEL_APACHE_BATCH_PREFLIGHTED=ffffffffffffffffffffffffffffffff
+if ! domain_in_use existing-001.example.test "$config_root/new-route.conf"; then
+  echo 'FAIL: mismatched Apache batch identity skipped the domain conflict scan' >&2
+  exit 1
+fi
+unset STEPANEL_APACHE_BATCH_TXN STEPANEL_APACHE_BATCH_PREFLIGHTED route_batch_journal_transaction action
+printf 'ok: Apache batch indexes 100 existing routes with one awk process for 32 incoming domains\n'
+printf 'ServerName new-0.example.test\n' > "$proxy_root/concurrent.conf"
+PATH="$work/awk-bin:$PATH" apache_domain_index_build || { echo 'Apache domain inventory revalidation failed' >&2; exit 1; }
+if apache_domain_batch_check new-0.example.test "$config_root/site-shop-new_0_example_test.conf"; then
+  echo 'FAIL: Apache batch ignored conflicting domain ownership added during staging' >&2
+  exit 1
+fi
+[[ $(wc -l < "$awk_calls") == 2 ]] || { echo 'Apache batch did not perform exactly one preflight and one revalidation index pass' >&2; exit 1; }
+printf 'ok: Apache batch revalidates domain ownership once after staging\n'
+if PATH="$work/awk-bin:$PATH" STEPANEL_APACHE_TEST_AWK_FAILURE=1 apache_domain_index_build; then
+  echo 'FAIL: incomplete Apache domain inventory was accepted' >&2
+  exit 1
+fi
 
 systemctl() {
   case "$1" in

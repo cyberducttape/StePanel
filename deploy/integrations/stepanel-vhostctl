@@ -37,6 +37,7 @@ else
   echo 'Apache configuration directory was not found' >&2
   exit 1
 fi
+apache_external_config_roots=(/etc/apache2/sites-enabled /etc/httpd/conf.d)
 
 install -d -m 0755 -o root -g root "$config_root" "$proxy_root"
 command -v flock >/dev/null 2>&1 || { echo 'flock is required for Apache configuration locking' >&2; exit 1; }
@@ -74,10 +75,49 @@ esac
 
 domain_in_use() {
   local domain=$1 own=$2 candidate
-  for candidate in "$config_root"/*.conf "$proxy_root"/*.conf /etc/apache2/sites-enabled/*.conf /etc/httpd/conf.d/*.conf; do
+  if [[ $action == apply-staged &&
+        ${STEPANEL_APACHE_BATCH_TXN:-} == "${route_batch_journal_transaction:-}" &&
+        ${STEPANEL_APACHE_BATCH_PREFLIGHTED:-} == "${route_batch_journal_transaction:-}" &&
+        -n ${route_batch_journal_transaction:-} ]]; then
+    return 1
+  fi
+  for candidate in "$config_root"/*.conf "$proxy_root"/*.conf "${apache_external_config_roots[@]}"/*.conf; do
     [[ -f $candidate && $candidate != "$own" ]] || continue
     awk -v expected="$domain" 'tolower($1) == "servername" && tolower($2) == expected { found=1 } END { exit !found }' "$candidate" && return 0
   done
+  return 1
+}
+
+# Parse all existing Apache and proxy configurations in one awk invocation.
+# Batch staging calls this before publication and again before activation so
+# children do not launch one awk process per candidate file and domain.
+apache_domain_index_build() {
+  local candidate output domain path
+  local -a candidates=()
+  declare -gA apache_domain_owner=()
+  for candidate in "$config_root"/*.conf "$proxy_root"/*.conf "${apache_external_config_roots[@]}"/*.conf; do
+    [[ -f $candidate ]] || continue
+    candidates+=("$candidate")
+  done
+  (( ${#candidates[@]} > 0 )) || return 0
+  output=$(awk 'tolower($1) == "servername" && NF >= 2 { print tolower($2) "\t" FILENAME }' "${candidates[@]}") || {
+    echo 'could not inspect Apache domain ownership inventory' >&2
+    return 1
+  }
+  while IFS=$'\t' read -r domain path; do
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && -n $path ]] || continue
+    if [[ -n ${apache_domain_owner[$domain]+x} && ${apache_domain_owner[$domain]} != "$path" ]]; then
+      apache_domain_owner[$domain]='multiple Apache configurations'
+    else
+      apache_domain_owner[$domain]=$path
+    fi
+  done <<< "$output"
+}
+
+apache_domain_batch_check() {
+  local domain=$1 expected_path=$2 owner=${apache_domain_owner[$1]:-}
+  [[ -z $owner || $owner == "$expected_path" ]] && return 0
+  echo "domain $domain already appears in Apache configuration $owner" >&2
   return 1
 }
 
@@ -247,6 +287,15 @@ case "$action" in
       batch_paths+=("$batch_path")
     done
     (( ${#batch_domains[@]} >= 2 && ${#batch_domains[@]} <= 32 )) || batch_failed=1
+    if (( batch_failed == 0 )); then
+      if ! apache_domain_index_build; then
+        batch_failed=1
+      else
+        for batch_domain in "${batch_domains[@]}"; do
+          apache_domain_batch_check "$batch_domain" '' || { batch_failed=1; break; }
+        done
+      fi
+    fi
     batch_activation_started=0
     rollback_apache_batch() {
       local path domain
@@ -284,7 +333,7 @@ case "$action" in
     batch_cleanup_paths=("${batch_paths[@]}")
     for batch_index in "${!batch_domains[@]}"; do
       batch_domain=${batch_domains[$batch_index]}
-      if ! STEPANEL_APACHE_BATCH_STAGE=1 STEPANEL_APACHE_BATCH_TXN="$batch_transaction" "$0" apply-staged "$batch_site" "$batch_domain"; then
+      if ! STEPANEL_APACHE_BATCH_STAGE=1 STEPANEL_APACHE_BATCH_TXN="$batch_transaction" STEPANEL_APACHE_BATCH_PREFLIGHTED="$batch_transaction" "$0" apply-staged "$batch_site" "$batch_domain"; then
         echo "could not stage Apache route $batch_domain; removing the incomplete batch" >&2
         rollback_apache_batch
         exit 1
@@ -294,6 +343,18 @@ case "$action" in
         rollback_apache_batch
         exit 1
       }
+    done
+    if ! apache_domain_index_build; then
+      echo 'could not revalidate Apache domain ownership after staging; removing staged routes' >&2
+      rollback_apache_batch
+      exit 1
+    fi
+    for batch_index in "${!batch_domains[@]}"; do
+      if ! apache_domain_batch_check "${batch_domains[$batch_index]}" "${batch_paths[$batch_index]}"; then
+        echo 'Apache domain ownership changed during batch staging; removing staged routes' >&2
+        rollback_apache_batch
+        exit 1
+      fi
     done
     if ! apache_test; then
       echo 'combined Apache route configuration failed validation; removing staged routes' >&2
