@@ -8,6 +8,7 @@ package stepanel
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -424,10 +425,14 @@ func cpmoveDNSComparisons(info CPMoveInfo) []MigrationDNSComparison {
 
 func buildMigrationComponents(info CPMoveInfo, result ImportResult, databasesSelected bool, operationErr error) ([]MigrationComponent, int) {
 	components := make([]MigrationComponent, 0, len(info.Databases)+len(info.Mailboxes)+len(info.DNSZones)+len(info.CronSchedules)+4)
-	counts, omitted := map[string]int{}, map[string]int{}
+	counts := map[string]int{}
+	omitted := map[string]map[MigrationDisposition]int{}
 	add := func(category, source, target string, disposition MigrationDisposition, details string) {
 		if counts[category] >= maxMigrationEvidenceItems {
-			omitted[category]++
+			if omitted[category] == nil {
+				omitted[category] = map[MigrationDisposition]int{}
+			}
+			omitted[category][disposition]++
 			return
 		}
 		counts[category]++
@@ -484,10 +489,10 @@ func buildMigrationComponents(info CPMoveInfo, result ImportResult, databasesSel
 	for _, source := range info.Mailboxes {
 		if failed {
 			add("mailboxes", source, "", MigrationFailed, "The import did not complete; inspect the durable job and recovery state.")
-		} else if len(result.MailErrors) > 0 {
-			add("mailboxes", source, "", MigrationFailed, "Mailbox staging did not complete cleanly; review the sanitized job diagnostics and retry after correcting the staging issue.")
-		} else if result.MailStaged {
+		} else if slices.Contains(result.MailboxesStaged, source) || result.MailStaged && len(result.MailErrors) == 0 && result.MailErrorCount == 0 {
 			add("mailboxes", source, source, MigrationStaged, "Mailbox data was staged privately; delivery and credentials require separate setup.")
+		} else if len(result.MailErrors) > 0 || result.MailErrorCount > 0 {
+			add("mailboxes", source, "", MigrationFailed, "Mailbox staging did not complete cleanly; review the sanitized job diagnostics and retry after correcting the staging issue.")
 		} else {
 			add("mailboxes", source, "", MigrationSkipped, "Mailbox data was not staged on this destination.")
 		}
@@ -566,18 +571,12 @@ func buildMigrationComponents(info CPMoveInfo, result ImportResult, databasesSel
 		add("cron_jobs", schedule, "", MigrationUnsupported, "Command text is intentionally not retained or executed; review and recreate this schedule explicitly.")
 	}
 	totalOmitted := 0
-	for category, count := range omitted {
-		totalOmitted += count
-		disposition := MigrationTransformed
-		details := "Additional items followed the same category workflow; their individual names are omitted from this bounded report."
-		if failed {
-			disposition, details = MigrationFailed, "Additional items were not confirmed as imported because the operation failed; inspect recovery state."
-		} else if category == "dns" || category == "cron_jobs" {
-			disposition, details = MigrationUnsupported, "Additional items were inventoried but are not activated by this migration workflow."
-		} else if category == "databases" && !databasesSelected || category == "mailboxes" && !result.MailStaged {
-			disposition, details = MigrationSkipped, "Additional items were omitted from the itemized report and were not imported."
+	for category, byDisposition := range omitted {
+		for disposition, count := range byDisposition {
+			totalOmitted += count
+			details := fmt.Sprintf("%d additional items with disposition %q are omitted from the bounded itemized report.", count, disposition)
+			components = append(components, MigrationComponent{Category: category, Source: fmt.Sprintf("%d additional items (bounded report)", count), Disposition: disposition, Details: details})
 		}
-		components = append(components, MigrationComponent{Category: category, Source: fmt.Sprintf("%d additional items (bounded report)", count), Disposition: disposition, Details: details})
 	}
 	return components, totalOmitted
 }
@@ -625,13 +624,20 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 		db.Details = "The job failed during database restore; inspect its error and retry/recovery state."
 	}
 
-	mail := MigrationEvidence{Category: "mailboxes", Status: "completed", SourceItems: append([]string(nil), info.Mailboxes...), ImportedItems: append([]string(nil), result.MailboxesStaged...), Details: "Mailbox data is staged privately; mail delivery, credentials, aliases, forwarding, and MX records are not activated by this import."}
-	if len(result.MailErrors) > 0 {
+	mail := MigrationEvidence{Category: "mailboxes", Status: "not_present", SourceItems: append([]string(nil), info.Mailboxes...), Details: "No mailbox data was detected in the archive."}
+	if len(result.MailErrors) > 0 || result.MailErrorCount > 0 {
 		mail.Status = "partial"
 		mail.Details = "Mailbox staging did not complete cleanly. Review the sanitized job diagnostics and retry after correcting the staging issue."
-	} else if info.HasMail && !result.MailStaged {
+	} else if info.HasMail && len(info.Mailboxes) == 0 {
+		mail.Status = "not_inspected"
+		mail.Details = "Mail data was indicated by the archive, but no mailbox inventory was available to verify or stage."
+	} else if len(info.Mailboxes) > 0 && !result.MailStaged {
 		mail.Status = "not_selected"
 		mail.Details = "Mail data was present but was not staged on the destination."
+	} else if result.MailStaged {
+		mail.Status = "completed"
+		mail.ImportedItems = append([]string(nil), result.MailboxesStaged...)
+		mail.Details = "Mailbox data is staged privately; mail delivery, credentials, aliases, forwarding, and MX records are not activated by this import."
 	}
 
 	domains := []string{}
@@ -722,7 +728,7 @@ func buildCPMoveMigrationEvidence(info CPMoveInfo, result ImportResult, database
 			} else {
 				evidence[i].Disposition = MigrationSkipped
 			}
-		case evidence[i].Status == "not_selected" || evidence[i].Status == "not_inspected":
+		case evidence[i].Status == "not_selected" || evidence[i].Status == "not_inspected" || evidence[i].Status == "not_present":
 			evidence[i].Disposition = MigrationSkipped
 		case evidence[i].Category == "mailboxes" && evidence[i].Status == "partial":
 			evidence[i].Disposition = MigrationFailed

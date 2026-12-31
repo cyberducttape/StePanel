@@ -292,6 +292,73 @@ func TestCPMoveMailboxStagingFailureIsNotReportedAsSkipped(t *testing.T) {
 	t.Fatal("mailbox failure evidence missing")
 }
 
+func TestCPMoveMailboxEvidenceDoesNotInventStagedMail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		info CPMoveInfo
+	}{
+		{name: "website only archive", info: CPMoveInfo{HasHome: true}},
+		{name: "website and database archive", info: CPMoveInfo{HasHome: true, Databases: []string{"wp"}}},
+		{name: "empty mail directory", info: CPMoveInfo{HasMail: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence := buildCPMoveMigrationEvidence(tc.info, ImportResult{FilesRestored: true}, false, cpmoveDomainPlan{}, nil)
+			for _, item := range evidence {
+				if item.Category == "mailboxes" {
+					if item.Disposition == MigrationStaged {
+						t.Fatalf("mail evidence falsely reports staged data: %+v", item)
+					}
+					if !tc.info.HasMail && item.Status != "not_present" {
+						t.Fatalf("mail evidence status = %q, want not_present", item.Status)
+					}
+					if tc.info.HasMail && item.Status != "not_inspected" {
+						t.Fatalf("mail evidence status = %q, want not_inspected", item.Status)
+					}
+					return
+				}
+			}
+			t.Fatal("mail evidence missing")
+		})
+	}
+}
+
+func TestCPMoveOmittedComponentsPreserveMixedDispositions(t *testing.T) {
+	info := CPMoveInfo{Mailboxes: make([]string, maxMigrationEvidenceItems+3)}
+	for i := range info.Mailboxes {
+		info.Mailboxes[i] = fmt.Sprintf("example.test/user-%04d", i)
+	}
+	staged := append([]string(nil), info.Mailboxes[:maxMigrationEvidenceItems]...)
+	result := ImportResult{MailStaged: true, MailboxesStaged: staged, MailErrors: []string{"one mailbox failed"}}
+	components, omitted := buildMigrationComponents(info, result, true, nil)
+	if omitted != 3 {
+		t.Fatalf("omitted count = %d, want 3", omitted)
+	}
+	var stagedSummary, failedSummary int
+	for _, item := range components {
+		if item.Category != "mailboxes" || !strings.Contains(item.Source, "additional items") {
+			continue
+		}
+		switch item.Disposition {
+		case MigrationStaged:
+			stagedSummary++
+		case MigrationFailed:
+			failedSummary++
+		}
+	}
+	if stagedSummary != 0 || failedSummary != 1 {
+		t.Fatalf("omitted mailbox dispositions: staged=%d failed=%d, components=%+v", stagedSummary, failedSummary, components)
+	}
+}
+
+func TestCPMovePostMigrationChecksPrioritizeMailboxFailure(t *testing.T) {
+	checks := cpmovePostMigrationChecks(CPMoveInfo{}, ImportResult{MailErrorCount: 1})
+	for _, check := range checks {
+		if check.Name == "Mailbox delivery" && check.Status != "blocked" {
+			t.Fatalf("mailbox check = %+v, want blocked after staging failure", check)
+		}
+	}
+}
+
 func TestCPMovePreviewAndReportBoundLargeComponentInventories(t *testing.T) {
 	info := CPMoveInfo{Databases: make([]string, maxMigrationEvidenceItems+12)}
 	for i := range info.Databases {
