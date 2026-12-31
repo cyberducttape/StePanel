@@ -698,6 +698,18 @@ caddy_batch_routes_absent() {
   done
 }
 
+caddy_cleanup_interrupted_batch_view() {
+  local site=$1 view
+  [[ ${route_batch_journal_view_existed:-1} == 0 && ${route_batch_journal_view_mounted:-1} == 0 ]] || return 0
+  caddy_site_has_route "$site" && return 0
+  view=$(view_path "$site")
+  [[ -e $view || -L $view ]] || return 0
+  remove_view "$site" || {
+    echo "interrupted Caddy route batch was rolled back, but its newly created site view could not be removed: $view" >&2
+    return 1
+  }
+}
+
 caddy_recover_pending_batch() {
   local journal_status transaction state verify_dir domain
   local -a domains=()
@@ -723,6 +735,7 @@ caddy_recover_pending_batch() {
         echo 'the previous Caddy configuration is also invalid; journal retained for operator recovery' >&2
         return 1
       }
+      caddy_cleanup_interrupted_batch_view "$batch_site" || return 1
       route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction" || return 1
       return 0
     fi
@@ -758,6 +771,7 @@ caddy_recover_pending_batch() {
     inactive|failed|dead|activating) ;;
     *) echo "Caddy state $state is ambiguous during interrupted route batch recovery; journal retained" >&2; return 1 ;;
   esac
+  caddy_cleanup_interrupted_batch_view "$batch_site" || return 1
   route_batch_journal_clear "$route_batch_journal_dir" caddy "$transaction"
 }
 
@@ -1548,7 +1562,7 @@ if [[ $action == apply-batch ]]; then
   batch_activation_started=0
   if (( batch_failed )); then rollback_caddy_batch; exit 1; fi
   batch_transaction=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || { echo 'could not create Caddy route batch identity' >&2; exit 1; }
-  route_batch_journal_begin "$route_batch_journal_dir" caddy "$batch_transaction" "$site" 0 0 "${batch_domains[@]}" || exit 1
+  route_batch_journal_begin "$route_batch_journal_dir" caddy "$batch_transaction" "$site" 0 0 "$batch_view_path_existed" "$batch_view_was_mounted" "${batch_domains[@]}" || exit 1
   batch_cleanup_paths=("${batch_paths[@]}")
   for domain in "${batch_domains[@]}"; do
     if ! STEPANEL_CADDY_BATCH_STAGE=1 STEPANEL_CADDY_BATCH_TXN="$batch_transaction" "$0" apply-staged "$site" "$domain"; then

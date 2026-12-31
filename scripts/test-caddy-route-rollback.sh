@@ -36,6 +36,8 @@ sed -n '/^caddy_site_has_route() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^rollback_caddy_batch() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_cleanup_interrupted_batch_view() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_recover_pending_batch() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^index_caddy_batch_routes() {/,/^}/p' \
@@ -460,13 +462,17 @@ reset_case
 root="$work/recover-caddy-batch"
 mkdir -p "$root"
 service=caddy
+view_root="$root/views"
+mkdir -p "$view_root"
+view_path() { printf '%s/%s\n' "$view_root" "$1"; }
 systemd_state=activating
 systemctl() {
   [[ $1 == show && $2 == caddy && $3 == --property=ActiveState && $4 == --value && $5 == --no-pager ]] || return 97
   printf '%s\n' "$systemd_state"
 }
 transaction=abcdef0123456789abcdef0123456789
-route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" one.example.test two.example.test
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
+mkdir -p "$view_root/site-a"
 for domain in one.example.test two.example.test; do
   printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
 done
@@ -477,18 +483,32 @@ pass 'validated complete Caddy batch remains journaled through service startup f
 rm -f -- "$root/site-site-a-two_example_test.caddy"
 systemd_state=inactive
 caddy_recover_pending_batch || fail 'partial Caddy batch cleanup failed'
-[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending ]] || fail 'partial Caddy batch remnants or journal survived verified cleanup'
-pass 'partial Caddy batch is removed before startup and its journal is cleared'
+[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending && $view_removed == 1 ]] || fail 'partial Caddy batch remnants, journal, or unused new view survived verified cleanup'
+pass 'partial Caddy batch and its newly created unused view are removed before startup'
 
 transaction=0123abcdef4567890123abcdef456789
-route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" one.example.test two.example.test
+reset_case
+mkdir -p "$view_root/site-a"
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" 1 1 one.example.test two.example.test
+for domain in one.example.test two.example.test; do
+  printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
+done
+systemd_state=inactive
+caddy_recover_pending_batch || fail 'recovery with an existing site view failed'
+[[ $view_removed == 0 && -d $view_root/site-a ]] || fail 'a site view that predated the batch was removed'
+pass 'interrupted batch preserves a pre-existing site view'
+
+reset_case
+mkdir -p "$view_root/site-a"
+transaction=0123abcdef4567890123abcdef456789
+route_batch_journal_begin "$route_batch_journal_dir" caddy "$transaction" site-a "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
 for domain in one.example.test two.example.test; do
   printf '# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$domain" > "$root/site-site-a-${domain//./_}.caddy"
 done
 systemd_state=activating
 validation_fails=1
 caddy_recover_pending_batch || fail 'invalid complete Caddy batch prevented restoration of a valid prior configuration'
-[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $root/site-site-a-two_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending ]] || fail 'invalid batch was not removed before service startup'
-pass 'invalid complete Caddy batch is rolled back and prior valid configuration remains startable'
+[[ ! -e $root/site-site-a-one_example_test.caddy && ! -e $root/site-site-a-two_example_test.caddy && ! -e $route_batch_journal_dir/caddy.pending && $view_removed == 1 ]] || fail 'invalid batch or its unused new view was not removed before service startup'
+pass 'invalid complete Caddy batch and its unused new view are rolled back before service startup'
 
 echo 'PASS: Caddy route rollback preserves live views until the previous route is validated and reloaded'

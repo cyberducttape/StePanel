@@ -279,7 +279,7 @@ case "$action" in
     }
     if (( batch_failed )); then rollback_apache_batch; exit 1; fi
     batch_transaction=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || { echo 'could not create Apache route batch identity' >&2; exit 1; }
-    route_batch_journal_begin "$route_batch_journal_dir" apache "$batch_transaction" "$batch_site" 0 0 "${batch_domains[@]}" || exit 1
+    route_batch_journal_begin "$route_batch_journal_dir" apache "$batch_transaction" "$batch_site" 0 0 1 1 "${batch_domains[@]}" || exit 1
     batch_cleanup_paths=("${batch_paths[@]}")
     for batch_index in "${!batch_domains[@]}"; do
       batch_domain=${batch_domains[$batch_index]}

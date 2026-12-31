@@ -14,9 +14,9 @@ owner_id=$(id -u)
 group_id=$(id -g)
 domains=(one.example.test two.example.test three.example.test)
 transaction=0123456789abcdef0123456789abcdef
-route_batch_journal_begin "$journal_dir" caddy "$transaction" demo "$owner_id" "$group_id" "${domains[@]}"
+route_batch_journal_begin "$journal_dir" caddy "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
 route_batch_journal_read "$journal_dir" caddy "$owner_id"
-[[ $route_batch_journal_transaction == "$transaction" && $route_batch_journal_site == demo && ${#route_batch_journal_domains[@]} == 3 ]]
+[[ $route_batch_journal_transaction == "$transaction" && $route_batch_journal_site == demo && ${#route_batch_journal_domains[@]} == 3 && $route_batch_journal_view_existed == 0 && $route_batch_journal_view_mounted == 0 ]]
 printf 'ok: route batch journal is atomically persisted with complete membership\n'
 
 for domain in "${domains[@]}"; do
@@ -44,7 +44,7 @@ if route_batch_journal_read "$unsafe_journal_dir" caddy "$owner_id"; then
 fi
 printf 'ok: recovery rejects a symlinked journal directory\n'
 
-route_batch_journal_begin "$journal_dir" apache "$transaction" demo "$owner_id" "$group_id" "${domains[@]}"
+route_batch_journal_begin "$journal_dir" apache "$transaction" demo "$owner_id" "$group_id" 1 1 "${domains[@]}"
 route_file="$route_root/site-demo-one_example_test.conf"
 printf '# Managed by StePanel. Manual changes will be replaced.\n%s\n' "$domains[0]" > "$route_file"
 if route_batch_journal_remove_routes "$journal_dir" apache "$route_root" .conf "$owner_id"; then

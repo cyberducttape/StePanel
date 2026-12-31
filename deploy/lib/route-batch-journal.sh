@@ -17,11 +17,15 @@ route_batch_journal_dir_safe() {
 route_batch_journal_read() {
   local directory=$1 server=$2 expected_owner=${3:-0} path line key value owner mode
   local seen_version=0 seen_server=0 seen_transaction=0 seen_site=0
+  local seen_view_existed=0 seen_view_mounted=0
   local domain
   local -A seen_domains=()
   route_batch_journal_transaction=''
   route_batch_journal_site=''
   route_batch_journal_domains=()
+  route_batch_journal_view_existed=1
+  route_batch_journal_view_mounted=1
+  route_batch_journal_version=0
   if [[ ! -e $directory && ! -L $directory ]]; then return 2; fi
   route_batch_journal_dir_safe "$directory" "$expected_owner" || {
     echo "route batch journal directory has unsafe ownership or permissions: $directory" >&2
@@ -38,10 +42,12 @@ route_batch_journal_read() {
     key=${line%%=*}
     value=${line#*=}
     case $key in
-      version) [[ $seen_version == 0 && $value == 1 ]] || return 1; seen_version=1 ;;
+      version) [[ $seen_version == 0 && ( $value == 1 || $value == 2 ) ]] || return 1; seen_version=1; route_batch_journal_version=$value ;;
       webserver) [[ $seen_server == 0 && $value == "$server" ]] || return 1; seen_server=1 ;;
       transaction) [[ $seen_transaction == 0 && $value =~ ^[0-9a-f]{32}$ ]] || return 1; route_batch_journal_transaction=$value; seen_transaction=1 ;;
       site) [[ $seen_site == 0 && $value =~ ^[a-z0-9_-]{1,32}$ ]] || return 1; route_batch_journal_site=$value; seen_site=1 ;;
+      view_existed) [[ $route_batch_journal_version == 2 && $seen_view_existed == 0 && ( $value == 0 || $value == 1 ) ]] || return 1; route_batch_journal_view_existed=$value; seen_view_existed=1 ;;
+      view_mounted) [[ $route_batch_journal_version == 2 && $seen_view_mounted == 0 && ( $value == 0 || $value == 1 ) ]] || return 1; route_batch_journal_view_mounted=$value; seen_view_mounted=1 ;;
       domain)
         [[ $value =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && -z ${seen_domains[$value]+x} ]] || return 1
         seen_domains[$value]=1
@@ -54,13 +60,17 @@ route_batch_journal_read() {
     echo "incomplete route batch journal: $path" >&2
     return 1
   }
+  if [[ $route_batch_journal_version == 2 && ( $seen_view_existed != 1 || $seen_view_mounted != 1 ) ]]; then
+    echo "incomplete Caddy view state in route batch journal: $path" >&2
+    return 1
+  fi
 }
 
 route_batch_journal_begin() {
-  local directory=$1 server=$2 transaction=$3 site=$4 owner_id=$5 group_id=$6 temporary domain path
-  shift 6
+  local directory=$1 server=$2 transaction=$3 site=$4 owner_id=$5 group_id=$6 view_existed=$7 view_mounted=$8 temporary domain path
+  shift 8
   [[ $server == apache || $server == caddy ]] || return 64
-  [[ $transaction =~ ^[0-9a-f]{32}$ && $site =~ ^[a-z0-9_-]{1,32}$ && $# -ge 2 && $# -le 32 ]] || return 64
+  [[ $transaction =~ ^[0-9a-f]{32}$ && $site =~ ^[a-z0-9_-]{1,32}$ && ( $view_existed == 0 || $view_existed == 1 ) && ( $view_mounted == 0 || $view_mounted == 1 ) && $# -ge 2 && $# -le 32 ]] || return 64
   install -d -m 0700 -o "$owner_id" -g "$group_id" -- "$directory" || return 1
   route_batch_journal_dir_safe "$directory" "$owner_id" || { echo "route batch journal directory is unsafe: $directory" >&2; return 1; }
   path=$(route_batch_journal_path "$directory" "$server")
@@ -72,7 +82,7 @@ route_batch_journal_begin() {
   done
   temporary=$(mktemp "$directory/.stepanel-route-batch-$server.XXXXXX") || return 1
   if ! {
-    printf 'version=1\nwebserver=%s\ntransaction=%s\nsite=%s\n' "$server" "$transaction" "$site"
+    printf 'version=2\nwebserver=%s\ntransaction=%s\nsite=%s\nview_existed=%s\nview_mounted=%s\n' "$server" "$transaction" "$site" "$view_existed" "$view_mounted"
     for domain in "$@"; do
       [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { rm -f -- "$temporary"; return 64; }
       printf 'domain=%s\n' "$domain"
