@@ -198,6 +198,86 @@ control_plane_txn_rollback
 	}
 }
 
+func TestInstallRollbackStagesAuditPairBeforePublishingAndCanRetry(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "stepanel-control.db")
+	auditLog := filepath.Join(dir, "audit.jsonl")
+	if err := os.WriteFile(db, []byte("previous database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auditLog, []byte("previous log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auditLog+".state", []byte("previous state\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := runControlPlaneTxn(t, db, t.TempDir(), `
+control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
+printf 'candidate database' > "$DB"
+printf 'candidate log\n' > "$AUDIT"
+printf 'candidate state\n' > "$AUDIT.state"
+cp() {
+  if [[ ${3:-} == "$TXN/control-plane/audit.state" ]]; then return 42; fi
+  command cp "$@"
+}
+if control_plane_txn_rollback; then
+  echo 'injected second audit snapshot staging failure unexpectedly succeeded' >&2
+  exit 1
+fi
+[[ $(cat "$AUDIT") == 'candidate log' ]]
+[[ $(cat "$AUDIT.state") == 'candidate state' ]]
+unset -f cp
+control_plane_txn_rollback
+`)
+	if err != nil {
+		t.Fatalf("rollback did not preserve and then restore the pair: %v\n%s", err, output)
+	}
+	if got := readOrMissing(t, auditLog); got != "previous log\n" {
+		t.Fatalf("audit log after retry = %q", got)
+	}
+	if got := readOrMissing(t, auditLog+".state"); got != "previous state\n" {
+		t.Fatalf("audit state after retry = %q", got)
+	}
+}
+
+func TestInstallRollbackCompletesAuditPairAfterSecondPublishFailure(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "stepanel-control.db")
+	auditLog := filepath.Join(dir, "audit.jsonl")
+	for path, body := range map[string]string{db: "previous database", auditLog: "previous log\n", auditLog + ".state": "previous state\n"} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output, err := runControlPlaneTxn(t, db, t.TempDir(), `
+control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
+printf 'candidate database' > "$DB"
+printf 'candidate log\n' > "$AUDIT"
+printf 'candidate state\n' > "$AUDIT.state"
+mv() {
+  if [[ ${4:-} == "$AUDIT.state" && ${3:-} == *'.stepanel-audit-rollback.'* ]]; then return 42; fi
+  command mv "$@"
+}
+if control_plane_txn_rollback; then
+  echo 'injected second audit publication failure unexpectedly succeeded' >&2
+  exit 1
+fi
+[[ $(cat "$AUDIT") == 'previous log' ]]
+[[ $(cat "$AUDIT.state") == 'candidate state' ]]
+unset -f mv
+control_plane_txn_rollback
+`)
+	if err != nil {
+		t.Fatalf("rollback did not complete after publication failure: %v\n%s", err, output)
+	}
+	if got := readOrMissing(t, auditLog); got != "previous log\n" {
+		t.Fatalf("audit log after retry = %q", got)
+	}
+	if got := readOrMissing(t, auditLog+".state"); got != "previous state\n" {
+		t.Fatalf("audit state after retry = %q", got)
+	}
+}
+
 func TestInstallRollbackRemovesAuditFilesCreatedByFailedFirstInstall(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "stepanel-control.db")

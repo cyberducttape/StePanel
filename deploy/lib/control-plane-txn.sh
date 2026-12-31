@@ -115,7 +115,8 @@ control_plane_txn_unchanged() {
 
 control_plane_txn_rollback() {
   (( CONTROL_PLANE_TXN_ACTIVE )) || return 0
-  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0 parent audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG audit_aside stage
+  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0 parent audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG audit_aside stage index
+  local -a audit_stages=() audit_targets=()
   if control_plane_txn_unchanged; then
     CONTROL_PLANE_TXN_ACTIVE=0
     return 0
@@ -179,24 +180,43 @@ control_plane_txn_rollback() {
           return 1
         }
       done
+      # Stage the complete old pair before publishing either member. A failed
+      # second copy leaves both candidate files intact. The filesystem cannot
+      # atomically replace two independent paths; if publication is interrupted,
+      # the retained transaction makes a retry idempotently finish the pair.
       for suffix in '' .state; do
+        index=${#audit_stages[@]}
+        audit_targets[index]=$audit_log$suffix
+        audit_stages[index]=
         if [[ -e $CONTROL_PLANE_TXN_DIR/audit$suffix ]]; then
-          stage=$(mktemp "$(dirname -- "$audit_log")/.stepanel-audit-rollback.XXXXXX") || return 1
-          if ! cp -a -- "$CONTROL_PLANE_TXN_DIR/audit$suffix" "$stage"; then
-            rm -f -- "$stage"
-            echo "Could not stage restoration of audit file $audit_log$suffix." >&2
-            return 1
-          fi
-          if ! mv -fT -- "$stage" "$audit_log$suffix"; then
-            rm -f -- "$stage"
-            echo "Could not restore audit file $audit_log$suffix; installer transaction is retained." >&2
-            return 1
-          fi
-        else
-          rm -f -- "$audit_log$suffix" || {
-            echo "Could not remove candidate-created audit file $audit_log$suffix during rollback." >&2
+          stage=$(mktemp "$(dirname -- "$audit_log")/.stepanel-audit-rollback.XXXXXX") || {
+            for stage in "${audit_stages[@]}"; do [[ -z $stage ]] || rm -f -- "$stage"; done
             return 1
           }
+          audit_stages[index]=$stage
+          if ! cp -a -- "$CONTROL_PLANE_TXN_DIR/audit$suffix" "$stage" || ! sync -f "$stage" 2>/dev/null; then
+            for stage in "${audit_stages[@]}"; do [[ -z $stage ]] || rm -f -- "$stage"; done
+            echo "Could not stage durable restoration of audit file $audit_log$suffix; active audit files were not replaced." >&2
+            return 1
+          fi
+        fi
+      done
+      for index in 0 1; do
+        suffix=
+        if (( index == 1 )); then suffix=.state; fi
+        if [[ -n ${audit_stages[index]} ]]; then
+          if ! mv -fT -- "${audit_stages[index]}" "${audit_targets[index]}"; then
+            for stage in "${audit_stages[@]}"; do [[ -z $stage ]] || rm -f -- "$stage"; done
+            echo "Could not restore audit file ${audit_targets[index]}; candidate evidence and installer transaction are retained for retry." >&2
+            return 1
+          fi
+          audit_stages[index]=
+        else
+          if ! rm -f -- "${audit_targets[index]}"; then
+            for stage in "${audit_stages[@]}"; do [[ -z $stage ]] || rm -f -- "$stage"; done
+            echo "Could not remove candidate-created audit file ${audit_targets[index]} during rollback; transaction is retained for retry." >&2
+            return 1
+          fi
         fi
       done
       sync -f "$audit_log" 2>/dev/null || sync || {
