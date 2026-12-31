@@ -224,10 +224,20 @@ route_batch_journal_clear() {
   rm -f -- "$path" && sync -- "$directory"
 }
 
-# Remove only route files carrying this transaction's private marker. Any
-# changed or unmarked file is left untouched and keeps the journal for review.
+# Remove only route files carrying this transaction's private marker.
+#
+# Recovery contract: the set is removed whole or not at all when ambiguity is
+# visible at entry. Every present member is inspected before anything is
+# unlinked; one changed, unmarked or non-regular member preserves the entire set
+# and the journal for review. Members absent at entry are an interrupted batch
+# and are skipped. Ownership is revalidated immediately before each unlink (the
+# caller holds the writer lock, so a change between passes is an operator edit
+# that also stops removal). The journal survives every failure, and the route
+# directory is synced even after a partial I/O failure so the files already
+# removed are durably gone.
 route_batch_journal_remove_routes() {
-  local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0} transaction site domain path marker
+  local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0} transaction site domain path marker failed=0
+  local -a present=()
   route_batch_journal_read "$directory" "$server" "$owner_id" || return 1
   transaction=$route_batch_journal_transaction
   site=$route_batch_journal_site
@@ -235,11 +245,28 @@ route_batch_journal_remove_routes() {
   for domain in "${route_batch_journal_domains[@]}"; do
     path="$route_root/site-${site}-${domain//./_}$extension"
     [[ -e $path || -L $path ]] || continue
-    [[ -f $path && ! -L $path ]] || { echo "ambiguous route batch remnant; refusing to remove $path" >&2; return 1; }
-    grep -Fxq -- "$marker" "$path" || { echo "route batch remnant changed; refusing to remove $path" >&2; return 1; }
-    rm -f -- "$path" || return 1
+    [[ -f $path && ! -L $path ]] || { echo "ambiguous route batch remnant; refusing to remove any member of the batch ($path)" >&2; return 1; }
+    grep -Fxq -- "$marker" "$path" || { echo "route batch remnant changed; refusing to remove any member of the batch ($path)" >&2; return 1; }
+    present+=("$path")
   done
-  sync -- "$route_root"
+  for path in "${present[@]}"; do
+    if [[ ! -e $path && ! -L $path ]]; then continue; fi
+    if [[ ! -f $path || -L $path ]] || ! grep -Fxq -- "$marker" "$path"; then
+      echo "route batch remnant changed during cleanup; refusing to remove $path" >&2
+      failed=1
+      break
+    fi
+    if ! rm -f -- "$path"; then
+      echo "could not remove route batch remnant $path" >&2
+      failed=1
+      break
+    fi
+  done
+  if ! sync -- "$route_root"; then
+    echo "could not sync route directory after removing batch remnants: $route_root" >&2
+    return 1
+  fi
+  (( failed == 0 ))
 }
 
 # Return success only when every member is still present as a regular file

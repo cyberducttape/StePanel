@@ -309,7 +309,13 @@ case "$action" in
       # shellcheck disable=SC2034 # consumed by apache-lifecycle.sh
       apache_lifecycle_operation_deadline=$route_batch_phase_deadline
       if route_batch_journal_read "$route_batch_journal_dir" apache; then
-        route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf || batch_failed=1
+        if ! route_batch_journal_remove_routes "$route_batch_journal_dir" apache "$config_root" .conf; then
+          # Ambiguous or partially removed remnants: reloading now would load
+          # an unowned or mixed route set. Keep the journal for reconciliation.
+          echo 'Apache route batch rollback found ambiguous remnants; journal retained and no reload attempted' >&2
+          batch_failed=1
+          return 1
+        fi
       else
         local journal_status=$?
         (( journal_status == 2 )) || batch_failed=1

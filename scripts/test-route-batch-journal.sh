@@ -228,3 +228,97 @@ for server in apache caddy; do
 done
 printf 'ok: journal write failures, truncation, duplicates and sync failures never publish a partial batch (apache, caddy)\n'
 
+# --- Cleanup inspects every present member before removing any. ---
+write_owned_route() {
+  printf '# Managed by StePanel. Manual changes will be replaced.\n# StePanel Batch Transaction: %s\n%s {\n}\n' "$transaction" "$2" > "$1"
+}
+for server in apache caddy; do
+  if [[ $server == apache ]]; then extension=.conf; else extension=.caddy; fi
+  for conflict in 0 1 2; do
+    for absent in none 0 1 2; do
+      [[ $absent != "$conflict" ]] || continue
+      fresh_journal_dir
+      roots="$work/routes-$journal_case"
+      mkdir -m 0755 "$roots"
+      route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+      for index in 0 1 2; do
+        [[ $absent != "$index" ]] || continue
+        path="$roots/site-demo-${domains[$index]//./_}$extension"
+        if [[ $index == "$conflict" ]]; then
+          printf '# Managed by StePanel. Manual changes will be replaced.\n%s {\n}\n' "${domains[$index]}" > "$path"
+        else
+          write_owned_route "$path" "${domains[$index]}"
+        fi
+      done
+      if route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id" 2>/dev/null; then
+        echo "FAIL: $server cleanup succeeded with a changed member at position $conflict" >&2
+        exit 1
+      fi
+      for index in 0 1 2; do
+        [[ $absent != "$index" ]] || continue
+        [[ -f $roots/site-demo-${domains[$index]//./_}$extension ]] || {
+          echo "FAIL: $server cleanup removed member $index before finding the conflict at position $conflict (absent: $absent)" >&2
+          exit 1
+        }
+      done
+      [[ -f $dir/$server.pending ]] || { echo "FAIL: $server cleanup dropped the journal on ambiguity" >&2; exit 1; }
+    done
+  done
+  # Missing members of an interrupted batch are tolerated.
+  fresh_journal_dir
+  roots="$work/routes-$journal_case"
+  mkdir -m 0755 "$roots"
+  route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+  write_owned_route "$roots/site-demo-two_example_test$extension" two.example.test
+  route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id"
+  [[ ! -e $roots/site-demo-two_example_test$extension && -f $dir/$server.pending ]]
+  # A member replaced between the inspection and removal passes stops cleanup.
+  fresh_journal_dir
+  roots="$work/routes-$journal_case"
+  mkdir -m 0755 "$roots"
+  route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+  for domain in "${domains[@]}"; do write_owned_route "$roots/site-demo-${domain//./_}$extension" "$domain"; done
+  if (
+    grep_calls=0
+    grep() {
+      grep_calls=$((grep_calls + 1))
+      # Calls 1-3 are the inspection pass; call 4 revalidates member one.
+      if (( grep_calls == 4 )); then
+        printf 'replaced\n' > "$roots/site-demo-three_example_test$extension"
+      fi
+      command grep "$@"
+    }
+    route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id"
+  ) 2>/dev/null; then
+    echo "FAIL: $server cleanup removed a member replaced between passes" >&2
+    exit 1
+  fi
+  [[ -f $roots/site-demo-three_example_test$extension && -f $dir/$server.pending ]] || { echo "FAIL: $server replaced member or journal was not preserved" >&2; exit 1; }
+  # A failed second unlink still syncs the directory and keeps the journal.
+  fresh_journal_dir
+  roots="$work/routes-$journal_case"
+  mkdir -m 0755 "$roots"
+  route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${domains[@]}"
+  for domain in "${domains[@]}"; do write_owned_route "$roots/site-demo-${domain//./_}$extension" "$domain"; done
+  synced="$work/synced-$journal_case"
+  if (
+    rm() {
+      if [[ ${3:-} == *two_example_test* ]]; then return 1; fi
+      command rm "$@"
+    }
+    sync() {
+      [[ ${2:-} != "$roots" ]] || : > "$synced"
+      command sync "$@"
+    }
+    route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id"
+  ) 2>/dev/null; then
+    echo "FAIL: $server cleanup reported success after a failed unlink" >&2
+    exit 1
+  fi
+  [[ -f $synced ]] || { echo "FAIL: $server cleanup did not sync the route directory after a partial failure" >&2; exit 1; }
+  [[ ! -e $roots/site-demo-one_example_test$extension && -f $roots/site-demo-two_example_test$extension && -f $dir/$server.pending ]] || {
+    echo "FAIL: $server partial unlink failure left an unexpected file or journal state" >&2
+    exit 1
+  }
+done
+printf 'ok: route cleanup preserves the whole set on visible ambiguity and keeps the journal through failures (apache, caddy)\n'
