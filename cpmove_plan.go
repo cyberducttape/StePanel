@@ -100,6 +100,9 @@ func (a *App) makeCPMoveDestinationPlan(ctx context.Context, upload cpmoveUpload
 	plannedSites := map[string]bool{}
 	destinationSites := make([]string, len(p.Mappings))
 	for i := range p.Mappings {
+		if err := ctx.Err(); err != nil {
+			return p, fmt.Errorf("plan destination sites: %w", err)
+		}
 		m := &p.Mappings[i]
 		destinationSites[i] = user
 		if m.Kind == "main" || m.Kind == "parked" {
@@ -141,17 +144,31 @@ func (a *App) makeCPMoveDestinationPlan(ctx context.Context, upload cpmoveUpload
 	if a.Routes != nil {
 		routes := a.Routes.list()
 		sort.Slice(routes, func(i, j int) bool { return routes[i].Name < routes[j].Name })
+		// Index once by folded domain; each bucket keeps route-name order so
+		// conflict messages, including several owners of one domain, stay
+		// deterministic.
+		routesByDomain := make(map[string][]RouteDesired, len(routes))
+		for _, route := range routes {
+			key := cpmoveDomainKey(route.Domain)
+			routesByDomain[key] = append(routesByDomain[key], route)
+		}
 		for i, m := range p.Mappings {
+			if err := ctx.Err(); err != nil {
+				return p, fmt.Errorf("check existing routes: %w", err)
+			}
 			destinationSite := destinationSites[i]
 			if destinationSite == "" {
 				continue
 			}
-			for _, route := range routes {
+			for _, route := range routesByDomain[cpmoveDomainKey(m.SourceDomain)] {
 				if strings.EqualFold(route.Domain, m.SourceDomain) && route.Site != destinationSite {
 					p.Blockers = append(p.Blockers, fmt.Sprintf("Domain %s is already routed to site %s (planned destination %s).", m.SourceDomain, route.Site, destinationSite))
 				}
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return p, fmt.Errorf("plan import: %w", err)
 	}
 	if len(p.Blockers) > 0 {
 		p.Status = "blocked"
@@ -367,4 +384,11 @@ func (a *App) writeCPMoveDestinationPlan(ctx context.Context, w http.ResponseWri
 		plan.PreviewToken = preview.PreviewToken
 	}
 	writeJSON(w, 200, plan)
+}
+
+// cpmoveDomainKey folds a domain for indexing. Upper- then lower-casing maps
+// every rune that strings.EqualFold treats as equal to one key, so the index
+// never misses a match the previous linear EqualFold scan found.
+func cpmoveDomainKey(domain string) string {
+	return strings.ToLower(strings.ToUpper(domain))
 }
