@@ -330,6 +330,51 @@ func BenchmarkRouteStateLookup(b *testing.B) {
 	}
 }
 
+// BenchmarkRouteBatchStateChecks isolates the store lookups performed while
+// validating a 32-domain deployment. Incoming domains are absent from the
+// store, matching the normal batch-create path. The list-scan baseline retains
+// the old full-store-copy cost for comparison with the keyed lookup path.
+func BenchmarkRouteBatchStateChecks(b *testing.B) {
+	const batchSize = 32
+	for _, count := range []int{100, 1_000, 10_000} {
+		b.Run(fmt.Sprintf("routes_%d/direct_get", count), func(b *testing.B) {
+			store := benchmarkRouteStore(b, count)
+			app := &App{Routes: store}
+			names := make([]string, batchSize)
+			for i := range names {
+				names[i] = fmt.Sprintf("site-demo-incoming-%02d_example_net.caddy", i)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				for _, name := range names {
+					if _, exists := app.routeStateFor(name); exists {
+						b.Fatal("incoming route unexpectedly exists")
+					}
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("routes_%d/list_scan_baseline", count), func(b *testing.B) {
+			store := benchmarkRouteStore(b, count)
+			names := make([]string, batchSize)
+			for i := range names {
+				names[i] = fmt.Sprintf("site-demo-incoming-%02d_example_net.caddy", i)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				for _, name := range names {
+					for _, route := range store.list() {
+						if route.Name == name {
+							b.Fatal("incoming route unexpectedly exists")
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func benchmarkRouteStore(b *testing.B, count int) *RouteStore {
 	b.Helper()
 	values := make(map[string]RouteDesired, count)
