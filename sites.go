@@ -974,10 +974,6 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 // this path: the batch is an all-or-nothing create operation, while updates
 // continue through siteDeploy's per-route recovery transaction.
 func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input siteRoute) {
-	if a.Routes == nil {
-		http.Error(w, "durable route state is unavailable; no web-server changes were made", http.StatusServiceUnavailable)
-		return
-	}
 	if input.Domain != "" {
 		http.Error(w, "specify either domain or domains, not both", http.StatusUnprocessableEntity)
 		return
@@ -1075,6 +1071,10 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		}
 		beforeFiles[name] = beforeFile
 		proposedRoutes[index] = siteRoute{Site: input.Site, Domain: domains[index]}
+	}
+	if a.Routes == nil {
+		http.Error(w, "durable route state is unavailable; no web-server changes were made", http.StatusServiceUnavailable)
+		return
 	}
 	proposedChange := struct {
 		Site      string      `json:"site"`
