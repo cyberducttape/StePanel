@@ -684,17 +684,90 @@ apache_lifecycle_probe() {
   return 1
 }
 
+# Probe a bounded route group in parallel waves. The shared Apache listener
+# should not receive an unbounded burst from one site's aliases, but serial
+# two-second probes can exceed the broker's recovery window for 32 domains.
+apache_lifecycle_probe_batch_routes() {
+  local output_dir start end index domain expected_revision response status headers revision route_domain
+  local failed=0
+  local -a domains=() revisions=() pids=()
+  (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache batch route check requires 2 to 32 domain/revision pairs' >&2; return 1; }
+  while (($#)); do
+    domain=${1,,}; expected_revision=$2; shift 2
+    [[ $domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && ( $expected_revision == absent || $expected_revision =~ ^[0-9a-f]{32}$ ) ]] || {
+      echo 'invalid Apache route identity in batch probe' >&2
+      return 1
+    }
+    domains+=("$domain")
+    revisions+=("$expected_revision")
+  done
+  output_dir=$(mktemp -d "${TMPDIR:-/tmp}/stepanel-apache-batch-probe.XXXXXX") || {
+    echo 'could not create temporary storage for Apache batch route verification' >&2
+    return 1
+  }
+  local parallelism=8
+  for (( start=0; start<${#domains[@]}; start+=parallelism )); do
+    end=$((start + parallelism))
+    (( end > ${#domains[@]} )) && end=${#domains[@]}
+    pids=()
+    for (( index=start; index<end; index++ )); do
+      domain=${domains[index]}
+      curl --noproxy '*' --silent --show-error --connect-timeout 1 --max-time 2 \
+        --resolve "$domain:80:127.0.0.1" --dump-header - --output /dev/null \
+        --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/$index" 2>&1 &
+      pids+=("$!")
+    done
+    for (( index=start; index<end; index++ )); do
+      domain=${domains[index]}
+      if ! wait "${pids[index-start]}"; then
+        echo "Apache did not return a response for batch route $domain" >&2
+        sed -n '1,8p' "$output_dir/$index" >&2 || true
+        failed=1
+        continue
+      fi
+      if ! response=$(cat -- "$output_dir/$index"); then
+        echo "could not read Apache response for batch route $domain" >&2
+        failed=1
+        continue
+      fi
+      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+      headers=$(sed '/^STEPANEL_STATUS=/d' <<< "$response")
+      revision=$(awk -F: 'tolower($1) == "x-stepanel-route-revision" { gsub(/[[:space:]]/, "", $2); print $2; exit }' <<< "$headers")
+      route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print tolower($2); exit }' <<< "$headers")
+      if [[ ${revisions[index]} == absent ]]; then
+        # An unrelated fallback vhost may answer, but the route being removed
+        # must not retain its StePanel route identity.
+        if [[ $route_domain == "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+          echo "Apache rolled-back route is still active: $domain" >&2
+          failed=1
+        fi
+      elif [[ $route_domain != "$domain" || $revision != "${revisions[index]}" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+        echo "Apache batch route verification failed for $domain (reported domain: ${route_domain:-missing}, revision: ${revision:-missing}, status: ${status:-missing})" >&2
+        failed=1
+      fi
+    done
+  done
+  if ! rm -rf -- "$output_dir"; then
+    echo "could not remove temporary Apache batch probe data at $output_dir" >&2
+    return 1
+  fi
+  (( failed == 0 ))
+}
+
 # apache_lifecycle_probe_batch verifies every newly published domain during
 # one process-stability window. Calling apache_lifecycle_probe once per route
 # would repeat the full systemd RestartUSec horizon for every domain and erase
 # the time saved by a single batched reload.
 apache_lifecycle_probe_batch() {
-  local deadline=$((SECONDS + 20)) before after state pid restarts before_pid before_restarts
+  # Four waves of eight probes, each bounded at two seconds, cost at most
+  # eight seconds. Add the maximum permitted systemd restart horizon, a final
+  # route pass, and manager/scheduling margin rather than serial per-domain
+  # curl deadlines.
+  local deadline=$((SECONDS + 45)) before after state pid restarts before_pid before_restarts final final_state final_pid final_restarts
   local stop_job_status
   local restart_policy restart_usec after_restart_policy after_restart_usec configured_restart_usec='' stable_samples=0 stable_pid='' stable_restarts=''
-  local stable_since='' stable_now stable_horizon stable_elapsed response status headers revision route_domain
-  local index domain expected_revision route_ok
-  local -a domains=() revisions=()
+  local stable_since='' stable_now stable_horizon stable_elapsed index domain expected_revision route_ok route_verified=0
+  local -a domains=() revisions=() route_pairs=()
   (($# >= 4 && $# <= 64 && $# % 2 == 0)) || { echo 'Apache route batch probe requires 2 to 32 domain/revision pairs' >&2; return 1; }
   while (($#)); do
     domain=${1,,}; expected_revision=$2; shift 2
@@ -704,6 +777,7 @@ apache_lifecycle_probe_batch() {
     }
     domains+=("$domain")
     revisions+=("$expected_revision")
+    route_pairs+=("$domain" "$expected_revision")
   done
   command -v curl >/dev/null 2>&1 || { echo 'curl is required to verify live Apache routes' >&2; return 1; }
 
@@ -760,31 +834,13 @@ apache_lifecycle_probe_batch() {
     fi
 
     route_ok=1
-    for index in "${!domains[@]}"; do
-      domain=${domains[$index]}
-      if ! response=$(curl --noproxy '*' --silent --show-error --connect-timeout 1 --max-time 2 \
-        --resolve "$domain:80:127.0.0.1" --dump-header - --output /dev/null \
-        --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" 2>/dev/null); then
+    if (( route_verified == 0 )); then
+      if apache_lifecycle_probe_batch_routes "${route_pairs[@]}"; then
+        route_verified=1
+      else
         route_ok=0
-        break
       fi
-      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
-      headers=$(sed '/^STEPANEL_STATUS=/d' <<< "$response")
-      revision=$(awk -F: 'tolower($1) == "x-stepanel-route-revision" { gsub(/[[:space:]]/, "", $2); print $2; exit }' <<< "$headers")
-      route_domain=$(awk -F: 'tolower($1) == "x-stepanel-route-domain" { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print tolower($2); exit }' <<< "$headers")
-      if [[ ${revisions[$index]} == absent ]]; then
-        # During grouped rollback the domain did not exist before this
-        # transaction. Any other valid Apache vhost may answer the request,
-        # but this exact Host must no longer reach the newly published route.
-        if [[ $route_domain == "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
-          route_ok=0
-          break
-        fi
-      elif [[ $route_domain != "$domain" || $revision != "${revisions[$index]}" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
-        route_ok=0
-        break
-      fi
-    done
+    fi
 
     after=$(apache_lifecycle_snapshot) || {
       apache_lifecycle_diagnostics 'could not inspect Apache after batch route responses'
@@ -820,6 +876,21 @@ apache_lifecycle_probe_batch() {
         stable_horizon=$(awk -v usec="$configured_restart_usec" 'BEGIN { printf "%.3f", (usec + 300000) / 1000000 }') || return 1
         stable_elapsed=$(awk -v start="$stable_since" -v now="$stable_now" 'BEGIN { printf "%.3f", now - start }') || return 1
         if awk -v elapsed="$stable_elapsed" -v horizon="$stable_horizon" 'BEGIN { exit !(elapsed >= horizon) }'; then
+          apache_lifecycle_probe_batch_routes "${route_pairs[@]}" || {
+            apache_lifecycle_diagnostics 'Apache service stayed active, but the final batch route verification failed'
+            return 1
+          }
+          final=$(apache_lifecycle_snapshot) || {
+            apache_lifecycle_diagnostics 'could not inspect Apache after final batch route verification'
+            return 1
+          }
+          final_state=$(apache_lifecycle_value "$final" ActiveState)
+          final_pid=$(apache_lifecycle_value "$final" MainPID)
+          final_restarts=$(apache_lifecycle_value "$final" NRestarts)
+          if [[ $final_state != active || $final_pid != "$pid" || $final_restarts != "$restarts" ]]; then
+            apache_lifecycle_diagnostics "Apache changed process state during final batch route verification (state: $final_state, MainPID: $final_pid, NRestarts: $final_restarts)"
+            return 1
+          fi
           printf 'Apache route batch verified %s domain(s) across %s stable observations for %ss (MainPID %s, NRestarts %s)\n' \
             "${#domains[@]}" "$stable_samples" "$stable_elapsed" "$pid" "$restarts" >&2
           return 0

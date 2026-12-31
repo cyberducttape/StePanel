@@ -573,3 +573,38 @@ diagnostic_state=$(apache_lifecycle_report_service_state 2>&1) || fail 'Apache s
 [[ $diagnostic_state == *'Apache systemd process and resource state:'* &&
    $diagnostic_state == *'Result=success'* ]] || fail 'Apache diagnostics omitted systemd process exit state'
 pass 'Apache failure diagnostics include systemd process exit and resource properties'
+
+# Batch route response checks stay bounded as the domain group grows. The
+# stub deliberately takes long enough that a serial implementation would
+# exceed the deadline asserted below, while the eight-wide waves complete.
+probe_bin=$work/probe-bin
+mkdir -p -- "$probe_bin" || fail 'could not create batch probe stub directory'
+unset -f curl
+cat >"$probe_bin/curl" <<'CURL_STUB'
+#!/usr/bin/env bash
+set -eu
+url=${!#}
+domain=${url#http://}
+domain=${domain%%/*}
+sleep 0.15
+if [[ ${APACHE_PROBE_FAIL_DOMAIN:-} == "$domain" ]]; then
+  printf 'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: wrong.example.test\r\nX-StePanel-Route-Revision: 0123456789abcdef0123456789abcdef\r\n\r\n\nSTEPANEL_STATUS=200'
+else
+  printf 'HTTP/1.1 200 OK\r\nX-StePanel-Route-Domain: %s\r\nX-StePanel-Route-Revision: 0123456789abcdef0123456789abcdef\r\n\r\n\nSTEPANEL_STATUS=200' "$domain"
+fi
+CURL_STUB
+chmod 0755 "$probe_bin/curl" || fail 'could not enable batch probe stub'
+probe_pairs=()
+for ((probe_index=0; probe_index<32; probe_index++)); do
+  probe_pairs+=("site-${probe_index}.example.test" 0123456789abcdef0123456789abcdef)
+done
+probe_started=$(date +%s%N)
+PATH="$probe_bin:$PATH" apache_lifecycle_probe_batch_routes "${probe_pairs[@]}" || fail '32-domain parallel route verification failed'
+probe_finished=$(date +%s%N)
+probe_elapsed_ms=$(((probe_finished - probe_started) / 1000000))
+(( probe_elapsed_ms < 2500 )) || fail "32-domain probes exceeded bounded-wave budget (${probe_elapsed_ms}ms)"
+pass "32-domain Apache route probes complete in bounded parallel waves (${probe_elapsed_ms}ms)"
+if APACHE_PROBE_FAIL_DOMAIN=site-31.example.test PATH="$probe_bin:$PATH" apache_lifecycle_probe_batch_routes "${probe_pairs[@]}"; then
+  fail 'a mismatched final-domain response was accepted by batch verification'
+fi
+pass 'batch verification rejects a failed response from the final domain'
