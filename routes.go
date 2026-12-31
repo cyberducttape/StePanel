@@ -113,26 +113,36 @@ func (s *RouteStore) save(route RouteDesired) error {
 func (s *RouteStore) invalidateVisitorConfirmations() (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	before := make(map[string]RouteDesired, len(s.values))
-	count := 0
-	for name, route := range s.values {
-		before[name] = route
-		if route.VisitorAccessVerifiedAt.IsZero() && route.VisitorAccessEvidence == "" {
-			continue
+	const maxRefreshAttempts = 4
+	for attempt := 0; attempt < maxRefreshAttempts; attempt++ {
+		before := make(map[string]RouteDesired, len(s.values))
+		count := 0
+		for name, route := range s.values {
+			before[name] = route
+			if route.VisitorAccessVerifiedAt.IsZero() && route.VisitorAccessEvidence == "" {
+				continue
+			}
+			count++
+			route.VisitorAccessVerifiedAt = time.Time{}
+			route.VisitorAccessEvidence = ""
+			s.values[name] = route
 		}
-		count++
-		route.VisitorAccessVerifiedAt = time.Time{}
-		route.VisitorAccessEvidence = ""
-		s.values[name] = route
+		if count == 0 {
+			return 0, nil
+		}
+		if err := s.persistLocked(); err != nil {
+			if errors.Is(err, errControlPlaneStateRefreshed) {
+				// persistContext replaced s.values with the peer's current rows.
+				// Reapply the invalidation to that fresh snapshot instead of
+				// restoring the stale pre-conflict map and losing peer changes.
+				continue
+			}
+			s.values = before
+			return 0, err
+		}
+		return count, nil
 	}
-	if count == 0 {
-		return 0, nil
-	}
-	if err := s.persistLocked(); err != nil {
-		s.values = before
-		return 0, err
-	}
-	return count, nil
+	return 0, errors.New("route confirmation invalidation conflicted repeatedly with another process; retry after route changes settle")
 }
 
 func (s *RouteStore) remove(name string) error {

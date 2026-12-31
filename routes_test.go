@@ -494,6 +494,55 @@ func TestRouteStoreTransitionManyRollsBackDatabaseBatchOnRevisionConflict(t *tes
 	}
 }
 
+func TestRouteConfirmationInvalidationReappliesOnPeerSnapshotAfterConflict(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "control-plane.db")
+	panelDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer panelDB.Close()
+	workerDB, err := openControlPlaneDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workerDB.Close()
+	panel := &RouteStore{values: map[string]RouteDesired{}}
+	worker := &RouteStore{values: map[string]RouteDesired{}}
+	if err := bindRoutes(panel, panelDB); err != nil {
+		t.Fatal(err)
+	}
+	route := routeTestValue("site-demo-example_com.caddy", "demo", "example.com", "applied")
+	route.VisitorAccessVerifiedAt = time.Now().UTC().Add(-time.Hour)
+	route.VisitorAccessEvidence = "previously-confirmed"
+	if err := panel.save(route); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindRoutes(worker, workerDB); err != nil {
+		t.Fatal(err)
+	}
+	// A peer refreshes the row after panel loaded its revision. The stale
+	// panel invalidation must reload and apply to the peer's latest settings.
+	if _, err := worker.updateSettings(route.Name, route.Site, route.Domain, func(current *RouteDesired) error {
+		current.NetworkMode = domainNetworkProxy
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := panel.invalidateVisitorConfirmations(); err != nil || count != 1 {
+		t.Fatalf("invalidate confirmations = %d, %v; want one refreshed row", count, err)
+	}
+	if got := panel.values[route.Name]; got.NetworkMode != domainNetworkProxy || !got.VisitorAccessVerifiedAt.IsZero() || got.VisitorAccessEvidence != "" {
+		t.Fatalf("panel did not preserve peer settings and clear stale confirmation: %#v", got)
+	}
+	reopened := &RouteStore{values: map[string]RouteDesired{}}
+	if err := bindRoutes(reopened, panelDB); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.values[route.Name]; got.NetworkMode != domainNetworkProxy || !got.VisitorAccessVerifiedAt.IsZero() || got.VisitorAccessEvidence != "" {
+		t.Fatalf("durable row lost peer settings or retained confirmation: %#v", got)
+	}
+}
+
 func TestRouteStorePersistsDesiredLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "routes.json")
 	store, err := OpenRouteStore(path)
