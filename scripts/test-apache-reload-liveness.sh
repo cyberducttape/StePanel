@@ -13,6 +13,8 @@ sed -n '/^apache_domain_index_build() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-vhostctl" >> "$work/apache-route-identity.sh"
 sed -n '/^apache_domain_batch_check() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-vhostctl" >> "$work/apache-route-identity.sh"
+sed -n '/^apache_recover_pending_batch() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-vhostctl" >> "$work/apache-route-identity.sh"
 # shellcheck disable=SC1090
 source "$work/apache-route-identity.sh"
 
@@ -628,3 +630,31 @@ if APACHE_PROBE_FAIL_DOMAIN=site-31.example.test PATH="$probe_bin:$PATH" apache_
   fail 'a mismatched final-domain response was accepted by batch verification'
 fi
 pass 'batch verification rejects a failed response from the final domain'
+
+# Interrupted journal recovery must verify the removed group once, rather
+# than spending the restart horizon separately for every route.
+route_batch_journal_read() {
+  route_batch_journal_transaction=0123456789abcdef0123456789abcdef
+  route_batch_journal_site=demo
+  route_batch_journal_domains=(one.example.test two.example.test three.example.test)
+  return 0
+}
+route_batch_journal_dir=$work/recovery-journal
+config_root=$work/recovery-routes
+route_batch_journal_routes_owned() { return 1; }
+route_batch_journal_remove_routes() { return 0; }
+route_batch_journal_clear() { return 0; }
+apache_test() { return 0; }
+apache_lifecycle_snapshot() {
+  printf 'ActiveState=active\nMainPID=100\n'
+}
+apache_lifecycle_recover() { return 0; }
+apache_lifecycle_reload() { return 0; }
+apache_lifecycle_probe_batch() {
+  printf '%s\n' "$@" >> "$work/recovery-probes"
+}
+apache_recover_pending_batch || fail 'interrupted Apache route batch recovery failed'
+[[ $(wc -l < "$work/recovery-probes") == 6 ]] || fail 'interrupted Apache rollback did not verify all three domains in one grouped call'
+[[ $(cat "$work/recovery-probes") == $'one.example.test\nabsent\ntwo.example.test\nabsent\nthree.example.test\nabsent' ]] ||
+  fail 'interrupted Apache rollback passed incorrect grouped route expectations'
+pass 'interrupted Apache batch recovery verifies every removed route in one grouped probe'

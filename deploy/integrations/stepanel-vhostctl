@@ -150,7 +150,7 @@ apache_batch_routes_live() {
 
 apache_recover_pending_batch() {
   local journal_status state domain transaction
-  local -a domains=()
+  local -a domains=() absent_probe_args=()
   if route_batch_journal_read "$route_batch_journal_dir" apache; then
     transaction=$route_batch_journal_transaction
     domains=("${route_batch_journal_domains[@]}")
@@ -199,11 +199,12 @@ apache_recover_pending_batch() {
         return 1
       }
       for domain in "${domains[@]}"; do
-        apache_lifecycle_probe "$domain" absent || {
-          apache_lifecycle_diagnostics "interrupted route batch route $domain remains active after rollback"
-          return 1
-        }
+        absent_probe_args+=("$domain" absent)
       done
+      apache_lifecycle_probe_batch "${absent_probe_args[@]}" || {
+        apache_lifecycle_diagnostics 'interrupted Apache route batch remains active or unstable after grouped rollback'
+        return 1
+      }
       ;;
     inactive|failed|dead|activating) ;;
     *) echo "Apache state $state is ambiguous during interrupted route batch recovery; journal retained" >&2; return 1 ;;
