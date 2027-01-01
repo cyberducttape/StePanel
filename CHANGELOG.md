@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   when a database or audit file had its original content but not its original
   owner, group, mode or ACL, so StePanel might not be able to write to it. These
   are now restored and verified.
+- **Panel reported as not ready after a bad worker request.** Deleting a worker
+  under a name no worker can have was stored and retried forever, which kept the
+  whole panel unready. Such requests are refused, and records already stored are
+  dropped. Worker deletions are now audited.
 - **Container publication.** The release workflow had no registry login and no
   arm64 build support, so releases would have stopped before publication. The
   release preflight now builds and runs both architectures without publishing.
