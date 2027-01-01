@@ -11,7 +11,7 @@ to administrators but not exposed as a tenant entitlement; **Experimental**
 means the interface may change; **Planned** means not implemented. Release-tag
 documentation must be read from the matching release tag, not from `main`.
 
-Documentation version: `main` (reviewed 2026-11-21)
+Documentation version: `main` (reviewed 2027-01-01)
 Release approval: use `V1_PRODUCTION_GATES.md`; this catalog is not a release gate.
 
 ## Available now
@@ -39,8 +39,9 @@ New on `main` since v0.7.0 (unreleased):
   job that leaves nothing behind on failure. Administrators and active tenant
   owners can use it; a tenant owner's site is assigned to their account and
   counted against their plan before the job is queued, and a failed job
-  releases the reservation. Git deployment is available for assigned sites;
-  a Node template is planned.
+  releases the reservation. The `git` and `node` templates create the site and
+  then queue its first deployment; a customer must verify the domain of a Node
+  site first. See [API_GUIDE.md](API_GUIDE.md).
 - **WordPress site creation** (Beta): `POST /api/sites` with the `wordpress`
   template provisions the site account and PHP-FPM pool, a managed database
   and credentials, WordPress itself with conservative security constants, an

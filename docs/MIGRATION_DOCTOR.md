@@ -51,12 +51,12 @@ SSH host keys should be supplied through `source_ssh_known_hosts`; strict host-k
 
 ### Workflow boundaries
 
-| Workflow | Supported | Notes |
+| Workflow | Source scan | Notes |
 |----------|-----------|-------|
 | WordPress sites | ⏳ Not analyzed | Use the WordPress import workflow directly |
 | cPanel accounts | ⏳ Not analyzed | Use the cpmove importer directly |
 | Generic archives | ⏳ Not analyzed | Inspect the archive and follow its workflow requirements |
-| Docker apps | ⏳ Not analyzed | Requires custom deployment config |
+| Docker apps | ⏳ Not analyzed | StePanel does not import containers |
 | Static sites | ⏳ Not analyzed | Validate the archive manually |
 
 ## Integration Points
@@ -64,12 +64,6 @@ SSH host keys should be supplied through `source_ssh_known_hosts`; strict host-k
 - `POST /api/admin/migration-doctor` — Queue a read-only source scan
 - `GET /api/admin/migration-doctor/status?job_id=:id` — Check job status
 - cpmove preview and import evidence export as JSON and Markdown. A completed SSH source scan is included in both formats.
-
-## Implementation Timeline
-
-- **v0.8.0**: Basic server analysis (PHP, DB, storage)
-- **v0.9.0**: Application-level analysis (WP plugins, code)
-- **v1.0.0**: Pre-migration recommendations engine
 
 ## Related Documents
 

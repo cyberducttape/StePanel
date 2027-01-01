@@ -27,10 +27,10 @@ after freeing space.
 
 Terminate the process during extraction and restart it.
 
-Expected result: the incomplete job is visible in logs, the target is marked
-for operator review, and a documented snapshot/rollback procedure is used
-before retrying. A restore is never described as successful without a health
-check.
+Expected result: startup recovery rolls the site back from its journal and
+removes only the databases that the restore created. Changes are refused until
+recovery finishes, and readiness stays failed if it cannot. A restore is never
+described as successful without a health check.
 
 ## Incident workflow
 

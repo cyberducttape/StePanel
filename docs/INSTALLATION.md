@@ -3,8 +3,8 @@
 ## Choose the right first step
 
 | If you want to… | Start here |
-| Check whether a fresh server is suitable | Run the bootstrap doctor below; it works before StePanel or `stepanelctl` is installed. |
 | --- | --- |
+| Check whether a fresh server is suitable | Run the bootstrap doctor below; it works before StePanel or `stepanelctl` is installed. |
 | Preview the interface without changing a host | [Local evaluation](../README.md#local-evaluation). It needs Git, Bash, `flock` from util-linux, and either Go 1.21+ with automatic toolchain selection or curl/wget, tar, and sha256sum to bootstrap the pinned compiler. GNU Make is optional. |
 | Try real host integration | Use the [tested-binary Operator Beta path](#guided-install-from-current-source) on a disposable or staging server. Recommended profile: Ubuntu 24.04 + Caddy + MariaDB. |
 | Install customer production workloads | **Stop here for now.** No published stable archive is certified for a fresh install; production remains NO-GO pending the gates below. |
@@ -1144,8 +1144,8 @@ minutes for the default 40 GiB cPanel limit). Proxy timeouts below bound idle
 time between reads/writes, so they do not need to cover the whole transfer. Builds, deployments, and
 restore-to-staging are durable jobs and answer immediately. Set timeouts to
 at least an hour: Apache's
-`ProxyTimeout 3700`, Nginx's `proxy_read_timeout 3700s`, or Caddy's
-`timeout 62m` if you set one (Caddy's `reverse_proxy` has none by default). See [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+`ProxyTimeout 3700` or Nginx's `proxy_read_timeout 3700s`. Caddy's
+`reverse_proxy` has no such limit by default. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 for configuration examples.
 
 ### Database engine and administration UI

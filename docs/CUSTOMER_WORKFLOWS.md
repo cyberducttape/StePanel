@@ -474,6 +474,6 @@ A backup is only safe to rely on if `archive_verified` is `true` and `verified_a
 
 ## Next Steps
 
-- [Set up automated backups](OPERATIONS.md#backup-scheduling)
-- [Monitor backup status](OPERATIONS.md#backup-verification)
-- [Configure offsite backup retention](INTEGRATIONS.md#offsite-backup)
+- [Set up automated backups](PERFORMANCE.md#scheduling)
+- [Monitor backup status](OPERATIONS.md#verified-site-backups)
+- [Prepare offsite storage](INSTALLATION.md#prepare-offsite-storage)

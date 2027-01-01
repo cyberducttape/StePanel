@@ -5,7 +5,7 @@ customer server or real backup archive.
 
 ## Suggested seven-minute walkthrough
 
-1. Show the version and selected MySQL/MariaDB/PostgreSQL installation options.
+1. Show the version, and the installer's choice of MySQL, MariaDB or PostgreSQL.
 2. Open the authenticated dashboard and health endpoint.
 3. Open a managed-site workspace and show grouped domains, applications,
    proxies, databases, and verified activity.

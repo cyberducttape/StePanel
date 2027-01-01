@@ -178,7 +178,7 @@ requeue a failed background job.
 Administrator diagnostics and security posture:
 
 ```sh
-curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/doctor" | jq
+curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/admin/production-readiness" | jq
 curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/security/center" | jq
 curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/security/audit" | jq
 curl -fsS -H "Authorization: Bearer $STEPANEL_TOKEN" \
@@ -452,12 +452,12 @@ Other delivery endpoints:
 | `POST` | `/api/sites/git-deploy` | Checkout and atomically activate a validated release |
 | `GET` | `/api/sites/git-rollback/preview?site={site}` | Administrator preview of the active-to-previous release swap |
 | `POST` | `/api/sites/git-rollback` | Administrator rollback with the current preview token and typed confirmation. Activates a verified copy of the release; a release without a content baseline needs `accept_unverified` ([Git deployments](GIT_DEPLOYMENTS.md#roll-back)) |
-| `POST` | `/api/sites/git-webhook` | Deploy a signed Git webhook payload |
+| `POST` | `/api/sites/git-webhook/{site}` | Deploy a signed Git webhook payload |
 | `POST` | `/api/runner/build` | Run a bounded immutable-image build |
 | `GET` | `/api/deployments` | Read durable build and activation records |
 | `POST` | `/api/deployments/run` | Run the preview build-to-activation pipeline |
 | `POST` | `/api/staging` | Create a recovery-journaled staging site |
-| `POST` | `/api/certificates/issue` | Queue a Let’s Encrypt request |
+| `POST` | `/api/certificates/preview`, then `/api/certificates/issue` | Apache only: review, then queue, a Let’s Encrypt request |
 | `GET` | `/api/wpress/preflight` | Check WordPress restore dependencies |
 | `POST` | `/api/wpress/import` | Queue an All-in-One WP Migration restore |
 

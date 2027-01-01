@@ -110,7 +110,7 @@ pip install \
 
 ## Implementation Phases
 
-### Phase 1: Helper Wrapper (v0.7.0)
+### Phase 1: Helper Wrapper
 
 Create `stepanel-pip` helper command:
 
@@ -237,24 +237,14 @@ sites:
       - jinja2==3.1.0
 ```
 
-## Migration Path (v0.7.0 → v0.8.0)
+## Work this would need
 
-v0.7.0:
-- [ ] Implement stepanel-pip helper command
-- [ ] Remove all `os.system("pip install")` calls from root
-- [ ] Implement --no-index enforcement
-- [ ] Create initial wheels cache
+None of this is started or scheduled:
 
-v0.8.0:
-- [ ] Database schema for wheel tracking
-- [ ] Web UI for wheel cache management
-- [ ] `stepanel wheels` CLI commands
-- [ ] Per-site requirement approval workflow
-
-v0.9.0+:
-- [ ] Network namespace isolation
-- [ ] Automated wheel mirror sync
-- [ ] Supply chain attestation verification
+- a `stepanel-pip` helper, and `--no-index` installs for Gunicorn
+- a local wheel cache, its records and its `stepanel wheels` commands
+- approval of each site's requirements
+- a network namespace for installs, and checks of package provenance
 
 ## References
 

@@ -1,6 +1,6 @@
 # StePanel Production Readiness
 
-**Last Updated:** 2026-11-20
+**Last Updated:** 2027-01-01
 **Status:** Operator Beta; release approval is governed by [V1_PRODUCTION_GATES.md](./V1_PRODUCTION_GATES.md)
 
 For a one-page status summary and a map of which document owns what, see
@@ -62,7 +62,7 @@ Treat any control without such a check as configured, not enforced.
 
 ## Current Status: Operator Beta
 
-StePanel v0.7.0 is suitable for controlled evaluation and operator-led staging. It is not approved as a general single-host production release until the open gates in `V1_PRODUCTION_GATES.md` have recorded evidence.
+StePanel is suitable for controlled evaluation and operator-led staging. It is not approved as a general single-host production release until the open gates in `V1_PRODUCTION_GATES.md` have recorded evidence.
 
 ### ✅ Strengths
 
@@ -109,7 +109,7 @@ The generic archive importer supports file migration and optional automated mana
 - ✅ File extraction with permission preservation
 - ✅ Configuration file updates
 - ✅ Database dump location and validation
-- ✅ Recovery journal staging (v0.7.0) — enables rollback on failure
+- ✅ Recovery journal staging — enables rollback on failure
 - ✅ Automated database restoration when `auto_restore_db` and a valid database password are supplied
 - ⚠️ Without credentials, the SQL dump remains an explicit operator follow-up
 - ❌ Mail system migration
@@ -131,7 +131,7 @@ Use generic archive import for:
 Do NOT use for:
 - Mail system migrations (use external mail provider)
 - Zero-downtime cutover (requires manual database import step)
-- Multi-host distributed deployments (v0.7.0 single-host only)
+- Multi-host distributed deployments (StePanel is single-host)
 
 ## Deployment Prerequisites
 

@@ -1,6 +1,6 @@
 # StePanel Security
 
-**Last Updated:** 2026-10-30
+**Last Updated:** 2027-01-01
 **Status:** Security reference; release approval is governed by [V1_PRODUCTION_GATES.md](./V1_PRODUCTION_GATES.md)
 
 This document summarizes implemented security controls and known limitations. It is
@@ -29,7 +29,7 @@ StePanel runs as a privileged control panel for WordPress sites. Security is enf
 - ✅ Queued work from a browser session follows the account: the operation records the account's session revocation generation and a hash of the queuing session (never the session ID). Logging out ends one session and does not cancel work already queued. An account-wide revocation (password change or reset, suspension, MFA or role change, deletion, "log out other devices") cancels work queued before it, except work queued by the session that survived it, and the account must still exist and not be suspended when a worker starts the operation (`session.queued_work.revoked`). An operation already running completes; handlers re-check the requester's current role and site ownership
 
 ### Container Security
-- ✅ Registry allowlist (docker.io, ghcr.io, quay.io only)
+- ✅ Registry allowlist (docker.io, ghcr.io and quay.io by default; see [CONTAINER_REGISTRY_ALLOWLIST.md](./CONTAINER_REGISTRY_ALLOWLIST.md))
 - ✅ Digest-pinned image requirement (tag+sha256 validation)
 - ✅ Path injection prevention in image references
 
@@ -184,7 +184,7 @@ classification of every operation.
    - Disable HTTP (HTTPS only)
 
 3. **Monitoring**
-   - Watch `/var/log/syslog` for StePanel audit entries
+   - Watch the audit log (`STEPANEL_AUDIT_LOG`, `/var/lib/ste-panel/audit.jsonl` when installed) or `/api/audit/events`
    - Alert on webhook authorization failures (potential compromised webhook)
    - Track decompressed archive sizes (>10GB may indicate attack)
    - Monitor process CPU/memory (decompression bomb detection)
@@ -209,4 +209,4 @@ classification of every operation.
 
 ---
 
-**Important**: This document is machine-generated from implementation code. If implementation contradicts this document, implementation is correct and this doc needs updating. Open an issue if you find discrepancies.
+This document is written by hand. If the code contradicts it, the code is right; please open an issue.
