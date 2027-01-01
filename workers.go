@@ -112,6 +112,12 @@ func (a *App) workers(w http.ResponseWriter, r *http.Request) {
 	if len(parts) > 1 {
 		name = parts[1]
 	}
+	// No helper accepts another name, so storing one would leave an operation
+	// that fails on every reconciliation and keeps the panel unready.
+	if len(parts) > 1 && !validWorkerName(name) {
+		http.Error(w, "invalid worker", 422)
+		return
+	}
 	if a.Workers == nil {
 		http.Error(w, "worker state unavailable", 503)
 		return
@@ -204,6 +210,7 @@ func (a *App) workers(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "worker removed but state cleanup is pending", 503)
 			return
 		}
+		TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "worker.deleted", site, name)
 		w.WriteHeader(204)
 		return
 	}
@@ -340,6 +347,17 @@ func (a *App) reconcileWorkers(ctx context.Context) (reconciled []string, failed
 		worker, exists := a.Workers.values[key]
 		a.Workers.mu.RUnlock()
 		if !exists || worker.State != "pending" && !worker.Deleted {
+			releaseUnlock()
+			continue
+		}
+		// Earlier releases stored removals under names no worker can have.
+		// There is no unit to remove, only the record.
+		if worker.Deleted && !validWorkerName(worker.Name) {
+			if err := a.Workers.remove(key); err != nil {
+				failed[key] = "state persistence failed"
+			} else {
+				reconciled = append(reconciled, key)
+			}
 			releaseUnlock()
 			continue
 		}
