@@ -109,17 +109,24 @@ may contain the same sensitive event details as the active audit log. If the
 audit pair cannot be restored or made durable, rollback retains the installer
 transaction and does not restart StePanel services.
 
-The snapshot carries a versioned manifest (`control-plane/meta`, `format=2`)
+The snapshot carries a versioned manifest (`control-plane/meta`, `format=3`)
 recording, for the database, `-wal`, `-shm`, audit log and audit state, whether
-each file existed and, if so, its size and SHA-256. Rollback and
+each file existed and, if so, its size, SHA-256, owner, group, mode and extended
+ACL. Rollback and
 `control_plane_txn_resume` validate the whole retained snapshot against it
 before touching any active file: a missing, extra, truncated or altered member
 is reported by name and nothing is changed. The database file set and the audit
 pair are each restored under a durable progress record (`db-restore`,
 `audit-restore`) that pins the candidate-evidence path and is removed only
 after the restored files and their directory are synced and compared with the
-snapshot, so a retry always repeats a failed durability step. A transaction
-recorded by an older installer has no manifest; resume refuses it and the
+snapshot, so a retry always repeats a failed durability step. Every attempt also
+re-syncs a visible progress record before relying on it. Files whose bytes are
+unchanged but whose owner, group, mode or ACL differ are repaired in place.
+SELinux labels are neither compared nor changed: check them with
+`restorecon -nv` on the data directory if the candidate altered them. A
+`format=2` transaction from an earlier release is still accepted; it uses the
+owner, group and mode of the snapshot files and does not check ACLs. A
+transaction recorded by an older installer has no manifest; resume refuses it and the
 files must be compared and restored by hand with every service stopped.
 `deploy/lab/upgrade-smoke.sh` exercises a disposable upgrade and rollback.
 

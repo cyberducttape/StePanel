@@ -18,8 +18,11 @@
 #
 # Recovery contract:
 #
-#  * begin records a versioned manifest (meta, format=2) saying, for each of
-#    the five members, whether it existed and, if so, its size and SHA-256.
+#  * begin records a versioned manifest (meta, format=3) saying, for each of
+#    the five members, whether it existed and, if so, its size, SHA-256 and
+#    access metadata (owner, group, mode and extended ACL). format=2 manifests
+#    from earlier releases have no access metadata; their snapshots' own owner,
+#    group and mode are used instead, and ACLs are not checked.
 #    Rollback and resume validate the whole retained snapshot against it
 #    before touching any active file, so a missing, extra, truncated or
 #    altered member is refused instead of being read as "originally absent".
@@ -29,6 +32,11 @@
 #    after the restored files and their directory are synced and verified, so
 #    a retry can never skip a failed durability step because the bytes
 #    already match, and never preserves restored bytes as candidate evidence.
+#  * A record that is visible may still be unpublished: its directory sync may
+#    have failed. Every attempt re-syncs the record and the transaction
+#    directory before acting on either, including on a record's absence.
+#  * Success also requires the original access metadata, repaired in place, and
+#    a sync of every active file and directory, whichever path led there.
 #  * A mixed or unverified state is never reported restored.
 
 CONTROL_PLANE_TXN_DB=
@@ -71,9 +79,48 @@ control_plane_txn_digest() {
   printf '%s\n' "${output%% *}"
 }
 
+# control_plane_txn_acl FILE prints "none", the SHA-256 of the extended ACL, or
+# "unchecked" when this host has no ACL tools.
+control_plane_txn_acl() {
+  local acl
+  command -v getfacl >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1 || { echo unchecked; return 0; }
+  acl=$(getfacl --absolute-names --omit-header --numeric --skip-base -- "$1") || return 1
+  [[ -n $acl ]] || { echo none; return 0; }
+  acl=$(sha256sum <<< "$acl") || return 1
+  printf '%s\n' "${acl%% *}"
+}
+
+# control_plane_txn_access FILE prints "UID:GID:MODE ACL".
+control_plane_txn_access() {
+  local owner acl
+  owner=$(stat -c '%u:%g:%a' -- "$1") && acl=$(control_plane_txn_acl "$1") || return 1
+  printf '%s %s\n' "$owner" "$acl"
+}
+
+# control_plane_txn_access_matches WANT GOT compares two access descriptions.
+# An ACL that was never recorded is not compared; a recorded one that cannot be
+# read now does not match.
+control_plane_txn_access_matches() {
+  [[ ${1% *} == "${2% *}" ]] || return 1
+  [[ ${1##* } == unchecked || ${1##* } == "${2##* }" ]] || [[ ${1##* } == none && ${2##* } == unchecked ]]
+}
+
+# control_plane_txn_wanted_access MEMBER prints the access metadata the active
+# file must have. Only meaningful after control_plane_txn_validate_snapshot.
+control_plane_txn_wanted_access() {
+  local meta=$CONTROL_PLANE_TXN_DIR/meta format owner
+  format=$(control_plane_txn_record_value "$meta" format) || return 1
+  if [[ $format == 2 ]]; then
+    owner=$(stat -c '%u:%g:%a' -- "$CONTROL_PLANE_TXN_DIR/$1") || return 1
+    printf '%s unchecked\n' "$owner"
+  else
+    control_plane_txn_record_value "$meta" "access.$1"
+  fi
+}
+
 control_plane_txn_begin() {
   local db=$1 txn=$2 audit_log=${3:-} suffix db_bytes=0 audit_bytes=0 available audit_path device size
-  local member source snapshot digest
+  local member source snapshot digest access snapshot_access
   local -a manifest=()
   local -A CONTROL_PLANE_TXN_SPACE_NEEDED=() CONTROL_PLANE_TXN_SPACE_DIR=()
   [[ -n $db && -n $txn ]] || { echo 'control_plane_txn_begin requires DB and TXN_DIR' >&2; return 1; }
@@ -175,14 +222,28 @@ control_plane_txn_begin() {
       echo "Could not describe the snapshot of $source." >&2
       return 1
     }
-    manifest+=("member.$member=present $size $digest")
+    access=$(control_plane_txn_access "$source") && snapshot_access=$(control_plane_txn_access "$snapshot") || {
+      echo "Could not read the access metadata of $source." >&2
+      return 1
+    }
+    [[ $access == "$snapshot_access" ]] || {
+      echo "The snapshot of $source did not keep its owner, mode and ACL ($access, snapshot $snapshot_access)." >&2
+      return 1
+    }
+    manifest+=("member.$member=present $size $digest" "access.$member=$access")
   done
   sync -- "$CONTROL_PLANE_TXN_DIR" || { echo "Could not make the control-plane snapshot directory $CONTROL_PLANE_TXN_DIR durable." >&2; return 1; }
   control_plane_txn_write_record "$CONTROL_PLANE_TXN_DIR/meta" \
-    format=2 "db=$db" "existed=$CONTROL_PLANE_TXN_EXISTED" "audit_log=$audit_log" "${manifest[@]}" || {
+    format=3 "db=$db" "existed=$CONTROL_PLANE_TXN_EXISTED" "audit_log=$audit_log" "${manifest[@]}" || {
     echo "Could not record the control-plane snapshot manifest in $CONTROL_PLANE_TXN_DIR." >&2
     return 1
   }
+  # The snapshot is useless after a crash if its directories were never
+  # published, so confirm them before the upgrade may change anything.
+  if ! sync -- "$txn" || ! sync -- "$(dirname -- "$txn")"; then
+    echo "Could not make the installer transaction directory $txn durable." >&2
+    return 1
+  fi
   CONTROL_PLANE_TXN_ACTIVE=1
 }
 
@@ -209,16 +270,73 @@ control_plane_txn_record_value() {
   return 1
 }
 
+control_plane_txn_exists() { [[ -e $1 || -L $1 ]]; }
+
+# control_plane_txn_read_progress NAME EVIDENCE_BASE KEY... validates a progress
+# record completely: a regular file holding exactly the named keys in order,
+# with evidence pinned beside EVIDENCE_BASE. It sets control_plane_txn_aside and
+# control_plane_txn_phase.
+control_plane_txn_read_progress() {
+  local path=$CONTROL_PLANE_TXN_DIR/$1 base=$2 index=0 key stamp
+  local -a lines=()
+  shift 2
+  control_plane_txn_aside='' control_plane_txn_phase=''
+  [[ -f $path && ! -L $path ]] && mapfile -t lines < "$path" && (( ${#lines[@]} == $# )) || return 1
+  for key in "$@"; do
+    [[ ${lines[$index]} == "$key="* ]] || return 1
+    printf -v "control_plane_txn_$key" '%s' "${lines[$index]#*=}"
+    index=$((index + 1))
+  done
+  stamp=${control_plane_txn_aside#"$base.failed-upgrade-"}
+  [[ $control_plane_txn_aside == "$base.failed-upgrade-$stamp" && $stamp =~ ^[0-9]{8}T[0-9]{6}\.[0-9]{9}$ ]]
+}
+
+# control_plane_txn_confirm_progress makes the visible transaction state the
+# durable one before anything relies on it. It covers a record whose
+# publication sync failed and one whose removal sync failed.
+control_plane_txn_confirm_progress() {
+  local progress=$CONTROL_PLANE_TXN_DIR/db-restore
+  if control_plane_txn_exists "$progress"; then
+    control_plane_txn_read_progress db-restore "$CONTROL_PLANE_TXN_DB" aside phase &&
+      [[ $control_plane_txn_phase == moving || $control_plane_txn_phase == restoring ]] || {
+      echo "The database restore progress record $progress is unreadable; refusing to continue." >&2
+      return 1
+    }
+    sync -- "$progress" || { echo "Could not make $progress durable; no active file was changed by this attempt." >&2; return 1; }
+  fi
+  progress=$CONTROL_PLANE_TXN_DIR/audit-restore
+  if control_plane_txn_exists "$progress"; then
+    [[ -n $CONTROL_PLANE_TXN_AUDIT_LOG ]] && control_plane_txn_read_progress audit-restore "$CONTROL_PLANE_TXN_AUDIT_LOG" aside || {
+      echo "The audit restore progress record $progress is unreadable; refusing to continue." >&2
+      return 1
+    }
+    sync -- "$progress" || { echo "Could not make $progress durable; no active file was changed by this attempt." >&2; return 1; }
+  fi
+  sync -- "$CONTROL_PLANE_TXN_DIR" || {
+    echo "Could not make the rollback progress in $CONTROL_PLANE_TXN_DIR durable; no active file was changed by this attempt." >&2
+    return 1
+  }
+}
+
+# control_plane_txn_clear_progress NAME removes a finished record durably. If
+# only the directory sync fails, the next attempt's confirm step repeats it.
+control_plane_txn_clear_progress() {
+  if ! rm -f -- "$CONTROL_PLANE_TXN_DIR/$1" || ! sync -- "$CONTROL_PLANE_TXN_DIR"; then
+    echo "Could not durably clear the $1 progress record; rerunning recovery is safe." >&2
+    return 1
+  fi
+}
+
 # control_plane_txn_validate_snapshot proves the retained snapshot is exactly
 # the one begin recorded: every member the manifest lists as present is a
 # regular file of the recorded size and digest, every member recorded absent
 # has no snapshot file, and the database flag agrees with the main file. It
 # runs before any active file is renamed, copied or removed.
 control_plane_txn_validate_snapshot() {
-  local meta=$CONTROL_PLANE_TXN_DIR/meta member value state size digest extra snapshot actual
+  local meta=$CONTROL_PLANE_TXN_DIR/meta member value state size digest extra snapshot actual format
   local refuse="The control-plane rollback snapshot in $CONTROL_PLANE_TXN_DIR is not the one recorded at the start of the upgrade"
   [[ -f $meta && ! -L $meta ]] || { echo "$refuse: its manifest $meta is missing. No active file was changed." >&2; return 1; }
-  value=$(control_plane_txn_record_value "$meta" format) && [[ $value == 2 ]] || {
+  format=$(control_plane_txn_record_value "$meta" format) && [[ $format == 2 || $format == 3 ]] || {
     echo "$refuse: $meta has no supported manifest. No active file was changed." >&2
     return 1
   }
@@ -242,6 +360,12 @@ control_plane_txn_validate_snapshot() {
         [[ -f $snapshot && ! -L $snapshot && -r $snapshot ]] || { echo "$refuse: member $member is missing or not a readable regular file. No active file was changed." >&2; return 1; }
         actual=$(stat -c %s -- "$snapshot") && [[ $actual == "$size" ]] || { echo "$refuse: member $member has ${actual:-an unreadable} size, expected $size bytes. No active file was changed." >&2; return 1; }
         actual=$(control_plane_txn_digest "$snapshot") && [[ $actual == "$digest" ]] || { echo "$refuse: member $member does not match its recorded SHA-256. No active file was changed." >&2; return 1; }
+        if [[ $format == 3 ]]; then
+          value=$(control_plane_txn_record_value "$meta" "access.$member") && [[ $value =~ ^[0-9]+:[0-9]+:[0-7]{1,4}\ (none|unchecked|[0-9a-f]{64})$ ]] ||
+            { echo "$refuse: the access metadata of member $member is not described. No active file was changed." >&2; return 1; }
+          actual=$(control_plane_txn_access "$snapshot") && control_plane_txn_access_matches "$value" "$actual" ||
+            { echo "$refuse: member $member has access metadata ${actual:-that cannot be read}, expected $value. No active file was changed." >&2; return 1; }
+        fi
         ;;
       *)
         echo "$refuse: member $member is described incorrectly. No active file was changed." >&2
@@ -259,12 +383,59 @@ control_plane_txn_validate_snapshot() {
   done
 }
 
-# control_plane_txn_unchanged reports whether the database file set is
-# byte-identical to the snapshot (the candidate never touched it). Only
-# meaningful after control_plane_txn_validate_snapshot.
-control_plane_txn_unchanged() {
-  control_plane_txn_db_changed && return 1
-  [[ -z $CONTROL_PLANE_TXN_AUDIT_LOG ]] || ! control_plane_txn_audit_changed
+# control_plane_txn_restore_access gives every restored or untouched active file
+# its original owner, group, mode and ACL. A candidate can change these without
+# changing a byte, and the previous release may then be unable to write. The
+# files already hold the original bytes, so they are repaired in place and no
+# candidate evidence is involved; repeating it is harmless.
+control_plane_txn_restore_access() {
+  local member active wanted actual owner mode
+  for member in "${CONTROL_PLANE_TXN_MEMBERS[@]}"; do
+    [[ -e $CONTROL_PLANE_TXN_DIR/$member ]] || continue
+    active=$(control_plane_txn_member_source "$member") || return 1
+    [[ -f $active && ! -L $active ]] || { echo "Restored file $active is missing or not a regular file." >&2; return 1; }
+    wanted=$(control_plane_txn_wanted_access "$member") && actual=$(control_plane_txn_access "$active") || {
+      echo "Could not read the access metadata of $active." >&2
+      return 1
+    }
+    control_plane_txn_access_matches "$wanted" "$actual" && continue
+    echo "Restoring the access metadata of $active (was $actual, before the upgrade $wanted)." >&2
+    owner=${wanted%:*}
+    mode=${wanted% *}
+    mode=${mode##*:}
+    # chown first: it can clear mode bits. The ACL goes before the mode,
+    # whose group bits are the ACL mask.
+    if [[ ${actual%:*} != "$owner" ]]; then
+      chown -- "$owner" "$active" || { echo "Could not restore the owner of $active." >&2; return 1; }
+    fi
+    if [[ ${wanted##* } != unchecked && ${wanted##* } != "${actual##* }" && ${actual##* } != unchecked ]]; then
+      setfacl --remove-all -- "$active" && getfacl --absolute-names --omit-header --numeric -- "$CONTROL_PLANE_TXN_DIR/$member" | setfacl --set-file=- -- "$active" || {
+        echo "Could not restore the ACL of $active." >&2
+        return 1
+      }
+    fi
+    chmod -- "$mode" "$active" || { echo "Could not restore the mode of $active." >&2; return 1; }
+    actual=$(control_plane_txn_access "$active") && control_plane_txn_access_matches "$wanted" "$actual" || {
+      echo "$active still has access metadata ${actual:-that cannot be read}, expected $wanted." >&2
+      return 1
+    }
+  done
+}
+
+# control_plane_txn_confirm_active syncs every active member and its directory.
+# It runs on every path to success, so a retry cannot skip a sync that failed
+# earlier merely because the files already look right.
+control_plane_txn_confirm_active() {
+  local member active
+  for member in "${CONTROL_PLANE_TXN_MEMBERS[@]}"; do
+    [[ -e $CONTROL_PLANE_TXN_DIR/$member ]] || continue
+    active=$(control_plane_txn_member_source "$member") || return 1
+    sync -- "$active" || { echo "The durability of $active is unconfirmed." >&2; return 1; }
+  done
+  sync -- "$(dirname -- "$CONTROL_PLANE_TXN_DB")" || { echo "The durability of $(dirname -- "$CONTROL_PLANE_TXN_DB") is unconfirmed." >&2; return 1; }
+  if [[ -n $CONTROL_PLANE_TXN_AUDIT_LOG ]]; then
+    sync -- "$(dirname -- "$CONTROL_PLANE_TXN_AUDIT_LOG")" || { echo "The durability of $(dirname -- "$CONTROL_PLANE_TXN_AUDIT_LOG") is unconfirmed." >&2; return 1; }
+  fi
 }
 
 control_plane_txn_db_changed() {
@@ -286,6 +457,7 @@ control_plane_txn_audit_changed() {
     if [[ -L $audit_log$suffix ]]; then
       return 0
     elif [[ -e $CONTROL_PLANE_TXN_DIR/audit$suffix ]]; then
+      [[ -f $audit_log$suffix ]] || return 0
       cmp -s -- "$CONTROL_PLANE_TXN_DIR/audit$suffix" "$audit_log$suffix" || return 0
     elif [[ -e $audit_log$suffix ]]; then
       return 0
@@ -298,12 +470,9 @@ control_plane_txn_rollback() {
   (( CONTROL_PLANE_TXN_ACTIVE )) || return 0
   local audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG
   control_plane_txn_validate_snapshot || return 1
+  control_plane_txn_confirm_progress || return 1
   # A progress record means an earlier attempt stopped inside a restore:
   # matching bytes alone do not prove the files were made durable.
-  if [[ ! -e $CONTROL_PLANE_TXN_DIR/db-restore && ! -e $CONTROL_PLANE_TXN_DIR/audit-restore ]] && control_plane_txn_unchanged; then
-    CONTROL_PLANE_TXN_ACTIVE=0
-    return 0
-  fi
   if [[ -e $CONTROL_PLANE_TXN_DIR/db-restore ]] || control_plane_txn_db_changed; then
     control_plane_txn_restore_db || return 1
   fi
@@ -311,8 +480,9 @@ control_plane_txn_rollback() {
     control_plane_txn_restore_audit_pair || return 1
   fi
   if [[ -e $CONTROL_PLANE_TXN_DIR/audit-restore ]]; then
-    rm -f -- "$CONTROL_PLANE_TXN_DIR/audit-restore" || { echo "Could not clear the audit restore progress record; rerunning recovery is safe." >&2; return 1; }
+    control_plane_txn_clear_progress audit-restore || return 1
   fi
+  control_plane_txn_restore_access && control_plane_txn_confirm_active || return 1
   CONTROL_PLANE_TXN_ACTIVE=0
 }
 
@@ -336,11 +506,9 @@ control_plane_txn_restore_db() {
   local parent aside phase suffix active snapshot stage
   parent=$(dirname -- "$db") || return 1
   if [[ -e $progress ]]; then
-    aside=$(control_plane_txn_record_value "$progress" aside) && [[ $aside == "$db.failed-upgrade-"* && $aside != */../* && $aside != *$'\n'* ]] &&
-      phase=$(control_plane_txn_record_value "$progress" phase) && [[ $phase == moving || $phase == restoring ]] || {
-      echo "The database restore progress record $progress is unreadable; refusing to continue." >&2
-      return 1
-    }
+    control_plane_txn_read_progress db-restore "$db" aside phase || { echo "The database restore progress record $progress is unreadable; refusing to continue." >&2; return 1; }
+    aside=$control_plane_txn_aside
+    phase=$control_plane_txn_phase
     echo "Resuming control-plane database restoration; candidate evidence is at $aside." >&2
   else
     aside="$db.failed-upgrade-$(date -u +%Y%m%dT%H%M%S.%N)"
@@ -417,7 +585,7 @@ control_plane_txn_restore_db() {
     control_plane_txn_db_recovery_hint "$aside"
     return 1
   fi
-  rm -f -- "$progress" || { echo "Could not clear the database restore progress record; rerunning recovery is safe." >&2; return 1; }
+  control_plane_txn_clear_progress db-restore || return 1
   if (( CONTROL_PLANE_TXN_EXISTED )); then
     echo "Restored the control-plane database from before the upgrade." >&2
   else
@@ -448,10 +616,8 @@ control_plane_txn_restore_audit_pair() {
   #    preserved and synced it; the active files may now be a mixed pair and
   #    must not be preserved again.
   if [[ -e $progress ]]; then
-    aside=$(control_plane_txn_record_value "$progress" aside) && [[ $aside == "$audit_log.failed-upgrade-"* && $aside != */../* ]] || {
-      echo "The audit restore progress record $progress is unreadable; refusing to continue." >&2
-      return 1
-    }
+    control_plane_txn_read_progress audit-restore "$audit_log" aside || { echo "The audit restore progress record $progress is unreadable; refusing to continue." >&2; return 1; }
+    aside=$control_plane_txn_aside
     echo "Resuming audit pair restoration; candidate evidence was preserved at $aside." >&2
   else
     aside="$audit_log.failed-upgrade-$(date -u +%Y%m%dT%H%M%S.%N)"
@@ -537,7 +703,7 @@ control_plane_txn_resume() {
   meta=$txn/control-plane/meta
   [[ -f $meta && ! -L $meta ]] || { echo "No control-plane transaction manifest at $meta. No active file was changed." >&2; return 1; }
   value=$(control_plane_txn_record_value "$meta" format) || value=
-  if [[ $value != 2 ]]; then
+  if [[ $value != 2 && $value != 3 ]]; then
     echo "$meta was written without a snapshot manifest (an older installer), so the retained snapshot cannot be proven complete and automatic recovery is refused." >&2
     echo "With every StePanel service stopped, compare $txn/control-plane (db, db-wal, db-shm, audit, audit.state) with the previous release's data, restore the files by hand, and keep $txn until the database and audit chain are verified." >&2
     return 1
