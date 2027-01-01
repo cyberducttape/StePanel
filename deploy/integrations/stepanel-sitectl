@@ -678,6 +678,16 @@ parse_config_file() {
   return 0
 }
 
+# php_version_available VERSION: this host can serve VERSION. Hosts with one
+# PHP (the RHEL family) have no per-version directories and ignore it.
+php_version_available() {
+  local pool_root several=0
+  for pool_root in /etc/php/*/fpm/pool.d; do
+    [[ ! -d $pool_root ]] || several=1
+  done
+  (( several == 0 )) || [[ -d /etc/php/$1/fpm/pool.d ]]
+}
+
 # A site in a hosting account shares the account's Unix user with the
 # account's other sites; its disk limit is the account quota that
 # stepanel-userctl account-quota sets. A per-site setquota would overwrite the
@@ -691,6 +701,8 @@ if [[ $action == runtime ]]; then
   php_version=$4; memory_limit=$5; max_execution_time=$6; upload_max_filesize=$7; post_max_size=$8; max_input_vars=$9; opcache_enabled=${10}; display_errors=${11}; error_reporting=${12}
   error_pattern='^[A-Z0-9_~& |]{1,80}$'
   [[ $php_version =~ ^[0-9]+\.[0-9]+$ && $memory_limit =~ ^[1-9][0-9]{0,4}M$ && $max_execution_time =~ ^[1-9][0-9]{0,4}$ && $upload_max_filesize =~ ^[1-9][0-9]{0,4}M$ && $post_max_size =~ ^[1-9][0-9]{0,4}M$ && $max_input_vars =~ ^[1-9][0-9]{0,6}$ && $opcache_enabled =~ ^[01]$ && $display_errors =~ ^[01]$ && $error_reporting =~ $error_pattern ]] || { echo 'invalid PHP runtime profile' >&2; exit 1; }
+  # Check before writing: every later action on the site reads this profile.
+  php_version_available "$php_version" || { echo "PHP $php_version is not installed; the site's PHP profile was not changed" >&2; exit 1; }
   # Values have already passed strict allow-list validation, so write the
   # profile format directly. Shell-escaping with %q would persist backslashes
   # that parse_config_file intentionally does not interpret.

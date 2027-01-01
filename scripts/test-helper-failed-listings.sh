@@ -51,6 +51,14 @@ printf '[demo]\n' > "$pools/stepanel-demo.conf"
 unit_state=inactive fault=reload
 remove_site_pools || fail 'a stopped PHP-FPM service blocked pool removal'
 
+# A PHP version that is not installed is refused before the profile is written.
+eval "$(extract stepanel-sitectl php_version_available)"
+php_version_available 8.3 || fail 'an installed PHP version was refused'
+if php_version_available 7.4; then fail 'a PHP version that is not installed was accepted'; fi
+mv "$work/etc/php" "$work/etc/php.away"
+php_version_available 8.0 || fail 'a host with a single PHP refused a version'
+mv "$work/etc/php.away" "$work/etc/php"
+
 unit=$work/etc/systemd/system/stepanel-php8.3-fpm@demo.service
 printf '[Unit]\nDescription=StePanel PHP-FPM 8.3 for demo\n' > "$unit"
 fault=stop

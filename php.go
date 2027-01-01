@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,8 +101,13 @@ func (s *PHPProfileStore) get(access SiteCapability) (PHPProfile, bool) {
 	p, ok := s.values[site]
 	return p, ok
 }
+
+// phpPoolDirs finds the PHP versions of hosts that can install several. Hosts
+// with a single PHP (the RHEL family) have none and ignore the version.
+var phpPoolDirs = "/etc/php/*/fpm/pool.d"
+
 func installedPHPVersions() []string {
-	entries, _ := filepath.Glob("/etc/php/*/fpm/pool.d")
+	entries, _ := filepath.Glob(phpPoolDirs)
 	out := []string{}
 	for _, entry := range entries {
 		v := filepath.Base(filepath.Dir(filepath.Dir(entry)))
@@ -144,6 +150,12 @@ func (a *App) phpRuntime(w http.ResponseWriter, r *http.Request) {
 	p.Version = strings.TrimPrefix(p.Version, "v")
 	if !phpVersionPattern.MatchString(p.Version) || !phpSizePattern.MatchString(p.MemoryLimit) || !phpSizePattern.MatchString(p.UploadMaxFilesize) || !phpSizePattern.MatchString(p.PostMaxSize) || p.MaxExecutionTime < 1 || p.MaxExecutionTime > 3600 || p.MaxInputVars < 1 || p.MaxInputVars > 1000000 || !phpErrorReportingPattern.MatchString(p.ErrorReporting) {
 		http.Error(w, "invalid PHP profile", 422)
+		return
+	}
+	// A stored profile for a missing version can never be applied, and would
+	// make every later deployment of the site fail.
+	if versions := installedPHPVersions(); len(versions) > 0 && !slices.Contains(versions, p.Version) {
+		http.Error(w, "PHP "+p.Version+" is not installed on this server; available versions: "+strings.Join(versions, ", "), http.StatusUnprocessableEntity)
 		return
 	}
 	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
