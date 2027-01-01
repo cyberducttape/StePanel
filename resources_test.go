@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -348,5 +349,145 @@ func TestEnsurePlanResourcesRetriesAfterAPeerWrite(t *testing.T) {
 	defer panel.mu.Unlock()
 	if profile, ok := panel.values["shop"]; !ok || profile.State != "applied" {
 		t.Fatalf("the site's profile after the refresh = %#v, %v; want the peer's applied profile kept", profile, ok)
+	}
+}
+
+// resourceRaceApp holds one site whose helpers succeed.
+func resourceRaceApp(t *testing.T, profile ResourceProfile, plan string) *App {
+	t.Helper()
+	root := t.TempDir()
+	helper := filepath.Join(root, "helper")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenResourceStore(filepath.Join(root, "resources.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.values[profile.Site] = profile
+	return &App{
+		Auth:      Auth{Username: "admin", Secret: "resource-preview-secret-at-least-32-bytes"},
+		Accounts:  newMemoryAccountStore(map[string]HostingAccount{"customer": {Username: "customer", Plan: plan, Sites: []string{profile.Site}}}),
+		Resources: store,
+		Config:    Config{AppCtl: helper, SiteCtl: helper, WebRoot: root, AuditLog: filepath.Join(root, "audit.jsonl")},
+	}
+}
+
+// An apply that waited for another change must be checked against the profile
+// that change left, not the one it replaced.
+func TestResourceProfileApplyRefusesProfileChangedWhileWaiting(t *testing.T) {
+	profile := ResourceProfile{Account: "customer", Site: "demo", CPUPercent: 50, CPUWeight: 100, MemoryHighMB: 230, MemoryMB: 256, IOWeight: 100, TasksMax: 64, PHPWorkers: 4, State: "applied", FilesystemQuotaState: "none"}
+	app := resourceRaceApp(t, profile, "starter")
+	request := func(method, token string) *httptest.ResponseRecorder {
+		body := `{"cpu_percent":50,"memory_mb":256,"tasks_max":64,"php_workers":3,"preview_token":"` + token + `"}`
+		req := httptest.NewRequest(method, "/api/sites/resources/demo", strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), apiTokenUsernameKey{}, "admin"))
+		response := httptest.NewRecorder()
+		app.siteResources(response, req)
+		return response
+	}
+	var preview ChangePreview
+	if err := json.Unmarshal(request(http.MethodPost, "").Body.Bytes(), &preview); err != nil || preview.PreviewToken == "" {
+		t.Fatalf("no preview token: %v", err)
+	}
+	release := app.siteOperations.Acquire("demo")
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request(http.MethodPut, preview.PreviewToken) }()
+	time.Sleep(50 * time.Millisecond)
+	newer := profile
+	newer.PHPWorkers = 2
+	app.Resources.mu.Lock()
+	app.Resources.values["demo"] = newer
+	app.Resources.mu.Unlock()
+	release()
+	select {
+	case response := <-done:
+		if response.Code != http.StatusConflict {
+			t.Fatalf("status %d, want conflict: %s", response.Code, response.Body)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("request did not finish")
+	}
+	if got := app.Resources.values["demo"]; got != newer {
+		t.Fatalf("the newer profile was overwritten: %+v", got)
+	}
+}
+
+// A site change that finishes while a plan change waits for the site is kept,
+// under the new plan's limits.
+func TestAccountPlanChangeKeepsProfileChangedWhileWaiting(t *testing.T) {
+	plan := hostingPlans["starter"]
+	profile := resourceProfileForPlan("customer", "demo", plan)
+	profile.State = "applied"
+	app := resourceRaceApp(t, profile, "starter")
+	release := app.siteOperations.Acquire("demo")
+	done := make(chan error, 1)
+	go func() {
+		pending, err := app.reconcileAccountResourcePlan(context.Background(),
+			HostingAccount{Username: "customer", Plan: "agency", Sites: []string{"demo"}},
+			HostingAccount{Username: "customer", Plan: "starter", Sites: []string{"demo"}})
+		if err == nil && len(pending) != 0 {
+			err = errors.New("pending: " + strings.Join(pending, ","))
+		}
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	newer := profile
+	newer.PHPWorkers = 1
+	newer.MemoryMB = plan.MemoryMB * 4
+	app.Resources.mu.Lock()
+	app.Resources.values["demo"] = newer
+	app.Resources.mu.Unlock()
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("plan change did not finish")
+	}
+	got := app.Resources.values["demo"]
+	if got.PHPWorkers != 1 || got.MemoryMB != plan.MemoryMB || got.State != "applied" {
+		t.Fatalf("profile after the plan change = %+v", got)
+	}
+}
+
+// When the host step fails, the corrected limits must be stored as pending:
+// reconciliation skips applied profiles.
+func TestAccountPlanChangeStoresChangedProfileAsPendingWhenHostFails(t *testing.T) {
+	plan := hostingPlans["starter"]
+	profile := resourceProfileForPlan("customer", "demo", plan)
+	app := resourceRaceApp(t, profile, "starter")
+	app.Config.AppCtl = filepath.Join(t.TempDir(), "missing")
+	release := app.siteOperations.Acquire("demo")
+	type result struct {
+		pending []string
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		account := HostingAccount{Username: "customer", Plan: "starter", Sites: []string{"demo"}}
+		pending, err := app.reconcileAccountResourcePlan(context.Background(), account, account)
+		done <- result{pending, err}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	newer := profile
+	newer.MemoryMB = plan.MemoryMB * 4
+	newer.State = "applied"
+	app.Resources.mu.Lock()
+	app.Resources.values["demo"] = newer
+	app.Resources.mu.Unlock()
+	release()
+	select {
+	case got := <-done:
+		if got.err != nil || len(got.pending) != 1 {
+			t.Fatalf("pending=%v err=%v, want demo pending", got.pending, got.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("plan change did not finish")
+	}
+	if got := app.Resources.values["demo"]; got.State != "pending" || got.MemoryMB != plan.MemoryMB {
+		t.Fatalf("stored profile = %+v, want pending within the plan", got)
 	}
 }

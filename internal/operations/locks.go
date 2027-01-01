@@ -4,7 +4,9 @@
 package operations
 
 import (
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -80,22 +82,10 @@ func (l *Locks) TryAcquire(key string) (func(), bool) {
 	}, true
 }
 
-// AcquireMany obtains a stable set of related operation locks in lexical
-// order, preventing lock-order deadlocks between concurrent requests.
+// AcquireMany obtains a stable set of related operation locks in
+// OrderKeys order, preventing lock-order deadlocks between concurrent requests.
 func (l *Locks) AcquireMany(keys ...string) func() {
-	unique := make(map[string]struct{}, len(keys))
-	ordered := make([]string, 0, len(keys))
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		if _, exists := unique[key]; exists {
-			continue
-		}
-		unique[key] = struct{}{}
-		ordered = append(ordered, key)
-	}
-	sort.Strings(ordered)
+	ordered := OrderKeys(keys...)
 	unlockers := make([]func(), 0, len(ordered))
 	for _, key := range ordered {
 		unlockers = append(unlockers, l.Acquire(key))
@@ -105,6 +95,27 @@ func (l *Locks) AcquireMany(keys ...string) func() {
 			unlockers[i]()
 		}
 	}
+}
+
+// OrderKeys returns the distinct, non-empty keys in the order every compound
+// operation must acquire them. Account keys come first: account workflows take
+// their account key and then the keys of its sites, so plain sorting would
+// deadlock with them over a site whose name sorts before "account:".
+func OrderKeys(keys ...string) []string {
+	ordered := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key != "" && !slices.Contains(ordered, key) {
+			ordered = append(ordered, key)
+		}
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		left, right := strings.HasPrefix(ordered[i], "account:"), strings.HasPrefix(ordered[j], "account:")
+		if left != right {
+			return left
+		}
+		return ordered[i] < ordered[j]
+	})
+	return ordered
 }
 
 // Len reports the number of currently referenced operation keys. It is

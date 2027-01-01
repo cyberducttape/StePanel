@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -123,4 +124,32 @@ func TestLocksTryAcquireDoesNotWaitOrLeak(t *testing.T) {
 		t.Fatal("released key was reported busy")
 	}
 	again()
+}
+
+// Account workflows hold their account key while they take their sites' keys.
+func TestLocksAcquireManyTakesAccountKeysFirst(t *testing.T) {
+	want := []string{"account:customer", "about", "vhost:x"}
+	if got := OrderKeys("vhost:x", "about", "", "account:customer", "about"); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+	var locks Locks
+	account := locks.Acquire("account:customer")
+	compoundDone := make(chan struct{})
+	go func() {
+		defer close(compoundDone)
+		locks.AcquireMany("about", "account:customer")()
+	}()
+	time.Sleep(20 * time.Millisecond)
+	siteDone := make(chan struct{})
+	go func() {
+		defer close(siteDone)
+		locks.Acquire("about")()
+	}()
+	select {
+	case <-siteDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("an account operation deadlocked with a compound operation on its site")
+	}
+	account()
+	<-compoundDone
 }
