@@ -48,6 +48,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the next reconcile. Deleting a worker that would not stop, or a site whose
   user had an open session, no longer reports success while it is still there. A
   failed account activation whose login could not be withdrawn is now logged and audited.
+- **Sites with several domains rolled back while waiting for certificates.** On
+  Caddy, adding two or more domains at once failed unless every certificate
+  already existed the moment Caddy reloaded, which public certificates never do
+  and busy hosts may not. Such routes are now kept and the pending certificates
+  are named; any other failure still rolls the group back.
 - **HTTP redirects on Caddy hosts with more than 100 hostnames.** Caddy's
   automatic HTTP-to-HTTPS redirect looked names up by binary search in an
   unsorted list, so beyond 100 hostnames most plain-HTTP requests reached any
