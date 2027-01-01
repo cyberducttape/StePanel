@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,36 +74,45 @@ func (a *App) acceptAccountInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 	account, err := a.Accounts.SetPassword(invitation.Username, input.Password)
 	if err != nil {
-		_ = a.Accounts.RemoveLogin(invitation.Username)
-		intent.Failed("save customer-selected password: " + err.Error())
+		intent.Failed("save customer-selected password: " + err.Error() + a.removeUnactivatedLogin(invitation.Username))
 		http.Error(w, "unable to save the new password", http.StatusServiceUnavailable)
 		return
 	}
 	pendingResources, resourceErr := a.ensurePlanResourcesContext(operationCtx, account)
 	if resourceErr != nil || len(pendingResources) > 0 {
-		_ = a.Accounts.RemoveLogin(invitation.Username)
+		removal := a.removeUnactivatedLogin(invitation.Username)
 		if resourceErr != nil {
-			intent.Failed("plan resources unavailable: " + resourceErr.Error())
+			intent.Failed("plan resources unavailable: " + resourceErr.Error() + removal)
 		} else {
-			intent.Failed("plan resources pending: " + strings.Join(pendingResources, ","))
+			intent.Failed("plan resources pending: " + strings.Join(pendingResources, ",") + removal)
 		}
 		http.Error(w, "account activation could not finish because plan resources are not ready; ask the hosting provider to issue a new invitation", http.StatusServiceUnavailable)
 		return
 	}
 	if err := operationCtx.Err(); err != nil {
-		_ = a.Accounts.RemoveLogin(invitation.Username)
-		intent.Failed("account activation cancelled before invitation redemption: " + err.Error())
+		intent.Failed("account activation cancelled before invitation redemption: " + err.Error() + a.removeUnactivatedLogin(invitation.Username))
 		http.Error(w, "account activation was cancelled; try again or ask the hosting provider for a new invitation", http.StatusServiceUnavailable)
 		return
 	}
 	if _, err := a.Accounts.RedeemInvitation(input.Token, time.Now().UTC()); err != nil {
-		_ = a.Accounts.RemoveLogin(invitation.Username)
-		intent.Failed("consume invitation: " + err.Error())
+		intent.Failed("consume invitation: " + err.Error() + a.removeUnactivatedLogin(invitation.Username))
 		http.Error(w, "invitation could not be consumed; ask the hosting provider for help", http.StatusServiceUnavailable)
 		return
 	}
 	intent.Completed("account active; customer must enroll an authenticator at first sign-in")
 	writeJSON(w, http.StatusCreated, map[string]any{"username": invitation.Username, "login_url": "/login", "mfa_enrollment_required": true})
+}
+
+// removeUnactivatedLogin withdraws the login of an activation that failed. If
+// that fails too, the customer's password already works, so the returned text
+// goes into the audit outcome and the log for the hosting provider.
+func (a *App) removeUnactivatedLogin(username string) string {
+	err := a.Accounts.RemoveLogin(username)
+	if err == nil {
+		return ""
+	}
+	log.Printf("account activation of %q failed and its login could not be removed: %v", username, err)
+	return "; the login could not be removed and remains usable: " + err.Error()
 }
 
 func (a *App) accountInvitationPage(w http.ResponseWriter, r *http.Request) {

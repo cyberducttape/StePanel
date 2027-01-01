@@ -112,11 +112,25 @@ user_exists() {
 drop_objects() {
   local database=$1 user=$2
   if [[ $engine == postgresql ]]; then
-    sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$database' AND pid <> pg_backend_pid()" >/dev/null
-    sql "DROP DATABASE IF EXISTS \"$database\""
+    sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$database' AND pid <> pg_backend_pid()" >/dev/null || return 1
+    sql "DROP DATABASE IF EXISTS \"$database\"" || return 1
     sql "DROP ROLE IF EXISTS \"$user\""
   else
     sql "DROP DATABASE IF EXISTS \`$database\`; DROP USER IF EXISTS '$user'@'localhost'"
+  fi
+}
+
+# discard_failed_creation removes what a failed creation left. Its pending
+# record goes only after the objects did: with the server down the record is
+# what lets reconcile finish, and without it the database and its login would
+# remain with no owner.
+discard_failed_creation() {
+  local database=$1 user=$2 record=$3
+  if drop_objects "$database" "$user" >/dev/null 2>&1; then
+    remove_record "$record"
+  else
+    echo "could not remove the partly created database $database; it stays recorded as pending and is removed at the next reconcile" >&2
+    return 1
   fi
 }
 
@@ -236,16 +250,20 @@ mysql_export_definitions() {
   # definitions are exported from the loaded shadow and recreated in the
   # live database after the tables move. SHOW CREATE VIEW, which the dump
   # client uses, leaves references to the dumped schema unqualified.
-  local shadow=$1 journal=$2 live=$3 dump_client=mysqldump hex name
+  local shadow=$1 journal=$2 live=$3 dump_client=mysqldump hex name listing
   local -a views=()
   command -v mariadb-dump >/dev/null 2>&1 && dump_client=mariadb-dump
   "$dump_client" --no-defaults --protocol=socket --skip-comments --no-create-info --no-data --triggers --routines --events "$shadow" > "$journal/objects.sql"
+  # Checked here, before the swap: an empty list from a failed query would
+  # drop every view and be noticed only once the live tables had moved.
+  listing=$(sql "SELECT HEX(TABLE_NAME) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$shadow' ORDER BY TABLE_NAME") || { echo "could not list the views of $shadow; the live database was not changed" >&2; return 1; }
   while IFS= read -r hex; do
+    [[ -n $hex ]] || continue
     [[ $hex =~ ^([0-9A-F]{2}){1,256}$ ]] || { echo 'invalid view name encoding' >&2; return 1; }
     # shellcheck disable=SC2001 # ${var//pattern/&} needs bash 5.2
     printf -v name '%b' "$(sed 's/../\\x&/g' <<<"$hex")"
     views+=("$name")
-  done < <(sql "SELECT HEX(TABLE_NAME) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$shadow' ORDER BY TABLE_NAME")
+  done <<< "$listing"
   if (( ${#views[@]} > 0 )); then
     "$dump_client" --no-defaults --protocol=socket --skip-comments --no-data --skip-triggers "$shadow" "${views[@]}" > "$journal/views.sql"
   else
@@ -438,16 +456,17 @@ restore_space_left() {
 }
 
 stop_restore_load() {
-  local shadow=$1 loader=${2:-} id
+  local shadow=$1 loader=${2:-} id sessions
   if [[ $engine == postgresql ]]; then
     sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$shadow'" >/dev/null
   else
     # Lock the loader first so the client cannot reconnect, then end its sessions.
-    sql "ALTER USER '$loader'@'localhost' ACCOUNT LOCK" >/dev/null
+    sql "ALTER USER '$loader'@'localhost' ACCOUNT LOCK" >/dev/null || return 1
+    sessions=$(sql "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '$loader'") || return 1
     while read -r id; do
       [[ $id =~ ^[0-9]+$ ]] || continue
       sql "KILL CONNECTION $id" >/dev/null 2>&1 || true
-    done < <(sql "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '$loader'")
+    done <<< "$sessions"
   fi
 }
 
@@ -779,7 +798,7 @@ case "$action" in
     [[ ! -e $record ]] || { echo 'database ownership record already exists' >&2; exit 1; }
     database_exists "$database" && { echo 'database already exists' >&2; exit 1; }; user_exists "$db_user" && { echo 'database user already exists' >&2; exit 1; }
     register_database "$database" "pending-panel:$site:$db_user"
-    cleanup_panel() { local exit_status=$?; trap - EXIT; if (( exit_status != 0 )); then drop_objects "$database" "$db_user" >/dev/null 2>&1 || true; remove_record "$record"; fi; exit "$exit_status"; }
+    cleanup_panel() { local exit_status=$?; trap - EXIT; if (( exit_status != 0 )); then discard_failed_creation "$database" "$db_user" "$record" || true; fi; exit "$exit_status"; }
     trap cleanup_panel EXIT
     if [[ $engine == postgresql ]]; then
       sql_secret "CREATE ROLE \"$db_user\" LOGIN PASSWORD '$password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 20"
@@ -830,7 +849,7 @@ case "$action" in
     [[ ! -e $record ]] || exit 1; database_exists "$database" && exit 1
     dump_bytes=${4:-0}; admit_restore_copy "$database" "$dump_bytes"
     importer="spi_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-    cleanup_cpmove() { local exit_status=$?; trap - EXIT; sql "DROP USER IF EXISTS '$importer'@'localhost'" >/dev/null 2>&1 || true; if (( exit_status != 0 )); then sql "DROP DATABASE IF EXISTS \`$database\`" >/dev/null 2>&1 || true; remove_record "$record"; fi; exit "$exit_status"; }
+    cleanup_cpmove() { local exit_status=$?; trap - EXIT; if (( exit_status != 0 )); then discard_failed_creation "$database" "$importer" "$record" || true; else sql "DROP USER IF EXISTS '$importer'@'localhost'" >/dev/null 2>&1 || echo "could not remove the import login $importer" >&2; fi; exit "$exit_status"; }
     register_database "$database" "pending-cpmove:$site:$importer"; trap cleanup_cpmove EXIT
     sql "CREATE DATABASE \`$database\`"; sql_secret "CREATE USER '$importer'@'localhost' IDENTIFIED BY '$password'"; sql "GRANT ALL PRIVILEGES ON \`$database\`.* TO '$importer'@'localhost'"
     mysql_import_dump "$importer" "$database"; register_database "$database" "cpmove:$site"
@@ -842,7 +861,7 @@ case "$action" in
     dump_bytes=${5:-0}; admit_restore_copy "$database" "$dump_bytes"
     IFS= read -r password
     [[ $password =~ ^[A-Za-z0-9!@#%^*_=+.,:-]{16,128}$ ]] || exit 1; [[ ! -e $record ]] || exit 1; database_exists "$database" && exit 1; user_exists "$db_user" && exit 1
-    cleanup_wordpress() { local exit_status=$?; trap - EXIT; if (( exit_status != 0 )); then drop_objects "$database" "$db_user" >/dev/null 2>&1 || true; remove_record "$record"; fi; exit "$exit_status"; }
+    cleanup_wordpress() { local exit_status=$?; trap - EXIT; if (( exit_status != 0 )); then discard_failed_creation "$database" "$db_user" "$record" || true; fi; exit "$exit_status"; }
     register_database "$database" "pending-wordpress:$site:$db_user"; trap cleanup_wordpress EXIT
     sql "CREATE DATABASE \`$database\`"; sql_secret "CREATE USER '$db_user'@'localhost' IDENTIFIED BY '$password'"; sql "GRANT ALL PRIVILEGES ON \`$database\`.* TO '$db_user'@'localhost'"
     mysql_import_dump "$db_user" "$database"; register_database "$database" "wordpress:$site:$db_user"
