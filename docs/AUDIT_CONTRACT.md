@@ -33,6 +33,9 @@ err := intent.Failed(detail)      // "<action>.failed"
   `defer intent.Finish(&outcome, failure)` and set `outcome` at the point
   where the change takes effect (for example, right after a release is
   activated), so a later error cannot mislabel a live change as failed.
+  `outcome` must start empty: any other value records a failed operation as
+  completed. A handler may record a more specific outcome first with
+  `Failed` or `Completed`; the deferred `Finish` then does nothing.
 - **Outcome persistence failures are returned.** The operation ID, initiating
   actor, action, target, and start time remain in the `security_audit_operations`
   table with `state=pending`. Do not retry the host mutation because its audit

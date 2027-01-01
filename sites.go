@@ -1102,7 +1102,9 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		refuseWithoutSecurityAudit(w)
 		return
 	}
-	outcome := "route batch was not published"
+	// Empty until the helper confirms activation, so every earlier return is
+	// recorded as a failure.
+	var outcome string
 	defer intent.Finish(&outcome, "route batch was not published")
 	for _, name := range names {
 		if _, err := a.preserveVhostForRecovery(name, beforeFiles[name]); err != nil {
