@@ -34,7 +34,7 @@ sed -n '/^caddy_loaded_config_has_hosts() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_probe_summary() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
-sed -n '/^verify_caddy_batch_routes() {/,/^}/p' \
+sed -n '/^caddy_certificate_pending() {/,/^}/p; /^caddy_certificate_wait=/p; /^verify_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_batch_routes_absent() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
@@ -107,6 +107,16 @@ if [[ ${FAIL_ROUTE:-} == "$domain" ]]; then
   echo 'simulated route probe failure' >&2
   exit 22
 fi
+# NO_CERTIFICATE names a route that redirects but has no certificate yet, until
+# its probe has run CERTIFICATE_AFTER times.
+if [[ ${NO_CERTIFICATE:-} == "$domain" ]]; then
+  echo probe >> "$CERTIFICATE_PROBES"
+  if (( $(wc -l < "$CERTIFICATE_PROBES") <= ${CERTIFICATE_AFTER:-1000000} )); then
+    printf 'HTTP/1.1 308 Permanent Redirect\r\nLocation: %s\r\nServer: %s\r\n\r\n' "${REDIRECT_TO:-https://$domain/}" "${REDIRECT_SERVER:-Caddy}"
+    echo "curl: (35) ${TLS_ERROR:-error:0A000438:SSL routines::tlsv1 alert internal error}"
+    exit 35
+  fi
+fi
 if [[ ${CADDY_ABSENT:-0} == 1 ]]; then
   printf 'HTTP/1.1 404 Not Found\r\n\r\n\nSTEPANEL_STATUS=404'
   exit 0
@@ -126,6 +136,26 @@ if PATH="$work/bin:$PATH" FAIL_ROUTE=route-3.example verify_caddy_batch_routes "
   exit 1
 fi
 printf 'ok: failed Caddy route probes remain visible to batch rollback\n'
+# A route that lacks only its certificate is kept: Caddy can obtain one only
+# while the route exists. Anything else about the same probe still fails.
+verify_pending() {
+  : > "$work/certificate-probes"
+  ( export "${@?}" NO_CERTIFICATE=route-3.example CERTIFICATE_PROBES="$work/certificate-probes" PATH="$work/bin:$PATH"
+    # shellcheck disable=SC2034 # read by verify_caddy_batch_routes
+    caddy_certificate_wait=${CERTIFICATE_WAIT:-2}
+    verify_caddy_batch_routes "$work" "${batch_domains[@]:0:6}" ) 2>"$work/pending.err"
+}
+# The full window: this case ends as soon as the certificate appears.
+verify_pending CERTIFICATE_AFTER=2 CERTIFICATE_WAIT=15 || fail 'a certificate issued shortly after the reload failed the batch'
+[[ ! -s $work/pending.err && $(wc -l < "$work/certificate-probes") == 3 ]] || fail 'an issued certificate was still reported as pending'
+verify_pending CERTIFICATE_AFTER=1000 || fail 'a route waiting for its certificate was rejected'
+grep -Fq '1 certificate(s) are not issued yet: route-3.example.' "$work/pending.err" || fail 'the pending certificate was not reported'
+for other in REDIRECT_TO=https://other.example/ REDIRECT_SERVER=nginx 'TLS_ERROR=Recv failure: Connection reset by peer'; do
+  if verify_pending "$other"; then fail "a probe with $other was taken for a pending certificate"; fi
+  [[ $(wc -l < "$work/certificate-probes") == 1 ]] || fail "a probe with $other was retried"
+done
+if verify_pending FAIL_ROUTE=route-5.example; then fail 'a pending certificate hid another failed route'; fi
+printf 'ok: routes waiting only for a certificate are retried, then kept and named\n'
 if PATH="$work/bin:$PATH" NOT_LOADED=route-7.example verify_caddy_batch_routes "$work" "${batch_domains[@]}" 2>"$work/not-loaded.err"; then
   fail 'Caddy route verification accepted a route missing from the loaded configuration'
 fi

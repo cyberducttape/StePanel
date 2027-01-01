@@ -73,6 +73,7 @@ shell-contract-check:
 	bash scripts/test-install-apache-selinux-labels.sh
 	bash scripts/test-apache-reload-liveness.sh
 	bash scripts/test-helper-failed-listings.sh
+	bash scripts/test-helper-rollback-labels.sh
 	bash scripts/test-caddy-view-namespace-policy.sh
 	bash scripts/test-caddy-stopped-migration-and-cleanup.sh
 	bash scripts/test-caddy-mount-lifecycle-failures.sh

@@ -428,8 +428,10 @@ if [[ $action == access ]]; then
   fi
   chown root:root "$staged"
   chmod 0644 "$staged"
-  key_backup=$(mktemp)
-  config_backup=$(mktemp)
+  # Back up next to each file: one moved in from /tmp keeps its temporary
+  # SELinux label, and sshd refuses to start when it cannot read its config.
+  key_backup=$(mktemp "${authorized_keys%/*}/.stepanel-backup.XXXXXX")
+  config_backup=$(mktemp "${ssh_config%/*}/.stepanel-backup.XXXXXX")
   key_existed=0; config_existed=0
   old_shell=$(getent passwd "$site_user" | cut -d: -f7)
   old_shadow=$(getent shadow "$site_user" | cut -d: -f2)
@@ -518,7 +520,7 @@ if [[ $action == ftp ]]; then
   chmod 0600 "$ftp_userlist"; chown root:root "$ftp_userlist"
   ftp_ssh_config="/etc/ssh/sshd_config.d/stepanel-ftp-$site_user.conf"
   install -d -m 0755 -o root -g root /etc/ssh/sshd_config.d
-  list_backup=$(mktemp); config_backup=$(mktemp); list_staged=; ssh_staged=
+  list_backup=$(mktemp /etc/vsftpd/.stepanel-backup.XXXXXX); config_backup=$(mktemp /etc/ssh/sshd_config.d/.stepanel-backup.XXXXXX); list_staged=; ssh_staged=
   cp -p "$ftp_userlist" "$list_backup"
   config_existed=0
   if [[ -f $ftp_ssh_config ]]; then cp -p "$ftp_ssh_config" "$config_backup"; config_existed=1; fi
@@ -879,7 +881,8 @@ write_pool() {
   local target=$1 listen=$2 staged backup existed=0 opcache_flag=no display_errors_flag=no
   (( opcache_enabled == 1 )) && opcache_flag=yes
   (( display_errors == 1 )) && display_errors_flag=yes
-  backup=$(mktemp)
+  # Next to the pool, so that a restored one keeps a label PHP-FPM can read.
+  backup=$(mktemp "$target.backup.XXXXXX")
   if [[ -e $target ]]; then cp -p "$target" "$backup"; existed=1; fi
   pool_targets+=("$target")
   pool_backups+=("$backup")

@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **PHP malware guard that never ran.** Its service was not allowed to read
+  customer directories, so with a site present it failed and restarted every few
+  seconds. It now has the one capability it needs, watches while its first scan
+  is still running, and refuses to follow a directory swapped for a link.
+- **Rollbacks on SELinux hosts.** Undoing a failed Caddy proxy, PHP pool, SSH
+  access, application unit or OpenLiteSpeed change restored the old file with a
+  temporary-file label that the service may not read. Backups are now kept next
+  to the file they protect.
 - **Interrupted route batches whose files cannot be read.** Recovery took a
   failed scan of the route directory as proof that no route was missing from its
   journal, and could then remove part of a batch. It now stops, leaves routes and
@@ -20,6 +28,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   when a database or audit file had its original content but not its original
   owner, group, mode or ACL, so StePanel might not be able to write to it. These
   are now restored and verified.
+- **Panel reported as not ready after a bad worker request.** Deleting a worker
+  under a name no worker can have was stored and retried forever, which kept the
+  whole panel unready. Such requests are refused, and records already stored are
+  dropped. Worker deletions are now audited.
 - **Container publication.** The release workflow had no registry login and no
   arm64 build support, so releases would have stopped before publication. The
   release preflight now builds and runs both architectures without publishing.
@@ -43,6 +55,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the next reconcile. Deleting a worker that would not stop, or a site whose
   user had an open session, no longer reports success while it is still there. A
   failed account activation whose login could not be withdrawn is now logged and audited.
+- **Sites with several domains rolled back while waiting for certificates.** On
+  Caddy, adding two or more domains at once failed unless every certificate
+  already existed the moment Caddy reloaded, which public certificates never do
+  and busy hosts may not. Such routes are now kept and the pending certificates
+  are named; any other failure still rolls the group back.
 - **HTTP redirects on Caddy hosts with more than 100 hostnames.** Caddy's
   automatic HTTP-to-HTTPS redirect looked names up by binary search in an
   unsorted list, so beyond 100 hostnames most plain-HTTP requests reached any

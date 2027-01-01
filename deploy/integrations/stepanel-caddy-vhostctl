@@ -105,56 +105,97 @@ caddy_probe_summary() {
   fi
 }
 
+# caddy_certificate_pending DOMAIN PROBE recognizes the one probe failure that
+# says nothing against the route: Caddy redirected the name to its own HTTPS
+# address and then refused the handshake with the alert it sends while it has
+# no certificate for that name. Caddy obtains certificates in the background
+# after a reload; with a public authority that takes seconds, or waits until
+# the domain's DNS points at this host.
+caddy_certificate_pending() {
+  local domain=$1 probe
+  probe=$(tr -d '\r' < "$2") || return 1
+  [[ $(grep -c '^HTTP/' <<< "$probe") == 1 ]] &&
+    grep -Eq '^HTTP/1\.1 308( |$)' <<< "$probe" &&
+    grep -Fixq "location: https://$domain/" <<< "$probe" &&
+    grep -Fixq 'server: caddy' <<< "$probe" &&
+    grep -Eiq '^curl: \(35\) .*alert internal error' <<< "$probe"
+}
+
 # Verify a bounded batch in waves. A serial loop can spend 5 seconds per
 # domain and outlive the broker's helper deadline, which would SIGKILL this
 # process before its rollback can restore the prior live configuration.
+#
+# Routes whose certificate is still pending are probed again for up to
+# caddy_certificate_wait seconds. After that they are accepted and named:
+# the loaded configuration has the route, and removing it would stop Caddy
+# from ever obtaining the certificate. Every other failure rejects the batch.
+caddy_certificate_wait=15
 verify_caddy_batch_routes() {
   local output_dir=$1
   shift
-  local -a domains=("$@") pids=()
-  local start end index domain response status route_domain failed
+  local -a domains=("$@") pids=() pending=()
+  local start end index domain response status route_domain failed probe_status
+  local certificate_deadline=$((SECONDS + caddy_certificate_wait))
   # Keep pressure on one site's application modest while avoiding a serial
   # timeout per alias. A 32-domain batch has at most eight 5-second waves.
   local parallelism=4
 
   caddy_loaded_config_has_hosts "$output_dir" "${domains[@]}" || return 1
-  for (( start=0; start<${#domains[@]}; start+=parallelism )); do
-    if [[ ${route_batch_phase_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
-       ! route_batch_budget_phase_has_time 5; then
-      echo 'Caddy route verification stopped before a new wave because its bounded phase deadline is near' >&2
-      return 1
-    fi
-    end=$((start + parallelism))
-    (( end > ${#domains[@]} )) && end=${#domains[@]}
-    pids=()
-    for (( index=start; index<end; index++ )); do
-      domain=${domains[index]}
-      curl --noproxy '*' --silent --show-error --insecure --location --connect-timeout 1 --max-time 5 \
-        --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output "$output_dir/$index.body" \
-        --write-out $'\nSTEPANEL_URL=%{url_effective}\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/$index" 2>&1 &
-      pids+=("$!")
-    done
-
-    failed=0
-    for (( index=start; index<end; index++ )); do
-      if ! wait "${pids[index-start]}"; then
+  while :; do
+    pending=()
+    for (( start=0; start<${#domains[@]}; start+=parallelism )); do
+      if [[ ${route_batch_phase_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
+         ! route_batch_budget_phase_has_time 5; then
+        echo 'Caddy route verification stopped before a new wave because its bounded phase deadline is near' >&2
+        return 1
+      fi
+      end=$((start + parallelism))
+      (( end > ${#domains[@]} )) && end=${#domains[@]}
+      pids=()
+      for (( index=start; index<end; index++ )); do
         domain=${domains[index]}
-        echo "Caddy did not return a response for affected route $domain" >&2
-        caddy_probe_summary "$output_dir/$index"
-        failed=1
-        continue
-      fi
-      domain=${domains[index]}
-      response=$(cat -- "$output_dir/$index") || return 1
-      status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
-      route_domain=$(caddy_response_route_domain "$response") || route_domain=''
-      if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
-        echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
-        caddy_probe_summary "$output_dir/$index"
-        failed=1
-      fi
+        curl --noproxy '*' --silent --show-error --insecure --location --connect-timeout 1 --max-time 5 \
+          --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output "$output_dir/$index.body" \
+          --write-out $'\nSTEPANEL_URL=%{url_effective}\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/$index" 2>&1 &
+        pids+=("$!")
+      done
+
+      failed=0
+      for (( index=start; index<end; index++ )); do
+        probe_status=0
+        wait "${pids[index-start]}" || probe_status=$?
+        domain=${domains[index]}
+        if (( probe_status == 35 )) && caddy_certificate_pending "$domain" "$output_dir/$index"; then
+          pending+=("$domain")
+          continue
+        fi
+        if (( probe_status != 0 )); then
+          echo "Caddy did not return a response for affected route $domain" >&2
+          caddy_probe_summary "$output_dir/$index"
+          failed=1
+          continue
+        fi
+        response=$(cat -- "$output_dir/$index") || return 1
+        status=$(awk -F= '/^STEPANEL_STATUS=/ { value=$2 } END { print value }' <<< "$response")
+        route_domain=$(caddy_response_route_domain "$response") || route_domain=''
+        if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
+          echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
+          caddy_probe_summary "$output_dir/$index"
+          failed=1
+        fi
+      done
+      (( failed == 0 )) || return 1
     done
-    (( failed == 0 )) || return 1
+    (( ${#pending[@]} > 0 )) || return 0
+    # Probe again only while a full pass still fits the activation window.
+    if (( SECONDS >= certificate_deadline )) ||
+       { [[ ${route_batch_phase_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
+         ! route_batch_budget_phase_has_time $(( 10 + 5 * ((${#pending[@]} + parallelism - 1) / parallelism) )); }; then
+      echo "Caddy routes are active, but ${#pending[@]} certificate(s) are not issued yet: ${pending[*]}. Caddy keeps trying; check that each domain's DNS points at this server and that ports 80 and 443 are reachable." >&2
+      return 0
+    fi
+    domains=("${pending[@]}")
+    sleep 0.5
   done
 }
 
