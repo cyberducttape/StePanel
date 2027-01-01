@@ -149,7 +149,7 @@ apache_batch_routes_live() {
 }
 
 apache_recover_pending_batch() {
-  local journal_status state domain transaction
+  local journal_status owned_status state domain transaction
   local -a domains=() absent_probe_args=()
   if route_batch_journal_read "$route_batch_journal_dir" apache; then
     transaction=$route_batch_journal_transaction
@@ -160,7 +160,13 @@ apache_recover_pending_batch() {
     echo 'Apache route batch journal is invalid; inspect it before starting Apache' >&2
     return 1
   fi
-  if route_batch_journal_routes_owned "$route_batch_journal_dir" apache "$config_root" .conf; then
+  owned_status=0
+  route_batch_journal_routes_owned "$route_batch_journal_dir" apache "$config_root" .conf || owned_status=$?
+  if (( owned_status > 1 )); then
+    echo 'could not inspect the interrupted Apache route batch; journal and route files retained' >&2
+    return 1
+  fi
+  if (( owned_status == 0 )); then
     # Preserve a complete transaction that may have been acknowledged by
     # Apache before durable lifecycle persistence failed. During systemd
     # startup, validation establishes that the full group is coherent before

@@ -406,3 +406,104 @@ for server in apache caddy; do
   done
 done
 printf 'ok: legacy version 1 and 2 journals still recover and stop for review when a marked route is unlisted (apache, caddy)\n'
+
+# --- A failed inspection is never read as "nothing unlisted". ---
+# write_journal VERSION: a two-member record, in the format of that release.
+write_journal() {
+  if [[ $1 == 3 ]]; then
+    route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 1 1 one.example.test two.example.test
+    return
+  fi
+  mkdir -m 0700 "$dir"
+  {
+    printf 'version=%s\nwebserver=%s\ntransaction=%s\nsite=demo\n' "$1" "$server" "$transaction"
+    [[ $1 == 1 ]] || printf 'view_existed=1\nview_mounted=1\n'
+    printf 'domain=one.example.test\ndomain=two.example.test\n'
+  } > "$dir/$server.pending"
+  chmod 0600 "$dir/$server.pending"
+}
+inject_scan_failure() {
+  case $1 in
+    'scan fails at once') find() { return 1; } ;;
+    'scan fails after partial output') find() { command find "$1" -name '*one_example*' -print0; return 1; } ;;
+    'scan dies without a status') find() { exit 0; } ;;
+    'unlisted candidate is unreadable')
+      # The scan reads every candidate in one call; single-member checks pass.
+      grep() { if (( $# > 4 )); then command grep "$@"; return 2; fi; command grep "$@"; } ;;
+  esac
+}
+for server in apache caddy; do
+  if [[ $server == apache ]]; then extension=.conf; else extension=.caddy; fi
+  for version in 1 2 3; do
+    for failure in 'scan fails at once' 'scan fails after partial output' 'scan dies without a status' 'unlisted candidate is unreadable'; do
+      fresh_journal_dir
+      write_journal "$version"
+      roots="$work/routes-scan-$journal_case"
+      mkdir -m 0755 "$roots"
+      for name in one two; do write_owned_route "$roots/site-demo-${name}_example_test$extension" "$name.example.test"; done
+      status=0
+      (inject_scan_failure "$failure"; route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id") 2>/dev/null || status=$?
+      [[ $status == 1 && $(command find "$roots" -type f | wc -l) == 2 && -f $dir/$server.pending ]] || {
+        echo "FAIL: $server version $version cleanup acted although the $failure (status $status)" >&2; exit 1; }
+      status=0
+      (inject_scan_failure "$failure"; route_batch_journal_routes_owned "$dir" "$server" "$roots" "$extension" "$owner_id") 2>/dev/null || status=$?
+      [[ $status == 2 ]] || { echo "FAIL: $server version $version reported a set as inspected although the $failure (status $status)" >&2; exit 1; }
+    done
+    # Healthy scans with other sites' files, and with no candidate at all.
+    printf 'other.example.test {\n}\n' > "$roots/site-demo-other_example_test$extension"
+    route_batch_journal_routes_owned "$dir" "$server" "$roots" "$extension" "$owner_id" || { echo "FAIL: $server version $version refused a healthy complete set" >&2; exit 1; }
+    route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id"
+    [[ $(command find "$roots" -type f | wc -l) == 1 ]] || { echo "FAIL: $server version $version cleanup removed the wrong files" >&2; exit 1; }
+    route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id" || { echo "FAIL: $server version $version refused a scan without a match" >&2; exit 1; }
+    rm -f -- "${roots:?}"/*
+    route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id" || { echo "FAIL: $server version $version refused an empty route directory" >&2; exit 1; }
+  done
+done
+printf 'ok: a failed or partial route scan removes nothing and is not an incomplete set (versions 1-3; apache, caddy)\n'
+
+# --- The same failure, once, at each helper's startup recovery. The retained
+# batch is complete and may be live: nothing may be removed, reloaded or cleared. ---
+for server in apache caddy; do
+  if [[ $server == apache ]]; then
+    extension=.conf helper=stepanel-vhostctl function=apache_recover_pending_batch
+  else
+    extension=.caddy helper=stepanel-caddy-vhostctl function=caddy_recover_pending_batch
+  fi
+  recovery=$(sed -n "/^$function() {/,/^}/p" "$root/deploy/integrations/$helper")
+  [[ -n $recovery ]] || { echo "FAIL: could not extract $function" >&2; exit 1; }
+  for version in 1 2 3; do
+    fresh_journal_dir
+    write_journal "$version"
+    roots="$work/routes-startup-$journal_case"
+    mkdir -m 0755 "$roots"
+    for name in one two; do write_owned_route "$roots/site-demo-${name}_example_test$extension" "$name.example.test"; done
+    actions="$work/actions-$journal_case"
+    : > "$actions"
+    status=0
+    (
+      eval "$recovery"
+      # shellcheck disable=SC2034 # read by the extracted function
+      route_batch_journal_dir=$dir config_root=$roots service=caddy
+      # Journals are root-owned in production; use the test's owner.
+      # The name must differ from the library's own local owner_id.
+      journal_owner=$owner_id
+      eval "original_$(declare -f route_batch_journal_read)"
+      route_batch_journal_read() { original_route_batch_journal_read "$1" "$2" "$journal_owner"; }
+      for action in apache_test apache_lifecycle_snapshot apache_lifecycle_reload apache_lifecycle_recover caddy systemctl validate_and_activate_caddy caddy_cleanup_interrupted_batch_view route_batch_journal_clear; do
+        eval "$action() { echo $action >> '$actions'; }"
+      done
+      find() {
+        if [[ ! -e $actions.failed ]]; then : > "$actions.failed"; return 1; fi
+        command find "$@"
+      }
+      root=$roots
+      "$function"
+    ) 2>"$work/startup.err" || status=$?
+    [[ $status == 1 && ! -s $actions && -e $actions.failed && $(command find "$roots" -type f | wc -l) == 2 && -f $dir/$server.pending ]] || {
+      echo "FAIL: $server version $version startup recovery acted after a failed inspection (status $status; $(tr '\n' ' ' < "$actions"))" >&2
+      exit 1
+    }
+    grep -Fq 'could not inspect the interrupted' "$work/startup.err" || { echo "FAIL: $server startup recovery did not report the failed inspection" >&2; exit 1; }
+  done
+done
+printf 'ok: startup recovery keeps a complete batch when its inspection fails once (versions 1-3; apache, caddy)\n'

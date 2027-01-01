@@ -247,7 +247,7 @@ if ! grep -Fq "go${toolchain}:amd64)" scripts/go-toolchain.sh ||
   echo "Go bootstrap does not follow go.mod toolchain $toolchain with verified Linux amd64/arm64 checksums" >&2
   exit 1
 fi
-if ! grep -Eq "^FROM golang:$toolchain-" Dockerfile; then
+if ! grep -Eq "^FROM (--platform=[^ ]+ )?golang:$toolchain-" Dockerfile; then
   echo "Dockerfile build image does not use Go $toolchain from go.mod" >&2
   exit 1
 fi

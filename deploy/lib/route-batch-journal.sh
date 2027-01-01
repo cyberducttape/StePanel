@@ -92,18 +92,46 @@ route_batch_journal_read() {
 # durable intent independent of the journal. Refuse recovery when any file in
 # the route root carries this transaction's marker but is not a journal member:
 # the journal has lost a member and acting on it would strand that route.
+#
+# An unreadable directory or file is not evidence that nothing is unlisted, so
+# a failed or partial inspection also refuses. Each producer appends its exit
+# status as a final NUL-terminated record: process substitution hides it, and
+# a producer that died early leaves no status at all.
 route_batch_journal_membership_complete() {
-  local route_root=$1 extension=$2 marker path domain
+  local route_root=$1 extension=$2 marker path domain status
+  local -a candidates=() marked=()
   local -A listed=()
   marker="# StePanel Batch Transaction: $route_batch_journal_transaction"
   for domain in "${route_batch_journal_domains[@]}"; do
     listed["$route_root/site-${route_batch_journal_site}-${domain//./_}$extension"]=1
   done
-  while IFS= read -r -d '' path; do
+  mapfile -d '' -t candidates < <(
+    status=0
+    find "$route_root" -maxdepth 1 -type f -name "site-${route_batch_journal_site}-*$extension" -print0 || status=$?
+    printf 'status=%s\0' "$status"
+  )
+  if (( ${#candidates[@]} == 0 )) || [[ ${candidates[-1]} != status=0 ]]; then
+    echo "could not list the route files in $route_root; stopping before any recovery action" >&2
+    return 1
+  fi
+  unset 'candidates[-1]'
+  (( ${#candidates[@]} > 0 )) || return 0
+  # grep exits 1 when no file matches and above 1 when any file is unreadable.
+  mapfile -d '' -t marked < <(
+    status=0
+    grep -lZFx -- "$marker" "${candidates[@]}" || status=$?
+    printf 'status=%s\0' "$status"
+  )
+  if (( ${#marked[@]} == 0 )) || [[ ${marked[-1]} != status=[01] ]]; then
+    echo "could not read every route file in $route_root; stopping before any recovery action" >&2
+    return 1
+  fi
+  unset 'marked[-1]'
+  for path in "${marked[@]}"; do
     [[ -n ${listed[$path]+x} ]] && continue
     echo "route batch journal does not list $path, which carries transaction $route_batch_journal_transaction; stopping for review before any recovery action" >&2
     return 1
-  done < <(find "$route_root" -maxdepth 1 -type f -name "site-${route_batch_journal_site}-*$extension" -exec grep -lZFx -- "$marker" {} + 2>/dev/null)
+  done
 }
 
 # This gate must run before every helper action, including migration, deletion,
@@ -315,17 +343,24 @@ route_batch_journal_remove_routes() {
 # before service startup and then resolved by normal live-route reconciliation;
 # deleting it before systemd starts would lose an activation that may already
 # have succeeded before the host or broker stopped.
+#
+# Returns 1 when the inspected set is not complete and 2 when it could not be
+# inspected. Callers must stop on 2: treating it as an incomplete set would
+# remove a batch that may be complete and live.
 route_batch_journal_routes_owned() {
   local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0}
-  local transaction site domain path marker
-  route_batch_journal_read "$directory" "$server" "$owner_id" || return 1
-  route_batch_journal_membership_complete "$route_root" "$extension" || return 1
+  local transaction site domain path marker status
+  route_batch_journal_read "$directory" "$server" "$owner_id" || return 2
+  route_batch_journal_membership_complete "$route_root" "$extension" || return 2
   transaction=$route_batch_journal_transaction
   site=$route_batch_journal_site
   marker="# StePanel Batch Transaction: $transaction"
   for domain in "${route_batch_journal_domains[@]}"; do
     path="$route_root/site-${site}-${domain//./_}$extension"
     [[ -f $path && ! -L $path ]] || return 1
-    grep -Fxq -- "$marker" "$path" || return 1
+    status=0
+    grep -Fxq -- "$marker" "$path" || status=$?
+    (( status <= 1 )) || { echo "could not read route batch member $path" >&2; return 2; }
+    (( status == 0 )) || return 1
   done
 }

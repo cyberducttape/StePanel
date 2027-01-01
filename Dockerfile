@@ -1,10 +1,13 @@
-FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
+# Compile on the build host and cross-compile to the target: an emulated Go
+# build is many times slower.
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/cyberducttape/StePanel.Commit=docker -X github.com/cyberducttape/StePanel.BuildDate=container" -o /out/stepanel ./cmd/stepanel
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/stepanelctl ./cmd/stepanelctl
+ARG TARGETOS TARGETARCH COMMIT=docker BUILD_DATE=container
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/cyberducttape/StePanel.Commit=$COMMIT -X github.com/cyberducttape/StePanel.BuildDate=$BUILD_DATE" -o /out/stepanel ./cmd/stepanel
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/stepanelctl ./cmd/stepanelctl
 
 FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
 

@@ -8,6 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Interrupted route batches whose files cannot be read.** Recovery took a
+  failed scan of the route directory as proof that no route was missing from its
+  journal, and could then remove part of a batch. It now stops, leaves routes and
+  journal in place, and reports the failure.
+- **Upgrade rollback after a storage failure.** A retry could act on a rollback
+  progress record that had never been made durable, and restoring the database
+  after another crash could then go wrong. Every attempt now makes the record
+  durable first, and clears it durably.
+- **Upgrade rollback of file ownership and modes.** A rollback reported success
+  when a database or audit file had its original content but not its original
+  owner, group, mode or ACL, so StePanel might not be able to write to it. These
+  are now restored and verified.
+- **Container publication.** The release workflow had no registry login and no
+  arm64 build support, so releases would have stopped before publication. The
+  release preflight now builds and runs both architectures without publishing.
 - **HTTP redirects on Caddy hosts with more than 100 hostnames.** Caddy's
   automatic HTTP-to-HTTPS redirect looked names up by binary search in an
   unsorted list, so beyond 100 hostnames most plain-HTTP requests reached any

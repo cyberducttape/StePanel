@@ -75,6 +75,23 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: 'dist/*'
+      # Before the draft exists, so a container setup failure leaves no draft.
+      - name: Set up QEMU for the arm64 image
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+          image: docker.io/tonistiigi/binfmt:qemu-v10.0.4@sha256:8f58e6214f4cc9dc83ce8f5acad1ece508eb6b20e696a8c1e9f274481982c541
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to the container registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record the source commit date
+        id: source
+        run: echo "date=$(git show -s --format=%cI "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - name: Upload verified artifacts to a draft release
         id: draft
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
@@ -95,6 +112,7 @@ jobs:
           RELEASE_ID: ${{ steps.draft.outputs.id }}
         run: bash scripts/verify-draft-release-assets.sh dist/ "$RELEASE_TAG" "$RELEASE_ID"
       - name: Build and publish the versioned multi-architecture container
+        id: container
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -102,7 +120,29 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: mode=max
           sbom: true
+          build-args: |
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.source.outputs.date }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
           tags: ghcr.io/cyberducttape/stepanel:${{ github.ref_name }}
+      - name: Verify the published container by digest
+        env:
+          IMAGE: ghcr.io/cyberducttape/stepanel@${{ steps.container.outputs.digest }}
+          IMAGE_VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          . deploy/lab/test-credentials.sh
+          lab_ensure_admin_test_credentials
+          bash scripts/verify-container-image.sh "$IMAGE" "$IMAGE_VERSION" "$GITHUB_SHA"
+          echo "Container: \`$IMAGE\` (source \`$GITHUB_SHA\`)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the published container
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cyberducttape/stepanel
+          subject-digest: ${{ steps.container.outputs.digest }}
       - name: Promote the verified draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
