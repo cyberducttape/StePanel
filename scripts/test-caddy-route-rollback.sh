@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+caddy_helper="$root/deploy/integrations/stepanel-caddy-vhostctl"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # rollback_caddy_batch now consults the same durable journal used by the
@@ -587,3 +588,59 @@ caddy_recover_pending_batch || fail 'invalid complete Caddy batch prevented rest
 pass 'invalid complete Caddy batch and its unused new view are rolled back before service startup'
 
 echo 'PASS: Caddy route rollback preserves live views until the previous route is validated and reloaded'
+
+# --- verify-batch dispatch: run the real action block, stubbing only the live
+# probe and grouped recovery, so journal-status handling is exercised end to end.
+verify_block=$(awk '/^if \[\[ \$action == verify-batch \]\]; then$/{on=1} on{print} on&&/^fi$/{exit}' "$caddy_helper")
+[[ $verify_block == *'journal_read_status=$?'* ]] || fail 'could not extract the Caddy verify-batch dispatch block'
+run_verify_batch() {
+  # $1 journal directory, $2 live probe result (0/1); domains on stdin.
+  (
+    set +e
+    route_batch_journal_dir=$1
+    live_result=$2
+    live_calls="$work/verify-live-calls"
+    recover_calls="$work/verify-recover-calls"
+    : > "$live_calls"
+    : > "$recover_calls"
+    caddy_batch_routes_live() { printf '%s\n' "$*" >> "$live_calls"; return "$live_result"; }
+    caddy_recover_pending_batch() { echo recover >> "$recover_calls"; return 0; }
+    action=verify-batch
+    set -- verify-batch demo
+    eval "$verify_block"
+  )
+}
+verify_domains_input=$'one.example.test\ntwo.example.test'
+vtxn=0123456789abcdef0123456789abcdef
+expect_verify() {
+  local label=$1 want_status=$2 want_live=$3 want_recover=$4 want_message=${5:-} status=0
+  run_verify_batch "$vdir" "$vlive" <<< "$verify_domains_input" >"$work/verify.out" 2>"$work/verify.err" || status=$?
+  [[ $status == "$want_status" ]] || fail "verify-batch $label: exit $status, want $want_status ($(cat "$work/verify.err"))"
+  [[ $(wc -l < "$work/verify-live-calls") == "$want_live" ]] || fail "verify-batch $label: $(wc -l < "$work/verify-live-calls") live checks, want $want_live"
+  [[ $(wc -l < "$work/verify-recover-calls") == "$want_recover" ]] || fail "verify-batch $label: recovery ran $(wc -l < "$work/verify-recover-calls") times, want $want_recover"
+  [[ -z $want_message ]] || grep -Fq -- "$want_message" "$work/verify.err" || fail "verify-batch $label: missing message '$want_message'"
+}
+# Absent directory and empty directory: normal absence -> exactly one live check.
+vdir="$work/verify-absent"; vlive=0
+expect_verify 'absent journal directory' 0 1 0
+vdir="$work/verify-empty"; mkdir -m 0700 "$vdir"; vlive=0
+expect_verify 'empty journal directory' 0 1 0
+vlive=1
+expect_verify 'absent journal with a failed live probe' 1 1 0
+# Malformed journal: refused before any live check.
+vdir="$work/verify-malformed"; mkdir -m 0700 "$vdir"; vlive=0
+printf 'not a journal\n' > "$vdir/caddy.pending"; chmod 0600 "$vdir/caddy.pending"
+expect_verify 'malformed journal' 1 0 0 'journal is invalid'
+# A different pending group: refused.
+vdir="$work/verify-other"; vlive=0
+route_batch_journal_begin "$vdir" caddy "$vtxn" other "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
+expect_verify 'different pending group' 1 0 0 'a different Caddy route batch is pending'
+# The matching group: a live group clears the journal; otherwise it is recovered.
+vdir="$work/verify-match"; vlive=0
+route_batch_journal_begin "$vdir" caddy "$vtxn" demo "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
+expect_verify 'matching live group' 0 1 0
+[[ ! -e $vdir/caddy.pending ]] || fail 'verify-batch left the journal of a verified live group'
+vdir="$work/verify-match-down"; vlive=1
+route_batch_journal_begin "$vdir" caddy "$vtxn" demo "$(id -u)" "$(id -g)" 0 0 one.example.test two.example.test
+expect_verify 'matching group that is not live' 1 1 1 'rolled back'
+printf 'ok: Caddy verify-batch dispatch probes a live group once when no journal exists and keeps refusing damaged or foreign journals\n'
