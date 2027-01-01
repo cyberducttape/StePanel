@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **PHP malware guard that never ran.** Its service was not allowed to read
+  customer directories, so with a site present it failed and restarted every few
+  seconds. It now has the one capability it needs, watches while its first scan
+  is still running, and refuses to follow a directory swapped for a link.
+- **Rollbacks on SELinux hosts.** Undoing a failed Caddy proxy, PHP pool, SSH
+  access, application unit or OpenLiteSpeed change restored the old file with a
+  temporary-file label that the service may not read. Backups are now kept next
+  to the file they protect.
 - **Interrupted route batches whose files cannot be read.** Recovery took a
   failed scan of the route directory as proof that no route was missing from its
   journal, and could then remove part of a batch. It now stops, leaves routes and
