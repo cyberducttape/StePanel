@@ -1257,6 +1257,15 @@ unit_running() {
   state=$(systemctl show "$1" --property=ActiveState --value 2>/dev/null || true)
   [[ $state == active || $state == activating || $state == reloading ]]
 }
+# stop_unit UNIT stops a unit and proves it: removing the file of a unit that
+# still runs would leave its process with nothing on disk to manage it by. A
+# unit systemd does not know is already stopped.
+stop_unit() {
+  local state output
+  output=$(systemctl stop "$1" 2>&1) && return 0
+  state=$(systemctl show "$1" --property=ActiveState --value) || return 1
+  [[ $state == inactive || $state == failed ]] || { printf 'could not stop %s (%s): %s\n' "$1" "$state" "$output" >&2; return 1; }
+}
 if [[ $action == suspend ]]; then
   (( $# == 2 )) || { echo 'usage: stepanel-appctl suspend SITE SITE_USER' >&2; exit 64; }
   [[ ! -L $suspension_root && ! -L $suspension_units ]] || { echo 'suspension state must not be a symlink' >&2; exit 1; }
@@ -2141,7 +2150,7 @@ EOF
     if [[ -e /etc/systemd/system/$unit ]] && ! unit_owned "/etc/systemd/system/$unit" "StePanel worker $site/$name"; then
       echo "$unit belongs to another site" >&2; exit 1
     fi
-    systemctl stop "$unit" 2>/dev/null || true
+    stop_unit "$unit" || { echo "worker $name was not deleted" >&2; exit 1; }
     systemd_lock
     systemctl --no-reload disable "$unit" 2>/dev/null || true
     rm -f "/etc/systemd/system/$unit"

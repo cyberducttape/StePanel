@@ -32,6 +32,21 @@ dedicated_php_units() {
   done
   return 0
 }
+# delete_site_user removes the site's own account. Its processes (an open SSH
+# session, a leftover job) would keep running after the site is gone and make
+# userdel refuse, so they are ended first. What counts is that the account is
+# gone: userdel can also fail after removing it.
+delete_site_user() {
+  local _
+  for _ in 1 2 3 4 5; do
+    pkill -KILL -u "$site_user" 2>/dev/null || true # best-effort: nothing may be running
+    userdel "$site_user" 2>/dev/null || true # the account database is checked below
+    getent passwd "$site_user" >/dev/null || return 0
+    sleep 1
+  done
+  echo "could not delete Unix user $site_user; retry the site deletion" >&2
+  return 1
+}
 remove_dedicated_php() {
   local units unit
   mapfile -t units < <(dedicated_php_units)
@@ -265,7 +280,7 @@ if [[ $action == delete ]]; then
     rm -rf --one-file-system -- "$site_root"
   fi
   if [[ ${userdel_needed:-0} == 1 ]]; then
-    userdel "$site_user" 2>/dev/null || true
+    delete_site_user || exit 1
   fi
   rm -f -- "$suspension_marker"
   systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || true
@@ -1121,7 +1136,7 @@ apply_dedicated_pools() {
   # Versions no longer selected lose their master.
   for unit in $(dedicated_php_units); do
     [[ " ${dedicated_wanted[*]} " == *" $unit "* ]] && continue
-    systemctl stop "$unit" 2>/dev/null || true
+    systemctl stop "$unit" || { echo "could not stop $unit; its unit was kept" >&2; return 1; }
     systemctl --no-reload disable "$unit" 2>/dev/null || true
     rm -f -- "/etc/systemd/system/$unit"
   done

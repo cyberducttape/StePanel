@@ -35,6 +35,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Views lost in a database restore.** If listing the views of a restored MySQL
   or MariaDB database failed, they were dropped and the database stayed locked
   after the swap. The restore now stops before changing the live database.
+- **Leftovers after failed cleanup.** A database whose creation failed while the
+  database server was down stayed behind without an owner; it is now removed at
+  the next reconcile. Deleting a worker that would not stop, or a site whose
+  user had an open session, no longer reports success while it is still there. A
+  failed account activation whose login could not be withdrawn is now logged and audited.
 - **HTTP redirects on Caddy hosts with more than 100 hostnames.** Caddy's
   automatic HTTP-to-HTTPS redirect looked names up by binary search in an
   unsorted list, so beyond 100 hostnames most plain-HTTP requests reached any

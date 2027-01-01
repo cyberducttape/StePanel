@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A privileged helper that cannot list what it must act on has to stop, not
-# treat the failure as an empty list. Runs the helpers' own functions against
+# A privileged helper that cannot list, stop or remove what it must act on has
+# to say so and keep what a retry needs, not report success. Runs the helpers' own functions against
 # a private directory and stubbed service and database commands.
 set -Eeuo pipefail
 
@@ -98,3 +98,46 @@ fault=''
 stop_restore_load shadow loader
 grep -Fqx 'KILL CONNECTION 42' "$work/killed" || fail 'the loader session was not ended'
 printf 'ok: a failed view listing stops a restore before the live database changes\n'
+
+# A failed creation keeps its pending record until its objects are gone.
+# shellcheck disable=SC2034 # read by the extracted functions
+registry=$work/registry
+mkdir "$registry"
+for function in remove_record drop_objects discard_failed_creation; do eval "$(extract stepanel-dbctl "$function")"; done
+for engine in mysql postgresql; do
+  echo pending-panel:demo:user > "$registry/db"
+  sql() { [[ $1 != 'DROP DATABASE'* ]]; }
+  if discard_failed_creation db user "$registry/db" 2>/dev/null; then fail "$engine cleanup with the server down reported success"; fi
+  [[ -f $registry/db ]] || fail "$engine cleanup forgot a database it could not drop"
+  sql() { :; }
+  discard_failed_creation db user "$registry/db"
+  [[ ! -e $registry/db ]] || fail "$engine cleanup kept a finished record"
+done
+[[ $(grep -c 'discard_failed_creation "' "$root/deploy/integrations/stepanel-dbctl") == 3 ]] || fail 'a database creation path does not use the checked cleanup'
+printf 'ok: a partly created database stays recorded until it is removed\n'
+
+# --- stepanel-appctl: a unit counts as stopped only when systemd says so. ---
+eval "$(extract stepanel-appctl stop_unit)"
+systemctl() { case $1 in stop) return "$stop_status" ;; show) [[ $unit_state != unreadable ]] && echo "$unit_state" ;; esac; }
+stop_status=0 unit_state=active
+stop_unit demo.service || fail 'a stopped unit was refused'
+stop_status=5
+for unit_state in inactive failed; do stop_unit demo.service || fail "a unit that is already $unit_state was refused"; done
+for unit_state in active deactivating unreadable; do
+  if stop_unit demo.service 2>/dev/null; then fail "a unit in state $unit_state was reported stopped"; fi
+done
+printf 'ok: a worker that did not stop is not deleted\n'
+
+# --- stepanel-sitectl: deleting a site ends its sessions and removes its user. ---
+eval "$(extract stepanel-sitectl delete_site_user)"
+# shellcheck disable=SC2034 # read by the extracted function
+site_user=sp-demo-00000000
+sessions=1 present=1 stuck=0
+pkill() { sessions=0; }
+userdel() { if (( sessions || stuck )); then return 8; fi; present=0; }
+getent() { (( present )); }
+sleep() { :; }
+delete_site_user || fail 'a site user with an open session was not deleted'
+present=1 stuck=1
+if delete_site_user 2>/dev/null; then fail 'a site user that could not be deleted was reported deleted'; fi
+printf 'ok: a site user with open sessions is deleted, or the deletion fails\n'
