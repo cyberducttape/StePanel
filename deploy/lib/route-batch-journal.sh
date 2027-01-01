@@ -18,7 +18,7 @@ route_batch_journal_dir_safe() {
 route_batch_journal_read() {
   local directory=$1 server=$2 expected_owner=${3:-0} path line key value owner mode
   local seen_version=0 seen_server=0 seen_transaction=0 seen_site=0
-  local seen_view_existed=0 seen_view_mounted=0
+  local seen_view_existed=0 seen_view_mounted=0 seen_count=0 seen_end=0 expected_count=0 terminated=1
   local domain
   local -A seen_domains=()
   route_batch_journal_transaction=''
@@ -27,6 +27,7 @@ route_batch_journal_read() {
   route_batch_journal_view_existed=1
   route_batch_journal_view_mounted=1
   route_batch_journal_version=0
+  route_batch_journal_legacy=0
   if [[ ! -e $directory && ! -L $directory ]]; then return 2; fi
   route_batch_journal_dir_safe "$directory" "$expected_owner" || {
     echo "route batch journal directory has unsafe ownership or permissions: $directory" >&2
@@ -38,18 +39,23 @@ route_batch_journal_read() {
   owner=$(stat -c '%u' -- "$path") || return 1
   mode=$(stat -c '%a' -- "$path") || return 1
   [[ $owner == "$expected_owner" && $(( 8#$mode & 022 )) == 0 ]] || { echo "route batch journal has unsafe ownership or permissions: $path" >&2; return 1; }
-  while IFS= read -r line || [[ -n $line ]]; do
+  while IFS= read -r line || { [[ -n $line ]] && terminated=0; }; do
     [[ $line == *=* ]] || { echo "malformed route batch journal: $path" >&2; return 1; }
+    # Version 3 ends with a completion marker; nothing may follow it.
+    [[ $seen_end == 0 ]] || { echo "route batch journal has data after its completion marker: $path" >&2; return 1; }
     key=${line%%=*}
     value=${line#*=}
     case $key in
-      version) [[ $seen_version == 0 && ( $value == 1 || $value == 2 ) ]] || return 1; seen_version=1; route_batch_journal_version=$value ;;
+      version) [[ $seen_version == 0 && ( $value == 1 || $value == 2 || $value == 3 ) ]] || return 1; seen_version=1; route_batch_journal_version=$value ;;
       webserver) [[ $seen_server == 0 && $value == "$server" ]] || return 1; seen_server=1 ;;
       transaction) [[ $seen_transaction == 0 && $value =~ ^[0-9a-f]{32}$ ]] || return 1; route_batch_journal_transaction=$value; seen_transaction=1 ;;
       site) [[ $seen_site == 0 && $value =~ ^[a-z0-9_-]{1,32}$ ]] || return 1; route_batch_journal_site=$value; seen_site=1 ;;
-      view_existed) [[ $route_batch_journal_version == 2 && $seen_view_existed == 0 && ( $value == 0 || $value == 1 ) ]] || return 1; route_batch_journal_view_existed=$value; seen_view_existed=1 ;;
-      view_mounted) [[ $route_batch_journal_version == 2 && $seen_view_mounted == 0 && ( $value == 0 || $value == 1 ) ]] || return 1; route_batch_journal_view_mounted=$value; seen_view_mounted=1 ;;
+      view_existed) [[ $route_batch_journal_version -ge 2 && $seen_view_existed == 0 && ( $value == 0 || $value == 1 ) ]] || return 1; route_batch_journal_view_existed=$value; seen_view_existed=1 ;;
+      view_mounted) [[ $route_batch_journal_version -ge 2 && $seen_view_mounted == 0 && ( $value == 0 || $value == 1 ) ]] || return 1; route_batch_journal_view_mounted=$value; seen_view_mounted=1 ;;
+      domains) [[ $route_batch_journal_version == 3 && $seen_count == 0 && ${#route_batch_journal_domains[@]} == 0 && $value =~ ^[1-9][0-9]?$ ]] || return 1; expected_count=$value; seen_count=1 ;;
+      end) [[ $route_batch_journal_version == 3 && $seen_transaction == 1 && $value == "$route_batch_journal_transaction" ]] || return 1; seen_end=1 ;;
       domain)
+        [[ $route_batch_journal_version != 3 || $seen_count == 1 ]] || return 1
         [[ $value =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && -z ${seen_domains[$value]+x} ]] || return 1
         seen_domains[$value]=1
         route_batch_journal_domains+=("$value")
@@ -61,10 +67,43 @@ route_batch_journal_read() {
     echo "incomplete route batch journal: $path" >&2
     return 1
   }
-  if [[ $route_batch_journal_version == 2 && ( $seen_view_existed != 1 || $seen_view_mounted != 1 ) ]]; then
+  if [[ $route_batch_journal_version -ge 2 && ( $seen_view_existed != 1 || $seen_view_mounted != 1 ) ]]; then
     echo "incomplete Caddy view state in route batch journal: $path" >&2
     return 1
   fi
+  # Version 3 is self-checking: an independent member count and a final,
+  # newline-terminated completion marker naming the transaction. A record that
+  # lost any line (first, middle or last member, or the marker) is refused
+  # before recovery acts on it instead of yielding a smaller valid group.
+  if [[ $route_batch_journal_version == 3 ]]; then
+    [[ $seen_count == 1 && $seen_end == 1 && $terminated == 1 && $expected_count == "${#route_batch_journal_domains[@]}" ]] || {
+      echo "damaged route batch journal (member count or completion marker does not match): $path" >&2
+      return 1
+    }
+  else
+    # Records from earlier releases carry no member count; recovery must
+    # cross-check them against the route files that carry the transaction
+    # marker (route_batch_journal_membership_complete).
+    route_batch_journal_legacy=1
+  fi
+}
+
+# Every staged route file carries its transaction's private marker, which is
+# durable intent independent of the journal. Refuse recovery when any file in
+# the route root carries this transaction's marker but is not a journal member:
+# the journal has lost a member and acting on it would strand that route.
+route_batch_journal_membership_complete() {
+  local route_root=$1 extension=$2 marker path domain
+  local -A listed=()
+  marker="# StePanel Batch Transaction: $route_batch_journal_transaction"
+  for domain in "${route_batch_journal_domains[@]}"; do
+    listed["$route_root/site-${route_batch_journal_site}-${domain//./_}$extension"]=1
+  done
+  while IFS= read -r -d '' path; do
+    [[ -n ${listed[$path]+x} ]] && continue
+    echo "route batch journal does not list $path, which carries transaction $route_batch_journal_transaction; stopping for review before any recovery action" >&2
+    return 1
+  done < <(find "$route_root" -maxdepth 1 -type f -name "site-${route_batch_journal_site}-*$extension" -exec grep -lZFx -- "$marker" {} + 2>/dev/null)
 }
 
 # This gate must run before every helper action, including migration, deletion,
@@ -156,10 +195,11 @@ route_batch_journal_begin() {
     [[ -z ${requested[$domain]+x} ]] || { echo "duplicate route batch domain: $domain" >&2; return 64; }
     requested[$domain]=1
   done
-  content="version=2"$'\n'"webserver=$server"$'\n'"transaction=$transaction"$'\n'"site=$site"$'\n'"view_existed=$view_existed"$'\n'"view_mounted=$view_mounted"$'\n'
+  content="version=3"$'\n'"webserver=$server"$'\n'"transaction=$transaction"$'\n'"site=$site"$'\n'"view_existed=$view_existed"$'\n'"view_mounted=$view_mounted"$'\n'"domains=$#"$'\n'
   for domain in "$@"; do
     content+="domain=$domain"$'\n'
   done
+  content+="end=$transaction"$'\n'
   install -d -m 0700 -o "$owner_id" -g "$group_id" -- "$directory" || return 1
   route_batch_journal_dir_safe "$directory" "$owner_id" || { echo "route batch journal directory is unsafe: $directory" >&2; return 1; }
   path=$(route_batch_journal_path "$directory" "$server")
@@ -239,6 +279,7 @@ route_batch_journal_remove_routes() {
   local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0} transaction site domain path marker failed=0
   local -a present=()
   route_batch_journal_read "$directory" "$server" "$owner_id" || return 1
+  route_batch_journal_membership_complete "$route_root" "$extension" || return 1
   transaction=$route_batch_journal_transaction
   site=$route_batch_journal_site
   marker="# StePanel Batch Transaction: $transaction"
@@ -278,6 +319,7 @@ route_batch_journal_routes_owned() {
   local directory=$1 server=$2 route_root=$3 extension=$4 owner_id=${5:-0}
   local transaction site domain path marker
   route_batch_journal_read "$directory" "$server" "$owner_id" || return 1
+  route_batch_journal_membership_complete "$route_root" "$extension" || return 1
   transaction=$route_batch_journal_transaction
   site=$route_batch_journal_site
   marker="# StePanel Batch Transaction: $transaction"

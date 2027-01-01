@@ -1559,9 +1559,13 @@ if [[ $action == verify-batch ]]; then
     caddy_recover_pending_batch || exit 1
     echo 'interrupted Caddy route batch was rolled back; retry grouped activation' >&2
     exit 1
+  else
+    # Capture the reader's own status here: after `fi`, $? is the if
+    # statement's status (0), which turned normal absence (2) into an
+    # "invalid journal" refusal and never reached the live check below.
+    journal_read_status=$?
+    (( journal_read_status == 2 )) || { echo 'Caddy route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
   fi
-  journal_read_status=$?
-  (( journal_read_status == 2 )) || { echo 'Caddy route batch journal is invalid; inspect it before continuing' >&2; exit 1; }
   caddy_batch_routes_live "$site" "${verify_domains[@]}" || exit 1
   printf 'Verified all %s Caddy routes already active.\n' "${#verify_domains[@]}"
   exit 0
