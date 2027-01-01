@@ -63,6 +63,11 @@ Freeze a candidate before collecting release evidence:
    [`DR_OBJECTIVES.md`](DR_OBJECTIVES.md).
 3. Review the generated release notes and confirm the supported upgrade path.
    Release automation rejects tags that do not match `version.go`.
+   Then run the **Release candidate preflight** workflow on that commit. It
+   install-tests the archive and builds, pushes to a runner-local registry and
+   runs the container on AMD64 and ARM64. It cannot test the registry login:
+   confirm that the `stepanel` package's "Manage Actions access" setting gives
+   this repository the Write role.
 4. Create and push an annotated tag:
 
    ```sh

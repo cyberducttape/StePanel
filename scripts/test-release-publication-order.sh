@@ -23,11 +23,16 @@ attest=$(step_line 'Attest exact release artifacts')
 draft=$(step_line 'Upload verified artifacts to a draft release')
 remote_verify=$(step_line 'Verify the draft release contains byte-identical verified assets')
 container=$(step_line 'Build and publish the versioned multi-architecture container')
+container_verify=$(step_line 'Verify the published container by digest')
+qemu=$(step_line 'Set up QEMU for the arm64 image')
+buildx=$(step_line 'Set up Buildx')
+login=$(step_line 'Log in to the container registry')
 promote=$(step_line 'Promote the verified draft release')
 
 if ! (( download < evidence && evidence < sbom && sbom < verify &&
-        verify < attest && attest < draft && draft < remote_verify &&
-        remote_verify < container && container < promote )); then
+        verify < attest && attest < qemu && qemu < buildx && buildx < login &&
+        login < draft && draft < remote_verify && remote_verify < container &&
+        container < container_verify && container_verify < promote )); then
   echo 'release build, verification, draft upload, remote verification, and promotion are out of order' >&2
   exit 1
 fi
@@ -41,6 +46,22 @@ if [[ -z $smoke_upload || -z $smoke_upload_action || $smoke_upload_action -le $s
    ! grep -Fq 'name: stepanel-release-input-${{ github.sha }}' "$workflow" ||
    ! grep -Fq 'release --skip=publish --clean' .github/workflows/install-smoke.yml; then
   echo 'release must promote the exact archive and checksum that passed install smoke' >&2
+  exit 1
+fi
+# The container push needs registry credentials, a multi-platform builder and
+# emulation; the runner image provides none of them for arm64 and ghcr.io.
+preflight=.github/workflows/release-preflight.yml
+grep -Fq 'docker/login-action@' "$workflow"
+grep -Fq 'registry: ghcr.io' "$workflow"
+grep -Fq 'packages: write' "$workflow"
+for file in "$workflow" "$preflight"; do
+  for required in 'docker/setup-qemu-action@' 'docker/setup-buildx-action@' 'platforms: linux/amd64,linux/arm64' \
+    'org.opencontainers.image.revision=${{ github.sha }}' 'bash scripts/verify-container-image.sh "$IMAGE"'; do
+    grep -Fq -- "$required" "$file" || { echo "$file is missing: $required" >&2; exit 1; }
+  done
+done
+if grep -Eq 'ghcr\.io|packages: write|login-action' "$preflight"; then
+  echo 'release preflight must not be able to publish a container' >&2
   exit 1
 fi
 grep -Fq 'draft: true' "$workflow"

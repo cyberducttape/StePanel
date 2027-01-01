@@ -40,6 +40,13 @@ jobs:
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/host.test" .
       - name: Redirect plain HTTP with more than 100 hostnames
         run: bash scripts/test-caddy-redirect-scale.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64" 500
+      - name: Roll back ownership and ACLs so the service can write again
+        run: |
+          set -euo pipefail
+          command -v setfacl >/dev/null || sudo apt-get install -y --no-install-recommends acl
+          sudo "$RUNNER_TEMP/host.test" -test.v -test.run '^TestInstallRollbackRestoresServiceIdentityAsRoot$' | tee "$RUNNER_TEMP/identity.log"
+          grep -Fq -- '--- PASS: TestInstallRollbackRestoresServiceIdentityAsRoot' "$RUNNER_TEMP/identity.log"
+          grep -Fq 'restored acl=1' "$RUNNER_TEMP/identity.log"
       - name: Recover an activated route batch on a real systemd host
         env:
           CONTAINER_ENGINE: docker
