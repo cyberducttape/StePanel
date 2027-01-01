@@ -16,6 +16,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   progress record that had never been made durable, and restoring the database
   after another crash could then go wrong. Every attempt now makes the record
   durable first, and clears it durably.
+- **Requests that could block each other forever.** Changing an account while a
+  resource, Redis or database change ran for one of its sites could leave both
+  waiting until StePanel restarted, if the site's name sorts before `account`
+  (for example `about`). Account locks are now always taken first.
+- **Lost resource limits.** A resource change and a plan change at the same time
+  could undo each other, including bringing back limits above a smaller plan.
+  Each now works from the limits as they are when its turn comes.
 - **Upgrade rollback of file ownership and modes.** A rollback reported success
   when a database or audit file had its original content but not its original
   owner, group, mode or ACL, so StePanel might not be able to write to it. These

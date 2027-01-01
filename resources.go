@@ -366,13 +366,53 @@ func (a *App) reconcileAccountResourcePlan(ctx context.Context, previous, accoun
 	if len(changed) == 0 {
 		return nil, a.applyAccountResourceEnvelopeContext(ctx, account.Username, plan)
 	}
-	operationCtx, unlock, lockErr := a.acquireSiteMutationLocksContext(ctx, account.Sites...)
+	lockKeys := make([]string, 0, len(changed))
+	for _, profile := range changed {
+		lockKeys = append(lockKeys, profile.Site)
+	}
+	operationCtx, unlock, lockErr := a.acquireSiteMutationLocksContext(ctx, lockKeys...)
 	if lockErr != nil {
 		return nil, fmt.Errorf("acquire account resource locks: %w", lockErr)
 	}
 	defer unlock()
 	operationCtx, cancel := context.WithTimeout(operationCtx, 5*time.Minute)
 	defer cancel()
+	// A change that held a site's lock may have saved its profile after the
+	// plan was recorded above. Keep that change, under the new plan's limits,
+	// and store it as pending so a failed host step is still reconciled.
+	current := make([]ResourceProfile, 0, len(changed))
+	err := retryRefreshedStateChange(func() error {
+		current = current[:0]
+		a.Resources.mu.Lock()
+		defer a.Resources.mu.Unlock()
+		for _, profile := range changed {
+			latest, exists := a.Resources.values[profile.Site]
+			if !exists {
+				continue
+			}
+			desired := latest
+			if assigned[latest.Site] {
+				desired.Account = account.Username
+				desired = clampResourceProfileToPlan(desired, plan)
+			} else if latest.Account == previous.Username {
+				desired.Account = ""
+			} else if latest.Account != "" {
+				continue // Already assigned to another account.
+			}
+			desired.State = "pending"
+			if desired != latest {
+				if err := a.Resources.saveProfileLocked(desired); err != nil {
+					return err
+				}
+			}
+			current = append(current, desired)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("persist account resource plan: %w", err)
+	}
+	changed = current
 	pending := make([]string, 0, len(changed))
 	if err := a.applyAccountResourceEnvelopeContext(operationCtx, account.Username, plan); err != nil {
 		for _, profile := range changed {
@@ -381,7 +421,7 @@ func (a *App) reconcileAccountResourcePlan(ctx context.Context, previous, accoun
 		return pending, nil
 	}
 	for _, profile := range changed {
-		if err := a.applyResourceProfileSite(operationCtx, profile, false); err != nil {
+		if err := a.applyResourceProfileSite(operationCtx, profile, profile.FilesystemQuotaState == "clear-pending"); err != nil {
 			pending = append(pending, profile.Site)
 			continue
 		}
@@ -726,6 +766,30 @@ func (a *App) siteResources(w http.ResponseWriter, r *http.Request) {
 	}
 	p := input.ResourceProfile
 	p.Site = site
+	accountName, ownershipErr := a.resourceProfileAccount(site)
+	if ownershipErr != nil {
+		http.Error(w, "owning account state is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLocksContext(r.Context(), resourceMutationLockKeys(site, accountName)...)
+	if lockErr != nil {
+		http.Error(w, "resource mutation is busy", http.StatusConflict)
+		return
+	}
+	defer releaseUnlock()
+	if err := operationCtx.Err(); err != nil {
+		http.Error(w, "resource mutation cancelled because the mutation lock was lost", http.StatusConflict)
+		return
+	}
+	// Everything the change is checked against is read under the locks: a
+	// profile or plan change may have finished while this request waited.
+	if current, err := a.resourceProfileAccount(site); err != nil {
+		http.Error(w, "owning account state is unavailable", http.StatusServiceUnavailable)
+		return
+	} else if current != accountName {
+		http.Error(w, "the site's owning account changed; generate a new preview", http.StatusConflict)
+		return
+	}
 	a.Resources.mu.RLock()
 	previous, hadPrevious := a.Resources.values[site]
 	a.Resources.mu.RUnlock()
@@ -760,25 +824,6 @@ func (a *App) siteResources(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validResourceProfile(p) {
 		http.Error(w, "invalid resource profile", 422)
-		return
-	}
-	accountName := p.Account
-	if accountName == "" && a.Accounts != nil {
-		var ownershipErr error
-		accountName, _, ownershipErr = a.Accounts.OwnerOfSiteWithError(site)
-		if ownershipErr != nil {
-			http.Error(w, "owning account state is unavailable", http.StatusServiceUnavailable)
-			return
-		}
-	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLocksContext(r.Context(), resourceMutationLockKeys(site, accountName)...)
-	if lockErr != nil {
-		http.Error(w, "resource mutation is busy", http.StatusConflict)
-		return
-	}
-	defer releaseUnlock()
-	if err := operationCtx.Err(); err != nil {
-		http.Error(w, "resource mutation cancelled because the mutation lock was lost", http.StatusConflict)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -835,6 +880,19 @@ func (a *App) siteResources(w http.ResponseWriter, r *http.Request) {
 	}
 	TelemetryAudit(a.Config.AuditLog, a.Auth.AuditActor(r), "site.resources.applied", site, "cgroup/FPM profile")
 	writeJSON(w, 202, p)
+}
+
+// resourceProfileAccount returns the account whose lock guards the site's
+// resource profile, or "" for a site without an account.
+func (a *App) resourceProfileAccount(site string) (string, error) {
+	a.Resources.mu.RLock()
+	account := a.Resources.values[site].Account
+	a.Resources.mu.RUnlock()
+	if account != "" || a.Accounts == nil {
+		return account, nil
+	}
+	account, _, err := a.Accounts.OwnerOfSiteWithError(site)
+	return account, err
 }
 
 func (a *App) resourceProfilePreviewEffects(ctx context.Context, before, proposed ResourceProfile) []string {

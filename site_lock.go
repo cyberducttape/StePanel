@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"sort"
 	"strings"
 
 	"github.com/cyberducttape/StePanel/internal/operations"
@@ -115,8 +114,8 @@ func (a *App) holdSiteMutationLease(ctx context.Context, key string, lease opera
 }
 
 // acquireSiteMutationLocks is the compound-operation counterpart to
-// acquireSiteMutationLock. Both local and durable locks use the same sorted,
-// de-duplicated order so two processes cannot deadlock while acquiring a site
+// acquireSiteMutationLock. Both local and durable locks use the order of
+// operations.OrderKeys so two processes cannot deadlock while acquiring a site
 // and one of its dependent resources (for example, a vhost or proxy).
 func (a *App) acquireSiteMutationLocks(ctx context.Context, keys ...string) (func(), error) {
 	_, release, err := a.acquireSiteMutationLocksContext(ctx, keys...)
@@ -128,19 +127,7 @@ func (a *App) acquireSiteMutationLocks(ctx context.Context, keys ...string) (fun
 // shared operation context, so a multi-resource mutation cannot continue with
 // only a subset of its durable locks.
 func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys ...string) (context.Context, func(), error) {
-	unique := make(map[string]struct{}, len(keys))
-	ordered := make([]string, 0, len(keys))
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		if _, exists := unique[key]; exists {
-			continue
-		}
-		unique[key] = struct{}{}
-		ordered = append(ordered, key)
-	}
-	sort.Strings(ordered)
+	ordered := operations.OrderKeys(keys...)
 	localRelease := a.siteOperations.AcquireMany(ordered...)
 	if a.dbLocks == nil {
 		return ctx, localRelease, nil
