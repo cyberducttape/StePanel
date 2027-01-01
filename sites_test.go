@@ -3,6 +3,7 @@ package stepanel
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -417,5 +418,88 @@ func TestSiteAccessFilterMatchesCanAccessSite(t *testing.T) {
 	app.siteOverviewList(recorder, as("alice"))
 	if recorder.Code != http.StatusInternalServerError {
 		t.Fatalf("overview with unreadable assignments = %d, want 500", recorder.Code)
+	}
+}
+
+// A batch that was not published must be audited as one failure, never as a
+// completed deployment and never as two conflicting outcomes.
+func TestSiteDeployBatchFailureRecordsOneFailedAuditOutcome(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		breakStore bool
+		wantDetail string
+	}{
+		{name: "helper failure", wantDetail: "combined web-server route activation failed"},
+		{name: "pending state not persisted", breakStore: true, wantDetail: "route batch was not published"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			webRoot, vhostRoot := filepath.Join(root, "www"), filepath.Join(root, "vhosts")
+			for _, dir := range []string{filepath.Join(webRoot, "sites", "account", "public"), vhostRoot} {
+				if err := os.MkdirAll(dir, 0750); err != nil {
+					t.Fatal(err)
+				}
+			}
+			helper := filepath.Join(root, "vhostctl")
+			if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			auditDB, err := sql.Open("sqlite", "file:"+filepath.Join(root, "audit.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer auditDB.Close()
+			outbox, err := newAuditOutboxStore(auditDB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous := defaultAuditOutbox
+			defaultAuditOutbox = outbox
+			t.Cleanup(func() { defaultAuditOutbox = previous })
+			storeDir := filepath.Join(root, "state")
+			if err := os.Mkdir(storeDir, 0750); err != nil {
+				t.Fatal(err)
+			}
+			routes, err := OpenRouteStore(filepath.Join(storeDir, "routes.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, VHostCtl: helper, WebServer: "caddy"}, Routes: routes}
+			input := siteRoute{Site: "account", Domains: []string{"one.example.com", "two.example.com"}}
+			previewResponse := httptest.NewRecorder()
+			app.siteDeployBatch(previewResponse, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", nil), input)
+			var preview ChangePreview
+			if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil || preview.PreviewToken == "" {
+				t.Fatalf("batch preview status = %d, body = %s", previewResponse.Code, previewResponse.Body.String())
+			}
+			if test.breakStore {
+				// Replace the state directory with a file so the store cannot write.
+				if err := os.RemoveAll(storeDir); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(storeDir, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			input.PreviewToken = preview.PreviewToken
+			response := httptest.NewRecorder()
+			app.siteDeployBatch(response, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", nil), input)
+			if response.Code != http.StatusServiceUnavailable {
+				t.Fatalf("failed batch status = %d, body = %s", response.Code, response.Body.String())
+			}
+			var state, action, detail string
+			if err := auditDB.QueryRow(`SELECT state, outcome_action, outcome_detail FROM security_audit_operations`).Scan(&state, &action, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if state != "completed" || action != "site.routes.batch-deployed.failed" || detail != test.wantDetail {
+				t.Fatalf("audit outcome = %q %q %q; want one failure with detail %q", state, action, detail, test.wantDetail)
+			}
+			outbox.failedMu.Lock()
+			unrecorded := len(outbox.failedOutcomes)
+			outbox.failedMu.Unlock()
+			if unrecorded != 0 {
+				t.Fatalf("%d outcome writes conflicted with the recorded outcome", unrecorded)
+			}
+		})
 	}
 }

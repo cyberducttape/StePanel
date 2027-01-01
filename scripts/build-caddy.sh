@@ -77,6 +77,47 @@ for line in ('\t"os"\n', '\t"os/signal"\n', '\t"syscall"\n'):
 path.write_text(source)
 PY
 
+# Caddy's automatic HTTP->HTTPS redirect route matches every managed hostname
+# with one MatchHost, and builds it without the Provision step that sorts it.
+# MatchHost binary-searches lists of more than 100 names, so past that size
+# most lookups miss: plain HTTP falls through to any port-80 catch-all (such as
+# the distribution's default page) instead of redirecting. Sort the list the
+# way MatchHost.Provision does. Still unfixed upstream as of v2.11.9; when
+# raising caddy_version, drop this once scripts/test-caddy-redirect-scale.sh
+# passes without it.
+caddy_module=github.com/caddyserver/caddy/v2@$caddy_version
+caddy_source_dir=$(cd "$patch_workspace" && "$go_bin" mod download -json "$caddy_module" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+caddy_patch_dir="$patch_workspace/caddy"
+install -d -m 0755 "$caddy_patch_dir"
+cp -a "$caddy_source_dir"/. "$caddy_patch_dir"/
+chmod -R u+w -- "$caddy_patch_dir"
+python3 - "$caddy_patch_dir/modules/caddyhttp/autohttps.go" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = "\t\t\tmatcherSet = append(matcherSet, MatchHost(domains))\n"
+new = (
+    "\t\t\t// StePanel patch: MatchHost binary-searches large lists, so they must\n"
+    "\t\t\t// be ordered as MatchHost.Provision orders them (fuzzy names first).\n"
+    "\t\t\tredirHosts := MatchHost(domains)\n"
+    "\t\t\tslices.SortFunc(redirHosts, func(a, b string) int {\n"
+    "\t\t\t\tif fuzzyA, fuzzyB := redirHosts.fuzzy(a), redirHosts.fuzzy(b); fuzzyA != fuzzyB {\n"
+    "\t\t\t\t\tif fuzzyA {\n"
+    "\t\t\t\t\t\treturn -1\n"
+    "\t\t\t\t\t}\n"
+    "\t\t\t\t\treturn 1\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\treturn strings.Compare(a, b)\n"
+    "\t\t\t})\n"
+    "\t\t\tmatcherSet = append(matcherSet, redirHosts)\n"
+)
+if source.count(old) != 1:
+    raise SystemExit("pinned Caddy source did not match the expected redirect host matcher")
+path.write_text(source.replace(old, new, 1))
+PY
+
 read -r -a caddy_targets <<< "${STEPANEL_CADDY_TARGETS:-amd64 arm64}"
 (( ${#caddy_targets[@]} > 0 )) || { echo 'STEPANEL_CADDY_TARGETS must name at least one architecture.' >&2; exit 64; }
 declare -A seen_caddy_targets=()
@@ -90,6 +131,7 @@ for target_arch in "${caddy_targets[@]}"; do
   echo "Building Caddy $caddy_version with patched $cache_module for linux/$target_arch"
   env CGO_ENABLED=0 GOOS=linux GOARCH="$target_arch" \
     "$xcaddy_bin" build "$caddy_version" \
+      --replace "${caddy_module%@*}=$caddy_patch_dir" \
       --with "$cache_module" \
       --replace "$souin_module=$souin_patch_dir" \
       --with "$otter_module" \

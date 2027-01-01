@@ -17,6 +17,33 @@ permissions:
   contents: read
 
 jobs:
+  caddy-host:
+    # The release Caddy build and the real privileged helper under systemd:
+    # shell and Go tests stub one or the other.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: true
+      - name: Lint the Caddy host tests
+        run: shellcheck -S warning -x -P SCRIPTDIR scripts/build-caddy.sh scripts/test-caddy-redirect-scale.sh deploy/lab/caddy-batch-recovery-smoke.sh
+      - name: Build Caddy and the host test
+        env:
+          STEPANEL_CADDY_TARGETS: amd64
+        run: |
+          set -eu
+          STEPANEL_CADDY_BUILD_DIR="$RUNNER_TEMP/caddy" bash scripts/build-caddy.sh
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/stepanel-root" ./cmd/stepanel-root
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/host.test" .
+      - name: Redirect plain HTTP with more than 100 hostnames
+        run: bash scripts/test-caddy-redirect-scale.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64" 500
+      - name: Recover an activated route batch on a real systemd host
+        env:
+          CONTAINER_ENGINE: docker
+        run: bash deploy/lab/caddy-batch-recovery-smoke.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64" "$RUNNER_TEMP/stepanel-root" "$RUNNER_TEMP/host.test"
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

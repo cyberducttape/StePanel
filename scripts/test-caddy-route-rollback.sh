@@ -169,7 +169,8 @@ printf 'ok: only a transaction-matched Caddy batch child skips the repeated site
 
 root="$work/caddy-route-index"
 mkdir -p "$root"
-declare -A batch_existing_domains=()
+# verify-batch reaches the index without apply-batch's declarations.
+unset batch_existing_domains
 for (( index=0; index<100; index++ )); do
   domain=$(printf 'existing-%03d.example.test' "$index")
   printf '%s {\n}\n' "$domain" > "$root/site-demo-${domain//./_}.caddy"
@@ -186,6 +187,7 @@ AWK_STUB
 chmod 0755 "$work/awk-bin/awk"
 PATH="$work/awk-bin:$PATH" index_caddy_batch_routes || fail 'valid existing Caddy routes were rejected by the batch index'
 awk_calls=$(wc -l < "$awk_count_file")
+# shellcheck disable=SC2154 # the extracted index function assigns it
 [[ ${#batch_existing_domains[@]} == 100 && $awk_calls == 100 ]] || fail "existing Caddy routes were rescanned: indexed=${#batch_existing_domains[@]} awk_calls=$awk_calls"
 [[ ${batch_existing_domains[existing-099.example.test]} == "$root/site-demo-existing-099_example_test.caddy" ]] || fail 'Caddy batch index mapped a domain to the wrong route'
 printf 'ok: Caddy batch indexes 100 existing routes with one parse per file\n'
