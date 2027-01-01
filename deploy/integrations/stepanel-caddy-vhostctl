@@ -759,7 +759,7 @@ caddy_cleanup_interrupted_batch_view() {
 }
 
 caddy_recover_pending_batch() {
-  local journal_status transaction state verify_dir domain
+  local journal_status owned_status transaction state verify_dir domain
   local -a domains=()
   if route_batch_journal_read "$route_batch_journal_dir" caddy; then
     transaction=$route_batch_journal_transaction
@@ -771,7 +771,13 @@ caddy_recover_pending_batch() {
     echo 'Caddy route batch journal is invalid; inspect it before starting Caddy' >&2
     return 1
   fi
-  if route_batch_journal_routes_owned "$route_batch_journal_dir" caddy "$root" .caddy; then
+  owned_status=0
+  route_batch_journal_routes_owned "$route_batch_journal_dir" caddy "$root" .caddy || owned_status=$?
+  if (( owned_status > 1 )); then
+    echo 'could not inspect the interrupted Caddy route batch; journal and route files retained' >&2
+    return 1
+  fi
+  if (( owned_status == 0 )); then
     # A complete transaction may have reached Caddy before the broker lost
     # the durable applied-state write. Validate the complete set before a
     # startup can adopt it, then leave the journal for verify-batch to prove
