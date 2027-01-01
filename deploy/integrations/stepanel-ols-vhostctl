@@ -44,7 +44,7 @@ case "${1:-}" in
       served=$(awk '$1 == "#" && $2 == "StePanel" && $3 == "managed" && $4 == "OpenLiteSpeed" && $5 == "vhost" && $6 == "for" && NF == 7 { print tolower($7); exit }' "$path")
       [[ -z $served || $served == "$domain" ]] || { echo 'route file already serves another domain' >&2; exit 1; }
     fi
-    tmp=$(mktemp "$root/.stepanel.XXXXXX"); backup=$(mktemp)
+    tmp=$(mktemp "$root/.stepanel.XXXXXX"); backup=$(mktemp "$root/.stepanel-backup.XXXXXX")
     existed=0; [[ ! -f "$path" ]] || { cp -p "$path" "$backup"; existed=1; }
     trap 'rm -f "$tmp" "$backup"' EXIT
     { printf '# StePanel managed OpenLiteSpeed vhost for %s\n' "$domain"; render; } > "$tmp"; chmod 0644 "$tmp"; chown root:root "$tmp"; mv -f "$tmp" "$path"
@@ -59,7 +59,7 @@ case "${1:-}" in
     expected=${3:-}; [[ -z $expected || $expected =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid expected domain' >&2; exit 1; }
     path="$root/$2"; [[ -f "$path" && ! -L "$path" ]] || { echo 'vhost not found or unsafe' >&2; exit 1; }
     [[ -z $expected || $(awk '$1 == "#" && $2 == "StePanel" && $3 == "managed" && $4 == "OpenLiteSpeed" && $5 == "vhost" && $6 == "for" && NF == 7 { print tolower($7); exit }' "$path") == "$expected" ]] || { echo 'vhost serves another domain, or names none; refusing to delete it' >&2; exit 1; }
-    backup=$(mktemp); cp -p "$path" "$backup"; rm -f "$path"
+    backup=$(mktemp "$root/.stepanel-backup.XXXXXX"); cp -p "$path" "$backup"; rm -f "$path"
     if ! restart; then mv -f "$backup" "$path"; restart || true; exit 1; fi
     rm -f "$backup"
     ;;

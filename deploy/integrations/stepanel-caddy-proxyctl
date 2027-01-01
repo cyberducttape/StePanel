@@ -63,8 +63,11 @@ apply)
   if [[ -e $path ]]; then
     [[ $(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$path") == "$domain" ]] || { echo 'proxy file already serves another domain' >&2; exit 1; }
   fi
-  backup=''; [[ -f "$path" ]] && backup=$(mktemp) && cp -p "$path" "$backup"
-  tmp=$(mktemp "$root/.stepanel.XXXXXX"); trap 'rm -f "$tmp" "$backup"' EXIT
+  # Back up next to the route: a file moved in from /tmp keeps its temporary
+  # SELinux label, and Caddy could not read the restored route.
+  tmp=''; backup=''; trap 'rm -f "$tmp" "$backup"' EXIT
+  if [[ -f "$path" ]]; then backup=$(mktemp "$root/.stepanel-backup.XXXXXX"); cp -p "$path" "$backup"; fi
+  tmp=$(mktemp "$root/.stepanel.XXXXXX")
   printf '%s {\n\treverse_proxy %s\n}\n' "$domain" "$backend" > "$tmp"
   chmod 0644 "$tmp"; chown root:root "$tmp"; mv -f "$tmp" "$path"
   if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl reload "$service"; then
@@ -79,7 +82,7 @@ delete)
   expected=${3:-}; [[ -z $expected || $expected =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid expected domain' >&2; exit 1; }
   path="$root/$2"; [[ -f $path && ! -L $path ]] || { echo 'proxy not found' >&2; exit 1; }
   [[ -z $expected || $(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$path") == "$expected" ]] || { echo 'proxy serves another domain; refusing to delete it' >&2; exit 1; }
-  backup=$(mktemp); cp -p "$path" "$backup"; rm -f "$path"
+  backup=$(mktemp "$root/.stepanel-backup.XXXXXX"); cp -p "$path" "$backup"; rm -f "$path"
   if ! caddy validate --config /etc/caddy/Caddyfile >/dev/null || ! systemctl reload "$service"; then
     mv -f "$backup" "$path"
     if caddy validate --config /etc/caddy/Caddyfile >/dev/null; then systemctl reload "$service" || true; fi
