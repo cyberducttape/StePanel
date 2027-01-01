@@ -151,7 +151,7 @@ assert_no_journal() {
 }
 for server in apache caddy; do
   # A failed write of the record is reported and nothing is published.
-  for target in 'version=2' one.example.test two.example.test three.example.test; do
+  for target in 'version=3' one.example.test two.example.test three.example.test; do
     fresh_journal_dir
     if (
       printf() {
@@ -171,7 +171,7 @@ for server in apache caddy; do
     fresh_journal_dir
     if (
       printf() {
-        if [[ ${1:-} == '%s' && ${2:-} == version=2* ]]; then
+        if [[ ${1:-} == '%s' && ${2:-} == version=3* ]]; then
           builtin printf '%s' "${2%%"$cut"*}"
           return 0
         fi
@@ -322,3 +322,87 @@ for server in apache caddy; do
   }
 done
 printf 'ok: route cleanup preserves the whole set on visible ambiguity and keeps the journal through failures (apache, caddy)\n'
+
+# Published version 3 records are self-checking: a record damaged after
+# publication is refused by the reader, so no recovery action (cleanup,
+# reload or clearance) can run against a smaller group.
+journal_lines_except() { # FILE LINE-NUMBER: drop one line
+  sed -i "${2}d" "$1"
+}
+for server in apache caddy; do
+  if [[ $server == apache ]]; then extension=.conf; else extension=.caddy; fi
+  for size in 2 3 32; do
+    members=()
+    for ((i = 1; i <= size; i++)); do members+=("m$i.example.test"); done
+    for damage in last-member middle-member duplicate unterminated end-marker count; do
+      fresh_journal_dir
+      route_batch_journal_begin "$dir" "$server" "$transaction" demo "$owner_id" "$group_id" 0 0 "${members[@]}" ||
+        { echo "FAIL: $server $size-member journal could not be written" >&2; exit 1; }
+      path=$(route_batch_journal_path "$dir" "$server")
+      header=7 # version, webserver, transaction, site, view_existed, view_mounted, domains
+      case $damage in
+        last-member) journal_lines_except "$path" $((header + size)) ;;
+        middle-member) journal_lines_except "$path" $((header + (size + 1) / 2)) ;;
+        duplicate) sed -i "$((header + 1))p" "$path" ;;
+        unterminated) truncate -s -1 "$path" ;;
+        end-marker) journal_lines_except "$path" $((header + size + 1)) ;;
+        count) sed -i "s/^domains=.*/domains=$((size - 1))/" "$path"; journal_lines_except "$path" $((header + size)) ;;
+      esac
+      # A consistent rewrite of the count and membership is not detectable by
+      # the record itself; the marker cross-check below must still stop it.
+      if [[ $damage != count ]]; then
+        status=0
+        route_batch_journal_read "$dir" "$server" "$owner_id" 2>/dev/null || status=$?
+        [[ $status == 1 ]] || { echo "FAIL: $server accepted a $size-member journal with $damage damage (status $status)" >&2; exit 1; }
+      fi
+      # Cleanup and clearance refuse the damaged record and keep it.
+      roots="$work/routes-damaged-$journal_case"
+      mkdir -m 0755 "$roots"
+      for domain in "${members[@]}"; do write_owned_route "$roots/site-demo-${domain//./_}$extension" "$domain"; done
+      if route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id" 2>/dev/null ||
+         { [[ $damage != count ]] && route_batch_journal_clear "$dir" "$server" "$transaction" "$owner_id" 2>/dev/null; }; then
+        echo "FAIL: $server recovery acted on a $size-member journal with $damage damage" >&2
+        exit 1
+      fi
+      [[ -f $path && $(find "$roots" -type f | wc -l) == "$size" ]] || { echo "FAIL: $server $damage damage changed routes or journal" >&2; exit 1; }
+    done
+  done
+done
+printf 'ok: damaged version 3 journals are refused before cleanup or clearance (2, 3 and 32 members; apache, caddy)\n'
+
+# Records from earlier releases still parse; their membership is checked
+# against the route files that carry the transaction marker.
+for server in apache caddy; do
+  if [[ $server == apache ]]; then extension=.conf; else extension=.caddy; fi
+  for version in 1 2; do
+    fresh_journal_dir
+    mkdir -m 0700 "$dir"
+    path=$(route_batch_journal_path "$dir" "$server")
+    {
+      printf 'version=%s\nwebserver=%s\ntransaction=%s\nsite=demo\n' "$version" "$server" "$transaction"
+      [[ $version == 1 ]] || printf 'view_existed=0\nview_mounted=0\n'
+      printf 'domain=one.example.test\ndomain=two.example.test\n'
+    } > "$path"
+    chmod 0600 "$path"
+    route_batch_journal_read "$dir" "$server" "$owner_id" || { echo "FAIL: intact $server version $version journal was refused" >&2; exit 1; }
+    [[ $route_batch_journal_legacy == 1 && ${#route_batch_journal_domains[@]} == 2 ]] || { echo "FAIL: $server version $version journal was read incorrectly" >&2; exit 1; }
+    roots="$work/routes-legacy-$journal_case"
+    mkdir -m 0755 "$roots"
+    for domain in one.example.test two.example.test three.example.test; do
+      write_owned_route "$roots/site-demo-${domain//./_}$extension" "$domain"
+    done
+    # The journal lost three.example.test: recovery stops for review.
+    if route_batch_journal_routes_owned "$dir" "$server" "$roots" "$extension" "$owner_id" 2>/dev/null ||
+       route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id" 2>"$work/legacy.err"; then
+      echo "FAIL: $server version $version recovery ignored a marked route missing from the journal" >&2
+      exit 1
+    fi
+    grep -Fq 'does not list' "$work/legacy.err" || { echo "FAIL: $server missing-member diagnostic was not reported" >&2; exit 1; }
+    [[ $(find "$roots" -type f | wc -l) == 3 && -f $path ]] || { echo "FAIL: $server legacy review stop changed files" >&2; exit 1; }
+    # Once the complete set is listed, legacy cleanup proceeds normally.
+    rm -f -- "$roots/site-demo-three_example_test$extension"
+    route_batch_journal_remove_routes "$dir" "$server" "$roots" "$extension" "$owner_id" || { echo "FAIL: intact $server version $version cleanup failed" >&2; exit 1; }
+    [[ $(find "$roots" -type f | wc -l) == 0 ]] || { echo "FAIL: $server version $version cleanup left routes" >&2; exit 1; }
+  done
+done
+printf 'ok: legacy version 1 and 2 journals still recover and stop for review when a marked route is unlisted (apache, caddy)\n'
