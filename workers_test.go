@@ -2,6 +2,8 @@ package stepanel
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,5 +78,43 @@ func TestWorkerStoreRemoveRollsBackMemoryOnPersistFailure(t *testing.T) {
 	}
 	if got := store.values["demo/queue"]; got != previous {
 		t.Fatalf("worker state after failed removal = %#v, want %#v", got, previous)
+	}
+}
+
+func TestWorkerRequestsRejectInvalidNames(t *testing.T) {
+	store, err := OpenWorkerStore(filepath.Join(t.TempDir(), "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(t.TempDir(), "helper")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{AppCtl: helper}, Workers: store, Auth: Auth{Username: "admin"}}
+	app.Accounts = newMemoryAccountStore(map[string]HostingAccount{"alice": {Username: "alice", Plan: "starter", Sites: []string{"demo"}}})
+	for _, path := range []string{"/api/workers/demo/bad.name", "/api/workers/demo/a%20b", "/api/workers/demo/" + strings.Repeat("a", 33)} {
+		request := httptest.NewRequest(http.MethodDelete, path, nil)
+		request = request.WithContext(context.WithValue(request.Context(), apiTokenUsernameKey{}, "alice"))
+		response := httptest.NewRecorder()
+		app.workers(response, request)
+		if response.Code != http.StatusUnprocessableEntity {
+			t.Errorf("DELETE %s = %d: %s; want 422", path, response.Code, response.Body)
+		}
+	}
+	if len(store.values) != 0 {
+		t.Fatalf("invalid removal was stored: %#v", store.values)
+	}
+}
+
+func TestReconcileWorkersDropsRemovalOfImpossibleName(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenWorkerStore(filepath.Join(dir, "workers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.values["demo/bad.name"] = Worker{Site: "demo", Name: "bad.name", State: "pending", Deleted: true}
+	app := &App{Config: Config{AppCtl: filepath.Join(dir, "missing-helper")}, Workers: store}
+	if _, failed := app.reconcileWorkers(context.Background()); len(failed) != 0 || len(store.values) != 0 {
+		t.Fatalf("failed = %#v, stored = %#v; want the record dropped", failed, store.values)
 	}
 }
