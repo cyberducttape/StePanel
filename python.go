@@ -538,9 +538,9 @@ func (a *App) pythonAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "insufficient token scope for Python operations", http.StatusForbidden)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), parts[0])
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, parts[0])
 	if lockErr != nil {
-		http.Error(w, "Python operation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "Python operation is busy")
 		return
 	}
 	defer releaseUnlock()

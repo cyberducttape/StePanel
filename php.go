@@ -146,9 +146,9 @@ func (a *App) phpRuntime(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid PHP profile", 422)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 	if lockErr != nil {
-		http.Error(w, "PHP profile mutation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "PHP profile mutation is busy")
 		return
 	}
 	defer releaseUnlock()

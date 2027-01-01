@@ -266,9 +266,9 @@ func (a *App) siteAccess(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid JSON", 400)
 			return
 		}
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+		operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 		if lockErr != nil {
-			http.Error(w, "SSH access mutation is busy", http.StatusConflict)
+			writeSiteLockError(w, lockErr, "SSH access mutation is busy")
 			return
 		}
 		defer releaseUnlock()
@@ -332,9 +332,9 @@ func (a *App) siteAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		key.Label = input.Label
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+		operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 		if lockErr != nil {
-			http.Error(w, "SSH key mutation is busy", http.StatusConflict)
+			writeSiteLockError(w, lockErr, "SSH key mutation is busy")
 			return
 		}
 		defer releaseUnlock()

@@ -118,9 +118,9 @@ func (a *App) siteGitKey(w http.ResponseWriter, r *http.Request) {
 		if !a.requireCustomerScope(w, r, "ssh:write") {
 			return
 		}
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+		operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 		if lockErr != nil {
-			http.Error(w, "deploy key operation is busy", http.StatusConflict)
+			writeSiteLockError(w, lockErr, "deploy key operation is busy")
 			return
 		}
 		defer releaseUnlock()

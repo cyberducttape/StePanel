@@ -18,6 +18,11 @@ deadlocks while allowing unrelated sites to continue concurrently: account keys
 first, then all others sorted. An operation that takes keys one at a time must
 follow the same order and never wait for an account key while holding another.
 
+A request that adds or changes something on a site takes its lock through
+`acquireRequestSiteLock`, which checks the requester's access and the site's
+existence again once the lock is held. A check made before the wait can be
+out of date: the site may have been deleted meanwhile.
+
 Every host operation remains bounded by a context timeout. Persisted pending
 state and startup reconciliation handle the case where the host mutation
 finishes but the final state write does not.

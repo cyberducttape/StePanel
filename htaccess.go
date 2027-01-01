@@ -94,9 +94,9 @@ func (a *App) htaccessMigration(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Caddy site helper is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLocksContext(r.Context(), input.Site, "vhost:"+siteVHostConfigName(a.Config.WebServer, input.Site, input.Domain))
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, input.Site, "vhost:"+siteVHostConfigName(a.Config.WebServer, input.Site, input.Domain))
 	if lockErr != nil {
-		http.Error(w, "site configuration is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "site configuration is busy")
 		return
 	}
 	defer releaseUnlock()

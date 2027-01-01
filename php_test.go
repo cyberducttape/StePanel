@@ -23,7 +23,7 @@ func TestPHPRuntimeRequiresCurrentPreviewBeforeApplying(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &PHPProfileStore{path: filepath.Join(dir, "profiles.json"), values: map[string]PHPProfile{"demo": testPHPProfile("demo", "applied")}}
-	app := &App{Config: Config{SiteCtl: helper}, Auth: Auth{Secret: "test-session-secret"}, PHP: store}
+	app := &App{Config: Config{SiteCtl: helper, WebRoot: siteWebRoot(t, "demo")}, Auth: Auth{Secret: "test-session-secret"}, PHP: store}
 	desired := testPHPProfile("demo", "")
 	desired.Version = "8.4"
 	body, err := json.Marshal(desired)

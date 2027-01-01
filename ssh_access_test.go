@@ -174,7 +174,7 @@ func TestSiteAccessChangeKeepsKeyRevokedWhileWaiting(t *testing.T) {
 				t.Fatal(err)
 			}
 			store.values["demo"] = SiteAccess{Site: "demo", SFTPEnabled: true, Keys: []SSHKey{{Label: "old", PublicKey: "ssh-ed25519 AAAA revoked", Fingerprint: "old"}}, State: "applied"}
-			app := &App{Config: Config{SiteCtl: helper, AuditLog: filepath.Join(dir, "audit.jsonl")}, Access: store}
+			app := &App{Config: Config{SiteCtl: helper, WebRoot: siteWebRoot(t, "demo"), AuditLog: filepath.Join(dir, "audit.jsonl")}, Access: store}
 
 			release := app.siteOperations.Acquire("demo")
 			response := httptest.NewRecorder()
