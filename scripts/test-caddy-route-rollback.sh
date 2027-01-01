@@ -29,6 +29,10 @@ sed -n '/^stage_caddy_route_delete_snapshot() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_response_route_domain() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_loaded_config_has_hosts() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
+sed -n '/^caddy_probe_summary() {/,/^}/p' \
+  "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^verify_caddy_batch_routes() {/,/^}/p' \
   "$root/deploy/integrations/stepanel-caddy-vhostctl" >> "$work/restore.sh"
 sed -n '/^caddy_batch_routes_absent() {/,/^}/p' \
@@ -76,9 +80,24 @@ grep -Fq 'header >X-StePanel-Route-Domain' \
 printf 'ok: Caddy route verification rejects spoofable and ambiguous markers\n'
 
 mkdir -p "$work/bin"
+caddy_admin_socket="$work/admin.sock"
 cat > "$work/bin/curl" <<'CURL_STUB'
 #!/usr/bin/env bash
 set -eu
+# The admin-socket request returns the loaded server configuration: every
+# probed route unless NOT_LOADED names one that the reload did not pick up.
+for arg in "$@"; do
+  if [[ $arg == --unix-socket ]]; then
+    [[ ${ADMIN_DOWN:-0} != 1 ]] || { echo 'curl: (7) Failed to connect to admin socket' >&2; exit 7; }
+    printf '{"srv0":{"routes":['
+    for (( i=0; i<32; i++ )); do
+      [[ route-$i.example == "${NOT_LOADED:-}" ]] && continue
+      printf '{"match":[{"host":["route-%s.example"]}]},' "$i"
+    done
+    printf '{}]}}'
+    exit 0
+  fi
+done
 url=${!#}
 domain=${url#http://}
 domain=${domain%%/*}
@@ -106,6 +125,18 @@ if PATH="$work/bin:$PATH" FAIL_ROUTE=route-3.example verify_caddy_batch_routes "
   exit 1
 fi
 printf 'ok: failed Caddy route probes remain visible to batch rollback\n'
+if PATH="$work/bin:$PATH" NOT_LOADED=route-7.example verify_caddy_batch_routes "$work" "${batch_domains[@]}" 2>"$work/not-loaded.err"; then
+  fail 'Caddy route verification accepted a route missing from the loaded configuration'
+fi
+grep -Fq 'does not contain 1 of 32 batch route(s): route-7.example' "$work/not-loaded.err" || fail 'unloaded Caddy route was not named in the verification error'
+if PATH="$work/bin:$PATH" ADMIN_DOWN=1 verify_caddy_batch_routes "$work" "${batch_domains[@]}" 2>"$work/admin-down.err"; then
+  fail 'Caddy route verification passed without reading the loaded configuration'
+fi
+grep -Fq "could not read Caddy's loaded configuration" "$work/admin-down.err" || fail 'unreadable Caddy admin endpoint was not reported'
+printf 'HTTP/1.1 308 Permanent Redirect\r\nLocation: https://x.example/\r\nServer: Caddy\r\n\r\nHTTP/2 200\r\ncontent-type: text/html\r\n\r\n\nSTEPANEL_STATUS=200' > "$work/probe-chain"
+summary=$(caddy_probe_summary "$work/probe-chain" 2>&1)
+[[ $summary == *'HTTP/1.1 308'* && $summary == *'Location: https://x.example/'* && $summary == *'HTTP/2 200'* && $summary != *'content-type'* ]] || fail "Caddy probe summary did not report the response chain: $summary"
+printf 'ok: Caddy batch verification names routes missing from the loaded configuration and reports each probe hop\n'
 
 route_file="$work/site-demo-expected_example_test.caddy"
 printf '# Managed by StePanel. Manual changes will be replaced.\nexpected.example.test {\n\troot * /var/www/.stepanel-caddy-views/demo/public_html\n\theader >X-StePanel-Route-Domain "expected.example.test"\n}\n' > "$route_file"

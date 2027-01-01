@@ -65,6 +65,40 @@ caddy_response_route_domain() {
   ' <<< "$response"
 }
 
+# Root-only admin endpoint configured by the installer (stepanel-global.caddy).
+caddy_admin_socket=/run/caddy/stepanel-admin.sock
+
+# Confirm that every batch hostname is in the configuration Caddy is actually
+# running before probing it. Without this, a route that never loaded is probed
+# through whatever else answers the name (such as a distribution catch-all
+# site on port 80), which reports HTTP 200 without the route marker and hides
+# the real cause.
+caddy_loaded_config_has_hosts() {
+  local output_dir=$1 config domain
+  local -a missing=()
+  shift
+  config="$output_dir/loaded-servers.json"
+  if ! curl --fail --silent --show-error --max-time 10 --unix-socket "$caddy_admin_socket" \
+      http://localhost/config/apps/http/servers >"$config" 2>"$output_dir/loaded-servers.err"; then
+    echo "could not read Caddy's loaded configuration from $caddy_admin_socket to verify the route batch" >&2
+    sed -n '1,3p' "$output_dir/loaded-servers.err" >&2 || true
+    return 1
+  fi
+  for domain in "$@"; do
+    grep -Fq -- "\"$domain\"" "$config" || missing+=("$domain")
+  done
+  if (( ${#missing[@]} )); then
+    echo "Caddy reloaded, but its loaded configuration does not contain ${#missing[@]} of $# batch route(s): ${missing[*]}" >&2
+    return 1
+  fi
+}
+
+# Summarize a failed probe: each hop's status, redirect target and route
+# marker. The response comes from the local web server, not from a client.
+caddy_probe_summary() {
+  grep -iE '^(HTTP/|location:|x-stepanel-route-domain:|curl:)' -- "$1" | tr -d '\r' | sed -n '1,12p' | sed 's/^/  /' >&2 || true
+}
+
 # Verify a bounded batch in waves. A serial loop can spend 5 seconds per
 # domain and outlive the broker's helper deadline, which would SIGKILL this
 # process before its rollback can restore the prior live configuration.
@@ -77,6 +111,7 @@ verify_caddy_batch_routes() {
   # timeout per alias. A 32-domain batch has at most eight 5-second waves.
   local parallelism=4
 
+  caddy_loaded_config_has_hosts "$output_dir" "${domains[@]}" || return 1
   for (( start=0; start<${#domains[@]}; start+=parallelism )); do
     if [[ ${route_batch_phase_deadline:-} =~ ^[1-9][0-9]*$ ]] &&
        ! route_batch_budget_phase_has_time 5; then
@@ -99,7 +134,7 @@ verify_caddy_batch_routes() {
       if ! wait "${pids[index-start]}"; then
         domain=${domains[index]}
         echo "Caddy did not return a response for affected route $domain" >&2
-        sed -n '1,12p' "$output_dir/$index" >&2 || true
+        caddy_probe_summary "$output_dir/$index"
         failed=1
         continue
       fi
@@ -109,6 +144,7 @@ verify_caddy_batch_routes() {
       route_domain=$(caddy_response_route_domain "$response") || route_domain=''
       if [[ $route_domain != "$domain" || ! $status =~ ^[1-5][0-9][0-9]$ ]]; then
         echo "Caddy live route verification failed for $domain (reported domain: ${route_domain:-missing}, status: ${status:-missing})" >&2
+        caddy_probe_summary "$output_dir/$index"
         failed=1
       fi
     done
