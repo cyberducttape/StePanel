@@ -72,7 +72,7 @@ func TestPHPRuntimeRefusesVersionThatIsNotInstalled(t *testing.T) {
 	previous := phpPoolDirs
 	phpPoolDirs = filepath.Join(root, "*", "fpm", "pool.d")
 	t.Cleanup(func() { phpPoolDirs = previous })
-	app := &App{Auth: Auth{Secret: "test-session-secret"}, PHP: &PHPProfileStore{path: filepath.Join(t.TempDir(), "profiles.json"), values: map[string]PHPProfile{}}}
+	app := &App{Config: Config{WebRoot: siteWebRoot(t, "demo")}, Auth: Auth{Secret: "test-session-secret"}, PHP: &PHPProfileStore{path: filepath.Join(t.TempDir(), "profiles.json"), values: map[string]PHPProfile{}}}
 	for version, want := range map[string]int{"8.4": http.StatusOK, "7.4": http.StatusUnprocessableEntity} {
 		desired := testPHPProfile("demo", "")
 		desired.Version = version
