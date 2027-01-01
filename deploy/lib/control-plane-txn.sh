@@ -16,18 +16,27 @@
 # -shm) and audit log/state pair are restored together. Candidate database and
 # audit evidence are retained instead of deleted for diagnosis.
 #
-# The audit pair is restored with a resumable protocol: candidate evidence is
-# preserved and synced first, both desired files are staged and verified next,
-# and only then are the active files replaced. A durable progress record in the
-# transaction directory pins the evidence location, so rerunning recovery after
-# an interruption between the two publications never preserves a mixed pair as
-# evidence and finishes idempotently. A mixed pair is never reported restored.
+# Recovery contract:
+#
+#  * begin records a versioned manifest (meta, format=2) saying, for each of
+#    the five members, whether it existed and, if so, its size and SHA-256.
+#    Rollback and resume validate the whole retained snapshot against it
+#    before touching any active file, so a missing, extra, truncated or
+#    altered member is refused instead of being read as "originally absent".
+#  * The database file set and the audit pair are each restored under a
+#    durable progress record (db-restore, audit-restore) written before their
+#    first mutation. It pins where candidate evidence went and is cleared only
+#    after the restored files and their directory are synced and verified, so
+#    a retry can never skip a failed durability step because the bytes
+#    already match, and never preserves restored bytes as candidate evidence.
+#  * A mixed or unverified state is never reported restored.
 
 CONTROL_PLANE_TXN_DB=
 CONTROL_PLANE_TXN_DIR=
 CONTROL_PLANE_TXN_EXISTED=0
 CONTROL_PLANE_TXN_AUDIT_LOG=
 CONTROL_PLANE_TXN_ACTIVE=0
+CONTROL_PLANE_TXN_MEMBERS=(db db-wal db-shm audit audit.state)
 
 # control_plane_txn_space_need DIR BYTES accumulates BYTES against the
 # filesystem holding DIR, so separate transaction, data and audit volumes are
@@ -44,11 +53,31 @@ control_plane_txn_file_size() {
   if [[ -f $1 && ! -L $1 ]]; then stat -c %s -- "$1"; else echo 0; fi
 }
 
+# control_plane_txn_member_source MEMBER prints the active path a manifest
+# member is snapshotted from.
+control_plane_txn_member_source() {
+  case $1 in
+    db) printf '%s\n' "$CONTROL_PLANE_TXN_DB" ;;
+    db-wal|db-shm) printf '%s\n' "$CONTROL_PLANE_TXN_DB-${1#db-}" ;;
+    audit) printf '%s\n' "$CONTROL_PLANE_TXN_AUDIT_LOG" ;;
+    audit.state) printf '%s\n' "$CONTROL_PLANE_TXN_AUDIT_LOG.state" ;;
+    *) return 1 ;;
+  esac
+}
+
+control_plane_txn_digest() {
+  local output
+  output=$(sha256sum -- "$1") || return 1
+  printf '%s\n' "${output%% *}"
+}
+
 control_plane_txn_begin() {
   local db=$1 txn=$2 audit_log=${3:-} suffix db_bytes=0 audit_bytes=0 available audit_path device size
+  local member source snapshot digest
+  local -a manifest=()
   local -A CONTROL_PLANE_TXN_SPACE_NEEDED=() CONTROL_PLANE_TXN_SPACE_DIR=()
   [[ -n $db && -n $txn ]] || { echo 'control_plane_txn_begin requires DB and TXN_DIR' >&2; return 1; }
-  [[ $db != *$'\n'* && $db != *$'\r'* ]] || { echo 'The control-plane database path must contain no newlines.' >&2; return 1; }
+  [[ $db == /* && $db != *$'\n'* && $db != *$'\r'* ]] || { echo 'The control-plane database path must be absolute and contain no newlines.' >&2; return 1; }
   CONTROL_PLANE_TXN_DB=$db
   CONTROL_PLANE_TXN_DIR=$txn/control-plane
   CONTROL_PLANE_TXN_AUDIT_LOG=$audit_log
@@ -56,6 +85,15 @@ control_plane_txn_begin() {
   if [[ -e $db || -L $db ]]; then
     [[ -f $db && ! -L $db ]] || { echo "Refusing unexpected control-plane database at $db." >&2; return 1; }
     CONTROL_PLANE_TXN_EXISTED=1
+  else
+    # Without a database, a -wal or -shm file is not part of any recoverable
+    # state; recording it would make "originally absent" ambiguous.
+    for suffix in -wal -shm; do
+      if [[ -e $db$suffix || -L $db$suffix ]]; then
+        echo "Refusing to snapshot $db$suffix without its database $db; remove the stray SQLite file first." >&2
+        return 1
+      fi
+    done
   fi
   if [[ -n $audit_log ]]; then
     [[ $audit_log == /* && $audit_log != *$'\n'* && $audit_log != *$'\r'* ]] || {
@@ -70,6 +108,12 @@ control_plane_txn_begin() {
     done
   fi
   install -d -m 0700 "$CONTROL_PLANE_TXN_DIR" || { echo "Could not create the control-plane transaction directory $CONTROL_PLANE_TXN_DIR." >&2; return 1; }
+  for member in "${CONTROL_PLANE_TXN_MEMBERS[@]}" meta db-restore audit-restore; do
+    if [[ -e $CONTROL_PLANE_TXN_DIR/$member || -L $CONTROL_PLANE_TXN_DIR/$member ]]; then
+      echo "Refusing to reuse $CONTROL_PLANE_TXN_DIR: it already holds $member from another transaction." >&2
+      return 1
+    fi
+  done
   # Space: the transaction volume holds the SQLite and audit snapshots; the
   # database volume needs room to copy the snapshot back (the candidate is
   # renamed aside); the audit volume needs room for the preserved candidate
@@ -104,44 +148,39 @@ control_plane_txn_begin() {
       return 1
     fi
   done
-  if (( CONTROL_PLANE_TXN_EXISTED )); then
-    for suffix in '' -wal -shm; do
-      [[ -e $db$suffix ]] || continue
-      [[ -f $db$suffix && ! -L $db$suffix ]] || { echo "Refusing unexpected file at $db$suffix." >&2; return 1; }
-      cp -a -- "$db$suffix" "$CONTROL_PLANE_TXN_DIR/db$suffix" || { echo "Could not snapshot $db$suffix." >&2; return 1; }
-    done
-    sync -f "$CONTROL_PLANE_TXN_DIR/db" 2>/dev/null || sync
-  fi
+  # Snapshot every member that exists while all StePanel writers are stopped.
   # The audit event log and its signed continuity state are a single
-  # consistency unit. Candidate startup can append events after the database
-  # snapshot; restoring only SQLite would then replay its older audit outbox
-  # against a newer chain. Snapshot both files while all StePanel writers are
-  # stopped, and restore/preserve them as a pair during rollback.
-  if [[ -n $audit_log ]]; then
-    if [[ -e $audit_log ]]; then
-      cp -a -- "$audit_log" "$CONTROL_PLANE_TXN_DIR/audit" || {
-        echo "Could not snapshot the audit log $audit_log." >&2
-        return 1
-      }
+  # consistency unit with the database: candidate startup can append events
+  # after the database snapshot, so both are restored/preserved together.
+  # Each copy is compared with its source and made durable, then described in
+  # the manifest; rollback trusts only the manifest, never which snapshot files
+  # happen to be present later.
+  for member in "${CONTROL_PLANE_TXN_MEMBERS[@]}"; do
+    if [[ $member == audit* && -z $audit_log ]]; then
+      manifest+=("member.$member=absent")
+      continue
     fi
-    if [[ -e $audit_log.state ]]; then
-      cp -a -- "$audit_log.state" "$CONTROL_PLANE_TXN_DIR/audit.state" || {
-        echo "Could not snapshot audit continuity state $audit_log.state." >&2
-        return 1
-      }
+    source=$(control_plane_txn_member_source "$member") || return 1
+    snapshot=$CONTROL_PLANE_TXN_DIR/$member
+    if [[ ! -e $source && ! -L $source ]]; then
+      manifest+=("member.$member=absent")
+      continue
     fi
-    if [[ -e $CONTROL_PLANE_TXN_DIR/audit || -e $CONTROL_PLANE_TXN_DIR/audit.state ]]; then
-      sync -f "$CONTROL_PLANE_TXN_DIR/audit" 2>/dev/null || sync || {
-        echo "Could not make the audit rollback snapshot durable for $audit_log." >&2
-        return 1
-      }
+    [[ -f $source && ! -L $source ]] || { echo "Refusing unexpected file at $source." >&2; return 1; }
+    if ! cp -a -- "$source" "$snapshot" || ! cmp -s -- "$source" "$snapshot" || ! sync -- "$snapshot"; then
+      echo "Could not make a verified, durable snapshot of $source." >&2
+      return 1
     fi
-  fi
-  # Record what the snapshot covers so control_plane_txn_resume can finish a
-  # retained rollback from a fresh shell.
+    size=$(stat -c %s -- "$snapshot") && digest=$(control_plane_txn_digest "$snapshot") || {
+      echo "Could not describe the snapshot of $source." >&2
+      return 1
+    }
+    manifest+=("member.$member=present $size $digest")
+  done
+  sync -- "$CONTROL_PLANE_TXN_DIR" || { echo "Could not make the control-plane snapshot directory $CONTROL_PLANE_TXN_DIR durable." >&2; return 1; }
   control_plane_txn_write_record "$CONTROL_PLANE_TXN_DIR/meta" \
-    "db=$db" "existed=$CONTROL_PLANE_TXN_EXISTED" "audit_log=$audit_log" || {
-    echo "Could not record the control-plane transaction description in $CONTROL_PLANE_TXN_DIR." >&2
+    format=2 "db=$db" "existed=$CONTROL_PLANE_TXN_EXISTED" "audit_log=$audit_log" "${manifest[@]}" || {
+    echo "Could not record the control-plane snapshot manifest in $CONTROL_PLANE_TXN_DIR." >&2
     return 1
   }
   CONTROL_PLANE_TXN_ACTIVE=1
@@ -170,36 +209,69 @@ control_plane_txn_record_value() {
   return 1
 }
 
-# control_plane_txn_unchanged reports whether the database file set is
-# byte-identical to the snapshot (the candidate never touched it).
-control_plane_txn_unchanged() {
-  local db=$CONTROL_PLANE_TXN_DB suffix audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG source target
-  for suffix in '' -wal -shm; do
-    if [[ -e $CONTROL_PLANE_TXN_DIR/db$suffix ]]; then
-      cmp -s -- "$CONTROL_PLANE_TXN_DIR/db$suffix" "$db$suffix" || return 1
-    elif [[ -e $db$suffix || -L $db$suffix ]]; then
-      return 1
-    fi
-  done
-  if [[ -n $audit_log ]]; then
-    for suffix in '' .state; do
-      source=$CONTROL_PLANE_TXN_DIR/audit$suffix
-      target=$audit_log$suffix
-      [[ ! -L $target ]] || return 1
-      if [[ -e $source ]]; then
-        cmp -s -- "$source" "$target" || return 1
-      elif [[ -e $target || -L $target ]]; then
+# control_plane_txn_validate_snapshot proves the retained snapshot is exactly
+# the one begin recorded: every member the manifest lists as present is a
+# regular file of the recorded size and digest, every member recorded absent
+# has no snapshot file, and the database flag agrees with the main file. It
+# runs before any active file is renamed, copied or removed.
+control_plane_txn_validate_snapshot() {
+  local meta=$CONTROL_PLANE_TXN_DIR/meta member value state size digest extra snapshot actual
+  local refuse="The control-plane rollback snapshot in $CONTROL_PLANE_TXN_DIR is not the one recorded at the start of the upgrade"
+  [[ -f $meta && ! -L $meta ]] || { echo "$refuse: its manifest $meta is missing. No active file was changed." >&2; return 1; }
+  value=$(control_plane_txn_record_value "$meta" format) && [[ $value == 2 ]] || {
+    echo "$refuse: $meta has no supported manifest. No active file was changed." >&2
+    return 1
+  }
+  value=$(control_plane_txn_record_value "$meta" db) && [[ $value == "$CONTROL_PLANE_TXN_DB" ]] || { echo "$refuse: the recorded database path differs. No active file was changed." >&2; return 1; }
+  value=$(control_plane_txn_record_value "$meta" audit_log) && [[ $value == "$CONTROL_PLANE_TXN_AUDIT_LOG" ]] || { echo "$refuse: the recorded audit path differs. No active file was changed." >&2; return 1; }
+  value=$(control_plane_txn_record_value "$meta" existed) && [[ $value == "$CONTROL_PLANE_TXN_EXISTED" ]] || { echo "$refuse: the database flag disagrees with this transaction. No active file was changed." >&2; return 1; }
+  for member in "${CONTROL_PLANE_TXN_MEMBERS[@]}"; do
+    snapshot=$CONTROL_PLANE_TXN_DIR/$member
+    value=$(control_plane_txn_record_value "$meta" "member.$member") || { echo "$refuse: member $member is not described. No active file was changed." >&2; return 1; }
+    read -r state size digest extra <<< "$value"
+    case $state in
+      absent)
+        [[ -z ${size:-} ]] || { echo "$refuse: member $member is described incorrectly. No active file was changed." >&2; return 1; }
+        if [[ -e $snapshot || -L $snapshot ]]; then
+          echo "$refuse: member $member was absent before the upgrade but a snapshot file exists. No active file was changed." >&2
+          return 1
+        fi
+        ;;
+      present)
+        [[ $size =~ ^[0-9]+$ && $digest =~ ^[0-9a-f]{64}$ && -z ${extra:-} ]] || { echo "$refuse: member $member is described incorrectly. No active file was changed." >&2; return 1; }
+        [[ -f $snapshot && ! -L $snapshot && -r $snapshot ]] || { echo "$refuse: member $member is missing or not a readable regular file. No active file was changed." >&2; return 1; }
+        actual=$(stat -c %s -- "$snapshot") && [[ $actual == "$size" ]] || { echo "$refuse: member $member has ${actual:-an unreadable} size, expected $size bytes. No active file was changed." >&2; return 1; }
+        actual=$(control_plane_txn_digest "$snapshot") && [[ $actual == "$digest" ]] || { echo "$refuse: member $member does not match its recorded SHA-256. No active file was changed." >&2; return 1; }
+        ;;
+      *)
+        echo "$refuse: member $member is described incorrectly. No active file was changed." >&2
         return 1
-      fi
-    done
-  fi
+        ;;
+    esac
+    case $member in
+      db) [[ ($state == present && $CONTROL_PLANE_TXN_EXISTED == 1) || ($state == absent && $CONTROL_PLANE_TXN_EXISTED == 0) ]] ||
+            { echo "$refuse: the database flag disagrees with the database member. No active file was changed." >&2; return 1; } ;;
+      db-*) [[ $state == absent || $CONTROL_PLANE_TXN_EXISTED == 1 ]] ||
+            { echo "$refuse: member $member is recorded without its database. No active file was changed." >&2; return 1; } ;;
+      audit*) [[ $state == absent || -n $CONTROL_PLANE_TXN_AUDIT_LOG ]] ||
+            { echo "$refuse: member $member is recorded without an audit path. No active file was changed." >&2; return 1; } ;;
+    esac
+  done
+}
+
+# control_plane_txn_unchanged reports whether the database file set is
+# byte-identical to the snapshot (the candidate never touched it). Only
+# meaningful after control_plane_txn_validate_snapshot.
+control_plane_txn_unchanged() {
+  control_plane_txn_db_changed && return 1
+  [[ -z $CONTROL_PLANE_TXN_AUDIT_LOG ]] || ! control_plane_txn_audit_changed
 }
 
 control_plane_txn_db_changed() {
   local db=$CONTROL_PLANE_TXN_DB suffix
   for suffix in '' -wal -shm; do
     if [[ -e $CONTROL_PLANE_TXN_DIR/db$suffix ]]; then
-      [[ ! -L $db$suffix ]] || return 0
+      [[ -f $db$suffix && ! -L $db$suffix ]] || return 0
       cmp -s -- "$CONTROL_PLANE_TXN_DIR/db$suffix" "$db$suffix" || return 0
     elif [[ -e $db$suffix || -L $db$suffix ]]; then
       return 0
@@ -224,48 +296,16 @@ control_plane_txn_audit_changed() {
 
 control_plane_txn_rollback() {
   (( CONTROL_PLANE_TXN_ACTIVE )) || return 0
-  local db=$CONTROL_PLANE_TXN_DB suffix aside moved=0 parent audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG
-  # A progress record means an earlier attempt stopped inside the audit
-  # restore: matching bytes alone do not prove the pair was made durable.
-  if [[ ! -e $CONTROL_PLANE_TXN_DIR/audit-restore ]] && control_plane_txn_unchanged; then
+  local audit_log=$CONTROL_PLANE_TXN_AUDIT_LOG
+  control_plane_txn_validate_snapshot || return 1
+  # A progress record means an earlier attempt stopped inside a restore:
+  # matching bytes alone do not prove the files were made durable.
+  if [[ ! -e $CONTROL_PLANE_TXN_DIR/db-restore && ! -e $CONTROL_PLANE_TXN_DIR/audit-restore ]] && control_plane_txn_unchanged; then
     CONTROL_PLANE_TXN_ACTIVE=0
     return 0
   fi
-  # On a resumed recovery the database may already be restored; renaming it
-  # aside again would mislabel the restored snapshot as candidate evidence.
-  if control_plane_txn_db_changed; then
-    aside="$db.failed-upgrade-$(date -u +%Y%m%dT%H%M%S.%N)"
-    for suffix in '' -wal -shm; do
-      if [[ -e $db$suffix || -L $db$suffix ]]; then
-        mv -f -- "$db$suffix" "$aside$suffix" || {
-          echo "Could not preserve failed control-plane database file $db$suffix" >&2
-          return 1
-        }
-        moved=1
-      fi
-    done
-    if (( CONTROL_PLANE_TXN_EXISTED )); then
-      for suffix in '' -wal -shm; do
-        [[ -e $CONTROL_PLANE_TXN_DIR/db$suffix ]] || continue
-        cp -a -- "$CONTROL_PLANE_TXN_DIR/db$suffix" "$db$suffix" || {
-          echo "Could not restore pre-upgrade control-plane database file $db$suffix" >&2
-          return 1
-        }
-      done
-      sync -f "$db" 2>/dev/null || sync || {
-        echo "Could not sync restored control-plane database $db" >&2
-        return 1
-      }
-      parent=$(dirname -- "$db") || return 1
-      sync -f "$parent" 2>/dev/null || sync || {
-        echo "Could not sync restored control-plane database directory $parent" >&2
-        return 1
-      }
-      echo "Restored the control-plane database from before the upgrade." >&2
-    fi
-    if (( moved )); then
-      echo "The failed candidate's control-plane database was kept at $aside for diagnosis." >&2
-    fi
+  if [[ -e $CONTROL_PLANE_TXN_DIR/db-restore ]] || control_plane_txn_db_changed; then
+    control_plane_txn_restore_db || return 1
   fi
   if [[ -n $audit_log ]] && { [[ -e $CONTROL_PLANE_TXN_DIR/audit-restore ]] || control_plane_txn_audit_changed; }; then
     control_plane_txn_restore_audit_pair || return 1
@@ -274,6 +314,118 @@ control_plane_txn_rollback() {
     rm -f -- "$CONTROL_PLANE_TXN_DIR/audit-restore" || { echo "Could not clear the audit restore progress record; rerunning recovery is safe." >&2; return 1; }
   fi
   CONTROL_PLANE_TXN_ACTIVE=0
+}
+
+control_plane_txn_db_recovery_hint() {
+  echo "The control-plane database needs recovery; candidate evidence is at $1 (and its -wal/-shm files, if any). Rerun recovery with: source deploy/lib/control-plane-txn.sh && control_plane_txn_resume $(dirname -- "$CONTROL_PLANE_TXN_DIR")" >&2
+}
+
+# control_plane_txn_restore_db restores the SQLite file set under the
+# db-restore progress record:
+#   phase=moving     every candidate file still active is renamed to the
+#                    pinned evidence name; a resumed run finishes the moves
+#                    and never moves a file onto existing evidence
+#   phase=restoring  active files are restoration output only; each snapshot
+#                    member is staged, verified and renamed in, members the
+#                    manifest records absent are removed, and every file and
+#                    the directory are synced before the set is verified
+# The record is removed only after verification, so every retry repeats the
+# durability and verification steps even when the bytes already match.
+control_plane_txn_restore_db() {
+  local db=$CONTROL_PLANE_TXN_DB progress=$CONTROL_PLANE_TXN_DIR/db-restore
+  local parent aside phase suffix active snapshot stage
+  parent=$(dirname -- "$db") || return 1
+  if [[ -e $progress ]]; then
+    aside=$(control_plane_txn_record_value "$progress" aside) && [[ $aside == "$db.failed-upgrade-"* && $aside != */../* && $aside != *$'\n'* ]] &&
+      phase=$(control_plane_txn_record_value "$progress" phase) && [[ $phase == moving || $phase == restoring ]] || {
+      echo "The database restore progress record $progress is unreadable; refusing to continue." >&2
+      return 1
+    }
+    echo "Resuming control-plane database restoration; candidate evidence is at $aside." >&2
+  else
+    aside="$db.failed-upgrade-$(date -u +%Y%m%dT%H%M%S.%N)"
+    phase=moving
+    control_plane_txn_write_record "$progress" "aside=$aside" phase=moving || {
+      echo "Could not record database restore progress in $progress; no active database file was changed." >&2
+      return 1
+    }
+  fi
+  if [[ $phase == moving ]]; then
+    for suffix in '' -wal -shm; do
+      active=$db$suffix
+      [[ -e $active || -L $active ]] || continue
+      [[ -f $active && ! -L $active ]] || { echo "Refusing unexpected candidate database file $active during rollback." >&2; control_plane_txn_db_recovery_hint "$aside"; return 1; }
+      if [[ -e $aside$suffix || -L $aside$suffix ]]; then
+        echo "Both $active and its preserved candidate copy $aside$suffix exist; inspect them before continuing." >&2
+        return 1
+      fi
+      mv -fT -- "$active" "$aside$suffix" || {
+        echo "Could not preserve failed control-plane database file $active." >&2
+        control_plane_txn_db_recovery_hint "$aside"
+        return 1
+      }
+    done
+    if ! sync -- "$parent" || ! control_plane_txn_write_record "$progress" "aside=$aside" phase=restoring; then
+      echo "Could not make the preserved candidate database durable in $parent." >&2
+      control_plane_txn_db_recovery_hint "$aside"
+      return 1
+    fi
+  fi
+  for suffix in '' -wal -shm; do
+    active=$db$suffix
+    snapshot=$CONTROL_PLANE_TXN_DIR/db$suffix
+    if [[ -e $snapshot ]]; then
+      if [[ -f $active && ! -L $active ]] && cmp -s -- "$snapshot" "$active"; then
+        continue
+      fi
+      if [[ -e $active || -L $active ]] && [[ ! -f $active || -L $active ]]; then
+        echo "Refusing unexpected file $active while restoring the control-plane database." >&2
+        control_plane_txn_db_recovery_hint "$aside"
+        return 1
+      fi
+      stage=
+      if ! stage=$(mktemp "$parent/.stepanel-db-rollback.XXXXXX") || ! cp -a -- "$snapshot" "$stage" ||
+         ! cmp -s -- "$snapshot" "$stage" || ! sync -- "$stage" || ! mv -fT -- "$stage" "$active"; then
+        [[ -z $stage ]] || rm -f -- "$stage" # best-effort: unpublished staging file
+        echo "Could not restore pre-upgrade control-plane database file $active." >&2
+        control_plane_txn_db_recovery_hint "$aside"
+        return 1
+      fi
+    elif [[ -e $active || -L $active ]]; then
+      rm -f -- "$active" || {
+        echo "Could not remove $active, which did not exist before the upgrade." >&2
+        control_plane_txn_db_recovery_hint "$aside"
+        return 1
+      }
+    fi
+  done
+  for suffix in '' -wal -shm; do
+    [[ -e $db$suffix ]] || continue
+    sync -- "$db$suffix" || {
+      echo "Restored control-plane database file $db$suffix, but its durability is unconfirmed." >&2
+      control_plane_txn_db_recovery_hint "$aside"
+      return 1
+    }
+  done
+  sync -- "$parent" || {
+    echo "Restored the control-plane database, but the durability of $parent is unconfirmed." >&2
+    control_plane_txn_db_recovery_hint "$aside"
+    return 1
+  }
+  if control_plane_txn_db_changed; then
+    echo "The restored control-plane database does not match the pre-upgrade snapshot." >&2
+    control_plane_txn_db_recovery_hint "$aside"
+    return 1
+  fi
+  rm -f -- "$progress" || { echo "Could not clear the database restore progress record; rerunning recovery is safe." >&2; return 1; }
+  if (( CONTROL_PLANE_TXN_EXISTED )); then
+    echo "Restored the control-plane database from before the upgrade." >&2
+  else
+    echo "Removed the control-plane database created by the failed first install." >&2
+  fi
+  if [[ -e $aside || -e $aside-wal || -e $aside-shm ]]; then
+    echo "The failed candidate's control-plane database was kept at $aside for diagnosis." >&2
+  fi
 }
 
 control_plane_txn_recovery_hint() {
@@ -383,9 +535,15 @@ control_plane_txn_restore_audit_pair() {
 control_plane_txn_resume() {
   local txn=$1 meta value
   meta=$txn/control-plane/meta
-  [[ -f $meta && ! -L $meta ]] || { echo "No control-plane transaction description at $meta." >&2; return 1; }
+  [[ -f $meta && ! -L $meta ]] || { echo "No control-plane transaction manifest at $meta. No active file was changed." >&2; return 1; }
+  value=$(control_plane_txn_record_value "$meta" format) || value=
+  if [[ $value != 2 ]]; then
+    echo "$meta was written without a snapshot manifest (an older installer), so the retained snapshot cannot be proven complete and automatic recovery is refused." >&2
+    echo "With every StePanel service stopped, compare $txn/control-plane (db, db-wal, db-shm, audit, audit.state) with the previous release's data, restore the files by hand, and keep $txn until the database and audit chain are verified." >&2
+    return 1
+  fi
   CONTROL_PLANE_TXN_DIR=$txn/control-plane
-  CONTROL_PLANE_TXN_DB=$(control_plane_txn_record_value "$meta" db) && [[ -n $CONTROL_PLANE_TXN_DB ]] || { echo "Unreadable database path in $meta." >&2; return 1; }
+  CONTROL_PLANE_TXN_DB=$(control_plane_txn_record_value "$meta" db) && [[ $CONTROL_PLANE_TXN_DB == /* ]] || { echo "Unreadable database path in $meta." >&2; return 1; }
   value=$(control_plane_txn_record_value "$meta" existed) && [[ $value == 0 || $value == 1 ]] || { echo "Unreadable snapshot state in $meta." >&2; return 1; }
   CONTROL_PLANE_TXN_EXISTED=$value
   CONTROL_PLANE_TXN_AUDIT_LOG=$(control_plane_txn_record_value "$meta" audit_log) || { echo "Unreadable audit path in $meta." >&2; return 1; }
