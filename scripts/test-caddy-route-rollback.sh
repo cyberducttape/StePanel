@@ -134,8 +134,11 @@ if PATH="$work/bin:$PATH" ADMIN_DOWN=1 verify_caddy_batch_routes "$work" "${batc
 fi
 grep -Fq "could not read Caddy's loaded configuration" "$work/admin-down.err" || fail 'unreadable Caddy admin endpoint was not reported'
 printf 'HTTP/1.1 308 Permanent Redirect\r\nLocation: https://x.example/\r\nServer: Caddy\r\n\r\nHTTP/2 200\r\ncontent-type: text/html\r\n\r\n\nSTEPANEL_STATUS=200' > "$work/probe-chain"
+printf '\nSTEPANEL_URL=https://x.example/' >> "$work/probe-chain"
+printf '<!DOCTYPE html>\n<title>Caddy works!</title>' > "$work/probe-chain.body"
 summary=$(caddy_probe_summary "$work/probe-chain" 2>&1)
 [[ $summary == *'HTTP/1.1 308'* && $summary == *'Location: https://x.example/'* && $summary == *'HTTP/2 200'* && $summary != *'content-type'* ]] || fail "Caddy probe summary did not report the response chain: $summary"
+[[ $summary == *'Server: Caddy'* && $summary == *'STEPANEL_URL=https://x.example/'* && $summary == *'body: <!DOCTYPE html> <title>Caddy works!</title>'* ]] || fail "Caddy probe summary did not identify the answering site: $summary"
 printf 'ok: Caddy batch verification names routes missing from the loaded configuration and reports each probe hop\n'
 
 route_file="$work/site-demo-expected_example_test.caddy"
