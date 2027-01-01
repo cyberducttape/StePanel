@@ -76,6 +76,7 @@ jobs:
         with:
           subject-path: 'dist/*'
       - name: Upload verified artifacts to a draft release
+        id: draft
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           draft: true
@@ -91,7 +92,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: bash scripts/verify-draft-release-assets.sh dist/ "$RELEASE_TAG"
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: bash scripts/verify-draft-release-assets.sh dist/ "$RELEASE_TAG" "$RELEASE_ID"
       - name: Build and publish the versioned multi-architecture container
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -105,4 +107,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release edit "$RELEASE_TAG" --draft=false
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        # Publish the exact draft verified above, by id; the tag endpoint does
+        # not resolve drafts. Confirm it is now the published release for the tag.
+        run: |
+          [[ $RELEASE_ID =~ ^[1-9][0-9]*$ ]] || { echo "invalid draft release id: $RELEASE_ID" >&2; exit 1; }
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+            --jq "select(.id == $RELEASE_ID and .draft == false) | .html_url" | grep -q . || {
+            echo "release $RELEASE_ID was not published as $RELEASE_TAG" >&2
+            exit 1
+          }
