@@ -45,7 +45,19 @@ if [[ -z $smoke_upload || -z $smoke_upload_action || $smoke_upload_action -le $s
 fi
 grep -Fq 'draft: true' "$workflow"
 grep -Fq 'overwrite_files: true' "$workflow"
-grep -Fq 'gh release edit "$RELEASE_TAG" --draft=false' "$workflow"
+# Drafts are not reachable through releases/tags/{tag}: verification and
+# promotion must address the exact draft the upload step created, by id.
+grep -Fq '        id: draft' "$workflow"
+[[ $(grep -cF 'RELEASE_ID: ${{ steps.draft.outputs.id }}' "$workflow") == 2 ]] || {
+  echo 'draft verification and promotion must both use the uploaded release id' >&2
+  exit 1
+}
+grep -Fq 'scripts/verify-draft-release-assets.sh dist/ "$RELEASE_TAG" "$RELEASE_ID"' "$workflow"
+grep -Fq 'gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false' "$workflow"
+if grep -Fq 'gh release edit "$RELEASE_TAG"' "$workflow"; then
+  echo 'release promotion must not resolve the draft by tag' >&2
+  exit 1
+fi
 grep -Fq 'scripts/check-release-channel.sh' "$workflow"
 
 echo 'install-tested single-build draft release publication contract passed'
