@@ -901,7 +901,10 @@ rollback_caddy_batch() {
 # are ambiguous and block publication instead of being skipped.
 index_caddy_batch_routes() {
   local candidate candidate_domain
-  batch_existing_domains=()
+  # Declare the map here: verify-batch and recovery reach this without the
+  # apply-batch setup, and Bash evaluates a domain used as the subscript of an
+  # undeclared (indexed) array as arithmetic, which aborts the helper.
+  declare -gA batch_existing_domains=()
   for candidate in "$root"/site-*.caddy; do
     [[ -e $candidate || -L $candidate ]] || continue
     [[ -f $candidate && ! -L $candidate ]] || {

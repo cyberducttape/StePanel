@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **HTTP redirects on Caddy hosts with more than 100 hostnames.** Caddy's
+  automatic HTTP-to-HTTPS redirect looked names up by binary search in an
+  unsorted list, so beyond 100 hostnames most plain-HTTP requests reached any
+  port-80 catch-all, such as the distribution's default page. New route
+  batches then failed verification and were rolled back. The bundled Caddy now
+  sorts the list; upgrading StePanel installs it.
+- **Recovery of interrupted Caddy route batches.** When routes were live but
+  their final state had not been saved, `verify-batch` always aborted with an
+  unbound-variable error, so the group stayed pending. It now confirms the live
+  group, and reconciliation logs why a verification fails.
+- **Audit outcome of failed route batches.** A route batch that failed before
+  activation could be recorded as deployed, or report a conflicting audit
+  outcome. It is now recorded once, as failed.
 - **Canceled cPanel destination planning.** HTTP previews and restore workers
   now pass their request or worker context into destination-site inventory
   reads, so canceled operations stop waiting on placement queries instead of

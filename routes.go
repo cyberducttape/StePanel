@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -550,8 +551,8 @@ func (a *App) reconcileRouteBatch(ctx context.Context, snapshot []RouteDesired) 
 	// the final durable transition. A partial or ambiguous result is never
 	// accepted as success; the batch helper then refuses existing configs and
 	// leaves the group pending for operator review.
-	verifiedActive := runVhostBatchVerification(operationCtx, a.Config, first.Site, domains) == nil
-	if !verifiedActive {
+	if verifyErr := runVhostBatchVerification(operationCtx, a.Config, first.Site, domains); verifyErr != nil {
+		log.Printf("route batch %s for site %s is not verified as live; attempting grouped activation: %v", first.BatchID, first.Site, verifyErr)
 		if err := runVhostBatchMutation(operationCtx, a.Config, first.Site, domains); err != nil {
 			failedTransitions := make([]routeTransition, len(members))
 			for index, route := range members {

@@ -70,6 +70,7 @@ func SecurityAuditRequired(auditLog, actor, action, target, detail string) error
 type SecurityAudit struct {
 	auditLog, actor, action, target string
 	operationID                     string
+	recorded                        bool
 }
 
 // BeginSecurityAudit durably records "<action>.initiated" before a Class A
@@ -106,8 +107,12 @@ func (s *SecurityAudit) Failed(detail string) error {
 
 // Finish records Completed(*outcome) if *outcome is non-empty and Failed
 // otherwise. Handlers with many exit paths defer it and set the outcome at
-// the point where the change takes effect.
+// the point where the change takes effect. It does nothing if the handler has
+// already recorded a more specific outcome with Completed or Failed.
 func (s *SecurityAudit) Finish(outcome *string, failure string) error {
+	if s != nil && s.recorded {
+		return nil
+	}
 	if *outcome != "" {
 		return s.Completed(*outcome)
 	}
@@ -127,8 +132,10 @@ func (s *SecurityAudit) outcome(action, detail string) error {
 	if err != nil {
 		log.Printf("[CRITICAL] security audit outcome %s for %s/%s was not recorded (intent is on record): %v", action, s.actor, s.target, err)
 		defaultAuditOutbox.recordOutcomeFailure(s.operationID)
+		return err
 	}
-	return err
+	s.recorded = true
+	return nil
 }
 
 func securityAuditOperationDetail(id, detail string) string {
