@@ -25,12 +25,42 @@ backup_managed_target() {
   TXN_EXISTED+=("$existing")
 }
 
+# restore_managed_target INDEX puts one managed file back. The original is
+# staged beside the target, verified and renamed into place, so a full disk or
+# an interruption leaves the candidate's file rather than no file at all.
 restore_managed_target() {
-  local index=$1 target=${TXN_TARGETS[$1]}
-  rm -f -- "$target" || return 1
-  if [[ ${TXN_EXISTED[$index]} == 1 ]] && ! cp -a -- "${TXN_BACKUPS[$index]}" "$target"; then
+  local index=$1 target=${TXN_TARGETS[$1]} backup=${TXN_BACKUPS[$1]} stage_dir stage
+  if [[ -d $target && ! -L $target ]]; then return 1; fi
+  if [[ ${TXN_EXISTED[$index]} != 1 ]]; then
+    rm -f -- "$target" || return 1
+    # A bare return would repeat the status from before the exit trap.
+    return 0
+  fi
+  stage_dir=$(mktemp -d "$(dirname -- "$target")/.stepanel-rollback.XXXXXX") || return 1
+  stage=$stage_dir/file
+  if ! cp -a -- "$backup" "$stage" ||
+     ! { if [[ -L $backup ]]; then [[ $(readlink -- "$stage") == "$(readlink -- "$backup")" ]]; else cmp -s -- "$backup" "$stage" && sync -- "$stage"; fi; } ||
+     ! mv -fT -- "$stage" "$target"; then
+    rm -rf -- "$stage_dir" # best-effort: unpublished staging directory
     return 1
   fi
+  rmdir -- "$stage_dir" || echo "Could not remove the empty rollback directory $stage_dir." >&2
+  sync -- "$(dirname -- "$target")"
+}
+
+# restore_managed_target_or_preserve INDEX restores one file and, on failure,
+# keeps the transaction and says which snapshot belongs to which file: the
+# snapshots are numbered, so nothing else on the host records that.
+restore_managed_target_or_preserve() {
+  local index=$1
+  restore_managed_target "$index" && return 0
+  INSTALL_TXN_PRESERVE=1
+  if [[ ${TXN_EXISTED[$index]} == 1 ]]; then
+    echo "Could not restore or confirm ${TXN_TARGETS[$index]}; its original is kept at ${TXN_BACKUPS[$index]}." >&2
+  else
+    echo "Could not remove or confirm the removal of ${TXN_TARGETS[$index]}, which did not exist before this installation." >&2
+  fi
+  return 1
 }
 
 # web_service stays local even though this function does not read it: bash
@@ -39,7 +69,13 @@ restore_managed_target() {
 rollback_install() {
   local status=$? index temporary web_service host_service unit load_state active_state database_users_stopped apache_service apache_lifecycle_file apache_config_valid caddy_route_rollback_ok=1
   local -a HOST_SERVICE_RESTORE_FAILURES=() CADDY_DEFERRED_HELPER_INDEXES=()
-  trap - ERR EXIT INT TERM
+  trap - ERR EXIT
+  # Finish the rollback whatever happens to the terminal: a second Ctrl-C, a
+  # dropped SSH session or a closed output pipe must not leave the host between
+  # two releases. Every step below reports its own failure, so one of them
+  # (even a message that cannot be written) must not end the rollback either.
+  trap '' HUP INT TERM PIPE
+  set +e
   if (( INSTALL_COMMITTED )); then exit "$status"; fi
   install_journal_record recovery started partial "restoring registered StePanel files, control-plane database and core service state" || echo 'Could not append installer recovery-start journal record.' >&2
   echo 'Installation failed; restoring the previous StePanel-owned files.' >&2
@@ -116,8 +152,9 @@ rollback_install() {
       CADDY_DEFERRED_HELPER_INDEXES+=("$index")
       continue
     fi
-    rm -f "${TXN_TARGETS[$index]}"
-    if [[ ${TXN_EXISTED[$index]} == 1 ]]; then cp -a "${TXN_BACKUPS[$index]}" "${TXN_TARGETS[$index]}"; fi
+    if ! restore_managed_target_or_preserve "$index"; then
+      HOST_SERVICE_RESTORE_FAILURES+=("managed-file:${TXN_TARGETS[$index]}")
+    fi
   done
   for temporary in "${TXN_TEMPS[@]}"; do rm -f "$temporary"; done
   systemctl daemon-reload 2>/dev/null || true
@@ -150,11 +187,8 @@ rollback_install() {
   fi
   if (( caddy_route_rollback_ok && ${#CADDY_DEFERRED_HELPER_INDEXES[@]} > 0 )); then
     for index in "${CADDY_DEFERRED_HELPER_INDEXES[@]}"; do
-      temporary=${TXN_TARGETS[$index]}
-      if ! restore_managed_target "$index"; then
+      if ! restore_managed_target_or_preserve "$index"; then
         HOST_SERVICE_RESTORE_FAILURES+=(caddy-helper-library-restore)
-        INSTALL_TXN_PRESERVE=1
-        echo "Could not restore the pre-upgrade Caddy helper library at $temporary; installer transaction data is retained." >&2
       fi
     done
   fi
@@ -215,7 +249,7 @@ rollback_install() {
   fi
   if (( STEPANEL_SERVICES_STOPPED && INSTALL_TXN_PRESERVE )); then
     HOST_SERVICE_RESTORE_FAILURES+=(stepanel-services-not-started)
-    echo 'StePanel services were not deliberately restarted because the database restore is incomplete; verify their state and recover from the retained install transaction before accepting traffic.' >&2
+    echo 'StePanel services were not deliberately restarted because the rollback is incomplete; verify their state and recover from the retained install transaction before accepting traffic.' >&2
   fi
   if [[ ${INSTALL_HOST_SERVICE_WAS_ACTIVE[$APACHE_SERVICE]:-0} == 1 ]]; then
     apache_service=$APACHE_SERVICE

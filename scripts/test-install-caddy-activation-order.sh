@@ -36,7 +36,7 @@ rollback_steps = [
     'migrate-legacy --defer-stopped',
     'stepanel-caddy-vhostctl" verify-views',
     'for index in "${CADDY_DEFERRED_HELPER_INDEXES[@]}"',
-    'temporary=${TXN_TARGETS[$index]}',
+    'HOST_SERVICE_RESTORE_FAILURES+=(caddy-helper-library-restore)',
 ]
 positions = [rollback_block.find(step) for step in rollback_steps]
 if any(position < 0 for position in positions) or positions != sorted(positions):

@@ -23,6 +23,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Container publication.** The release workflow had no registry login and no
   arm64 build support, so releases would have stopped before publication. The
   release preflight now builds and runs both architectures without publishing.
+- **Interrupted or partly failing installer rollback.** One managed file that
+  could not be copied back was deleted and ended the rollback, leaving StePanel
+  stopped. A dropped SSH session or second Ctrl-C could do the same. Rollback now
+  replaces files atomically, continues past a failure, names the file and its
+  saved original, and does not start services from a mixture of releases.
 - **HTTP redirects on Caddy hosts with more than 100 hostnames.** Caddy's
   automatic HTTP-to-HTTPS redirect looked names up by binary search in an
   unsorted list, so beyond 100 hostnames most plain-HTTP requests reached any
