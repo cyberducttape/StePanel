@@ -623,7 +623,7 @@ func TestSharedPHPFPMPoolCheckWorksInTheBrokerSandbox(t *testing.T) {
 	}
 	end := strings.Index(sitectl[start:], "\n}\n")
 	check := sitectl[start : start+end]
-	for _, want := range []string{`-tt --fpm-config "$test_config"`, `error_log = syslog`, `include = %s/*.conf`} {
+	for _, want := range []string{`-tt --fpm-config "$test_config"`, `error_log = syslog`, `log_level = warning`, `include = %s/*.conf`} {
 		if !strings.Contains(check, want) {
 			t.Errorf("shared pool check lacks %q", want)
 		}

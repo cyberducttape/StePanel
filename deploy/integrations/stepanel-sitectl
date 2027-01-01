@@ -961,11 +961,16 @@ wait_for_pool_sockets() {
 # /var/log, which php-fpm opens even in test mode and which the root broker's
 # sandbox (ProtectSystem=strict) keeps read-only. StePanel never edits the
 # global section, so only the pools need checking.
+#
+# `-tt` dumps every loaded pool at NOTICE level to the check's error log. With
+# hundreds of pools that is tens of thousands of syslog lines per site change,
+# enough for journald to rate-limit and drop the root broker's own messages.
+# log_level = warning keeps warnings and errors and filters only that dump.
 validate_shared_pools() {
   local validator=$1 pool_root=$2 test_config validator_output status=0
   test_config=$(mktemp "${TMPDIR:-/tmp}/stepanel-fpm-check.XXXXXX") || return 1
   validator_output=$(mktemp "${TMPDIR:-/tmp}/stepanel-fpm-check-output.XXXXXX") || { rm -f -- "$test_config"; return 1; }
-  if ! printf '; Temporary StePanel pool check.\n[global]\nerror_log = syslog\nsyslog.ident = stepanel-php-fpm-check\ninclude = %s/*.conf\n' "$pool_root" > "$test_config"; then
+  if ! printf '; Temporary StePanel pool check.\n[global]\nerror_log = syslog\nsyslog.ident = stepanel-php-fpm-check\nlog_level = warning\ninclude = %s/*.conf\n' "$pool_root" > "$test_config"; then
     status=1
   elif ! "$validator" -tt --fpm-config "$test_config" >"$validator_output" 2>&1; then
     cat "$validator_output" >&2 || true
