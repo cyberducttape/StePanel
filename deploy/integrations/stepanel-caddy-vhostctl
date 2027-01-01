@@ -93,10 +93,16 @@ caddy_loaded_config_has_hosts() {
   fi
 }
 
-# Summarize a failed probe: each hop's status, redirect target and route
-# marker. The response comes from the local web server, not from a client.
+# Summarize a failed probe: each hop's status, server, redirect target and
+# route marker, the final URL, and the start of the final body, which is
+# enough to tell which site block answered. The response comes from the local
+# web server, not from a client.
 caddy_probe_summary() {
-  grep -iE '^(HTTP/|location:|x-stepanel-route-domain:|curl:)' -- "$1" | tr -d '\r' | sed -n '1,12p' | sed 's/^/  /' >&2 || true
+  local body=$1.body
+  grep -iE '^(HTTP/|server:|location:|x-stepanel-route-domain:|curl:|STEPANEL_URL=)' -- "$1" | tr -d '\r' | sed -n '1,16p' | sed 's/^/  /' >&2 || true
+  if [[ -s $body ]]; then
+    printf '  body: %s\n' "$(head -c 160 -- "$body" | tr -c '[:print:]' ' ')" >&2 || true
+  fi
 }
 
 # Verify a bounded batch in waves. A serial loop can spend 5 seconds per
@@ -124,8 +130,8 @@ verify_caddy_batch_routes() {
     for (( index=start; index<end; index++ )); do
       domain=${domains[index]}
       curl --noproxy '*' --silent --show-error --insecure --location --connect-timeout 1 --max-time 5 \
-        --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output /dev/null \
-        --write-out $'\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/$index" 2>&1 &
+        --resolve "$domain:80:127.0.0.1" --resolve "$domain:443:127.0.0.1" --dump-header - --output "$output_dir/$index.body" \
+        --write-out $'\nSTEPANEL_URL=%{url_effective}\nSTEPANEL_STATUS=%{http_code}' "http://$domain/" >"$output_dir/$index" 2>&1 &
       pids+=("$!")
     done
 
