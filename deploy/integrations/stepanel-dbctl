@@ -236,16 +236,20 @@ mysql_export_definitions() {
   # definitions are exported from the loaded shadow and recreated in the
   # live database after the tables move. SHOW CREATE VIEW, which the dump
   # client uses, leaves references to the dumped schema unqualified.
-  local shadow=$1 journal=$2 live=$3 dump_client=mysqldump hex name
+  local shadow=$1 journal=$2 live=$3 dump_client=mysqldump hex name listing
   local -a views=()
   command -v mariadb-dump >/dev/null 2>&1 && dump_client=mariadb-dump
   "$dump_client" --no-defaults --protocol=socket --skip-comments --no-create-info --no-data --triggers --routines --events "$shadow" > "$journal/objects.sql"
+  # Checked here, before the swap: an empty list from a failed query would
+  # drop every view and be noticed only once the live tables had moved.
+  listing=$(sql "SELECT HEX(TABLE_NAME) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$shadow' ORDER BY TABLE_NAME") || { echo "could not list the views of $shadow; the live database was not changed" >&2; return 1; }
   while IFS= read -r hex; do
+    [[ -n $hex ]] || continue
     [[ $hex =~ ^([0-9A-F]{2}){1,256}$ ]] || { echo 'invalid view name encoding' >&2; return 1; }
     # shellcheck disable=SC2001 # ${var//pattern/&} needs bash 5.2
     printf -v name '%b' "$(sed 's/../\\x&/g' <<<"$hex")"
     views+=("$name")
-  done < <(sql "SELECT HEX(TABLE_NAME) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$shadow' ORDER BY TABLE_NAME")
+  done <<< "$listing"
   if (( ${#views[@]} > 0 )); then
     "$dump_client" --no-defaults --protocol=socket --skip-comments --no-data --skip-triggers "$shadow" "${views[@]}" > "$journal/views.sql"
   else
@@ -438,16 +442,17 @@ restore_space_left() {
 }
 
 stop_restore_load() {
-  local shadow=$1 loader=${2:-} id
+  local shadow=$1 loader=${2:-} id sessions
   if [[ $engine == postgresql ]]; then
     sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$shadow'" >/dev/null
   else
     # Lock the loader first so the client cannot reconnect, then end its sessions.
-    sql "ALTER USER '$loader'@'localhost' ACCOUNT LOCK" >/dev/null
+    sql "ALTER USER '$loader'@'localhost' ACCOUNT LOCK" >/dev/null || return 1
+    sessions=$(sql "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '$loader'") || return 1
     while read -r id; do
       [[ $id =~ ^[0-9]+$ ]] || continue
       sql "KILL CONNECTION $id" >/dev/null 2>&1 || true
-    done < <(sql "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '$loader'")
+    done <<< "$sessions"
   fi
 }
 
