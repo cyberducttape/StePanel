@@ -170,3 +170,31 @@ func TestCaddyBatchRecoversOnRealHost(t *testing.T) {
 		}
 	}
 }
+
+// A public certificate takes seconds, or waits for DNS. The lab's certificate
+// authority is unreachable, as it is in effect for a domain that does not
+// point here yet: the batch must stay active instead of being rolled back.
+func TestCaddyBatchKeepsRoutesAwaitingCertificatesOnRealHost(t *testing.T) {
+	helper := os.Getenv("STEPANEL_TEST_CADDY_HOST_HELPER")
+	if helper == "" {
+		t.Skip("needs the disposable Caddy host from deploy/lab/caddy-batch-recovery-smoke.sh")
+	}
+	const site = "demo"
+	domains := []string{"one.example.test", "two.example.test", "three.example.test"}
+	for _, action := range []string{"apply-batch", "verify-batch"} {
+		cmd := exec.Command(helper, action, site)
+		cmd.Stdin = strings.NewReader(strings.Join(domains, "\n") + "\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "3 certificate(s) are not issued yet") {
+			t.Fatalf("%s: %v\n%s", action, err, out)
+		}
+	}
+	for _, domain := range domains {
+		if _, err := os.Stat(filepath.Join("/etc/caddy/stepanel.d", siteVHostConfigName("caddy", site, domain))); err != nil {
+			t.Fatalf("route was not kept: %v", err)
+		}
+	}
+	if _, err := os.Lstat("/var/lib/ste-panel/route-batches/caddy.pending"); !os.IsNotExist(err) {
+		t.Fatalf("route batch journal remains: %v", err)
+	}
+}
