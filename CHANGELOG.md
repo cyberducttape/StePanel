@@ -23,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Container publication.** The release workflow had no registry login and no
   arm64 build support, so releases would have stopped before publication. The
   release preflight now builds and runs both architectures without publishing.
+- **Choosing a PHP version that is not installed.** The panel stored it, so the
+  site's later deployments failed and the panel stayed unready. It is now refused
+  with the versions that are available.
 - **Interrupted or partly failing installer rollback.** One managed file that
   could not be copied back was deleted and ended the rollback, leaving StePanel
   stopped. A dropped SSH session or second Ctrl-C could do the same. Rollback now

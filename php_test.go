@@ -62,6 +62,32 @@ func TestPHPRuntimeRequiresCurrentPreviewBeforeApplying(t *testing.T) {
 	}
 }
 
+func TestPHPRuntimeRefusesVersionThatIsNotInstalled(t *testing.T) {
+	root := t.TempDir()
+	for _, version := range []string{"8.3", "8.4"} {
+		if err := os.MkdirAll(filepath.Join(root, version, "fpm", "pool.d"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := phpPoolDirs
+	phpPoolDirs = filepath.Join(root, "*", "fpm", "pool.d")
+	t.Cleanup(func() { phpPoolDirs = previous })
+	app := &App{Auth: Auth{Secret: "test-session-secret"}, PHP: &PHPProfileStore{path: filepath.Join(t.TempDir(), "profiles.json"), values: map[string]PHPProfile{}}}
+	for version, want := range map[string]int{"8.4": http.StatusOK, "7.4": http.StatusUnprocessableEntity} {
+		desired := testPHPProfile("demo", "")
+		desired.Version = version
+		body, err := json.Marshal(desired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		app.phpRuntime(response, httptest.NewRequest(http.MethodPost, "/api/sites/php/demo", bytes.NewReader(body)))
+		if response.Code != want {
+			t.Errorf("PHP %s: status %d: %s; want %d", version, response.Code, response.Body, want)
+		}
+	}
+}
+
 func TestPHPProfileSaveRestoresMemoryOnPersistenceFailure(t *testing.T) {
 	blocked := filepath.Join(t.TempDir(), "blocked")
 	if err := os.WriteFile(blocked, []byte("file"), 0600); err != nil {
