@@ -142,10 +142,11 @@ verify_pending() {
   : > "$work/certificate-probes"
   ( export "${@?}" NO_CERTIFICATE=route-3.example CERTIFICATE_PROBES="$work/certificate-probes" PATH="$work/bin:$PATH"
     # shellcheck disable=SC2034 # read by verify_caddy_batch_routes
-    caddy_certificate_wait=2
+    caddy_certificate_wait=${CERTIFICATE_WAIT:-2}
     verify_caddy_batch_routes "$work" "${batch_domains[@]:0:6}" ) 2>"$work/pending.err"
 }
-verify_pending CERTIFICATE_AFTER=2 || fail 'a certificate issued shortly after the reload failed the batch'
+# The full window: this case ends as soon as the certificate appears.
+verify_pending CERTIFICATE_AFTER=2 CERTIFICATE_WAIT=15 || fail 'a certificate issued shortly after the reload failed the batch'
 [[ ! -s $work/pending.err && $(wc -l < "$work/certificate-probes") == 3 ]] || fail 'an issued certificate was still reported as pending'
 verify_pending CERTIFICATE_AFTER=1000 || fail 'a route waiting for its certificate was rejected'
 grep -Fq '1 certificate(s) are not issued yet: route-3.example.' "$work/pending.err" || fail 'the pending certificate was not reported'
