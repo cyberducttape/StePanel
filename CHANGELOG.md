@@ -41,6 +41,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   restarting a site service fails, the journal remains available for an
   idempotent retry; restored unit paths are synced before recovery state is
   cleared.
+- **Installer rollback.** Rollback now checks the complete control-plane
+  snapshot against a recorded manifest before changing anything, and refuses
+  an incomplete or altered one. A retry after a failed database sync repeats
+  the durability check instead of skipping it. Transactions left by an older
+  installer have no manifest and need the manual steps in `docs/STATE.md`.
+- **Route batch journals.** New journals record their domain count and an end
+  marker, so a truncated journal is refused instead of recovering only some of
+  its routes.
+- **Release publication.** The release workflow verifies and publishes its
+  draft by release ID. Looking it up by tag always failed, which stopped
+  `v0.9.0-beta.2` from being published.
 
 ### Added
 
