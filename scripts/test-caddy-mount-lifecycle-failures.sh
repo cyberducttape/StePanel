@@ -24,6 +24,8 @@ calls=()
 
 mount_unit() { printf 'stepanel-test.mount\n'; }
 mount_flags_unit() { printf 'stepanel-test-nosymfollow.service\n'; }
+policy_current=0
+managed_mount_policy_current() { (( policy_current )); }
 write_mount_unit() { calls+=(write-mount); [[ $failure != write-mount ]]; }
 write_mount_flags_unit() { calls+=(write-policy); [[ $failure != write-policy ]]; }
 reload_mount_units() { calls+=(daemon-reload); [[ $failure != daemon-reload ]]; }
@@ -37,8 +39,8 @@ host_findmnt() {
 systemctl() {
   calls+=("$*")
   case $* in
-    'enable stepanel-test.mount') [[ $failure != enable-mount ]] ;;
-    'enable stepanel-test-nosymfollow.service') [[ $failure != enable-policy ]] ;;
+    '--no-reload enable stepanel-test.mount') [[ $failure != enable-mount ]] ;;
+    '--no-reload enable stepanel-test-nosymfollow.service') [[ $failure != enable-policy ]] ;;
     'start stepanel-test.mount') [[ $failure != start-mount ]] ;;
     'stop stepanel-test.mount') calls+=(stop-mount); mount_active=0 ;;
     'stop stepanel-test-nosymfollow.service') calls+=(stop-policy); flags_active=0 ;;
@@ -62,8 +64,8 @@ assert_failed_at() {
     write-mount) expected_last=write-mount ;;
     write-policy) expected_last=write-policy ;;
     daemon-reload) expected_last=daemon-reload ;;
-    enable-mount) expected_last='enable stepanel-test.mount' ;;
-    enable-policy) expected_last='enable stepanel-test-nosymfollow.service' ;;
+    enable-mount) expected_last='--no-reload enable stepanel-test.mount' ;;
+    enable-policy) expected_last='--no-reload enable stepanel-test-nosymfollow.service' ;;
     require-caddy-policy) expected_last=require-caddy-policy ;;
     start-mount) expected_last='start stepanel-test.mount' ;;
     reload-policy) expected_last='reload stepanel-test-nosymfollow.service' ;;
@@ -152,6 +154,40 @@ for index in "${!calls[@]}"; do
 done
 [[ $require_index -ge 0 && $reload_policy_index -gt $require_index ]] || {
   echo "existing Caddy view policy was not required before reapplication: ${calls[*]}" >&2
+  exit 1
+}
+
+# A route change for a site whose policy is already in force only reapplies it.
+policy_current=1
+calls=()
+ensure_managed_mount_policy /existing-view
+[[ " ${calls[*]} " != *daemon-reload* && " ${calls[*]} " != *write-policy* &&
+   " ${calls[*]} " == *' reload stepanel-test-nosymfollow.service '* ]] || {
+  echo "an unchanged Caddy view policy was published again: ${calls[*]}" >&2
+  exit 1
+}
+policy_current=0
+
+# Nothing of the old layout is mounted: nothing to stop, nothing to reload.
+flags_active=0
+mount_active=0
+host_mount_visible=0
+calls=()
+stop_managed_mount /view
+[[ " ${calls[*]} " != *daemon-reload* && " ${calls[*]} " == *' unrequire-caddy-policy '* ]] || {
+  echo "systemd was reloaded for a mount that does not exist: ${calls[*]}" >&2
+  exit 1
+}
+
+# Publishing a new view reloads systemd once, before anything is started.
+flags_active=0
+host_mount_visible=1
+calls=()
+start_managed_mount /view /home/site
+reloads=0
+for call in "${calls[@]}"; do [[ $call != daemon-reload ]] || reloads=$((reloads + 1)); done
+[[ $reloads == 1 && " ${calls[*]} " == *' daemon-reload start stepanel-test.mount '* ]] || {
+  echo "a new view did not reload systemd exactly once before its start: ${calls[*]}" >&2
   exit 1
 }
 

@@ -198,3 +198,53 @@ func TestCaddyBatchKeepsRoutesAwaitingCertificatesOnRealHost(t *testing.T) {
 		t.Fatalf("route batch journal remains: %v", err)
 	}
 }
+
+// A systemd reload takes about a second on a host with 500 sites. Only a new
+// or damaged view policy needs one; a route for a site already served does not.
+func TestCaddyBatchReloadsSystemdOnlyForChangedViewsOnRealHost(t *testing.T) {
+	helper := os.Getenv("STEPANEL_TEST_CADDY_HOST_HELPER")
+	if helper == "" {
+		t.Skip("needs the disposable Caddy host from deploy/lab/caddy-batch-recovery-smoke.sh")
+	}
+	run := func(input, name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// systemd records when it last loaded its units.
+	lastReload := func() string {
+		t.Helper()
+		value := run("", "systemctl", "show", "-p", "UnitsLoadTimestampMonotonic", "--value")
+		if value == "" || value == "0" {
+			t.Fatalf("systemd reports no unit load time: %q", value)
+		}
+		return value
+	}
+	run("", helper, "apply", "demo", "view-demo.localhost")
+	before := lastReload()
+	run("reload-a-demo.localhost\nreload-b-demo.localhost\n", helper, "apply-batch", "demo")
+	if after := lastReload(); after != before {
+		t.Fatalf("a route batch for a served site reloaded systemd (%s, then %s)", before, after)
+	}
+
+	// Without its dependency Caddy could start before the policy applies.
+	links, err := filepath.Glob("/etc/systemd/system/caddy.service.requires/*demo-nosymfollow.service")
+	if err != nil || len(links) != 1 {
+		t.Fatalf("view policy links = %v, %v; want one", links, err)
+	}
+	if err := os.Remove(links[0]); err != nil {
+		t.Fatal(err)
+	}
+	run("", helper, "apply", "demo", "view-demo.localhost")
+	if _, err := os.Readlink(links[0]); err != nil {
+		t.Fatalf("a missing policy dependency was not restored: %v", err)
+	}
+	if after := lastReload(); after == before {
+		t.Fatal("a restored policy dependency was not loaded by systemd")
+	}
+}

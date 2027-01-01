@@ -42,7 +42,10 @@ type TimeoutConfiguration struct {
 // ServiceOperationPaths are synchronous routes that may perform bounded host
 // mutations before replying. Service lifecycle changes use the helper's
 // 60-second timeout plus site-lock wait; account setup can apply resource
-// profiles to several assigned sites. They get ServiceOperation as both the
+// profiles to several assigned sites. Route and proxy changes reload the whole
+// web-server configuration, which grows with the number of domains; giving up
+// on one abandons the root helper half way and leaves the route to be
+// reconciled. They get ServiceOperation as both the
 // request and response write deadline instead of the ordinary API class. Work
 // that takes minutes (builds, deployments, dependency installs, staging) is a
 // durable job instead and answers in milliseconds.
@@ -51,7 +54,36 @@ type TimeoutConfiguration struct {
 var ServiceOperationPaths = []string{
 	"/api/accounts",
 	"/api/accounts/",
+	"/api/apps/",
+	"/api/caddy/htaccess",
+	"/api/proxy/",
 	"/api/python/",
+	"/api/sites/deploy",
+	"/api/sites/git-rollback",
+}
+
+// IsRouteDeletion reports whether r is DELETE /api/sites/ROUTE, which reloads
+// the web server like the paths above but shares its prefix with many
+// ordinary requests.
+func IsRouteDeletion(r *http.Request) bool {
+	if r == nil || r.URL == nil || r.Method != http.MethodDelete {
+		return false
+	}
+	route, ok := strings.CutPrefix(r.URL.Path, "/api/sites/")
+	return ok && route != "" && !strings.Contains(route, "/")
+}
+
+// withUnversionedPath returns r as the handlers will see it: /api/v1/X is
+// served by the /api/X handler, and must get the deadline of /api/X.
+func withUnversionedPath(r *http.Request) *http.Request {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/")
+	if !ok {
+		return r
+	}
+	unversioned, location := r.WithContext(r.Context()), *r.URL
+	location.Path, location.RawPath = "/api/"+rest, ""
+	unversioned.URL = &location
+	return unversioned
 }
 
 // UploadPaths are the routes that receive a large archive body. They keep the
@@ -240,18 +272,20 @@ func (tc TimeoutConfiguration) ApplyToServer(srv *http.Server) {
 // SERVICE OPERATIONS (3m):
 //   - Synchronous service actions: the helper's 60-second lifecycle bound
 //     plus the site lock wait
+//   - Route and proxy changes: a full web-server configuration reload
 
 // Middleware creates an HTTP middleware that enforces timeouts per route
 func (tc TimeoutConfiguration) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Classify the request by path.
+		return http.HandlerFunc(func(w http.ResponseWriter, original *http.Request) {
+			// Classify the request by path; next receives the original.
+			r := withUnversionedPath(original)
 			var timeout time.Duration
 			readTimeout := tc.APIRead
 			switch {
 			case IsStreamPath(r.URL.Path):
 				// Streams manage their own write deadlines and lifetime.
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, original)
 				return
 			case IsCPMoveUploadChunk(r):
 				timeout = tc.UploadChunkRead
@@ -284,7 +318,7 @@ func (tc TimeoutConfiguration) Middleware() func(http.Handler) http.Handler {
 				if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 					log.Printf("extend write deadline for %s: %v", r.URL.Path, err)
 				}
-			case IsServiceOperationPath(r.URL.Path):
+			case IsServiceOperationPath(r.URL.Path), IsRouteDeletion(r):
 				// The server-wide write timeout would end the response before
 				// the work finishes; extend it for this request only.
 				timeout = tc.ServiceOperation
@@ -314,7 +348,7 @@ func (tc TimeoutConfiguration) Middleware() func(http.Handler) http.Handler {
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
 
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, original.WithContext(ctx))
 		})
 	}
 }
