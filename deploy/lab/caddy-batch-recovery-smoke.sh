@@ -96,7 +96,7 @@ AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 EOF
 {
-  printf '{\n\tadmin unix//run/caddy/stepanel-admin.sock|0600\n\torder cache before rewrite\n\tcache\n\tskip_install_trust\n}\n'
+  printf '{\n\tadmin unix//run/caddy/stepanel-admin.sock|0600\n\torder cache before rewrite\n\tcache\n\tskip_install_trust\n\tacme_ca https://127.0.0.1:1/directory\n}\n'
   printf ':80 {\n\trespond "distribution default page"\n}\n'
   for (( i=1; i<=120; i++ )); do printf 'other%s.localhost {\n\trespond "other"\n}\n' "$i"; done
   printf 'import /etc/caddy/stepanel.d/*.caddy\n'
@@ -107,9 +107,11 @@ systemctl start caddy || { journalctl -u caddy --no-pager -n 40 >&2; exit 1; }
 SETUP
 
 if ! "$engine" exec -w /root/lab -e STEPANEL_TEST_CADDY_HOST_HELPER=/usr/local/sbin/stepanel-vhostctl "$name" \
-    ./host.test -test.run '^TestCaddyBatchRecoversOnRealHost$' -test.v -test.timeout 5m | tee "$work/out"; then
+    ./host.test -test.run '^TestCaddyBatch.*OnRealHost$' -test.v -test.timeout 5m | tee "$work/out"; then
   "$engine" exec "$name" journalctl -o cat --no-pager -n 400 | grep -vE '"level":"(info|warn)"|^Reloading' | tail -n 40 >&2 || true
   exit 1
 fi
 # A skipped test also exits 0; require that it really ran.
-grep -q '^--- PASS: TestCaddyBatchRecoversOnRealHost' "$work/out" || { echo 'the recovery test did not run' >&2; exit 1; }
+for test in TestCaddyBatchRecoversOnRealHost TestCaddyBatchKeepsRoutesAwaitingCertificatesOnRealHost; do
+  grep -q "^--- PASS: $test" "$work/out" || { echo "$test did not run" >&2; exit 1; }
+done

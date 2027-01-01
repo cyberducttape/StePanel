@@ -68,6 +68,9 @@ rm -f /tmp/stepanel-caddy-diagnose.body
 echo '=== Caddy log, last 30 minutes, without certificate retries ==='
 journalctl -u caddy -b --since '-30 min' --no-pager 2>&1 |
   grep -vE '"logger":"(tls|tls\.obtain|tls\.issuance\.acme|http\.acme_client)"|rate limiter|ACME account' | tail -n 200
+echo '=== Caddy certificate log for lab domains, last 30 minutes ==='
+journalctl -u caddy -b --since '-30 min' --no-pager 2>&1 |
+  grep -E '"logger":"tls' | grep -F '.localhost"' | grep -v '"domains":' | tail -n 120
 echo '=== Kernel OOM events ==='
 journalctl -k -b --since '-30 min' --no-pager 2>&1 | grep -Ei 'oom|killed process|out of memory'
 exit 0
