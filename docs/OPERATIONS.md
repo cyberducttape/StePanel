@@ -1,7 +1,7 @@
 # Operations runbook
 
-Documentation version: `main / unreleased`; use the matching release tag when
-operating a version older than the current branch.
+This runbook describes `main`. For an older version, read the copy in the
+matching release tag.
 
 ## Managed-site backup filesystem policy
 

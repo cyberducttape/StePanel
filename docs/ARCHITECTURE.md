@@ -18,7 +18,7 @@ sequenceDiagram
     participant A as Auth + CSRF + rate limits
     participant I as cpmove inspector
     participant J as Durable async job store / worker
-    participant M as MySQL / MariaDB
+    participant M as Database
     participant W as Apache / Caddy helper
 
     C->>P: HTTPS request
@@ -59,34 +59,11 @@ the HTTP handlers, shared configuration, test fixtures, and embedded dashboard
 are still tightly coupled. A mechanical directory move would obscure those
 dependencies without improving the runtime boundary.
 
-The structural refactor is now underway. Authentication rate limiting and
-peer-address normalization, durable deployment history, revocable session
-state, bounded filesystem accounting, and asynchronous job admission have
-been extracted behind internal package seams. The
-remaining boundaries should be extracted in this order:
-
-1. `internal/auth` for CSRF, MFA, and the remaining authentication policy.
-2. `internal/jobs` for durable state, worker admission, and per-target
-   serialization.
-3. `internal/migration` for cpmove/WPress inspection, staging, and recovery.
-4. `internal/backup` for verified archives, retention, and offsite publishing.
-5. `internal/operations` for cloud, SSH, service, and privileged-helper
-   adapters.
-
-The current extracted seams are `internal/auth` for bounded login throttling
-and trusted peer-address extraction, `internal/deployment` for deployment history,
-`internal/session` for durable, revocable session entries,
-`internal/operations` for site mutation locks, `internal/usage` for bounded
-filesystem accounting, `internal/state` for atomic state writes, and
-`internal/jobs` for bounded asynchronous admission, `internal/sites` for the
-site filesystem primitive, `internal/siteidentity` for site Unix identities,
-`internal/rootbroker` for the root broker and its scheduler,
-`internal/recovery` for restore rehearsal history and recovery assessment,
-`internal/safehttp` for the outbound request policy, `internal/domainname`
-for host-name validation, and `internal/setup` for guided setup. These
-packages retain atomic persistence or pure concurrency behavior with
-package-level tests. The full list is in
-[CODE_ORGANIZATION.md](CODE_ORGANIZATION.md).
+Domain logic moves into `internal/` packages one domain at a time. Many domains
+have moved already, including accounts, sessions, jobs, audit, backups, sites,
+the root broker and recovery. [CODE_ORGANIZATION.md](CODE_ORGANIZATION.md) lists
+every package and what is still in the root package, and
+[ADR-0005](adr/0005-incremental-go-package-boundaries.md) explains the approach.
 
 The HTTP layer should remain an assembly point that supplies interfaces for
 these packages. Each extraction should preserve the existing tests and add a
@@ -111,7 +88,8 @@ StePanel HTTP server
    ├── site/database inventory and constrained Git release switching
    └── cpmove inspection/import API
           ├── staging area: /var/lib/ste-panel/imports
-          ├── site roots: /var/www/sites/<account>/public
+          ├── site roots: /home/<user>/public_html, /home/<user>/<domain>,
+          │   or /var/www/sites/<site>/public (earlier layout)
           └── Database client → MySQL/MariaDB or PostgreSQL socket
 ```
 

@@ -10,7 +10,7 @@
 
 ## 0.2 — Hosting operations
 
-- First-run setup wizard (guided installation on `main`, unreleased)
+- First-run setup wizard (guided installation; ships in 0.9)
 - Site deletion and domain lifecycle completion
 - Per-site PHP version selection
 - General-purpose database and database-user lifecycle (shipped in 0.6 for local single-host engines)
@@ -48,9 +48,9 @@ An architecture/stability release, not a feature-count release.
 - Tagged binary release with checksums, SBOM, provenance, and known
   limitations.
 
-## Next release (on `main`, unreleased)
+## 0.9 — Evidence for 1.0 (on `main`, in beta)
 
-The next release continues the 1.0 evidence work rather than widening scope.
+0.9 continues the 1.0 evidence work rather than widening scope.
 Changes already on `main` are listed under `[Unreleased]` in
 [CHANGELOG.md](../CHANGELOG.md) and under "New on `main`" in
 [FEATURES.md](./FEATURES.md). The main ones are guided installation,

@@ -6,7 +6,9 @@ latest result with a link to the CI run or reviewed report, and what that
 result does **not** prove. It is updated as evidence lands; the authoritative
 release decision is in [V1_PRODUCTION_GATES.md](./V1_PRODUCTION_GATES.md).
 
-Last reviewed: 2026-11-22.
+Last reviewed: 2027-01-01. Results are for the commit each one names; newer
+hosted results are in the
+[current release status](./V1_PRODUCTION_GATES.md#current-release-status).
 
 ## Tested on real hosts
 
@@ -32,8 +34,8 @@ These are open, and the project says so rather than implying otherwise:
   passed twice with no failed page requests (p99 97–133 ms), after a PHP-FPM
   file-descriptor limit that caused periodic stalls was found and fixed
   ([report](./lab-results/2026-11-21-capacity-large-06f6e94-fpm-descriptor-fix.md)).
-  Memory headroom per site count is not yet measured, so no site count is
-  certified.
+  Those runs are from November 2026. Runs on newer source in December passed
+  sometimes and failed at other times, so no site count is certified.
 - **Repeated recovery.** Each result above is a single pass. The 20-repeat
   recovery cohort has not completed.
 - **Physical power loss.** All crash tests kill a virtual machine.

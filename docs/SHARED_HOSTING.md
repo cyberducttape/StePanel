@@ -1,8 +1,7 @@
 # Shared-hosting beta
 
-Documentation version: `main / unreleased`; this document describes the
-current branch and is not a promise that the `v0.6.0` release contains every
-listed capability.
+This document describes `main`. Earlier releases do not contain everything listed
+here; read the copy in the matching release tag.
 
 StePanel can now provide constrained customer workspaces on one managed host.
 This is a deliberate first boundary, not a claim of cPanel/Plesk parity.
@@ -225,7 +224,8 @@ remain in a separately sandboxed build runner.
 ## Per-site PHP runtime
 
 `GET /api/sites/php/{site}` inventories installed PHP-FPM versions and the
-site’s active profile. `PUT /api/sites/php/{site}` selects a version and sets
+site’s active profile. `PUT /api/sites/php/{site}` selects one of those versions
+(any other is refused, with the available ones listed) and sets
 `memory_limit`, `max_execution_time`, `upload_max_filesize`, `post_max_size`,
 `max_input_vars`, `opcache`, `display_errors`, and `error_reporting`. The
 root-owned helper validates the selected pool configuration before reloading
@@ -294,7 +294,7 @@ not accept arbitrary command text or install lifecycle scripts for pnpm.
 ## SSH / SFTP developer access
 
 `GET`, `PATCH`, and `POST /api/sites/access/{site}` expose per-site access
-policy and add validated SSH public keys. `DELETE
+policy and add validated SSH public keys. SSH certificates are refused. `DELETE
 /api/sites/access/{site}/{label}` revokes a key. Private keys are never accepted
 or stored, and responses expose fingerprints rather than private material.
 Access policy and keys are applied by the root-controlled site helper with
@@ -339,9 +339,10 @@ arguments and repository build commands remain intentionally unsupported.
 ## Not yet available to customers
 
 Do not market this beta as unrestricted shared hosting. It does not yet provide
-mailbox/FTP lifecycle, browser file management, DNS/registrar lifecycle,
+mailbox/FTP lifecycle, DNS/registrar lifecycle,
 provider-enforced bandwidth/mail/Redis quotas,
-billing, customer-initiated restores, transactional database promotion,
+billing, customer-initiated restores to production (customers can restore to
+staging), database promotion for applications other than WordPress,
 support workflows, reseller roles, or a multi-host control plane. These gaps require
 host-level enforcement and durable tenancy-aware state, not merely dashboard
 forms. Site-scoped scheduled tasks, deploy keys, resource profiles,
