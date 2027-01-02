@@ -869,6 +869,12 @@ func Main() {
 		if err := CleanupSiteTransactions(cfg.RecoveryRoot, time.Duration(cfg.StageRetentionHours)*time.Hour, cfg.WebRoot, cfg.MailRoot, cfg.HomeRoot); err != nil {
 			app.observeStateError(state.NewCleanupError("site_recovery_cleanup", err, "site recovery cleanup during startup"))
 		}
+		// Before host state is applied: a deleted site's leftovers would fail.
+		cleanupCtx, cancelCleanup := context.WithTimeout(ctx, helperServiceLifecycleTimeout)
+		if err := app.cleanUpDeletedSites(cleanupCtx); err != nil {
+			app.observeStateError(state.NewCleanupError("deleted_site_cleanup", err, "cleanup of deleted sites during startup"))
+		}
+		cancelCleanup()
 		// Host state that was not applied keeps the panel unready: the
 		// failures are published separately and retried in the background.
 		var hostFailed []hostReconciler

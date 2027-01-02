@@ -45,6 +45,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Each process now reloads what the other changed before it starts a job and
   once it holds a site's lock, and creating a site clears what an earlier site
   left under its name.
+- **Leftovers of deleted sites.** Routes, workers and other settings an earlier
+  release left behind for a deleted site were applied again at every start,
+  failed, and kept the panel "not ready"; its domains could never be used by
+  another site. The panel now removes them at startup, for sites with a
+  completed deletion job.
 - **PHP malware guard and hosting accounts.** The service watched only
   `/var/www/sites`, so sites in `/home`, where new sites are created, were never
   checked. It now covers every hosting account and leaves other users' homes

@@ -174,6 +174,16 @@ func (s *DomainClaimStore) removeSite(access SiteCapability) error {
 	}, s.persistLocked)
 }
 
+// removeConfirmed removes the claims of a deleted site. A reservation is kept:
+// a customer made it for a new site of that name.
+func (s *DomainClaimStore) removeConfirmed(site string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return persistMapFilter(s.values, func(_ string, claim DomainClaim) bool {
+		return claim.Site == site && claim.ExpiresAt.IsZero()
+	}, s.persistLocked)
+}
+
 func (s *DomainClaimStore) verifiedFor(site, domain string) bool {
 	claim, ok := s.get(domain)
 	return ok && claim.Site == site && claim.State == "verified" && !claim.VerifiedAt.IsZero() && !claim.expired(time.Now())
