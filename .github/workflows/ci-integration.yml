@@ -29,7 +29,7 @@ jobs:
           go-version: '1.26.12'
           cache: true
       - name: Lint the Caddy host tests
-        run: shellcheck -S warning -x -P SCRIPTDIR scripts/build-caddy.sh scripts/test-caddy-redirect-scale.sh deploy/lab/caddy-batch-recovery-smoke.sh
+        run: shellcheck -S warning -x -P SCRIPTDIR scripts/build-caddy.sh scripts/test-caddy-redirect-scale.sh scripts/test-caddy-reload-continuity.sh deploy/lab/caddy-batch-recovery-smoke.sh
       - name: Build Caddy and the host test
         env:
           STEPANEL_CADDY_TARGETS: amd64
@@ -40,6 +40,10 @@ jobs:
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/host.test" .
       - name: Redirect plain HTTP with more than 100 hostnames
         run: bash scripts/test-caddy-redirect-scale.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64" 500
+      - name: Test request continuity while Caddy reloads
+        run: |
+          sudo sysctl -w net.ipv4.tcp_migrate_req=1
+          bash scripts/test-caddy-reload-continuity.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64"
       - name: Roll back ownership and ACLs so the service can write again
         run: |
           set -euo pipefail
