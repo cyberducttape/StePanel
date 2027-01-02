@@ -13,11 +13,11 @@ import (
 
 func TestLocksSerializeSameKey(t *testing.T) {
 	var locks Locks
-	releaseFirst := locks.Acquire("demo")
+	releaseFirst := take(t, &locks, "demo")
 	started := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
-		release := locks.Acquire("demo")
+		release := take(t, &locks, "demo")
 		close(started)
 		release()
 		close(finished)
@@ -40,7 +40,7 @@ func TestLocksSerializeSameKey(t *testing.T) {
 
 func TestLocksAcquireManySkipsEmptyAndDuplicateKeys(t *testing.T) {
 	var locks Locks
-	release := locks.AcquireMany("", "demo", "demo", "")
+	release := take(t, &locks, "", "demo", "demo", "")
 	if locks.Len() != 1 {
 		t.Fatalf("lock count = %d, want 1", locks.Len())
 	}
@@ -78,10 +78,10 @@ func TestDBLocksRejectsInvalidInputsAndCancelledAcquire(t *testing.T) {
 
 func TestLocksAcquireManyUsesStableOrder(t *testing.T) {
 	var locks Locks
-	first := locks.AcquireMany("site-b", "site-a")
+	first := take(t, &locks, "site-b", "site-a")
 	finished := make(chan struct{})
 	go func() {
-		second := locks.AcquireMany("site-a", "site-b")
+		second := take(t, &locks, "site-a", "site-b")
 		second()
 		close(finished)
 	}()
@@ -133,17 +133,17 @@ func TestLocksAcquireManyTakesAccountKeysFirst(t *testing.T) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 	var locks Locks
-	account := locks.Acquire("account:customer")
+	account := take(t, &locks, "account:customer")
 	compoundDone := make(chan struct{})
 	go func() {
 		defer close(compoundDone)
-		locks.AcquireMany("about", "account:customer")()
+		take(t, &locks, "about", "account:customer")()
 	}()
 	time.Sleep(20 * time.Millisecond)
 	siteDone := make(chan struct{})
 	go func() {
 		defer close(siteDone)
-		locks.Acquire("about")()
+		take(t, &locks, "about")()
 	}()
 	select {
 	case <-siteDone:
@@ -152,4 +152,34 @@ func TestLocksAcquireManyTakesAccountKeysFirst(t *testing.T) {
 	}
 	account()
 	<-compoundDone
+}
+
+// take acquires keys without a deadline.
+func take(t *testing.T, locks *Locks, keys ...string) func() {
+	t.Helper()
+	release, err := locks.AcquireMany(context.Background(), keys...)
+	if err != nil {
+		t.Error(err)
+		return func() {}
+	}
+	return release
+}
+
+func TestAcquireManyStopsAtTheDeadlineAndHoldsNothing(t *testing.T) {
+	var locks Locks
+	release := take(t, &locks, "site-b")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := locks.AcquireMany(ctx, "site-a", "site-b"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting past the deadline returned %v", err)
+	}
+	if releaseA, ok := locks.TryAcquire("site-a"); !ok {
+		t.Fatal("a failed compound acquisition kept its first lock")
+	} else {
+		releaseA()
+	}
+	release()
+	if n := locks.Len(); n != 0 {
+		t.Fatalf("%d lock entries leaked", n)
+	}
 }

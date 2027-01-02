@@ -176,3 +176,28 @@ func TestUserctlLockWaitFitsTheBrokerDeadline(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyBoundedHostChangesFinishWithoutTheirCaller(t *testing.T) {
+	for _, c := range []struct {
+		req  *Request
+		want bool
+	}{
+		{&Request{RequestType: "vhost", Vhost: &VhostRequest{Action: "apply-batch"}}, true},
+		{&Request{RequestType: "proxy", Proxy: &ProxyRequest{Action: "apply"}}, true},
+		{&Request{RequestType: "site", Site: &SiteRequest{Action: "delete"}}, true},
+		{&Request{RequestType: "app", App: &AppRequest{Action: "restart"}}, true},
+		{&Request{RequestType: "db", DB: &DBRequest{Action: "rotate"}}, true},
+		{&Request{RequestType: "app", App: &AppRequest{Action: "composer-install"}}, false},
+		{&Request{RequestType: "runner", Runner: &RunnerRequest{Action: "build"}}, false},
+		{&Request{RequestType: "git", Git: &GitRequest{Action: "clone"}}, false},
+		{&Request{RequestType: "db", DB: &DBRequest{Action: "restore"}}, false},
+		{&Request{RequestType: "db", DB: &DBRequest{Action: "dump"}}, false},
+		{&Request{RequestType: "site", Site: &SiteRequest{Action: "fpm-status"}}, false},
+		{&Request{RequestType: "health"}, false},
+		{nil, false},
+	} {
+		if got := finishesWithoutCaller(c.req); got != c.want {
+			t.Errorf("finishesWithoutCaller(%+v) = %v, want %v", c.req, got, c.want)
+		}
+	}
+}

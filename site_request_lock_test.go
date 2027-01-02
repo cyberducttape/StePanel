@@ -89,7 +89,7 @@ func TestSiteChangeStoresNothingForSiteDeletedWhileWaiting(t *testing.T) {
 				t.Fatalf("change to a live site: status %d: %s", response.Code, response.Body)
 			}
 			app = siteRequestApp(t)
-			release := app.siteOperations.Acquire("shop")
+			release := holdLocalSiteLock(t, app, "shop")
 			done := make(chan *httptest.ResponseRecorder, 1)
 			go func() { done <- c.send(app, "alice") }()
 			time.Sleep(50 * time.Millisecond)

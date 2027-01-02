@@ -17,6 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   could not save the error either, and a route that went live at that moment
   stayed "pending"; a removed one stayed "delete-pending". The result is now
   recorded as long as the site lock is held.
+- **Host changes cut off when the browser left.** Closing the page or reaching
+  the request deadline released the site lock, and within five seconds the root
+  broker killed the helper part-way through its change. The lock is now held
+  until the helper finishes or rolls back, while the caller is answered at once.
+  Builds, clones, package updates, dumps and restores can still be cancelled.
+- **Waiting for a busy site.** A request waiting for another operation on the
+  same site now stops at its deadline instead of hanging until that ends.
 - **Deadlines under `/api/v1`.** Versioned requests always got the ordinary
   30-second limit, including Python service actions, archive uploads and the job
   event stream. They now get the same limit as the unversioned path.

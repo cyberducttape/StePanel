@@ -51,7 +51,10 @@ func certificateLockKey(domain string) string {
 }
 
 func (a *App) acquireSiteMutationLockContextUnchecked(ctx context.Context, key string) (context.Context, func(), error) {
-	localRelease := a.siteOperations.Acquire(key)
+	localRelease, err := a.siteOperations.Acquire(ctx, key)
+	if err != nil {
+		return nil, nil, err
+	}
 	if a.dbLocks == nil {
 		return ctx, localRelease, nil
 	}
@@ -108,11 +111,28 @@ func siteRecordContext(operationCtx context.Context) (context.Context, context.C
 	return context.WithTimeout(context.WithoutCancel(operationCtx), siteRecordTimeout)
 }
 
+// releaseWhenSettled runs release now or, when a host change is still running
+// after its caller gave up, once that change is over. The root broker kills a
+// helper whose lease is released, and the next owner must not work on a site
+// that is still being changed.
+func releaseWhenSettled(inflight *operations.Inflight, release func()) {
+	settled := inflight.Settled()
+	if settled == nil {
+		release()
+		return
+	}
+	go func() {
+		<-settled
+		release()
+	}()
+}
+
 // holdSiteMutationLease renews an acquired durable lease until release and
 // cancels the returned context if another owner fences it.
 func (a *App) holdSiteMutationLease(ctx context.Context, key string, lease operations.Lease, localRelease func()) (context.Context, func(), error) {
 	operationCtx, cancelOperation := context.WithCancelCause(ctx)
-	operationCtx = operations.WithFencingTokens(operationCtx, lease.Token())
+	inflight := &operations.Inflight{}
+	operationCtx = operations.WithInflight(operations.WithFencingTokens(operationCtx, lease.Token()), inflight)
 	holdCtx, cancelHold := context.WithCancel(context.Background())
 	holdDone := make(chan struct{})
 	go func() {
@@ -123,13 +143,15 @@ func (a *App) holdSiteMutationLease(ctx context.Context, key string, lease opera
 		}
 	}()
 	return operationCtx, func() {
-		cancelHold()
-		<-holdDone
 		cancelOperation(nil)
-		if err := a.dbLocks.Release(lease); err != nil && !errors.Is(err, operations.ErrLeaseLost) {
-			log.Printf("release durable site lock %s: %v", key, err)
-		}
-		localRelease()
+		releaseWhenSettled(inflight, func() {
+			cancelHold()
+			<-holdDone
+			if err := a.dbLocks.Release(lease); err != nil && !errors.Is(err, operations.ErrLeaseLost) {
+				log.Printf("release durable site lock %s: %v", key, err)
+			}
+			localRelease()
+		})
 	}, nil
 }
 
@@ -148,11 +170,16 @@ func (a *App) acquireSiteMutationLocks(ctx context.Context, keys ...string) (fun
 // only a subset of its durable locks.
 func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys ...string) (context.Context, func(), error) {
 	ordered := operations.OrderKeys(keys...)
-	localRelease := a.siteOperations.AcquireMany(ordered...)
+	localRelease, err := a.siteOperations.AcquireMany(ctx, ordered...)
+	if err != nil {
+		return nil, nil, err
+	}
 	if a.dbLocks == nil {
 		return ctx, localRelease, nil
 	}
 	operationCtx, cancelOperation := context.WithCancelCause(ctx)
+	inflight := &operations.Inflight{}
+	operationCtx = operations.WithInflight(operationCtx, inflight)
 
 	type heldLease struct {
 		key    string
@@ -188,15 +215,17 @@ func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys
 		}(key, lease, holdCtx)
 	}
 	return operationCtx, func() {
-		for i := len(held) - 1; i >= 0; i-- {
-			held[i].cancel()
-			<-held[i].done
-			if err := a.dbLocks.Release(held[i].lease); err != nil && !errors.Is(err, operations.ErrLeaseLost) {
-				log.Printf("release durable site lock %s: %v", held[i].key, err)
-			}
-		}
 		cancelOperation(nil)
-		localRelease()
+		releaseWhenSettled(inflight, func() {
+			for i := len(held) - 1; i >= 0; i-- {
+				held[i].cancel()
+				<-held[i].done
+				if err := a.dbLocks.Release(held[i].lease); err != nil && !errors.Is(err, operations.ErrLeaseLost) {
+					log.Printf("release durable site lock %s: %v", held[i].key, err)
+				}
+			}
+			localRelease()
+		})
 	}, nil
 }
 

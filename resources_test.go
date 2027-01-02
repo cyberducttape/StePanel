@@ -390,7 +390,7 @@ func TestResourceProfileApplyRefusesProfileChangedWhileWaiting(t *testing.T) {
 	if err := json.Unmarshal(request(http.MethodPost, "").Body.Bytes(), &preview); err != nil || preview.PreviewToken == "" {
 		t.Fatalf("no preview token: %v", err)
 	}
-	release := app.siteOperations.Acquire("demo")
+	release := holdLocalSiteLock(t, app, "demo")
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- request(http.MethodPut, preview.PreviewToken) }()
 	time.Sleep(50 * time.Millisecond)
@@ -420,7 +420,7 @@ func TestAccountPlanChangeKeepsProfileChangedWhileWaiting(t *testing.T) {
 	profile := resourceProfileForPlan("customer", "demo", plan)
 	profile.State = "applied"
 	app := resourceRaceApp(t, profile, "starter")
-	release := app.siteOperations.Acquire("demo")
+	release := holdLocalSiteLock(t, app, "demo")
 	done := make(chan error, 1)
 	go func() {
 		pending, err := app.reconcileAccountResourcePlan(context.Background(),
@@ -460,7 +460,7 @@ func TestAccountPlanChangeStoresChangedProfileAsPendingWhenHostFails(t *testing.
 	profile := resourceProfileForPlan("customer", "demo", plan)
 	app := resourceRaceApp(t, profile, "starter")
 	app.Config.AppCtl = filepath.Join(t.TempDir(), "missing")
-	release := app.siteOperations.Acquire("demo")
+	release := holdLocalSiteLock(t, app, "demo")
 	type result struct {
 		pending []string
 		err     error
