@@ -9,7 +9,7 @@ This guide separates three different claims:
   conditions.
 - **Validated production ceiling** — a limit accepted by the production gates
   after host, HTTP, filesystem, restore, and recovery evidence. No such ceiling
-  is currently certified for StePanel v0.7.0.
+  is currently certified for StePanel.
 
 The control-plane measurements in [`lab-results/2026-09-29-control-plane-load-baseline.md`](lab-results/2026-09-29-control-plane-load-baseline.md)
 are measured SQLite/control-plane microbenchmarks only. They are not HTTP
@@ -55,6 +55,10 @@ evidence.
 ---
 
 ## Configuration Tuning
+
+The examples show settings as shell assignments. On an installed host, put them
+in `/etc/ste-panel.env` and restart `stepanel` and `stepanel-worker`; exporting
+them in a shell does not change the running service.
 
 ### Concurrency Settings
 
@@ -172,28 +176,20 @@ configuration and keeps rollback snapshots for those pool changes.
 
 ### Disk Layout
 
-**Recommended:** Separate mount points
+These directories grow independently. Put the large ones on their own
+filesystem where possible:
 
-```bash
-/var/lib/ste-panel/          # Control plane data
-/var/lib/ste-panel/imports   # Upload staging (temp, high I/O)
-/var/lib/ste-panel/backups   # Backup archives (large, sequential)
-/var/www/sites               # Site data (frequent access)
-```
+| Directory | Contents |
+| --- | --- |
+| `/var/lib/ste-panel` | Control-plane database, audit log, and import stages in `imports/` |
+| `/var/backups/stepanel` | Backup archives: large, sequential writes |
+| `/var/www` | Sites with the earlier layout |
+| `/home` | Hosting accounts and their sites |
 
-**Setup:**
-```bash
-# Check usage
-du -sh /var/lib/ste-panel/*
-du -sh /var/www/sites/*
-
-# Monitor growth
-df -h /var/lib/ste-panel
-df -h /var/www
-
-# Set up alerts
-df | awk '{if(NR>1 && $5+0 > 80) print "WARNING: " $6 " at " $5}'
-```
+`/var/www` and `/home` need enforced quotas; see
+[INSTALLATION.md](INSTALLATION.md#prepare-filesystem-quotas). The
+`stepanel_host_filesystem_*` metrics report free bytes and inodes, and the
+supplied alert rules use them.
 
 ### Minimum Free Space
 
@@ -208,119 +204,47 @@ export STEPANEL_MIN_FREE_BYTES=$((10 * 1024 * 1024 * 1024))
 # Prevents "disk full" corruption
 ```
 
-### Cleanup Strategies
+### Cleanup
 
-**Manual cleanup:**
-```bash
-# Remove old import staging (safe)
-find /var/lib/ste-panel/imports -mtime +7 -exec rm -rf {} \;
+The panel removes import stages, finished recovery transactions, old Git
+releases and old backups itself, and checks first that no job is using them.
+Adjust the retention settings above instead of deleting files yourself.
 
-# Remove old recovery transactions (safe)
-find /var/www/sites/.stepanel-recovery -mtime +7 -exec rm -rf {} \;
-
-# Archive old backups to external storage
-rsync -av --remove-source-files /var/lib/ste-panel/backups/ s3://archive-bucket/
-```
-
-**Automated cleanup:**
-```bash
-# Add to crontab
-0 2 * * * find /var/lib/ste-panel/imports -mtime +7 -exec rm -rf {} \;
-0 3 * * 0 find /var/www/sites/.stepanel-recovery -mtime +30 -exec rm -rf {} \;
-```
+**Never delete files under `/var/www/sites/.stepanel-recovery` or
+`/var/lib/stepanel/recovery`,** by hand or from cron. They hold what is needed
+to roll back an interrupted operation.
 
 ---
 
-## Database Performance
+## Database performance
 
-### Connection Settings
-
-**MySQL/MariaDB:**
-```ini
-# /etc/mysql/conf.d/stepanel.cnf
-[mysqld]
-max_connections = 100
-max_user_connections = 50
-connection_time_zone = UTC
-```
-
-**PostgreSQL:**
-```ini
-# /etc/postgresql/14/main/postgresql.conf
-max_connections = 100
-shared_buffers = 256MB
-effective_cache_size = 1GB
-```
-
-### Query Performance
+StePanel does not tune the database server; use the engine's own guidance for
+memory and connection limits. To see what StePanel observes:
 
 ```bash
-# Check slow queries
-mysql -e "SELECT * FROM mysql.slow_log;" 
-
-# Enable query log temporarily
-/usr/local/sbin/stepanel-dbctl enable-query-log
-
-# Check diagnostics
-curl http://localhost:8090/api/database/diagnostics | jq '.values'
+sudo /usr/local/sbin/stepanel-dbctl diagnostics
+curl -s -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/database/diagnostics" | jq .
 ```
 
-### Backup Performance
-
-```bash
-# Database dump optimization
-# Use single-transaction for consistency (no locks)
-export DUMP_OPTIONS="--single-transaction --quick --lock-tables=false"
-
-# For large databases, increase timeout:
-export LONG_QUERY_TIME=60
-
-# Monitor dump progress
-tail -f /var/log/mysql/slow.log
-```
+The `stepanel_database_*` metrics cover connection pressure, long transactions,
+blocking, deadlocks and allocated bytes.
 
 ---
 
-## Application Performance
+## Panel performance
 
-### Memory Management
-
-```bash
-# Check memory usage
-ps aux | grep stepanel | grep -v grep | awk '{print $6}'
-
-# Monitor over time
-watch -n 5 'ps aux | grep stepanel | grep -v grep | awk "{print \$6}"'
-
-# If memory grows unbounded, may indicate:
-# - Memory leak in Go code
-# - Unbounded cache growth
-# - Session table growth
-```
-
-### Goroutine Monitoring
+`/metrics` needs an administrator token unless `STEPANEL_METRICS_PUBLIC=1` is
+set:
 
 ```bash
-# Check goroutine count
-curl http://localhost:8090/metrics | grep runtime_goroutines
-
-# Healthy baseline: 50-100 goroutines
-# Growing baseline: May indicate goroutine leak
-# Per-request: ~5-10 goroutines per active request
+curl -s -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/metrics" |
+  grep -E '^stepanel_(http_request_duration_seconds|http_errors_total|jobs_|sqlite_busy)'
+systemctl status stepanel stepanel-worker   # memory and task counts
 ```
 
-### HTTP Performance
-
-```bash
-# Request latency histogram
-curl http://localhost:8090/metrics | grep stepanel_http_request_duration
-
-# Error rate
-curl http://localhost:8090/metrics | grep stepanel_http_errors_total
-
-# Monitor dashboard
-curl http://localhost:8090/api/health | jq '.request_rate'
-```
+Ready-made dashboards and alerts are in
+[observability/README.md](../observability/README.md). The panel has no
+profiling endpoint.
 
 ---
 
@@ -354,8 +278,9 @@ export STEPANEL_GIT_RELEASE_MAX_AGE_HOURS=168  # For 7 days
 ### Verification
 
 ```bash
-# Verify a backup offline (backups live under /var/backups/stepanel/sites/<site>)
-/opt/stepanel/stepanel verify-backup /var/backups/stepanel/sites/<site>/<backup-name>
+# Verify a backup offline, using the installed keys
+sudo bash -c 'set -a; . /etc/ste-panel.env; set +a;
+  exec /opt/stepanel/stepanel verify-backup /var/backups/stepanel/sites/SITE/BACKUP'
 
 # Restore into an isolated staging site without touching production
 curl -X POST https://panel.example.com/api/backups/restore-to-staging \
@@ -368,129 +293,14 @@ shows when a backup was last proven restorable by a rehearsal.
 
 ---
 
-## Monitoring & Profiling
+## When something is slow
 
-### Real-Time Monitoring
-
-```bash
-# CPU usage
-top -p $(pgrep -f stepanel | tr '\n' ',')
-
-# Memory usage
-smem -p stepanel
-
-# Disk I/O
-iostat -x 1
-
-# Network I/O
-iftop -i eth0
-```
-
-### Profiling
-
-```bash
-# Enable pprof (development only)
-# Add to main.go after starting HTTP server:
-# import _ "net/http/pprof"
-
-# CPU profile (30 seconds)
-curl http://localhost:6060/debug/pprof/profile?seconds=30 > cpu.prof
-go tool pprof -http=:8081 cpu.prof
-
-# Heap profile
-curl http://localhost:6060/debug/pprof/heap > heap.prof
-go tool pprof -http=:8081 heap.prof
-
-# Goroutine profile
-curl http://localhost:6060/debug/pprof/goroutine > goroutine.prof
-go tool pprof goroutine.prof
-```
-
-### Long-Running Diagnostics
-
-```bash
-# Monitor over 1 hour
-while true; do
-  echo "$(date) - $(curl -s http://localhost:8090/metrics | grep stepanel_http_requests_total | awk '{print $2}')"
-  sleep 60
-done
-
-# Track memory growth
-ps aux | grep stepanel | grep -v grep | awk '{print $6, $4, $3}' >> /tmp/memory.log
-
-# Analyze trends
-awk '{print $1, $2}' /tmp/memory.log | tail -60
-```
-
----
-
-## Optimization Checklist
-
-- [ ] Enable SSD for /var/lib/ste-panel
-- [ ] Mount with `noatime` flag
-- [ ] Set STEPANEL_MAX_CONCURRENT_JOBS to match CPU cores / 2
-- [ ] Monitor disk space (set alerts at 80%)
-- [ ] Schedule backups outside peak hours
-- [ ] Test restore workflows monthly
-- [ ] Monitor error rates (target < 0.1%)
-- [ ] Review slow query log weekly
-- [ ] Archive old backups monthly
-- [ ] Update statistics for database query planner
-- [ ] Monitor memory for unbounded growth
-- [ ] Track goroutine count for leaks
-- [ ] Measure API latency baseline
-
----
-
-## Troubleshooting Performance
-
-### Slow Restores
-
-```bash
-# Check disk I/O
-iostat -x 1 | grep -E 'Device|sda'
-
-# If r/s or w/s very high:
-# - Database too slow: check connections
-# - Disk too slow: check SSD health
-# - Network (if NFS): add local cache
-
-# Check job status
-curl http://localhost:8090/api/jobs | jq '.jobs[] | select(.status=="running")'
-
-# Increase concurrent jobs if under-utilizing disk
-```
-
-### High Memory Usage
-
-```bash
-# Check what's consuming memory
-pmap -x $(pgrep -f stepanel) | tail -20
-
-# If Go runtime large: Run garbage collection
-# (No direct GC trigger in Go, but can restart service)
-
-# If sessions growing: Check session cleanup
-curl http://localhost:8090/api/health | jq '.sessions'
-
-# If caches growing: Review application code
-```
-
-### Slow API Responses
-
-```bash
-# Check if database slow
-/usr/local/sbin/stepanel-dbctl diagnostics
-
-# Check if disk I/O bottleneck
-iostat -x 1
-
-# Check if goroutine exhaustion
-curl http://localhost:8090/metrics | grep runtime_goroutines
-
-# Restart if suspect memory bloat
-sudo systemctl restart stepanel
-```
+| Symptom | Check |
+| --- | --- |
+| Restores or backups are slow | `iostat -x 1` for a saturated disk; `/api/jobs` for how many jobs run at once. Raise `STEPANEL_MAX_CONCURRENT_JOBS` only if the disk has spare capacity |
+| The API is slow | `stepanel_http_request_duration_seconds`, `stepanel_sqlite_busy_errors_total` and the control-plane database metrics, then disk latency under `/var/lib/ste-panel` |
+| One site is slow | `/api/sites/php/{site}` and `/api/sites/resources/{site}`, also shown in the site's workspace: worker saturation, slow requests and limits reached |
+| Publishing many domains takes minutes | Expected with Caddy: every batch reloads the whole configuration. Add domains in groups |
 
 ---
 
@@ -503,8 +313,3 @@ Backup Latency:    < 30 minutes (planning target)
 API Latency:       < 500ms (planning target)
 Error Rate:        < 0.1% (planning target)
 ```
-
----
-
-**Last Updated:** September 2026  
-**Version:** v0.7.0

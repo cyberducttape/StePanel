@@ -25,8 +25,6 @@ SKIP_FILES = {"CHANGELOG.md"}
 # (document, reference) pairs that intentionally name something that does not
 # exist on main. Keep the reason next to each entry.
 ALLOWED = {
-    ("VISION.md", "stepanel doctor"): "product vision: planned command",
-    ("VISION.md", "stepanel site"): "product vision: planned command",
     ("CLAUDE.md", "internal/accounts/service.go"): "illustrative extraction example",
     ("CLAUDE.md", "internal/sites.Manager"): "type reference, not a file",
     ("docs/V1_PRODUCTION_GATES.md", "internal/operations/distributed_locks.go"): "documents its removal",

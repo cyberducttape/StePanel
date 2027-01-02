@@ -14,7 +14,7 @@ claims paths that have recorded evidence; everything else is untested.
 | v0.6.0 | GitHub release, 2026-09-05 | JSON state files | none | `/var/www/sites/SITE/public` |
 | v0.7.0 | GitHub release (latest), 2026-09-15 | JSON state files | none | `/var/www/sites/SITE/public` |
 | `0.8` | GitHub pre-release named "updates", 2026-09-22 | SQLite control plane | 4 | `/var/www/sites/SITE/public` |
-| v0.9.0 (release candidate on `main`) | not yet tagged; `version.go` reports 0.9.0 | SQLite control plane | 21 | New sites in hosting accounts: `/home/USER/public_html` or `/home/USER/DOMAIN` ([ADR-0007](adr/0007-home-account-layout.md)); existing legacy sites keep `/var/www/sites` |
+| v0.9.0 (in development on `main`) | Not published. `v0.9.0-beta.1` and `v0.9.0-beta.2` were tagged but their releases failed | SQLite control plane | 54 | New sites in hosting accounts: `/home/USER/public_html` or `/home/USER/DOMAIN` ([ADR-0007](adr/0007-home-account-layout.md)); existing legacy sites keep `/var/www/sites` |
 
 The `0.8` tag lacks the `v` prefix used by every other release and has no
 [CHANGELOG](../CHANGELOG.md) entry. Treat it as a pre-release snapshot, not a
@@ -30,7 +30,10 @@ not confused with it.
 | `0.8` | current source | Unsupported | Pre-release snapshot (see above). |
 | current source | v0.6.0, v0.7.0 | Tested, by the documented procedure only | Same run: the procedure in [Rollback](#rollback) restored each release, which then served `/readyz` and verified the audit log. A binary never opens a newer schema on its own (see [Downgrades](#downgrades)). |
 
-The latest N-1 run, [41066237188](https://github.com/cyberducttape/StePanel/actions/runs/41066237188)
+The latest N-1 run, [53145602755](https://github.com/cyberducttape/StePanel/actions/runs/53145602755)
+on source `d8e5115a` (2026-12-31), passed all eight jobs.
+
+An earlier run, [41066237188](https://github.com/cyberducttape/StePanel/actions/runs/41066237188)
 on source `1ff3233` (2026-10-30), passed all six jobs: v0.6.0 and v0.7.0
 upgrades in a systemd container with no interruption and with an interrupted
 verification step, plus the Apache QEMU guest upgrade from each release.

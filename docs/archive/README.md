@@ -50,3 +50,8 @@ Archived in the 2026-10-30 documentation sprint:
 - `RESOURCE_BOUNDS_AND_WEBHOOK_SECURITY.md` - Findings for resource ceilings, webhook replay, Git error sanitizing, and container reproducibility; the first three are resolved (plan ceilings in `../PLAN_ENFORCEMENT.md`, replay cache, sanitized Git errors). Container package pinning remains open and is tracked in `../ROADMAP.md`
 - `HELPER_TIMEOUT_CLASSES.md` - Pre-broker helper/sudo timeout design note; native installs use the typed root broker (`../ROOT_BROKER_INTEGRATION.md`)
 - `LAUNCH_KIT.md` was deleted rather than archived: announcement copy with no traceability value; it remains in git history
+
+Archived in the 2027-01-01 documentation sprint:
+
+- `VISION.md` - Former root `VISION.md`, a v0.7-era list of adoption goals. Its doctor command, upgrade policy, migration tests and change previews exist today; the plan is now `../ROADMAP.md`. Its compatibility table was never tested, and Nginx is not supported
+- The December 2026 run-by-run notes from `../CURRENT_STATUS.md` were moved to `EVIDENCE_HISTORY.md`

@@ -1,3 +1,8 @@
+> **Archived 2027-01-01.** Written in the v0.7 period as a wish list. Its
+> compatibility table, commands and version numbers do not describe the product.
+> See [ROADMAP.md](../ROADMAP.md), [FEATURES.md](../FEATURES.md) and
+> [COMPATIBILITY.md](../COMPATIBILITY.md).
+
 # StePanel Vision: Production Adoption Roadmap
 
 ## The Real Adoption Hurdle

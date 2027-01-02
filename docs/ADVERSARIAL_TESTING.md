@@ -85,6 +85,9 @@ This table names the tests that actually exist on `main` (verified
 
 ## Test Categories
 
+The Go snippets below show the intent of each test. Most are sketches whose names
+do not exist in the tree; the coverage map above names the real tests.
+
 ### 1. Input Validation Tests
 
 **Path Escapes**:

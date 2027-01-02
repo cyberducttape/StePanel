@@ -1,627 +1,332 @@
-# StePanel Troubleshooting Guide
+# StePanel troubleshooting
 
-## Startup Issues
+This guide is for operators of an installed host. Run commands as a sudo user
+on that host.
 
-### "invalid configuration: production requires..."
+The API examples need an administrator API token; `/livez`, `/readyz` and
+`/api/health` do not. Create one in the browser and export it, as described in
+the [API guide](API_GUIDE.md). Set the panel's address as well:
 
-**Symptoms:** Service fails to start with configuration error in production mode.
-
-**Causes:** Missing or invalid production settings.
-
-**Solution:**
-```bash
-# Check production mode
-echo "STEPANEL_ENV=${STEPANEL_ENV}"
-
-# Required in production:
-# - STEPANEL_ADMIN_TOTP_SECRET (TOTP MFA)
-# - STEPANEL_ADMIN_PASSWORD or STEPANEL_ADMIN_PASSWORD_HASH (required authentication)
-# - STEPANEL_AUDIT_KEY (audit logging)
-# - STEPANEL_SESSION_SECRET (session signing)
-# - STEPANEL_ENVIRONMENT_KEY (encryption)
-# - STEPANEL_BACKUP_SIGNING_KEY (backup verification)
-# - STEPANEL_ACCOUNT_KEY (customer encryption)
-# - STEPANEL_REQUIRE_OFFSITE_BACKUP=1 (offsite requirement)
-# - STEPANEL_OFFSITE_TARGET (offsite destination)
-
-# Generate required secrets (use password manager!)
-openssl rand -hex 32  # 32 random bytes
+```sh
+export PANEL=http://127.0.0.1:8090
+export STEPANEL_TOKEN=...
 ```
 
-If startup reports `production authentication requires administrator
-credentials`, configure `STEPANEL_ADMIN_PASSWORD` or a valid bcrypt
-`STEPANEL_ADMIN_PASSWORD_HASH` in the systemd environment. Unauthenticated
-startup is available only with `STEPANEL_ENV=development` and a loopback
-`STEPANEL_LISTEN` address; do not use that mode on a shared or public host.
+Settings live in `/etc/ste-panel.env`. Exporting a variable in your shell does
+not change the running service. Edit the file, then restart both services:
 
----
-
-### "cannot inspect executable: permission denied"
-
-**Symptoms:** Error loading root-owned helpers (stepanel-appctl, stepanel-vhostctl, etc.)
-
-**Cause:** Service account lacks read permissions on helper binaries.
-
-**Solution:**
-```bash
-# Check permissions (should be root-owned, executable)
-ls -la /usr/local/sbin/stepanel-*
-
-# Fix permissions
-sudo chown root:root /usr/local/sbin/stepanel-*
-sudo chmod 0755 /usr/local/sbin/stepanel-*
+```sh
+sudoedit /etc/ste-panel.env
+sudo systemctl restart stepanel stepanel-worker
 ```
 
----
+Some settings are written by the installer and are replaced on the next
+upgrade; see [INSTALLATION.md](INSTALLATION.md).
+
+## Start here
+
+```sh
+curl -s "$PANEL/readyz" | jq .          # which check is failing, and why
+sudo systemctl status stepanel stepanel-worker stepanel-root-broker
+sudo journalctl -u stepanel -u stepanel-worker -n 100 --no-pager
+sudo stepanelctl doctor                 # host checks with next steps
+```
+
+## Startup
+
+### Configuration errors in production
+
+The log lists every setting that is missing or invalid, not only the first.
+Production needs these, among others:
+
+- `STEPANEL_ADMIN_PASSWORD_HASH` (or `STEPANEL_ADMIN_PASSWORD`) and
+  `STEPANEL_ADMIN_TOTP_SECRET`
+- `STEPANEL_SESSION_SECRET`, `STEPANEL_AUDIT_KEY`, `STEPANEL_ACCOUNT_KEY`,
+  `STEPANEL_ENVIRONMENT_KEY`, `STEPANEL_BACKUP_SIGNING_KEY` and
+  `STEPANEL_BACKUP_ENCRYPTION_KEY`
+- `STEPANEL_REQUIRE_OFFSITE_BACKUP=1` and `STEPANEL_OFFSITE_TARGET`, except on a
+  staging-only install
+
+**Do not generate a new key to get past an error on an existing host.** Backups,
+customer MFA seeds and site environment values cannot be read without the key
+that encrypted them. Restore the original from your secret store; see
+[ENCRYPTION_KEYS.md](ENCRYPTION_KEYS.md).
+
+`production authentication requires administrator credentials` means neither
+administrator password setting is present. Running without a login is possible
+only with `STEPANEL_ENV=development` on a loopback `STEPANEL_LISTEN` address. Do
+not use that on a shared or public host.
 
 ### "acquire process lock: resource temporarily unavailable"
 
-**Symptoms:** StePanel can't start, another instance may be running.
+Another panel or worker process is already running. Find it:
 
-**Cause:** Process lock file exists from previous crash or concurrent run.
-
-**Solution:**
-```bash
-# Check for running processes
-pgrep -af stepanel
-
-# If none running, remove stale lock
-rm -f /var/lib/ste-panel/jobs.json.lock
-rm -f /var/lib/ste-panel/jobs.json.lock.worker
-
-# Try starting again
-sudo systemctl start stepanel
+```sh
+pgrep -af /opt/stepanel/stepanel
 ```
 
----
+The kernel releases the lock when the process exits, so a leftover lock file
+never blocks startup. Do not delete lock files: that lets two processes run at
+once on the same state.
 
-## Installer Issues
+### "cannot inspect executable"
+
+A privileged helper is missing or its path is wrong. Helpers are root-owned
+files in `/usr/local/sbin`. Compare them with the release and run the installer
+again to restore them, rather than changing modes by hand.
+
+### Startup recovery does not finish
+
+While recovery runs, changes are refused with `503`. If it fails, the panel
+stays not ready on purpose. Read the `startup_reconciliation` and
+`recovery_state` checks in `/readyz`, then follow the
+[startup recovery barrier](OPERATIONS.md#startup-recovery-barrier) section.
+
+Never delete files under `/var/www/sites/.stepanel-recovery` or
+`/var/lib/stepanel/recovery`. They hold the previous site content and the
+records needed to roll back.
+
+## Installer
 
 ### "install.sh: line N: command exited with status S: COMMAND"
 
-**Cause:** A command in the installer failed unexpectedly. The installer runs
-with `set -e`, so it stops at the first failing command and names the line
-and command. The message can repeat for an enclosing command substitution.
+A command in the installer failed. The installer stops at the first failing
+command and names the line and command. The message can repeat for an enclosing
+command substitution.
 
-**Solution:**
-- Re-run the named command by hand on the host to see its own error output.
-- If the failure happened before the preflight finished, nothing on the host
-  was changed.
+- Run the named command by hand to see its own error output.
+- If the failure happened before the preflight finished, nothing on the host was
+  changed.
 - If the installer also printed `Installer stopped before commit; recovery
   journal: …`, follow [INSTALLER_RECOVERY.md](INSTALLER_RECOVERY.md) before
   retrying: packages and service state may have changed.
 - Include the full line in any issue report.
 
-## Monitoring Issues
+## Signing in
 
-### `stepanel_site_resource_cpu_quota_utilization_percent` is missing for a site
+### The TOTP code is refused
 
-**Cause:** The value is only emitted when it can be measured honestly: the
-site has a CPU quota (unlimited slices report `CPUQuotaPerSecUSec=infinity`),
-the resource probe succeeded in two consecutive samples 10 seconds to 5
-minutes apart, the quota did not change, and the CPU counter did not reset.
+Codes depend on the clock of both the server and the device. Check the server:
 
-**Solution:**
-```bash
-# Inspect the slice the sampler reads
-systemctl show "stepanel-site-SITE.slice" --property=CPUQuotaPerSecUSec --property=CPUUsageNSec
-# Check that runtime samples are fresh
-curl -s http://127.0.0.1:8090/metrics | grep -E 'stepanel_site_resource_(probe_up|sample_timestamp_seconds)\{site="SITE"'
-```
-A missing value for an unlimited site is expected. For a site with a quota,
-check `StePanelSiteResourceProbeUnavailable` and
-`StePanelSiteRuntimeSamplesStale`.
-
-## Database Issues
-
-### "database helper returned invalid inventory"
-
-**Symptoms:** Dashboard shows "database unavailable" despite MySQL/PostgreSQL running.
-
-**Cause:** Database helper (stepanel-dbctl) output format unexpected.
-
-**Solution:**
-```bash
-# Test database helper directly
-/usr/local/sbin/stepanel-dbctl inventory
-
-# Check database is running
-sudo systemctl status mysql  # or mariadb, postgresql
-
-# Check helper has permission to run
-ls -la /usr/local/sbin/stepanel-dbctl
-
-# Verify database credentials
-echo "SELECT 1" | mysql -u root -p$password
+```sh
+timedatectl status
+sudo timedatectl set-ntp true
 ```
 
----
+Each code works once, so wait for the next one after a successful login.
 
-### "local database lifecycle helper is unavailable"
+### Lost authenticator
 
-**Symptoms:** Cannot perform database operations (create, drop, backup).
+Production refuses an empty `STEPANEL_ADMIN_TOTP_SECRET`, so MFA cannot be
+switched off to get back in. Generate and enrol a new secret as described in
+[INSTALLATION.md](INSTALLATION.md#administrator-mfa-and-audit-key).
 
-**Cause:** STEPANEL_DBCTL not set or helper binary missing.
+### Lost administrator password
 
-**Solution:**
-```bash
-# Check if set
-echo "STEPANEL_DBCTL=${STEPANEL_DBCTL}"
+Run the installer from the source tree of the installed version and supply a new
+password of at least 12 characters. Other settings are kept, and existing
+sessions end:
 
-# Should be: /usr/local/sbin/stepanel-dbctl
-# If missing, run installer again:
-sudo STEPANEL_ADMIN_PASSWORD=... STEPANEL_PANEL_HOSTNAME=... ./install.sh
+```sh
+read -rs -p 'New administrator password: ' STEPANEL_ADMIN_PASSWORD; echo
+export STEPANEL_ADMIN_PASSWORD
+sudo --preserve-env=STEPANEL_ADMIN_PASSWORD ./install.sh
+unset STEPANEL_ADMIN_PASSWORD
 ```
 
----
+### Too many login attempts
 
-### "Database diagnostics require a healthy local engine..."
+Five failed attempts within 15 minutes block a client address. Wait for the
+window to pass. Failed and blocked logins are in the audit log as
+`auth.login.failed` and `auth.login.throttled`.
 
-**Symptoms:** Dashboard health check shows red, logs show database diagnostics error.
+### Signed out unexpectedly
 
-**Cause:** Database server unreachable or not running.
+Sessions are stored in the control-plane database, so a restart does not end
+them. They end when `STEPANEL_SESSION_SECRET` or the password changes, when they
+expire, or when they are revoked.
 
-**Solution:**
-```bash
-# Check if database is running
-sudo systemctl status mysql
+## API requests
 
-# Check if accessible
-mysql -u root -e "SELECT 1" || \
-postgresql -u postgres -c "SELECT 1"
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `401` | No session or token, or it has expired or been revoked | Create a new token in the browser |
+| `403` | Signed in, but not allowed: the token lacks the scope, the endpoint is for administrators, the site belongs to another account, or a browser request has no valid `X-CSRF-Token` | Check the token's scopes, the account's sites and the CSRF header |
+| `404` | The site does not exist, or stopped being yours before the change could start | Check the site name and its account |
+| `409` | The state changed after a preview, or the site is busy | Request a new preview, or wait for the running job |
+| `503` | Startup recovery is running or a dependency is unavailable | Check `/readyz` |
 
-# Check StePanel can connect
-/usr/local/sbin/stepanel-dbctl diagnostics
+API tokens are created and revoked only from a browser session, at
+`/api/admin/tokens` for the administrator and `/api/account/tokens` for a
+customer. Requests with a token do not need a CSRF header.
 
-# Restart database
-sudo systemctl restart mysql
+## Databases
+
+### The database is shown as unavailable
+
+```sh
+sudo systemctl status mariadb     # or mysql, postgresql
+sudo /usr/local/sbin/stepanel-dbctl inventory
+sudo /usr/local/sbin/stepanel-dbctl diagnostics
 ```
 
----
+`local database lifecycle helper is unavailable` means `STEPANEL_DBCTL` is not
+set or the helper is missing. Run the installer again.
 
-## Job/Restore Issues
+## Jobs
 
 ### "too many long-running jobs or target is already active"
 
-**Symptoms:** Restore/backup fails to start, get "job busy" error.
+Either all job slots are in use or the site already has a job. List the running
+jobs:
 
-**Cause:** Hit concurrent job limit or site already has active restore.
-
-**Solution:**
-```bash
-# Check active jobs
-curl http://localhost:8090/api/jobs
-
-# Check how many are running
-curl http://localhost:8090/api/jobs | jq '.jobs[] | select(.status=="running")' | wc -l
-
-# Check concurrent job limit
-echo "STEPANEL_MAX_CONCURRENT_JOBS=${STEPANEL_MAX_CONCURRENT_JOBS:-2}"
-
-# To increase limit (if you have resources):
-export STEPANEL_MAX_CONCURRENT_JOBS=4
-sudo systemctl restart stepanel
-
-# Check if specific site is locked
-curl http://localhost:8090/api/sites | jq '.sites[] | select(.name=="example.com")'
+```sh
+curl -s -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/jobs" |
+  jq '.jobs[] | select(.state=="running")'
 ```
 
----
+`STEPANEL_MAX_CONCURRENT_JOBS` (1–32, default 2) sets the number of slots. Raise
+it only if the host has spare disk and memory.
 
 ### "durable job actor no longer owns the site"
 
-**Symptoms:** Restore job fails mid-operation with authorization error.
+The account that queued the job was suspended or lost the site before the job
+ran, so it was stopped. Check the account:
 
-**Cause:** Customer account suspended or site reassigned during job.
-
-**Solution:**
-```bash
-# Check customer account status
-curl http://localhost:8090/api/accounts | jq '.accounts[] | select(.username=="customer")'
-
-# If suspended, check why
-curl http://localhost:8090/api/accounts/customer | jq '.suspended'
-
-# Check site ownership
-curl http://localhost:8090/api/sites | jq '.sites[] | select(.name=="example.com") | .owner'
-
-# Reassign site back to customer if needed
-curl -X PATCH http://localhost:8090/api/sites/example.com \
-  -H "Content-Type: application/json" \
-  -d '{"owner":"customer"}'
+```sh
+curl -s -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/accounts" |
+  jq '.accounts[] | {username, suspended, sites}'
 ```
 
----
+Correct the assignment under **Customer & database administration**, then start
+the operation again.
 
-## Backup Issues
+### Dead-letter jobs
 
-### "backup archive verification failed"
+A job that used all its attempts is kept in the `dead-letter` state and makes
+`/readyz` fail until someone deals with it. Read its error and fix the cause,
+then queue it again as an administrator:
 
-**Symptoms:** Backup shows in listing but "verified" is false.
-
-**Cause:** Archive checksum doesn't match, backup corrupted.
-
-**Solution:**
-```bash
-# Verify backup manually
-/opt/stepanel/stepanel verify-backup /var/lib/ste-panel/backups/example.com/2026-09-17-120000
-
-# Check backup filesystem health
-df -h /var/lib/ste-panel/backups
-
-# Try recovery if backup is intact
-/opt/stepanel/stepanel restore-control-plane /var/backups/backup.db --dry-run
-
-# Delete corrupted backup (if needed to free space)
-rm -rf /var/lib/ste-panel/backups/example.com/2026-09-17-120000
+```sh
+curl -s -X POST -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/api/jobs/JOB_ID/retry" | jq .
 ```
 
----
+This needs a token with the `admin:operate` scope.
 
-### "backup exceeds the configured upload limit"
+## Backups and imports
 
-**Symptoms:** Restore fails when importing cpmove backup.
+### A backup does not verify
 
-**Cause:** Archive too large.
+Backups are under `/var/backups/stepanel/sites/SITE/`. Verification needs the
+installed keys:
 
-**Solution:**
-```bash
-# Check archive size
-ls -lh /path/to/archive.tar.gz
-
-# Split large archive (if possible)
-tar -czf archive-split-01.tar.gz --exclude='path/to/large/dir' /path/to/archive
-
-# Raise the cPanel-specific ceiling (40 GiB maximum); ordinary uploads
-# continue to use STEPANEL_MAX_UPLOAD_BYTES.
-export STEPANEL_CPMOVE_MAX_UPLOAD_BYTES=$((40 * 1024 * 1024 * 1024))
-sudo systemctl restart stepanel
+```sh
+sudo bash -c 'set -a; . /etc/ste-panel.env; set +a;
+  exec /opt/stepanel/stepanel verify-backup /var/backups/stepanel/sites/SITE/BACKUP'
 ```
 
-A larger compressed upload does not imply enough destination capacity. Build and review the destination plan; it checks current ownership, site-name collisions, database compatibility, expanded-tree requirements, and available capacity before allowing import.
+If it fails, use another backup or the offsite copy, and check the disk. Keep
+the damaged backup until you have a good one; schedules remove old backups
+themselves.
 
----
+### An archive is too large
 
-## Authentication Issues
+`STEPANEL_MAX_UPLOAD_BYTES` (default and maximum 20 GiB) limits ordinary uploads.
+`STEPANEL_CPMOVE_MAX_UPLOAD_BYTES` (default and maximum 40 GiB) limits cPanel
+archives. The destination plan also checks that the unpacked files fit.
 
-### "session cookie invalid or expired"
+### A large upload stops partway
 
-**Symptoms:** Getting logged out frequently or immediately after login.
+The panel allows at least 60 minutes, and longer for large archives, but ends an
+upload that receives no data for two minutes. See
+[HTTP timeouts](OPERATIONS.md#http-timeouts). A reverse proxy in front of it may
+be stricter:
 
-**Cause:** Session secret changed, session database corrupted, or clock skew.
+- **Caddy**, as installed, sets no upload timeout.
+- **Apache** waits 300 seconds by default. Set `ProxyTimeout 3700` in the panel's
+  virtual host, and check `RequestReadTimeout`.
+- **Nginx**, if you run your own, needs `proxy_read_timeout 3700s`,
+  `proxy_send_timeout 3700s` and a large enough `client_max_body_size`.
 
-**Solution:**
-```bash
-# Check session state
-ls -la /var/lib/ste-panel/sessions.json
+Validate the configuration before reloading the server.
 
-# Verify permissions
-stat /var/lib/ste-panel/sessions.json | grep Uid
+## Domains and PHP
 
-# Check disk space
-df -h /var/lib/ste-panel/
+### A route is active but its certificate is pending
 
-# Verify time sync (important for TOTP!)
-timedatectl status
+Caddy requests certificates in the background, so a new domain can be published
+before its certificate exists. The panel keeps the route, and the helper's log
+names the pending domains. Check that each domain's DNS points to this server
+and that ports 80 and 443 are reachable. See [CERTIFICATES.md](CERTIFICATES.md).
 
-# If time is wrong:
-sudo timedatectl set-ntp true
-sudo systemctl restart stepanel
+### A PHP version is refused
+
+Only installed PHP-FPM versions can be selected; the error lists them. Install
+the version's packages first.
+
+### An SSH key is refused
+
+Add a plain public key. SSH certificates (`*-cert-v01@openssh.com`) are not
+accepted as site keys.
+
+## Disk space
+
+```sh
+df -h /var/lib/ste-panel /var/backups/stepanel /var/www /home
+df -i /var/lib/ste-panel /var/www /home
+sudo du -xsh /var/lib/ste-panel/* /var/backups/stepanel/sites/* | sort -h | tail
 ```
 
----
+The panel removes import stages, finished recovery transactions, old Git releases
+and old backups by itself. To free space, lower the retention settings
+(`STEPANEL_STAGE_RETENTION_HOURS`, the `STEPANEL_GIT_RELEASE_*` limits and each
+schedule's `keep_last`) or enlarge the disk. Do not delete stages or recovery
+files by hand, because a running or interrupted job may still need them.
 
-### "login rate limit exceeded"
+## Metrics
 
-**Symptoms:** Getting "too many attempts" error after failed login.
+`/metrics` needs an administrator session or token unless
+`STEPANEL_METRICS_PUBLIC=1` is set:
 
-**Cause:** Exceeded 5 failed login attempts in 15 minutes.
-
-**Solution:**
-```bash
-# Wait 15 minutes for lock to reset automatically
-
-# Or force reset by restarting service (clears in-memory limiter):
-sudo systemctl restart stepanel
-
-# Check login attempt history in audit log
-/opt/stepanel/stepanel verify-audit /var/lib/ste-panel/audit.jsonl | \
-  grep "login_attempt"
+```sh
+curl -s -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/metrics" | grep '^stepanel_jobs'
 ```
 
----
+### `stepanel_site_resource_cpu_quota_utilization_percent` is missing for a site
 
-### "TOTP code invalid or expired"
+The value appears only when it can be measured honestly: the site has a CPU
+quota, the resource probe succeeded in two consecutive samples 10 seconds to 5
+minutes apart, the quota did not change, and the CPU counter did not reset.
 
-**Symptoms:** Can't log in even with correct password and TOTP code.
-
-**Cause:** 
-- Clock skew between server and TOTP device
-- Using old TOTP codes
-- Server time incorrect
-
-**Solution:**
-```bash
-# Verify server time
-date
-timedatectl status
-
-# Sync time if needed
-sudo timedatectl set-ntp true
-
-# TOTP codes are valid for ~30 seconds
-# Make sure your device clock is synced
-
-# Check TOTP replay protection
-curl http://localhost:8090/readyz | jq '.checks.session_state'
-
-# Reset TOTP if locked out (admin-only)
-# Set STEPANEL_ADMIN_TOTP_SECRET="" temporarily to disable MFA
-# Then re-enable with new secret
+```sh
+systemctl show "stepanel-site-SITE.slice" --property=CPUQuotaPerSecUSec --property=CPUUsageNSec
+curl -s -H "Authorization: Bearer $STEPANEL_TOKEN" "$PANEL/metrics" |
+  grep -E 'stepanel_site_resource_(probe_up|sample_timestamp_seconds)\{site="SITE"'
 ```
 
----
+It is expected to be missing for a site without a quota. For a site with one,
+check `StePanelSiteResourceProbeUnavailable` and `StePanelSiteRuntimeSamplesStale`.
 
-## API Issues
+## Audit log
 
-### "401 Unauthorized"
-
-**Symptoms:** API calls rejected with 401.
-
-**Cause:** Missing or invalid authentication.
-
-**Solution:**
-```bash
-# Check if session valid (browser auth):
-curl -b "session=your-session-cookie" http://localhost:8090/api/sites
-
-# Check if API token valid (for headless API):
-curl -H "Authorization: Bearer your-api-token" http://localhost:8090/api/sites
-
-# Generate new API token
-curl -X POST http://localhost:8090/api/tokens \
-  -H "Content-Type: application/json" \
-  -d '{"name":"my-token"}'
+```sh
+sudo bash -c 'set -a; . /etc/ste-panel.env; set +a;
+  exec /opt/stepanel/stepanel verify-audit /var/lib/ste-panel/audit.jsonl'
+sudo tail -n 100 /var/lib/ste-panel/audit.jsonl | jq -c '{time, actor, action, target, detail}'
+sudo grep '"action":"auth.login.failed"' /var/lib/ste-panel/audit.jsonl | jq .
 ```
 
----
-
-### "403 Forbidden"
-
-**Symptoms:** Valid auth but operation not allowed.
-
-**Cause:** User doesn't have required permissions.
-
-**Solution:**
-```bash
-# Check user role (admin vs. customer)
-curl http://localhost:8090/api/health | jq '.user'
-
-# Check API token scopes (future feature)
-curl http://localhost:8090/api/tokens | jq '.tokens[] | select(.name=="my-token")'
-
-# Admin-only operations need admin user
-# Customer-only operations need customer account
-```
-
----
-
-### "CSRF token invalid"
-
-**Symptoms:** Form submission fails with CSRF error.
-
-**Cause:** CSRF token missing, expired, or form target mismatch.
-
-**Solution:**
-```bash
-# Ensure you include CSRF token from form:
-<input type="hidden" name="csrf" value="...">
-
-# Token is provided by GET request
-# Must match the form method and origin
-
-# Clear cookies and retry if stuck
-# Cookies must have SameSite=Strict enforcement
-```
-
----
-
-## Monitoring & Debugging
-
-### Check Service Health
-
-```bash
-# Liveness probe (always healthy)
-curl http://localhost:8090/livez
-
-# Readiness probe (detailed health)
-curl http://localhost:8090/readyz | jq .
-
-# Health endpoint
-curl http://localhost:8090/api/health | jq .
-```
-
-### View Metrics
-
-```bash
-# Prometheus metrics
-curl http://localhost:8090/metrics | grep stepanel_
-
-# Custom filter for specific metric
-curl http://localhost:8090/metrics | grep "stepanel_restore_jobs"
-```
-
-### Review Audit Log
-
-```bash
-# Verify audit log integrity
-/opt/stepanel/stepanel verify-audit /var/lib/ste-panel/audit.jsonl
-
-# Parse recent events
-tail -100 /var/lib/ste-panel/audit.jsonl | jq .
-
-# Filter by event type
-grep '"event":"login_success"' /var/lib/ste-panel/audit.jsonl | jq .
-```
-
-### Check System Logs
-
-```bash
-# StePanel logs
-sudo journalctl -u stepanel -n 100 --no-pager
-
-# Worker logs
-sudo journalctl -u stepanel-worker -n 100 --no-pager
-
-# Follow logs in real-time
-sudo journalctl -u stepanel -f
-
-# Filter by severity
-sudo journalctl -u stepanel -p err..alert
-```
-
-### Performance Diagnosis
-
-```bash
-# Check goroutine count
-curl http://localhost:8090/metrics | grep "runtime_goroutines"
-
-# Check memory usage
-ps aux | grep stepanel | grep -v grep
-
-# Database query performance
-/usr/local/sbin/stepanel-dbctl diagnostics | jq .
-
-# Long-running transactions
-curl http://localhost:8090/api/database/diagnostics | jq '.values.long_transactions'
-```
-
----
-
-## Emergency Procedures
-
-### Service Won't Start
-
-```bash
-# 1. Check logs for errors
-sudo journalctl -u stepanel -n 50
-
-# 2. Verify configuration
-/opt/stepanel/stepanel --help 2>&1 | grep -q usage && echo "Binary OK"
-
-# 3. Check permissions
-ls -la /opt/stepanel/stepanel
-ls -la /var/lib/ste-panel/
-
-# 4. Try manual startup with verbose output
-/opt/stepanel/stepanel 2>&1 | head -20
-
-# 5. If still fails, restore from backup
-/opt/stepanel/stepanel restore-control-plane /var/backups/latest-backup --replace
-```
-
-### Disk Space Exhausted
-
-```bash
-# Check usage
-df -h /var/lib/ste-panel/
-
-# Find large files
-du -sh /var/lib/ste-panel/*
-
-# Clean up old imports (safe to delete)
-find /var/lib/ste-panel/imports -mtime +7 -exec rm -rf {} \;
-
-# Clean up old recovery transactions
-find /var/www/sites/.stepanel-recovery -mtime +7 -exec rm -rf {} \;
-
-# Monitor metrics
-curl http://localhost:8090/metrics | grep "free_bytes"
-```
-
-### Lost Admin Password
-
-```bash
-# Generate new password hash
-/opt/stepanel/stepanel hash-password
-
-# Set in configuration
-export STEPANEL_ADMIN_PASSWORD_HASH="bcrypt-hash-here"
-sudo systemctl restart stepanel
-
-# Now log in with new password
-```
-
----
-
-## Uploads and Large Imports
-
-### Upload Fails at 5-10 minutes (Large cpmove/WordPress imports)
-
-**Symptoms:** Upload of 10+ GB cpmove or WordPress backup fails with timeout error partway through.
-
-**Cause:** Reverse proxy (Apache, Nginx, Caddy) has shorter timeout than StePanel. StePanel allows uploads to run for at least 60 minutes (longer when the configured archive limit needs it at 50 Mbps), but Apache defaults to 300 seconds (5 minutes). The proxy timeouts below bound idle time between reads/writes, not the total transfer.
-
-**Solution:**
-
-For Apache (Debian/Ubuntu):
-```bash
-# Edit /etc/apache2/stepanel-panel/stepanel.conf
-# Ensure proxy timeout is set to at least 3700 seconds (idle time per proxy read/write):
-
-ProxyPass / http://127.0.0.1:8090/ timeout=3700
-ProxyPassReverse / http://127.0.0.1:8090/
-ProxyTimeout 3700
-```
-
-For Apache (RHEL/CentOS):
-```bash
-# Edit /etc/httpd/stepanel-panel/stepanel.conf
-# Same configuration as above
-```
-
-For Nginx:
-```nginx
-# In the upstream or location block:
-proxy_read_timeout 3700s;
-proxy_connect_timeout 1800s;
-proxy_send_timeout 3700s;
-```
-
-For Caddy:
-```caddy
-# In the reverse_proxy block:
-reverse_proxy 127.0.0.1:8090 {
-    timeout 62m
-    flush_interval -1
-}
-```
-
-Then reload:
-```bash
-# Apache
-sudo systemctl reload apache2  # or httpd
-
-# Nginx
-sudo systemctl reload nginx
-
-# Caddy
-sudo systemctl reload caddy
-```
-
-**Note:** 20 GB at typical bandwidth (50-100 Mbps) requires 2500-5000 seconds, so 30-minute timeout is recommended.
-
----
-
-## Getting Help
-
-1. **Check this guide** - Most issues are covered above
-2. **Review logs** - `journalctl -u stepanel` provides most diagnostic info
-3. **Run health checks** - `/readyz` endpoint shows what's failing
-4. **Check documentation** - See [OPERATIONS.md](OPERATIONS.md) for runbooks
-5. **Report issue** - GitHub: https://github.com/cyberducttape/StePanel/issues
-
----
-
-**Last Updated:** September 2026  
-**Version:** v0.7.0
+## Restoring the control plane
+
+Restoring replaces all panel state, so treat it as the last step, not a way to
+get the service started. Stop both services, validate the backup with `--dry-run`
+and then restore it, as described in
+[OPERATIONS.md](OPERATIONS.md#control-plane-disaster-recovery).
+
+## Getting help
+
+Attach the redacted support bundle (`GET /api/admin/support-bundle`) and the
+output of `stepanel version` to an
+[issue](https://github.com/cyberducttape/StePanel/issues). Site names in the
+bundle are not redacted, so review it first. Report suspected vulnerabilities
+privately as described in [SECURITY.md](../SECURITY.md).

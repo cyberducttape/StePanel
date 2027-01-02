@@ -16,6 +16,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Deadlines under `/api/v1`.** Versioned requests always got the ordinary
   30-second limit, including Python service actions, archive uploads and the job
   event stream. They now get the same limit as the unversioned path.
+- **PHP malware guard and hosting accounts.** The service watched only
+  `/var/www/sites`, so sites in `/home`, where new sites are created, were never
+  checked. It now covers every hosting account and leaves other users' homes
+  alone. It also scans directories that are renamed into place, such as a
+  published or restored site, and no longer warns about a file mode after every
+  file it quarantines.
 - **PHP malware guard that never ran.** Its service was not allowed to read
   customer directories, so with a site present it failed and restarted every few
   seconds. It now has the one capability it needs, watches while its first scan

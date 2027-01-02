@@ -4,9 +4,9 @@ Thanks for helping improve StePanel. The project handles server state and backup
 
 ## Development setup
 
-Requirements: Go 1.26+ (any patch version), Git, and a Unix-like shell.
-
-Go 1.26 is required for `range over int` and other standard library improvements. Any Go 1.26.x patch version is acceptable; we do not require a specific patch version to support air-gapped builds and varied CI environments.
+Requirements: Git, a Unix-like shell, and Go 1.21 or later with automatic
+toolchain selection. `go.mod` needs Go 1.26, which an older Go downloads by
+itself. Without network access, install Go 1.26 or later; any patch version works.
 
 ```sh
 git clone git@github.com:cyberducttape/StePanel.git

@@ -3,8 +3,8 @@
 ## Choose the right first step
 
 | If you want to… | Start here |
-| Check whether a fresh server is suitable | Run the bootstrap doctor below; it works before StePanel or `stepanelctl` is installed. |
 | --- | --- |
+| Check whether a fresh server is suitable | Run the bootstrap doctor below; it works before StePanel or `stepanelctl` is installed. |
 | Preview the interface without changing a host | [Local evaluation](../README.md#local-evaluation). It needs Git, Bash, `flock` from util-linux, and either Go 1.21+ with automatic toolchain selection or curl/wget, tar, and sha256sum to bootstrap the pinned compiler. GNU Make is optional. |
 | Try real host integration | Use the [tested-binary Operator Beta path](#guided-install-from-current-source) on a disposable or staging server. Recommended profile: Ubuntu 24.04 + Caddy + MariaDB. |
 | Install customer production workloads | **Stop here for now.** No published stable archive is certified for a fresh install; production remains NO-GO pending the gates below. |
@@ -1005,7 +1005,7 @@ In an interactive terminal, the installer asks for the database engine and versi
 | `STEPANEL_GIT_RELEASE_MAX_BYTES` | Positive bytes | Maximum retained previous-release storage per site; defaults to `5368709120` (5 GiB) |
 | `STEPANEL_GIT_RELEASE_MAX_TREE_BYTES` | Positive bytes | Maximum unpacked size of one Git checkout/build artifact; defaults to `1073741824` (1 GiB). A deploy reserves three times this for its staging quota plus `STEPANEL_MIN_FREE_BYTES`, so the default needs 8 GiB free; raise it only for repositories that need it |
 | `STEPANEL_RUNNERCTL` | Absolute helper path | Rootless Podman build-runner helper; defaults to `/usr/local/sbin/stepanel-runnerctl` |
-| `STEPANEL_INSTALL_SECURITY` | `0` or `1` | Install ClamAV and the PHP malware guard. The guard watches legacy sites under `/var/www/sites` only; sites placed in hosting accounts under `/home` are covered by the on-demand malware scan, not the background guard. |
+| `STEPANEL_INSTALL_SECURITY` | `0` or `1` | Install ClamAV and the PHP malware guard. The guard watches sites in `/var/www/sites` and in hosting accounts under `/home` |
 | `STEPANEL_INSTALL_PROFILE` | `production` or `staging-only` | The guided `--staging-only` mode skips offsite-backup setup but retains production security settings and quotas. It shows a persistent warning and must not host customer production data. Production requires verified offsite backup storage. |
 | `STEPANEL_OFFSITE_TARGET` | rclone destination | Offsite copy target, required for production installs, for example `s3:bucket/stepanel` |
 | `STEPANEL_OFFSITE_OBJECT_LOCK` | `0` or `1`, default `0` | `1` declares the target an S3 bucket with Object Lock and a default retention: uploads write straight to the final prefix (no staging copy to retain), and readiness fails unless the panel's credentials are refused when deleting an object version ([OFFSITE_OBJECT_LOCK.md](OFFSITE_OBJECT_LOCK.md)) |
@@ -1144,8 +1144,8 @@ minutes for the default 40 GiB cPanel limit). Proxy timeouts below bound idle
 time between reads/writes, so they do not need to cover the whole transfer. Builds, deployments, and
 restore-to-staging are durable jobs and answer immediately. Set timeouts to
 at least an hour: Apache's
-`ProxyTimeout 3700`, Nginx's `proxy_read_timeout 3700s`, or Caddy's
-`timeout 62m` if you set one (Caddy's `reverse_proxy` has none by default). See [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+`ProxyTimeout 3700` or Nginx's `proxy_read_timeout 3700s`. Caddy's
+`reverse_proxy` has no such limit by default. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 for configuration examples.
 
 ### Database engine and administration UI

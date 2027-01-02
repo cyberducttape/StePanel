@@ -2,7 +2,7 @@
 
 This document establishes the code quality expectations and architectural patterns for StePanel development.
 
-**Last Updated:** 2026-10-30  
+**Last Updated:** 2027-01-01  
 **Scope:** All new code and refactored subsystems must follow Tier 1 standards
 
 ## Audit Contract
@@ -321,10 +321,10 @@ New code should be placed in appropriate `internal/` package based on domain, no
 
 ### Current State
 
-The root package contains 266 Go files (117 non-test files, about 1.9 MB of production source; counted 2026-10-30), which creates maintenance and review challenges:
+The root package contains 376 Go files (163 non-test files, about 2.7 MB of production source; counted 2027-01-01), which creates maintenance and review challenges:
 - Hard to locate authorization checks (scattered across files)
 - Hard to understand privilege boundaries
-- Hard to trace which code mutations canonical site state
+- Hard to trace which code mutates canonical site state
 - Slows down security and architecture reviews
 
 The mature subsystems (sites, jobs, auth, backups) prove the value of clear boundaries.

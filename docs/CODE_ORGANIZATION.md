@@ -2,7 +2,7 @@
 
 ## Current Structure
 
-Verified against the tree on 2026-10-10. Three binaries are built from
+Verified against the tree on 2027-01-01. Four binaries are built from
 `cmd/`:
 
 - `cmd/stepanel` — the panel and worker; a thin `main` that calls into the
@@ -10,17 +10,21 @@ Verified against the tree on 2026-10-10. Three binaries are built from
 - `cmd/stepanel-root` — the root broker
 - `cmd/stepanelctl` — the operator and automation CLI for the authenticated
   API, including state-changing workflows that create durable jobs
+- `cmd/stepanel-evidence` — prints which release workflows ran on a commit; used
+  by CI and not installed on hosts
 
-### Root package (`package stepanel`, 111 non-test files)
+### Root package (`package stepanel`, 163 non-test files)
 
 The root package holds the HTTP application, its handlers, and workflow
 orchestration:
 
-- **Bootstrap and configuration**: `main.go` (startup, subcommands), `routes.go`,
+- **Bootstrap and configuration**: `main.go` (startup, subcommands),
+  `http_routes.go` (the route table), `routes.go` (proxy route state),
   `config.go`, `assets.go`, `version.go`, `helpers.go`, `setup.go` (guided
   setup command), `api_errors.go` (client-safe error responses),
   `http_middleware.go` (request logging, method and concurrency limits, JSON
-  helpers, normalized API errors)
+  helpers, normalized API errors), `change_preview.go` (preview tokens),
+  `installation_progress.go`, `upgrade_drain.go`
 - **Authentication and accounts**: `auth.go`, `accounts.go` (account model
   aliases and the administrator accounts endpoint), `account_store.go`
   (aliases for the store in `internal/accounts`), `account_self_service.go`
@@ -41,8 +45,13 @@ orchestration:
   `site_creation.go` (the `POST /api/sites` handler), `site_creation_job.go`
   (the `site.create` job), `site_creation_wordpress.go`, `site_templates.go`,
   `site_creation_deployment.go`, `site_operations.go`, `site_manager_bridge.go`,
-  `site_usage.go`, `domain_claims.go`,
+  `site_operation_service.go`, `site_suspension.go` (ADR-0008),
+  `site_diagnostics.go`, `site_runtime_metrics.go`, `site_cache.go`,
+  `site_usage.go`, `domain_claims.go`, `domain_connection.go` (readiness),
+  `domain_visitor_reconciler.go`, `visitor_confirmation_lifecycle.go`,
+  `route_identity.go`, `caddy_cache.go`,
   `certificates.go`, `node_proxy.go`, `staging.go`, `staging_cleanup.go`,
+  `staging_promotion.go`,
   `htaccess.go`
 - **Backups and recovery**: `backups.go`, `internal/backup` (archive
   encryption, backup naming and per-site layout, tree validation, staging
@@ -52,19 +61,22 @@ orchestration:
   `backup_schedule.go`, `offsite.go`, `recovery.go`, `recovery_status.go`,
   `dr.go`, `retention.go`, `startup_recovery.go`, `startup_barrier.go`
   (cross-process startup recovery barrier), `startup_reconcile.go`,
-  `recovery_proof_wordpress.go` (WordPress restore proof)
+  `recovery_proof_wordpress.go` (WordPress restore proof),
+  `recovery_proof_command.go`, `backup_layout.go`, `offsite_object_lock.go`
 - **Migrations and imports**: `cpmove.go` (cPanel inspection and restore),
   `cpmove_report.go` (migration report model and evidence builders),
   `cpmove_host_steps.go` (mail, SQL, archive, and tree-copy restore steps),
-  `cpmove_domains.go` (addon and subdomain sites), `importer.go`, `wpress.go`,
+  `cpmove_domains.go` (addon and subdomain sites), `cpmove_plan.go`,
+  `cpmove_uploads.go` (resumable uploads), `importer.go`, `wpress.go`,
   `wordpress.go`, `wordpress_maintenance.go`, `wpcli.go`, `migration_scan.go`,
   `doctor.go`, `upload_admission.go`
 - **Deployments and runtimes**: `deployments.go`, `git_deploy.go` (Git
   deploys, rollback, and release retention), `git_webhook.go` (webhook
   replay cache, signatures, configuration, and receiver),
-  `git_keys.go`, `release_pipeline.go`, `release_activation_journal.go`,
+  `webhook_secrets.go`, `git_keys.go`, `release_digest.go` (rollback content
+  checks), `release_pipeline.go`, `release_activation_journal.go`,
   `app_activation_journal.go`,
-  `node_deployment.go`, `node_tooling.go`, `apps.go`, `workers.go`, `runner.go`,
+  `node_deployment.go`, `node_tooling.go`, `apps.go`, `app_ports.go`, `workers.go`, `runner.go`,
   `container.go`, `php.go`, `python.go`, `composer.go`, `environment.go`,
   `redis.go`, `resource.go`, `resources.go`
 - **Jobs and tasks**: `jobs.go` (durable queue, claims, persistence),
@@ -74,17 +86,23 @@ orchestration:
   stream endpoints), `tasks.go`, `task_webhook.go`,
   `event_streams.go`
 - **Databases**: `database.go`, `database_operations.go`,
-  `database_restore_capacity.go`
+  `database_restore_capacity.go`, `mysql_client.go`
 - **Control plane state**: `controlplane.go`, `state_persistence.go`,
-  `state_file.go`,
+  `state_file.go`, `keyed_rows.go` and `reflect_rows.go` (relational row
+  stores), relational stores (`environment_table.go`,
+  `flat_state_tables.go`, `domain_claims_table.go`, `resource_profiles_table.go`,
+  `routes_table.go`, `site_access_table.go`, `tasks_table.go`),
+  `sqlite_immediate.go`, `lock_reclaim.go`,
   `metadata_cache.go`, `encryption_format.go` (aliases for
   `internal/encryptionformat`)
 - **Security and audit**: `security.go`, `security_center.go`,
-  `security_headers.go`, `malware.go`, `audit_events.go`, `audit_outbox.go`, `audit_contract.go` (see
+  `security_headers.go`, `malware.go`, `audit_events.go`, `audit_outbox.go`,
+  `audit_checkpoint_jobs.go`, `audit_contract.go` (see
   [AUDIT_CONTRACT.md](AUDIT_CONTRACT.md))
 - **Operations and observability**: `health.go`, `capabilities.go`, `logs.go`,
   `metrics.go`, `services.go`, `support_bundle.go`, `failure_injection.go`,
-  `operator_notifications.go` (failure alert outbox)
+  `operator_notifications.go` (failure alert outbox),
+  `operator_notifications_http.go`
 - **Infrastructure integrations**: `cloud.go`, `cloud_linode.go`, `dns.go`, `dns_desired.go`,
   `ssh_access.go`, `ssh_inventory.go`
 
@@ -98,9 +116,12 @@ orchestration:
 | `audit` | HMAC-chained audit logger, audit levels and handlers |
 | `auth` | Authentication policy independent of the HTTP assembly: login rate limiting, legacy token deprecation |
 | `backup` | Backup manifest, result, and restore request types; backup layout, staging locks, stage cleanup, and per-site retention |
+| `configdrift` | Result of the root configuration drift check |
 | `deployment` | Durable deployment-history state |
+| `diagnostics` | Shared contracts for consistent diagnostic observations |
 | `doctor` | Server inventory types and analysis for the migration doctor |
 | `encryptionformat` | Per-store record of the context-bound secret format migration (`encryption_formats`) |
+| `evidence` | Release workflow results and gate status for an exact commit |
 | `domainname` | The single host-name validator and IDNA policy |
 | `htaccess` | Translation of the supported Apache `.htaccess` subset into Caddy directives (the migration handler remains in the root `htaccess.go`) |
 | `helper` | Bounded subprocess execution (`RunCapped`), safe paths, atomic writes, process locks |
@@ -112,6 +133,8 @@ orchestration:
 | `migration` | Versioned control-plane schema migrations |
 | `oauth` | OAuth 2.1 authorization server pieces for AI agents: PKCE, redirect URI rules, scopes, discovery metadata, client ID metadata documents, and the store for clients, codes, grants and refresh tokens |
 | `operations` | Durable distributed locks shared by host operations |
+| `operatoralerts` | Validation of alert settings, shared by setup and runtime |
+| `password` | Shared password constraints |
 | `recovery` | Restore rehearsal history and per-site recovery assessment |
 | `rootbroker` | Root broker: typed requests, validation, helper schema, scheduler, journals, and the client |
 | `secretbox` | Context-bound sealing of small secrets at rest (environment secrets, MFA seeds, durable job payloads) |
@@ -123,6 +146,7 @@ orchestration:
 | `sitelayout` | Hosting-account identities and site placements in `/home/<user>` (ADR-0007) |
 | `sitelifecycle` | Site lifecycle orchestration as domain logic, independent of HTTP (currently termination) |
 | `sites` | Site lifecycle filesystem primitive (`SiteManager`) |
+| `sqliteutil` | SQLite safety limits shared by the panel and the broker |
 | `startup` | Startup phase timeline |
 | `state` | Durability primitives for control-plane state stores |
 | `testing` | Failure-injection helpers for recovery tests |
