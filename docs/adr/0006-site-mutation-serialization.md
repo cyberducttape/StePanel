@@ -13,8 +13,10 @@ to race over shared files, systemd units, or service reloads.
 ## Decision
 
 Use a keyed operation registry and acquire the site key before a mutation. A
-multi-site operation acquires all affected keys in sorted order, preventing
-deadlocks while allowing unrelated sites to continue concurrently.
+multi-site operation acquires all affected keys in one fixed order, preventing
+deadlocks while allowing unrelated sites to continue concurrently: account keys
+first, then all others sorted. An operation that takes keys one at a time must
+follow the same order and never wait for an account key while holding another.
 
 Every host operation remains bounded by a context timeout. Persisted pending
 state and startup reconciliation handle the case where the host mutation
