@@ -2,86 +2,50 @@ package stepanel
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"os/exec"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyberducttape/StePanel/internal/helper"
 )
 
 // TestProcessTreeCancellation verifies that child processes are terminated
 // when a task context is cancelled due to timeout or explicit cancellation.
 // This prevents zombie processes and resource exhaustion.
 func TestProcessTreeCancellation(t *testing.T) {
-	// Create a test command that spawns child processes
-	cmd := exec.CommandContext(
-		context.Background(),
-		"sh",
-		"-c",
-		// This shell command:
-		// 1. Spawns a background sleep (child process)
-		// 2. Waits for that child
-		// 3. The parent should block waiting
-		`sleep 300 & wait`,
-	)
-
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("failed to start process: %v", err)
-	}
-
-	// Get the PID of the shell process
-	parentPID := cmd.Process.Pid
-
-	// Give the child process time to spawn
-	time.Sleep(100 * time.Millisecond)
-
-	// Verify the parent process exists
-	if err := processExists(parentPID); err != nil {
-		t.Fatalf("parent process doesn't exist: %v", err)
-	}
-
-	// Get child processes
-	children, err := getChildProcesses(parentPID)
-	if err != nil {
-		t.Logf("warning: couldn't enumerate children: %v", err)
-		// Continue anyway - process hierarchy may not be available on all platforms
-	}
-
-	if len(children) == 0 {
-		t.Logf("Note: No child processes visible (may be platform-dependent)")
-	}
-
-	// Kill the parent process (simulating task cancellation)
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatalf("failed to kill parent process: %v", err)
-	}
-
-	// Wait for the process to actually die
-	waitErr := cmd.Wait()
-	if waitErr == nil {
-		t.Fatalf("process should have been killed")
-	}
-
-	// Give the OS time to clean up
-	time.Sleep(100 * time.Millisecond)
-
-	// Verify the parent process is dead
-	if err := processExists(parentPID); err == nil {
-		t.Fatalf("parent process still exists after kill")
-	}
-
-	// Verify child processes are dead (if we could identify them)
-	for _, childPID := range children {
-		if err := processExists(childPID); err == nil {
-			// Child still exists - this is a problem
-			t.Logf("WARN: Child process %d still exists after parent killed", childPID)
-			// Note: In production, this would indicate a zombie process leak
+	root := t.TempDir()
+	pidFile := filepath.Join(root, "child.pid")
+	marker := filepath.Join(root, "orphan-ran")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", `(sleep 1; echo orphan > "$1") & child=$!; echo "$child" > "$2"; wait`, "sh", marker, pidFile)
+	done := make(chan error, 1)
+	go func() {
+		_, err := helper.RunBoundedCommandLimit(ctx, cmd, 64)
+		done <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(pidFile); err == nil {
+			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatal("child did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-
-	t.Log("✓ Process tree cancellation verified")
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("process-tree cancellation error = %v, want context.Canceled", err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("descendant survived cancellation (marker stat error %v)", err)
+	}
 }
 
 // TestTaskContextTimeout verifies that a task with a context timeout
@@ -181,58 +145,6 @@ func TestTaskOutputCaptureWithTimeout(t *testing.T) {
 	}
 
 	t.Logf("✓ Task output capture with timeout verified")
-}
-
-// Helper function: processExists checks if a process with the given PID exists
-func processExists(pid int) error {
-	// Try to use /proc filesystem on Linux
-	procPath := fmt.Sprintf("/proc/%d/stat", pid)
-	if _, err := os.Stat(procPath); err == nil {
-		return nil // Process exists
-	}
-
-	// Fallback: use ps command if available
-	cmd := exec.Command("ps", "-p", fmt.Sprintf("%d", pid))
-	if err := cmd.Run(); err == nil {
-		return nil // Process exists
-	}
-
-	// Process doesn't exist
-	return fmt.Errorf("process %d not found", pid)
-}
-
-// Helper function: getChildProcesses returns PIDs of child processes
-// This is a best-effort function and may not work on all platforms
-func getChildProcesses(parentPID int) ([]int, error) {
-	// Try to use 'ps' command (Unix-like systems)
-	cmd := exec.Command("ps", "-o", "ppid=", "-o", "pid=")
-	output, err := cmd.Output()
-	if err != nil {
-		// ps not available or failed - gracefully degrade
-		return []int{}, nil
-	}
-
-	var children []int
-	for _, line := range strings.Split(string(output), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-
-		ppid, _ := strconv.Atoi(strings.TrimSpace(fields[0]))
-		pid, _ := strconv.Atoi(strings.TrimSpace(fields[1]))
-
-		if ppid == parentPID {
-			children = append(children, pid)
-		}
-	}
-
-	return children, nil
 }
 
 // TestConsecutiveFailuresAutoDisable verifies that tasks are auto-disabled
