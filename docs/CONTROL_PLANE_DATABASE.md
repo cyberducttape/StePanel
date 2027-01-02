@@ -39,6 +39,21 @@ changes transaction behavior and is unsafe without the steps below.
 | Transactions rely on being the only connection; with more connections a stray `db.Query` inside a transaction would read outside it instead of deadlocking | Open: must be ruled out before a read pool (phase 3) |
 | The panel and worker each hold a connection; WAL already gives cross-process read concurrency | By design |
 
+## State held in memory by two processes
+
+The panel and the external worker each keep the keyed-row stores in memory.
+Triggers count every change to a store's table in `state_table_versions`
+(migration 55), and `refreshSharedState` (`shared_state_refresh.go`) reloads
+only the tables the other process changed. It runs once a site lock is granted
+(the lock is refused if it fails), before a durable job, before an `/api/`
+request and every 5 seconds in the panel. A row's revision cannot replace the
+count, because a row deleted and created again starts at revision 1.
+
+A new keyed-row store must be added to `sharedStateTables` with a migration
+that creates its triggers, and to `refreshSharedState`;
+`TestSharedStateFollowsTheOtherProcess` fails otherwise. Read a store's map
+only under its lock: a refresh can change it at any time.
+
 ## Planned changes, in order
 
 1. **Instrumentation (done).** Watch the wait metrics on real hosts before

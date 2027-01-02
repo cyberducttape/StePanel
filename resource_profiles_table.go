@@ -109,6 +109,7 @@ func migrateResourceProfilesBlob(tx *sql.Tx) error {
 
 var resourceProfileRows = keyedRowTable[ResourceProfile]{
 	name:  "resource profiles",
+	table: "resource_profiles",
 	equal: func(a, b ResourceProfile) bool { return resourceProfileToRow(a) == resourceProfileToRow(b) },
 	load:  loadResourceProfiles,
 	insert: func(ctx context.Context, tx *sql.Tx, site string, p ResourceProfile) (bool, error) {

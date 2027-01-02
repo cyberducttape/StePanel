@@ -115,6 +115,7 @@ const scheduledTaskInsert = `INSERT INTO scheduled_tasks (task_key, ` + schedule
 
 var scheduledTaskRows = keyedRowTable[ScheduledTask]{
 	name:  "scheduled tasks",
+	table: "scheduled_tasks",
 	equal: scheduledTaskEqual,
 	clone: cloneScheduledTask,
 	load:  loadScheduledTasks,

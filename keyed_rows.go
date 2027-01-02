@@ -17,7 +17,10 @@ import (
 // and returns errControlPlaneStateRefreshed, which callers retry. Storage
 // failures are returned unchanged and recorded for readiness.
 type keyedRowTable[V any] struct {
-	name  string
+	name string
+	// table is the SQL table whose change count (state_table_versions) tells
+	// whether another process wrote it.
+	table string
 	equal func(a, b V) bool
 	// clone, when set, copies a value before it is kept as the persisted
 	// view, so a later in-place change to the live value (a slice element)
@@ -42,6 +45,9 @@ type keyedRowState[V any] struct {
 	// is unchanged, for re-encoding the same value (re-sealing secrets under
 	// a new key). It is cleared by a successful persist.
 	rewrite map[string]bool
+	// version is the table's change count the in-memory values reflect; zero
+	// until the first refresh.
+	version int64
 }
 
 // rewriteAll makes the next persist rewrite every persisted key.
@@ -211,8 +217,18 @@ func (t keyedRowTable[V]) persistContext(parent context.Context, state *keyedRow
 		t.replace(state, values, loaded, revisions)
 		return fmt.Errorf("%w: %s %s was changed by another process", errControlPlaneStateRefreshed, t.name, conflict)
 	}
+	// The write lock is held now, so the count includes exactly this
+	// transaction's changes and any made since this process last looked.
+	version, err := stateTableVersion(ctx, tx, t.table)
+	if err != nil {
+		return storageFailure(err)
+	}
 	if err := tx.Commit(); err != nil {
 		return storageFailure(err)
+	}
+	if version-int64(len(changes)) == state.version {
+		// Nobody else wrote in between: no reload is needed.
+		state.version = version
 	}
 	recordControlPlaneStorageResult(nil)
 	state.rewrite = nil

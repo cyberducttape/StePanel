@@ -58,6 +58,7 @@ func insertSiteAccessKeys(ctx context.Context, tx *sql.Tx, site string, keys []S
 
 var siteAccessRows = keyedRowTable[SiteAccess]{
 	name:  "site access",
+	table: "site_access",
 	equal: siteAccessEqual,
 	clone: cloneSiteAccess,
 	load:  loadSiteAccess,

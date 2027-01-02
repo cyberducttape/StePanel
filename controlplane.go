@@ -821,6 +821,9 @@ CREATE INDEX IF NOT EXISTS jobs_state_started_idx ON jobs(state, started_at, id)
 		}
 		return nil
 	}),
+	// The panel and the worker hold these tables in memory; the change counts
+	// tell each when the other wrote one (shared_state_refresh.go).
+	migration.NewMigration(55, "count changes to state shared by panel and worker", migrateStateTableVersions),
 }
 
 func controlPlaneColumnExists(tx *sql.Tx, table, column string) (bool, error) {

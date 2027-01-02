@@ -36,6 +36,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Deadlines under `/api/v1`.** Versioned requests always got the ordinary
   30-second limit, including Python service actions, archive uploads and the job
   event stream. They now get the same limit as the unversioned path.
+- **Panel and worker working from outdated settings.** Both loaded SSH keys,
+  environment variables, tasks, workers, domain claims, routes and other
+  settings once at startup and did not notice the other's changes. Deleting a
+  site could leave behind SSH keys and secrets saved after the worker started,
+  and a new site with the same name inherited them. A customer's newly verified
+  domain could be refused when creating a WordPress site or deploying Node.js.
+  Each process now reloads what the other changed before it starts a job and
+  once it holds a site's lock, and creating a site clears what an earlier site
+  left under its name.
 - **PHP malware guard and hosting accounts.** The service watched only
   `/var/www/sites`, so sites in `/home`, where new sites are created, were never
   checked. It now covers every hosting account and leaves other users' homes

@@ -931,6 +931,7 @@ func Main() {
 	go app.runOperatorNotificationLoop(runCtx)
 	go app.runOffsiteStagingSweepLoop(runCtx)
 	go app.runSiteRuntimeMetricsLoop(runCtx)
+	go app.runSharedStateRefreshLoop(runCtx)
 	visitorReconcilerDone := make(chan struct{})
 	go func() {
 		defer close(visitorReconcilerDone)
@@ -1014,7 +1015,7 @@ func Main() {
 	// every handler sees the bounded context. The server-level deadlines below
 	// use the longest supported request classes; the middleware keeps ordinary
 	// endpoints short without making large archive uploads impossible.
-	timedHandler := timeoutCfg.Middleware()(app.startupMutationGate(mux))
+	timedHandler := timeoutCfg.Middleware()(app.startupMutationGate(app.refreshSharedStateBefore(mux)))
 	secureHandler := securityHeadersMiddleware(cfg)(logging(normalizeAPIErrors(timedHandler), app.Metrics, cfg.Production))
 
 	// Configure differentiated timeouts to prevent malicious clients from holding

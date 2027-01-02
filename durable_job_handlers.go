@@ -132,6 +132,17 @@ func (a *App) handleCPMoveJob(ctx context.Context, item Job) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An archive can also restore over an existing site, which keeps its
+	// settings.
+	if exists, err := a.siteExists(request.User); err != nil {
+		intent.Failed(err.Error())
+		return nil, fmt.Errorf("inspect site: %w", err)
+	} else if !exists {
+		if err := a.clearInheritedSiteSettings(operationCtx, access); err != nil {
+			intent.Failed(err.Error())
+			return nil, err
+		}
+	}
 	reportStarted := time.Now().UTC()
 	a.Metrics.RestoreStarted()
 	result, restoreErr := restoreCPMoveArchiveContextWithApp(operationCtx, a.Config, upload.Path, &multipart.FileHeader{Filename: request.Filename, Size: request.Size}, access, request.RestoreDBs, a, a.capacityLedger())
@@ -431,6 +442,10 @@ func (a *App) handleDurableJob(ctx context.Context, item Job) ([]byte, error) {
 			}
 			defer a.ResourceBudget.ReleaseSlot(workload)
 		}
+	}
+	// A job may act on settings the panel saved after this process started.
+	if err := a.refreshSharedState(ctx); err != nil {
+		return nil, err
 	}
 	switch item.Kind {
 	case "cpmove.restore":

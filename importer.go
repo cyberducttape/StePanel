@@ -446,6 +446,9 @@ func (a *App) handleArchiveImportJob(ctx context.Context, job *Job) (output []by
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("inspect canonical site: %w", err)
 	}
+	if err := a.clearInheritedSiteSettings(operationCtx, access); err != nil {
+		return nil, err
+	}
 
 	manager := a.siteManager
 	if manager == nil {

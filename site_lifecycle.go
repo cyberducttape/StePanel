@@ -643,6 +643,43 @@ func (a *App) removeSiteState(ctx context.Context, site SiteCapability) error {
 		}
 	}
 	siteName := site.Site()
+	if a.Resources != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		a.Resources.mu.Lock()
+		err := persistMapKeyChange(a.Resources.values, siteName, (*ResourceProfile)(nil), a.Resources.persistLocked)
+		a.Resources.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("remove resource profile state: %w", err)
+		}
+	}
+	return a.removeStoredSiteSettings(ctx, siteName)
+}
+
+// clearInheritedSiteSettings removes settings stored under the name of a site
+// that is about to be created, with the site's lock held. Releases in which a
+// deletion worked from the worker's outdated copies could leave SSH keys,
+// secrets, tasks and workers behind, and a new site must not inherit them.
+// Domain claims and the resource profile are kept: the new site's owner may
+// already have been given them.
+func (a *App) clearInheritedSiteSettings(ctx context.Context, site SiteCapability) error {
+	// The timers run on the host; removing one is safe to repeat.
+	if err := a.removeSiteTasks(ctx, site); err != nil {
+		return fmt.Errorf("clear inherited tasks: %w", err)
+	}
+	if err := a.removeSiteBackupSchedule(ctx, site.Site()); err != nil {
+		return fmt.Errorf("clear inherited backup schedule: %w", err)
+	}
+	if err := a.removeStoredSiteSettings(ctx, site.Site()); err != nil {
+		return fmt.Errorf("clear inherited settings: %w", err)
+	}
+	return nil
+}
+
+// removeStoredSiteSettings deletes the site's own settings from every store
+// that is keyed by site name. Nothing is written for a store that has none.
+func (a *App) removeStoredSiteSettings(ctx context.Context, siteName string) error {
 	if a.Access != nil {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -674,17 +711,6 @@ func (a *App) removeSiteState(ctx context.Context, site SiteCapability) error {
 		a.Redis.mu.Unlock()
 		if err != nil {
 			return fmt.Errorf("remove Redis allocation state: %w", err)
-		}
-	}
-	if a.Resources != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		a.Resources.mu.Lock()
-		err := persistMapKeyChange(a.Resources.values, siteName, (*ResourceProfile)(nil), a.Resources.persistLocked)
-		a.Resources.mu.Unlock()
-		if err != nil {
-			return fmt.Errorf("remove resource profile state: %w", err)
 		}
 	}
 	if a.PHP != nil {

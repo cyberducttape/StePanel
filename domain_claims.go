@@ -268,8 +268,11 @@ func (s *DomainClaimStore) setReservation(site, tenant string, refs []domainClai
 		return nil
 	}
 	if err := s.persistLocked(); err != nil {
-		for domain, claim := range previous {
-			s.values[domain] = claim
+		// A conflict has reloaded newer claims; do not put the old ones back.
+		if !errors.Is(err, errControlPlaneStateRefreshed) {
+			for domain, claim := range previous {
+				s.values[domain] = claim
+			}
 		}
 		return err
 	}
