@@ -947,7 +947,8 @@ rollback_caddy_batch() {
 # generated with one site address; malformed or duplicate ownership records
 # are ambiguous and block publication instead of being skipped.
 index_caddy_batch_routes() {
-  local candidate candidate_domain
+  local candidate candidate_domain listing
+  local -a candidates=()
   # Declare the map here: verify-batch and recovery reach this without the
   # apply-batch setup, and Bash evaluates a domain used as the subscript of an
   # undeclared (indexed) array as arithmetic, which aborts the helper.
@@ -958,10 +959,24 @@ index_caddy_batch_routes() {
       echo "refusing unsafe existing Caddy route $candidate" >&2
       return 1
     }
-    candidate_domain=$(awk '/^[[:space:]]*(#|$)/ { next } { if (NF == 2 && $2 == "{") print tolower($1); exit }' "$candidate") || {
-      echo "could not inspect existing Caddy route $candidate" >&2
-      return 1
-    }
+    candidates+=("$candidate")
+  done
+  (( ${#candidates[@]} )) || return 0
+  # Read every route with one awk: a process per route took most of the time
+  # of a route change on a host with 2,000 routes. Each file yields exactly
+  # one line, its domain (empty when malformed) and its path.
+  listing=$(printf '%s\0' "${candidates[@]}" | xargs -0 -r awk '
+    function emit() { if (file != "") print domain "\t" file }
+    FNR == 1 { emit(); file = FILENAME; domain = ""; found = 0 }
+    found || /^[[:space:]]*(#|$)/ { next }
+    { found = 1; if (NF == 2 && $2 == "{") domain = tolower($1) }
+    END { emit() }') || {
+    echo 'could not inspect existing Caddy routes' >&2
+    return 1
+  }
+  while IFS= read -r candidate; do
+    candidate_domain=${candidate%%$'\t'*}
+    candidate=${candidate#*$'\t'}
     [[ $candidate_domain =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || {
       echo "existing Caddy route has a malformed or missing domain: $candidate" >&2
       return 1
@@ -971,7 +986,12 @@ index_caddy_batch_routes() {
       return 1
     }
     batch_existing_domains[$candidate_domain]=$candidate
-  done
+  done <<< "$listing"
+  # An empty file yields no line, so it must not pass unnoticed.
+  (( ${#batch_existing_domains[@]} == ${#candidates[@]} )) || {
+    echo 'an existing Caddy route has a malformed or missing domain' >&2
+    return 1
+  }
 }
 
 caddy_batch_route_matches_site() {
@@ -1096,7 +1116,7 @@ mount_flags_unit_path() {
 
 require_caddy_unit() {
   local unit=$1 link="/etc/systemd/system/caddy.service.requires/$1" expected target
-  systemctl add-requires caddy.service "$unit" || {
+  systemctl --no-reload add-requires caddy.service "$unit" || {
     echo "could not make Caddy require view policy unit $unit" >&2
     return 1
   }
@@ -1177,23 +1197,31 @@ remove_legacy_fstab_target() {
   reload_mount_units
 }
 
+# A reload makes systemd read every unit again, about a second on a host with
+# 500 sites. enable, disable and add-requires would each do one of their own;
+# they are called with --no-reload, and the caller reloads once before it
+# starts or stops anything.
 reload_mount_units() {
   systemctl daemon-reload
 }
 
 stop_managed_mount() {
-  local target=$1 unit flags_unit mounted
+  local target=$1 unit flags_unit mounted policy_running=0 mount_running=0
   unit=$(mount_unit "$target")
   flags_unit=$(mount_flags_unit "$target")
   # Caddy Requires each active view policy. Detach this dependency and reload
   # the manager before stopping or replacing the per-site policy; otherwise
   # systemd would stop the shared listener with the required unit.
   unrequire_caddy_unit "$flags_unit" || return 1
-  reload_mount_units || return 1
-  if systemctl is-active --quiet "$flags_unit"; then
+  if systemctl is-active --quiet "$flags_unit"; then policy_running=1; fi
+  if systemctl is-active --quiet "$unit"; then mount_running=1; fi
+  # Every route change checks for a mount of the old layout, which normally
+  # does not exist. With nothing to stop, there is nothing to reload for.
+  if (( policy_running || mount_running )); then reload_mount_units || return 1; fi
+  if (( policy_running )); then
     systemctl stop "$flags_unit" || { echo "could not stop no-symlink policy unit $flags_unit" >&2; return 1; }
   fi
-  if systemctl is-active --quiet "$unit"; then
+  if (( mount_running )); then
     systemctl stop "$unit" || { echo "could not stop Caddy view mount unit $unit" >&2; return 1; }
   else
     mounted=$(host_mount_target "$target") || return 1
@@ -1234,22 +1262,25 @@ write_mount_unit() {
   }
 }
 
+mount_flags_unit_content() {
+  local target=$1 unit
+  unit=$(mount_unit "$target") || return 1
+  printf '[Unit]\nDescription=Apply no-follow policy to StePanel Caddy view %s\n' "$target"
+  printf 'Requires=%s\nAfter=%s\nBefore=caddy.service\n\n' "$unit" "$unit"
+  printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nNoNewPrivileges=yes\nCapabilityBoundingSet=CAP_SYS_ADMIN\nRestrictNamespaces=yes\n'
+  printf 'ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s\n' "$target"
+  printf 'ExecReload=/usr/bin/mount -o remount,bind,nosymfollow %s\n\n' "$target"
+  # The policy unit is a required dependency of Caddy. Site removal first
+  # removes that dependency and reloads systemd, so retiring one view never
+  # stops the shared listener.
+  printf '[Install]\nWantedBy=multi-user.target\n'
+}
+
 write_mount_flags_unit() {
-  local target=$1 unit flags_unit_path temp
-  unit=$(mount_unit "$target")
+  local target=$1 flags_unit_path temp
   flags_unit_path=$(mount_flags_unit_path "$target")
   temp=$(mktemp /etc/systemd/system/.stepanel-caddy-view-flags.XXXXXX) || return 1
-  if ! {
-    printf '[Unit]\nDescription=Apply no-follow policy to StePanel Caddy view %s\n' "$target"
-    printf 'Requires=%s\nAfter=%s\nBefore=caddy.service\n\n' "$unit" "$unit"
-    printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nNoNewPrivileges=yes\nCapabilityBoundingSet=CAP_SYS_ADMIN\nRestrictNamespaces=yes\n'
-    printf 'ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s\n' "$target"
-    printf 'ExecReload=/usr/bin/mount -o remount,bind,nosymfollow %s\n\n' "$target"
-    # The policy unit is a required dependency of Caddy. Site removal first
-    # removes that dependency and reloads systemd, so retiring one view never
-    # stops the shared listener.
-    printf '[Install]\nWantedBy=multi-user.target\n'
-  } > "$temp"; then
+  if ! mount_flags_unit_content "$target" > "$temp"; then
     rm -f -- "$temp"
     return 1
   fi
@@ -1280,11 +1311,11 @@ remove_mount_unit() {
     # service. Route deletion is activated before this function is called.
     unrequire_caddy_unit "$flags_unit" || return 1
     reload_mount_units || return 1
-    systemctl disable "$flags_unit" >/dev/null || {
+    systemctl --no-reload disable "$flags_unit" >/dev/null || {
       echo "could not disable no-symlink policy unit $flags_unit" >&2
       return 1
     }
-    systemctl disable "$unit" >/dev/null || {
+    systemctl --no-reload disable "$unit" >/dev/null || {
       echo "could not disable Caddy view mount unit $unit" >&2
       return 1
     }
@@ -1302,7 +1333,7 @@ prepare_managed_mount_policy() {
   local target=$1 flags_unit
   flags_unit=$(mount_flags_unit "$target")
   write_mount_flags_unit "$target" || return 1
-  systemctl enable "$flags_unit" || {
+  systemctl --no-reload enable "$flags_unit" || {
     echo "could not enable persistent no-symlink policy $flags_unit" >&2
     return 1
   }
@@ -1326,8 +1357,30 @@ activate_managed_mount_policy() {
   fi
 }
 
+# managed_mount_policy_current TARGET: the policy unit is published, enabled and
+# required by Caddy, both on disk and in the running systemd. Any doubt means
+# no, and the policy is then published again.
+managed_mount_policy_current() {
+  local target=$1 flags_unit flags_unit_path link state requires
+  flags_unit=$(mount_flags_unit "$target") || return 1
+  flags_unit_path=$(mount_flags_unit_path "$target") || return 1
+  link="/etc/systemd/system/caddy.service.requires/$flags_unit"
+  [[ -f $flags_unit_path && ! -L $flags_unit_path && $(stat -c '%u:%g:%a' -- "$flags_unit_path") == 0:0:644 ]] || return 1
+  [[ $(<"$flags_unit_path") == "$(mount_flags_unit_content "$target")" ]] || return 1
+  [[ -L $link && $(readlink -f -- "$link") == "$(readlink -f -- "$flags_unit_path")" ]] || return 1
+  systemctl is-enabled --quiet "$flags_unit" || return 1
+  # Ask the policy who requires it: systemctl escapes this unit's own name
+  # when it lists it as a dependency of Caddy.
+  state=$(systemctl show "$flags_unit" -p LoadState -p NeedDaemonReload -p RequiredBy) || return 1
+  [[ $'\n'$state$'\n' == *$'\nLoadState=loaded\n'* && $'\n'$state$'\n' == *$'\nNeedDaemonReload=no\n'* ]] || return 1
+  requires=$(sed -n 's/^RequiredBy=//p' <<< "$state")
+  [[ " $requires " == *' caddy.service '* ]] || return 1
+  # An earlier run may have stopped before its changes were durable.
+  sync -- "$flags_unit_path" "${link%/*}" /etc/systemd/system
+}
+
 ensure_managed_mount_policy() {
-  prepare_managed_mount_policy "$1" || return 1
+  managed_mount_policy_current "$1" || prepare_managed_mount_policy "$1" || return 1
   activate_managed_mount_policy "$1"
 }
 
@@ -1335,14 +1388,14 @@ start_managed_mount() {
   local target=$1 source=$2 unit mounted
   unit=$(mount_unit "$target")
   write_mount_unit "$target" "$source" || return 1
-  reload_mount_units || return 1
-  systemctl enable "$unit" || {
+  systemctl --no-reload enable "$unit" || {
     echo "could not enable persistent Caddy view mount $unit" >&2
     return 1
   }
   # Install and require the policy before exposing the mount. If Caddy is
   # restarted during this transition, systemd must start the view and apply
-  # nosymfollow before it can serve the route.
+  # nosymfollow before it can serve the route. This also reloads systemd, so
+  # the mount unit written above is known before it is started.
   prepare_managed_mount_policy "$target" || return 1
   systemctl start "$unit" || {
     echo "could not start isolated Caddy view mount $unit" >&2

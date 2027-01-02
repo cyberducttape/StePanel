@@ -16,20 +16,27 @@
   const DEFAULT_MUTATION_TIMEOUT_MS = 120000;
   const DEFAULT_UPLOAD_TIMEOUT_MS = 55 * 60 * 1000;
   const DEFAULT_UPLOAD_STALL_TIMEOUT_MS = 2 * 60 * 1000;
-  // Service lifecycle and customer account resource setup run inside the
-  // request. The server allows these 3 minutes (ServiceOperationPaths in
+  // Service lifecycle, route changes and customer account resource setup run
+  // inside the request. The server allows these 3 minutes (ServiceOperationPaths in
   // internal/http/timeouts.go, kept identical by
   // TestServiceOperationPathsMatchClient); wait slightly longer so the
   // server's answer, not a client abort, ends the request.
   const SERVICE_OPERATION_PATHS = [
     '/api/accounts',
     '/api/accounts/',
+    '/api/apps/',
+    '/api/caddy/htaccess',
+    '/api/proxy/',
     '/api/python/',
+    '/api/sites/deploy',
+    '/api/sites/git-rollback',
   ];
   const SERVICE_OPERATION_TIMEOUT_MS = 4 * 60 * 1000;
 
-  const isServiceOperation = (url) => {
+  const isServiceOperation = (method, url) => {
     const path = String(url).split(/[?#]/)[0];
+    // Deleting a route reloads the web server too (IsRouteDeletion).
+    if (method === 'DELETE' && /^\/api\/sites\/[^/]+$/.test(path)) return true;
     return SERVICE_OPERATION_PATHS.some((prefix) => path === prefix || (prefix.endsWith('/') && path.startsWith(prefix)));
   };
 
@@ -38,7 +45,7 @@
     (typeof Blob !== 'undefined' && body instanceof Blob);
 
   const defaultTimeout = (method, body, url) => {
-    if (isServiceOperation(url)) return SERVICE_OPERATION_TIMEOUT_MS;
+    if (isServiceOperation(method, url)) return SERVICE_OPERATION_TIMEOUT_MS;
     if (isUpload(body)) return DEFAULT_UPLOAD_TIMEOUT_MS;
     if (!MUTATING.has(method)) return DEFAULT_READ_TIMEOUT_MS;
     return DEFAULT_MUTATION_TIMEOUT_MS;

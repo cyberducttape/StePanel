@@ -112,6 +112,7 @@ if ! "$engine" exec -w /root/lab -e STEPANEL_TEST_CADDY_HOST_HELPER=/usr/local/s
   exit 1
 fi
 # A skipped test also exits 0; require that it really ran.
-for test in TestCaddyBatchRecoversOnRealHost TestCaddyBatchKeepsRoutesAwaitingCertificatesOnRealHost; do
+for test in TestCaddyBatchRecoversOnRealHost TestCaddyBatchKeepsRoutesAwaitingCertificatesOnRealHost \
+  TestCaddyBatchReloadsSystemdOnlyForChangedViewsOnRealHost; do
   grep -q "^--- PASS: $test" "$work/out" || { echo "$test did not run" >&2; exit 1; }
 done

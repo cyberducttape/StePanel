@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Route changes on large hosts.** With 500 sites and about 1,970 domains,
+  adding domains took 20 to 30 seconds, and the panel gave up after 30 although
+  the change was still being made. The Caddy helper no longer starts a process
+  per existing route or reloads systemd when nothing changed, and the panel now
+  waits three minutes for route, proxy and app changes and Git rollbacks.
+- **Deadlines under `/api/v1`.** Versioned requests always got the ordinary
+  30-second limit, including Python service actions, archive uploads and the job
+  event stream. They now get the same limit as the unversioned path.
 - **PHP malware guard that never ran.** Its service was not allowed to read
   customer directories, so with a site present it failed and restarted every few
   seconds. It now has the one capability it needs, watches while its first scan

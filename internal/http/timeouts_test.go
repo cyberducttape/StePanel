@@ -162,10 +162,13 @@ func TestServiceOperationPathsGetServiceDeadline(t *testing.T) {
 	tc := DefaultTimeouts()
 	for path, long := range map[string]bool{
 		"/api/python/shop/restart": true, "/api/python/shop/stop": true,
+		// Route, proxy and app changes reload the web server in the request.
+		"/api/sites/deploy": true, "/api/proxy/deploy": true, "/api/apps/shop/restart": true,
+		"/api/caddy/htaccess": true, "/api/sites/git-rollback": true,
 		// Builds and deployments are durable jobs: the request only queues them.
 		"/api/deployments/run": false, "/api/runner/build": false, "/api/sites/git-deploy": false,
 		"/api/composer/shop/install": false, "/api/node/tooling": false, "/api/staging": false,
-		"/api/backups/restore-to-staging": false, "/api/sites/deploy": false, "/api/pythonx": false,
+		"/api/backups/restore-to-staging": false, "/api/pythonx": false,
 	} {
 		if got := IsServiceOperationPath(path); got != long {
 			t.Errorf("IsServiceOperationPath(%q) = %v, want %v", path, got, long)
@@ -181,6 +184,40 @@ func TestServiceOperationPathsGetServiceDeadline(t *testing.T) {
 		}
 		if !long && remaining > tc.LongPoll {
 			t.Errorf("%s deadline %s, want an ordinary API deadline", path, remaining)
+		}
+	}
+}
+
+// A versioned path reaches the same handler and needs the same deadline.
+func TestTimeoutClassesIgnoreAPIVersionAndMatchRouteDeletion(t *testing.T) {
+	tc := DefaultTimeouts()
+	for _, test := range []struct {
+		method, path string
+		want         time.Duration
+	}{
+		{http.MethodDelete, "/api/sites/site-shop-example_org.caddy", tc.ServiceOperation},
+		{http.MethodDelete, "/api/v1/sites/site-shop-example_org.caddy", tc.ServiceOperation},
+		{http.MethodDelete, "/api/sites/redis/shop", tc.APIRead},
+		{http.MethodGet, "/api/sites/overview", tc.APIRead},
+		{http.MethodPost, "/api/v1/sites/deploy", tc.ServiceOperation},
+		{http.MethodPost, "/api/v1/python/shop/restart", tc.ServiceOperation},
+		{http.MethodPost, "/api/v1/cpmove/inspect", tc.UploadRead},
+		{http.MethodGet, "/api/v1/jobs/42", tc.LongPoll},
+		{http.MethodGet, "/api/v1/jobs/events", 0},
+	} {
+		var remaining time.Duration
+		var seen string
+		tc.Middleware()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = r.URL.Path
+			if deadline, ok := r.Context().Deadline(); ok {
+				remaining = time.Until(deadline)
+			}
+		})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(test.method, test.path, nil))
+		if seen != test.path {
+			t.Errorf("%s: handler saw path %q", test.path, seen)
+		}
+		if remaining > test.want || remaining < test.want-10*time.Second {
+			t.Errorf("%s %s: deadline %s, want %s", test.method, test.path, remaining, test.want)
 		}
 	}
 }

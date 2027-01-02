@@ -115,7 +115,7 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`Options=bind`,
 		`ExecStart=/usr/bin/mount -o remount,bind,nosymfollow %s`,
 		`[Install]\nWantedBy=multi-user.target\n`,
-		`systemctl add-requires caddy.service "$unit"`,
+		`systemctl --no-reload add-requires caddy.service "$unit"`,
 		`caddy.service.requires`,
 		`prepare_managed_mount_policy`,
 		`ensure_managed_mount_policy`,
@@ -129,16 +129,16 @@ func TestCaddyVHostDeniesSensitiveFilesAndRejectsSymlinks(t *testing.T) {
 		`broker exact mount:`,
 		`systemctl show "$(mount_unit "$view")" -p ActiveState`,
 		`WantedBy=local-fs.target`,
-		`systemctl enable "$unit"`,
-		`systemctl enable "$flags_unit"`,
+		`systemctl --no-reload enable "$unit"`,
+		`systemctl --no-reload enable "$flags_unit"`,
 		`systemctl start "$unit"`,
 		`systemctl reload "$flags_unit"`,
 		`systemctl start "$flags_unit"`,
 		`ExecReload=/usr/bin/mount -o remount,bind,nosymfollow %s`,
 		`systemctl stop "$unit"`,
 		`systemctl stop "$flags_unit"`,
-		`systemctl disable "$unit"`,
-		`systemctl disable "$flags_unit"`,
+		`systemctl --no-reload disable "$unit"`,
+		`systemctl --no-reload disable "$flags_unit"`,
 		`systemctl daemon-reload`,
 		`systemctl reload "$service"`,
 		`find -P "$public_root" -xdev -path "$public_root/node_modules" -prune -o -type l`,
@@ -506,7 +506,7 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		t.Fatal("Caddy must apply and verify nosymfollow inside the live service mount namespace")
 	}
 	if strings.Contains(source, `printf '[Install]\nWantedBy=multi-user.target caddy.service\n'`) ||
-		!strings.Contains(source, `systemctl add-requires caddy.service "$unit"`) ||
+		!strings.Contains(source, `systemctl --no-reload add-requires caddy.service "$unit"`) ||
 		!strings.Contains(source, `unrequire_caddy_unit "$flags_unit"`) {
 		t.Fatal("Caddy must require each view policy and remove that dependency before per-site cleanup")
 	}
@@ -537,7 +537,7 @@ func TestCaddyRouteIsRemovedBeforeItsViewMount(t *testing.T) {
 		t.Fatal("Caddy mount-unit cleanup function is missing or unterminated")
 	}
 	cleanup := source[cleanupStart : cleanupStart+cleanupEnd]
-	disable := strings.Index(cleanup, `systemctl disable "$flags_unit"`)
+	disable := strings.Index(cleanup, `systemctl --no-reload disable "$flags_unit"`)
 	stop := strings.Index(cleanup, `stop_managed_mount "$target"`)
 	unrequire := strings.Index(cleanup, `unrequire_caddy_unit "$flags_unit"`)
 	reloadBeforeDisable := -1
