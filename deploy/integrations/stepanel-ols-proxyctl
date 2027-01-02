@@ -40,7 +40,7 @@ case "${1:-}" in
       [[ $(awk '$1 == "#" && $2 == "StePanel" && $3 == "managed" && $4 == "OpenLiteSpeed" && $5 == "proxy" && $6 == "for" && NF == 7 { print tolower($7); exit }' "$path") == "$domain" ]] || { echo 'proxy file already serves another domain' >&2; exit 1; }
     fi
     backup=''
-    if [[ -f "$path" ]]; then backup=$(mktemp); cp -p "$path" "$backup"; fi
+    if [[ -f "$path" ]]; then backup=$(mktemp "$root/.stepanel-backup.XXXXXX"); cp -p "$path" "$backup"; fi
     tmp=$(mktemp "$root/.stepanel.XXXXXX")
     trap 'rm -f "$tmp" "$backup"' EXIT
     printf '# StePanel managed OpenLiteSpeed proxy for %s\nRewriteRule ^(.*)$ http://%s/$1 [P,L]\n' "$domain" "$backend" > "$tmp"
@@ -57,7 +57,7 @@ case "${1:-}" in
     expected=${3:-}; [[ -z $expected || $expected =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { echo 'invalid expected domain' >&2; exit 1; }
     path="$root/$2"; [[ -f "$path" && ! -L "$path" ]] || { echo 'proxy not found' >&2; exit 1; }
     [[ -z $expected || $(awk '$1 == "#" && $2 == "StePanel" && $3 == "managed" && $4 == "OpenLiteSpeed" && $5 == "proxy" && $6 == "for" && NF == 7 { print tolower($7); exit }' "$path") == "$expected" ]] || { echo 'proxy serves another domain; refusing to delete it' >&2; exit 1; }
-    backup=$(mktemp); cp -p "$path" "$backup"; rm -f "$path"
+    backup=$(mktemp "$root/.stepanel-backup.XXXXXX"); cp -p "$path" "$backup"; rm -f "$path"
     if ! restart; then mv -f "$backup" "$path"; restart || true; exit 1; fi
     rm -f "$backup"
     ;;

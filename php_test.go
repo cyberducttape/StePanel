@@ -16,7 +16,23 @@ func testPHPProfile(site, state string) PHPProfile {
 	return PHPProfile{Site: site, Version: "8.3", MemoryLimit: "128M", MaxExecutionTime: 60, UploadMaxFilesize: "32M", PostMaxSize: "32M", MaxInputVars: 1000, ErrorReporting: "E_ALL", State: state}
 }
 
+// usePHPVersions makes the given PHP versions the installed ones, whatever
+// the machine running the tests has.
+func usePHPVersions(t *testing.T, versions ...string) {
+	t.Helper()
+	root := t.TempDir()
+	for _, version := range versions {
+		if err := os.MkdirAll(filepath.Join(root, version, "fpm", "pool.d"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := phpPoolDirs
+	phpPoolDirs = filepath.Join(root, "*", "fpm", "pool.d")
+	t.Cleanup(func() { phpPoolDirs = previous })
+}
+
 func TestPHPRuntimeRequiresCurrentPreviewBeforeApplying(t *testing.T) {
+	usePHPVersions(t, "8.3", "8.4")
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "sitectl")
 	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
@@ -59,6 +75,24 @@ func TestPHPRuntimeRequiresCurrentPreviewBeforeApplying(t *testing.T) {
 	}
 	if got := store.values["demo"].Version; got != changed.Version {
 		t.Fatalf("stale preview mutated profile version to %q", got)
+	}
+}
+
+func TestPHPRuntimeRefusesVersionThatIsNotInstalled(t *testing.T) {
+	usePHPVersions(t, "8.3", "8.4")
+	app := &App{Auth: Auth{Secret: "test-session-secret"}, PHP: &PHPProfileStore{path: filepath.Join(t.TempDir(), "profiles.json"), values: map[string]PHPProfile{}}}
+	for version, want := range map[string]int{"8.4": http.StatusOK, "7.4": http.StatusUnprocessableEntity} {
+		desired := testPHPProfile("demo", "")
+		desired.Version = version
+		body, err := json.Marshal(desired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		app.phpRuntime(response, httptest.NewRequest(http.MethodPost, "/api/sites/php/demo", bytes.NewReader(body)))
+		if response.Code != want {
+			t.Errorf("PHP %s: status %d: %s; want %d", version, response.Code, response.Body, want)
+		}
 	}
 }
 

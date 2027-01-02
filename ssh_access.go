@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -84,6 +85,10 @@ func validateSSHLabel(label string) bool {
 	}
 	return true
 }
+
+// permittedSSHKeyTypes are the key types stepanel-sitectl installs.
+var permittedSSHKeyTypes = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoSKED25519, ssh.KeyAlgoSKECDSA256, ssh.KeyAlgoRSA}
+
 func parseSSHKey(raw string) (SSHKey, error) {
 	key, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(raw)))
 	if err != nil {
@@ -102,6 +107,11 @@ func parseSSHKey(raw string) (SSHKey, error) {
 	typ := key.Type()
 	if typ == "ssh-dss" {
 		return SSHKey{}, errors.New("DSA SSH keys are not permitted")
+	}
+	// The parser also accepts SSH certificates, which stepanel-sitectl refuses:
+	// one stored certificate would make every later key change fail.
+	if !slices.Contains(permittedSSHKeyTypes, typ) {
+		return SSHKey{}, fmt.Errorf("SSH key type %s is not supported", typ)
 	}
 	// Store the canonical form, not the submitted text.
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
@@ -208,6 +218,17 @@ func (a *App) reconcileSiteAccess(ctx context.Context) (reconciled []string, fai
 	return reconciled, failed
 }
 
+// currentSiteAccess returns the site's stored policy, or the default one.
+func (a *App) currentSiteAccess(site string) SiteAccess {
+	a.Access.mu.RLock()
+	defer a.Access.mu.RUnlock()
+	access := a.Access.values[site]
+	if access.Site == "" {
+		access = SiteAccess{Site: site, SFTPEnabled: true, Keys: []SSHKey{}, State: "unconfigured"}
+	}
+	return access
+}
+
 func (a *App) siteAccess(w http.ResponseWriter, r *http.Request) {
 	site := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/sites/access/"), "/")
 	if site == "" || strings.Contains(site, "/") || safeUser(site) == "" {
@@ -221,12 +242,7 @@ func (a *App) siteAccess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SSH access state unavailable", 503)
 		return
 	}
-	a.Access.mu.RLock()
-	access := a.Access.values[site]
-	if access.Site == "" {
-		access = SiteAccess{Site: site, SFTPEnabled: true, Keys: []SSHKey{}, State: "unconfigured"}
-	}
-	a.Access.mu.RUnlock()
+	access := a.currentSiteAccess(site)
 	switch r.Method {
 	case http.MethodGet:
 		if !a.requireCustomerScope(w, r, "ssh:read") {
@@ -260,6 +276,9 @@ func (a *App) siteAccess(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "SSH access mutation cancelled because the mutation lock was lost", http.StatusConflict)
 			return
 		}
+		// Re-read under the lock: a revocation may have finished while this
+		// request waited, and saving the earlier list would undo it.
+		access = a.currentSiteAccess(site)
 		if input.SFTPEnabled != nil {
 			access.SFTPEnabled = *input.SFTPEnabled
 		}
@@ -323,6 +342,9 @@ func (a *App) siteAccess(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "SSH key mutation cancelled because the mutation lock was lost", http.StatusConflict)
 			return
 		}
+		// Re-read under the lock: a revocation may have finished while this
+		// request waited, and saving the earlier list would undo it.
+		access = a.currentSiteAccess(site)
 		for _, existing := range access.Keys {
 			if existing.Label == key.Label || existing.Fingerprint == key.Fingerprint {
 				http.Error(w, "SSH key label or fingerprint already exists", 409)
