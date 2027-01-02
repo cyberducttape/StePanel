@@ -18,11 +18,13 @@
 #
 # Recovery contract:
 #
-#  * begin records a versioned manifest (meta, format=3) saying, for each of
+#  * begin records a versioned manifest (meta, format=4) saying, for each of
 #    the five members, whether it existed and, if so, its size, SHA-256 and
-#    access metadata (owner, group, mode and extended ACL). format=2 manifests
-#    from earlier releases have no access metadata; their snapshots' own owner,
-#    group and mode are used instead, and ACLs are not checked.
+#    access metadata (owner, group, mode, extended ACL and extended attributes
+#    when getfattr is available). format=3 manifests lack the extended-attribute
+#    fingerprint; format=2 manifests have no access metadata. Their snapshots'
+#    own owner, group and mode are used instead, and unavailable metadata tools
+#    are recorded as unchecked rather than guessed.
 #    Rollback and resume validate the whole retained snapshot against it
 #    before touching any active file, so a missing, extra, truncated or
 #    altered member is refused instead of being read as "originally absent".
@@ -90,29 +92,84 @@ control_plane_txn_acl() {
   printf '%s\n' "${acl%% *}"
 }
 
-# control_plane_txn_access FILE prints "UID:GID:MODE ACL".
+# control_plane_txn_xattrs FILE prints "none", the SHA-256 of all extended
+# attributes (including security.selinux), or "unchecked" when getfattr is not
+# installed. A read failure is an error, not evidence that there are no attrs.
+control_plane_txn_xattrs() {
+  local attrs
+  if ! command -v getfattr >/dev/null 2>&1; then
+    echo unchecked
+    return 0
+  fi
+  attrs=$(getfattr --absolute-names --dump --match=- --encoding=hex -- "$1") || return 1
+  attrs=${attrs#*$'\n'} # omit the filename header; hash only attribute names/values
+  [[ $attrs == *'='* ]] || { echo none; return 0; }
+  attrs=$(LC_ALL=C sort <<< "$attrs") || return 1
+  attrs=$(sha256sum <<< "$attrs") || return 1
+  printf '%s\n' "${attrs%% *}"
+}
+
+# control_plane_txn_access FILE prints "UID:GID:MODE ACL XATTRS".
 control_plane_txn_access() {
-  local owner acl
-  owner=$(stat -c '%u:%g:%a' -- "$1") && acl=$(control_plane_txn_acl "$1") || return 1
-  printf '%s %s\n' "$owner" "$acl"
+  local owner acl xattrs
+  owner=$(stat -c '%u:%g:%a' -- "$1") && acl=$(control_plane_txn_acl "$1") &&
+    xattrs=$(control_plane_txn_xattrs "$1") || return 1
+  printf '%s %s %s\n' "$owner" "$acl" "$xattrs"
 }
 
 # control_plane_txn_access_matches WANT GOT compares two access descriptions.
 # An ACL that was never recorded is not compared; a recorded one that cannot be
 # read now does not match.
 control_plane_txn_access_matches() {
-  [[ ${1% *} == "${2% *}" ]] || return 1
-  [[ ${1##* } == unchecked || ${1##* } == "${2##* }" ]] || [[ ${1##* } == none && ${2##* } == unchecked ]]
+  local wanted_owner wanted_acl wanted_xattrs actual_owner actual_acl actual_xattrs
+  read -r wanted_owner wanted_acl wanted_xattrs <<< "$1"
+  read -r actual_owner actual_acl actual_xattrs <<< "$2"
+  [[ $wanted_owner == "$actual_owner" ]] || return 1
+  [[ $wanted_acl == unchecked || $wanted_acl == "$actual_acl" || ( $wanted_acl == none && $actual_acl == unchecked ) ]] || return 1
+  [[ -z $wanted_xattrs || $wanted_xattrs == unchecked || $wanted_xattrs == "$actual_xattrs" || ( $wanted_xattrs == none && $actual_xattrs == unchecked ) ]]
+}
+
+# Restore only changed extended attributes from SNAPSHOT. Copying all metadata
+# can fail on filesystems that expose security.selinux but deny relabelling in
+# the current namespace; avoid touching unchanged labels while still refusing
+# to certify an attribute that actually could not be restored.
+control_plane_txn_restore_xattrs() {
+  local snapshot=$1 active=$2 attrs line name value
+  local -A wanted=() current=()
+  if ! command -v getfattr >/dev/null 2>&1 || ! command -v setfattr >/dev/null 2>&1; then
+    echo "Extended attributes changed on $active, but getfattr/setfattr are unavailable." >&2
+    return 1
+  fi
+  attrs=$(getfattr --absolute-names --dump --match=- --encoding=hex -- "$snapshot") || return 1
+  while IFS= read -r line; do
+    [[ $line == *=* ]] || continue
+    name=${line%%=*}; value=${line#*=}; wanted[$name]=$value
+  done <<< "${attrs#*$'\n'}"
+  attrs=$(getfattr --absolute-names --dump --match=- --encoding=hex -- "$active") || return 1
+  while IFS= read -r line; do
+    [[ $line == *=* ]] || continue
+    name=${line%%=*}; value=${line#*=}; current[$name]=$value
+  done <<< "${attrs#*$'\n'}"
+  for name in "${!current[@]}"; do
+    [[ -n ${wanted[$name]+x} ]] || setfattr -x "$name" -- "$active" || return 1
+  done
+  for name in "${!wanted[@]}"; do
+    [[ ${current[$name]:-} == "${wanted[$name]}" ]] || setfattr -n "$name" -v "${wanted[$name]}" -- "$active" || return 1
+  done
 }
 
 # control_plane_txn_wanted_access MEMBER prints the access metadata the active
 # file must have. Only meaningful after control_plane_txn_validate_snapshot.
 control_plane_txn_wanted_access() {
-  local meta=$CONTROL_PLANE_TXN_DIR/meta format owner
+  local meta=$CONTROL_PLANE_TXN_DIR/meta format owner access
   format=$(control_plane_txn_record_value "$meta" format) || return 1
   if [[ $format == 2 ]]; then
     owner=$(stat -c '%u:%g:%a' -- "$CONTROL_PLANE_TXN_DIR/$1") || return 1
-    printf '%s unchecked\n' "$owner"
+    printf '%s unchecked unchecked\n' "$owner"
+  elif [[ $format == 3 ]]; then
+    access=$(control_plane_txn_record_value "$meta" "access.$1") || return 1
+    # Format 3 recorded ACLs but did not fingerprint other extended attributes.
+    printf '%s unchecked\n' "$access"
   else
     control_plane_txn_record_value "$meta" "access.$1"
   fi
@@ -234,7 +291,7 @@ control_plane_txn_begin() {
   done
   sync -- "$CONTROL_PLANE_TXN_DIR" || { echo "Could not make the control-plane snapshot directory $CONTROL_PLANE_TXN_DIR durable." >&2; return 1; }
   control_plane_txn_write_record "$CONTROL_PLANE_TXN_DIR/meta" \
-    format=3 "db=$db" "existed=$CONTROL_PLANE_TXN_EXISTED" "audit_log=$audit_log" "${manifest[@]}" || {
+    format=4 "db=$db" "existed=$CONTROL_PLANE_TXN_EXISTED" "audit_log=$audit_log" "${manifest[@]}" || {
     echo "Could not record the control-plane snapshot manifest in $CONTROL_PLANE_TXN_DIR." >&2
     return 1
   }
@@ -336,7 +393,7 @@ control_plane_txn_validate_snapshot() {
   local meta=$CONTROL_PLANE_TXN_DIR/meta member value state size digest extra snapshot actual format
   local refuse="The control-plane rollback snapshot in $CONTROL_PLANE_TXN_DIR is not the one recorded at the start of the upgrade"
   [[ -f $meta && ! -L $meta ]] || { echo "$refuse: its manifest $meta is missing. No active file was changed." >&2; return 1; }
-  format=$(control_plane_txn_record_value "$meta" format) && [[ $format == 2 || $format == 3 ]] || {
+  format=$(control_plane_txn_record_value "$meta" format) && [[ $format == 2 || $format == 3 || $format == 4 ]] || {
     echo "$refuse: $meta has no supported manifest. No active file was changed." >&2
     return 1
   }
@@ -360,9 +417,22 @@ control_plane_txn_validate_snapshot() {
         [[ -f $snapshot && ! -L $snapshot && -r $snapshot ]] || { echo "$refuse: member $member is missing or not a readable regular file. No active file was changed." >&2; return 1; }
         actual=$(stat -c %s -- "$snapshot") && [[ $actual == "$size" ]] || { echo "$refuse: member $member has ${actual:-an unreadable} size, expected $size bytes. No active file was changed." >&2; return 1; }
         actual=$(control_plane_txn_digest "$snapshot") && [[ $actual == "$digest" ]] || { echo "$refuse: member $member does not match its recorded SHA-256. No active file was changed." >&2; return 1; }
-        if [[ $format == 3 ]]; then
-          value=$(control_plane_txn_record_value "$meta" "access.$member") && [[ $value =~ ^[0-9]+:[0-9]+:[0-7]{1,4}\ (none|unchecked|[0-9a-f]{64})$ ]] ||
-            { echo "$refuse: the access metadata of member $member is not described. No active file was changed." >&2; return 1; }
+        if [[ $format == 3 || $format == 4 ]]; then
+          value=$(control_plane_txn_record_value "$meta" "access.$member") || {
+            echo "$refuse: the access metadata of member $member is not described. No active file was changed." >&2
+            return 1
+          }
+          if [[ $format == 3 ]]; then
+            [[ $value =~ ^[0-9]+:[0-9]+:[0-7]{1,4}\ (none|unchecked|[0-9a-f]{64})$ ]] || {
+              echo "$refuse: the format 3 access metadata of member $member is malformed. No active file was changed." >&2
+              return 1
+            }
+          else
+            [[ $value =~ ^[0-9]+:[0-9]+:[0-7]{1,4}\ (none|unchecked|[0-9a-f]{64})\ (none|unchecked|[0-9a-f]{64})$ ]] || {
+              echo "$refuse: the format 4 access metadata of member $member is malformed. No active file was changed." >&2
+              return 1
+            }
+          fi
           actual=$(control_plane_txn_access "$snapshot") && control_plane_txn_access_matches "$value" "$actual" ||
             { echo "$refuse: member $member has access metadata ${actual:-that cannot be read}, expected $value. No active file was changed." >&2; return 1; }
         fi
@@ -389,7 +459,7 @@ control_plane_txn_validate_snapshot() {
 # files already hold the original bytes, so they are repaired in place and no
 # candidate evidence is involved; repeating it is harmless.
 control_plane_txn_restore_access() {
-  local member active wanted actual owner mode
+  local member active wanted actual snapshot owner mode wanted_acl wanted_xattrs actual_owner actual_acl actual_xattrs
   for member in "${CONTROL_PLANE_TXN_MEMBERS[@]}"; do
     [[ -e $CONTROL_PLANE_TXN_DIR/$member ]] || continue
     active=$(control_plane_txn_member_source "$member") || return 1
@@ -400,21 +470,28 @@ control_plane_txn_restore_access() {
     }
     control_plane_txn_access_matches "$wanted" "$actual" && continue
     echo "Restoring the access metadata of $active (was $actual, before the upgrade $wanted)." >&2
-    owner=${wanted%:*}
-    mode=${wanted% *}
-    mode=${mode##*:}
-    # chown first: it can clear mode bits. The ACL goes before the mode,
-    # whose group bits are the ACL mask.
-    if [[ ${actual%:*} != "$owner" ]]; then
+    read -r owner wanted_acl wanted_xattrs <<< "$wanted"
+    mode=${owner##*:}
+    owner=${owner%:*}
+    read -r actual_owner actual_acl actual_xattrs <<< "$actual"
+    if [[ $actual_owner != "$owner" ]]; then
       chown -- "$owner" "$active" || { echo "Could not restore the owner of $active." >&2; return 1; }
     fi
-    if [[ ${wanted##* } != unchecked && ${wanted##* } != "${actual##* }" && ${actual##* } != unchecked ]]; then
-      setfacl --remove-all -- "$active" && getfacl --absolute-names --omit-header --numeric -- "$CONTROL_PLANE_TXN_DIR/$member" | setfacl --set-file=- -- "$active" || {
+    if [[ $wanted_acl != unchecked && $wanted_acl != "$actual_acl" && $actual_acl != unchecked ]]; then
+      setfacl --remove-all -- "$active" && getfacl --absolute-names --omit-header --numeric -- "$snapshot" | setfacl --set-file=- -- "$active" || {
         echo "Could not restore the ACL of $active." >&2
         return 1
       }
     fi
     chmod -- "$mode" "$active" || { echo "Could not restore the mode of $active." >&2; return 1; }
+    actual=$(control_plane_txn_access "$active") || { echo "Could not re-read access metadata of $active." >&2; return 1; }
+    read -r actual_owner actual_acl actual_xattrs <<< "$actual"
+    if [[ -n $wanted_xattrs && $wanted_xattrs != unchecked && $wanted_xattrs != "$actual_xattrs" ]]; then
+      control_plane_txn_restore_xattrs "$snapshot" "$active" || {
+        echo "Could not restore extended attributes of $active." >&2
+        return 1
+      }
+    fi
     actual=$(control_plane_txn_access "$active") && control_plane_txn_access_matches "$wanted" "$actual" || {
       echo "$active still has access metadata ${actual:-that cannot be read}, expected $wanted." >&2
       return 1
@@ -703,7 +780,7 @@ control_plane_txn_resume() {
   meta=$txn/control-plane/meta
   [[ -f $meta && ! -L $meta ]] || { echo "No control-plane transaction manifest at $meta. No active file was changed." >&2; return 1; }
   value=$(control_plane_txn_record_value "$meta" format) || value=
-  if [[ $value != 2 && $value != 3 ]]; then
+  if [[ $value != 2 && $value != 3 && $value != 4 ]]; then
     echo "$meta was written without a snapshot manifest (an older installer), so the retained snapshot cannot be proven complete and automatic recovery is refused." >&2
     echo "With every StePanel service stopped, compare $txn/control-plane (db, db-wal, db-shm, audit, audit.state) with the previous release's data, restore the files by hand, and keep $txn until the database and audit chain are verified." >&2
     return 1

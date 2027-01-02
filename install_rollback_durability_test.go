@@ -3,6 +3,7 @@ package stepanel
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -173,12 +174,14 @@ for name in mv cp rm sync chmod; do eval "$name() { step $name \"\$@\"; }"; done
 func TestInstallRollbackRestoresAccessMetadata(t *testing.T) {
 	begin := `control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
 `
-	legacy := `sed -i -e 's/^format=3$/format=2/' -e '/^access\./d' "$TXN/control-plane/meta"
+	legacy := `sed -i -e 's/^format=4$/format=2/' -e '/^access\./d' "$TXN/control-plane/meta"
 `
 	for name, script := range map[string]string{
 		"every member":    begin + `chmod 0400 "$DB" "$DB-wal" "$DB-shm" "$AUDIT" "$AUDIT.state"`,
 		"wider mode":      begin + `chmod 0666 "$DB-wal"`,
 		"legacy manifest": begin + legacy + `chmod 0400 "$DB" "$AUDIT"`,
+		"format 3 manifest": begin + `sed -i -e 's/^format=4$/format=3/' -e '/^access\./s/ [^ ]*$//' "$TXN/control-plane/meta"
+chmod 0400 "$DB" "$AUDIT"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newManifestFixture(t)
@@ -204,6 +207,26 @@ sync() { if [[ ${2:-} == "$DB" ]]; then return 1; fi; command sync "$@"; }
 		})
 	}
 
+	if _, err := exec.LookPath("getfattr"); err == nil {
+		if _, err := exec.LookPath("setfattr"); err == nil {
+			t.Run("extended attribute only", func(t *testing.T) {
+				f := newManifestFixture(t)
+				script := begin + `
+setfattr -n user.stepanel-rollback-test -v original "$DB"
+control_plane_txn_begin "$DB" "$TXN" "$AUDIT"
+setfattr -n user.stepanel-rollback-test -v candidate "$DB"
+control_plane_txn_rollback
+[[ $(getfattr --only-values -n user.stepanel-rollback-test -- "$DB") == original ]]
+`
+				output, err := runControlPlaneTxn(t, f.db, f.txn, script)
+				if err != nil {
+					t.Fatalf("extended attribute was not restored: %v\n%s", err, output)
+				}
+				f.assertState(t, manifestOriginal)
+			})
+		}
+	}
+
 	t.Run("unchanged files are left alone", func(t *testing.T) {
 		f := newManifestFixture(t)
 		forbid := `
@@ -217,8 +240,9 @@ for name in mv cp rm chmod chown setfacl; do eval "$name() { echo MUTATED; retur
 	})
 
 	for name, tamper := range map[string]string{
-		"altered snapshot mode":   `chmod 0644 "$TXN/control-plane/db"`,
-		"missing access metadata": `sed -i '/^access\.db=/d' "$TXN/control-plane/meta"`,
+		"altered snapshot mode":        `chmod 0644 "$TXN/control-plane/db"`,
+		"missing access metadata":      `sed -i '/^access\.db=/d' "$TXN/control-plane/meta"`,
+		"missing xattr metadata field": `sed -i '/^access\.db=/s/ [^ ]*$//' "$TXN/control-plane/meta"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newManifestFixture(t)
