@@ -735,9 +735,9 @@ func (a *App) deployGit(ctx context.Context, req siteRequester, webhook *authent
 			intent.Failed("deployment did not activate a release")
 		}
 	}()
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(ctx, input.Site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequesterSiteLock(ctx, req, input.Site)
 	if lockErr != nil {
-		return nil, operationFailure(http.StatusConflict, "site is busy")
+		return nil, operationFailure(siteLockFailure(lockErr, "site is busy"))
 	}
 	defer releaseUnlock()
 	if err := operationCtx.Err(); err != nil {

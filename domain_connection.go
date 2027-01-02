@@ -792,9 +792,9 @@ func (a *App) updateDomainNetworkMode(w http.ResponseWriter, r *http.Request, si
 		http.Error(w, "domain is not connected to this website", http.StatusNotFound)
 		return
 	}
-	_, release, err := a.acquireSiteMutationLocksContext(r.Context(), site, "domain-connection:"+routeName)
+	_, release, err := a.acquireRequestSiteLock(r.Context(), r, site, "domain-connection:"+routeName)
 	if err != nil {
-		http.Error(w, "domain settings are busy; try again", http.StatusConflict)
+		writeSiteLockError(w, err, "domain settings are busy; try again")
 		return
 	}
 	defer release()

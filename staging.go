@@ -203,7 +203,7 @@ func (a *App) createStaging(ctx context.Context, req siteRequester, input Stagin
 		return nil, operationFailure(http.StatusConflict, "site is busy")
 	}
 	defer releaseUnlock()
-	if !req.routeStillAuthorized(input.Site, input.Domain) {
+	if !req.canAccess(input.Source) || !req.canAccess(input.Site) || !req.routeStillAuthorized(input.Site, input.Domain) {
 		return nil, operationFailure(http.StatusConflict, "site access or domain ownership changed before staging could be activated")
 	}
 	if input.Database {

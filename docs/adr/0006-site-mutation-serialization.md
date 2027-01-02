@@ -21,7 +21,11 @@ follow the same order and never wait for an account key while holding another.
 A request that adds or changes something on a site takes its lock through
 `acquireRequestSiteLock`, which checks the requester's access and the site's
 existence again once the lock is held. A check made before the wait can be
-out of date: the site may have been deleted meanwhile.
+out of date: the site may have been deleted meanwhile. Services that also run
+as durable jobs use `acquireRequesterSiteLock` or `acquireAuthorizedSiteLock`,
+which ask the same of the job's recorded principal. Operations whose target site
+may not exist yet (staging, restore to staging) repeat the access check
+themselves.
 
 Every host operation remains bounded by a context timeout. Persisted pending
 state and startup reconciliation handle the case where the host mutation

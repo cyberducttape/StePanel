@@ -39,6 +39,7 @@ func TestDomainRoutingChecksCompareConfiguredIPv4AndFlagUnverifiedIPv6(t *testin
 func TestDomainNetworkModeAndVisitorConfirmationArePersistedPerRoute(t *testing.T) {
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +142,7 @@ func TestDomainRoutingChecksDoNotMisclassifyProxyOrNATAddresses(t *testing.T) {
 func TestDomainConnectionStatusRequiresOwnedConnectedRoute(t *testing.T) {
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -450,6 +452,7 @@ func TestDomainReadinessUsesOneObservation(t *testing.T) {
 func TestOriginTransportIsSavedAndChangesTheEvidence(t *testing.T) {
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -531,6 +534,7 @@ func TestOriginTransportIsSavedAndChangesTheEvidence(t *testing.T) {
 func TestVisitorConfirmationRequiresPublishedRouteAndReviewedEvidence(t *testing.T) {
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -593,6 +597,14 @@ func stubDomainLookup(t *testing.T, addresses ...string) {
 	t.Cleanup(func() { lookupDomainIPAddresses = previous })
 }
 
+// publishDemoSite creates the document root of the site the routes belong to.
+func publishDemoSite(t *testing.T, app *App) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(app.Config.WebRoot, "sites", "demo", "public"), 0750); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func getDomainConnection(t *testing.T, app *App, username string) domainConnectionDiagnostics {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, "/api/sites/domain-connection/demo?domain=example.com", nil)
@@ -612,6 +624,7 @@ func getDomainConnection(t *testing.T, app *App, username string) domainConnecti
 func TestVisitorConfirmationMustNameTheSavedNetworkMode(t *testing.T) {
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -653,6 +666,7 @@ func newConfirmedDomainApp(t *testing.T) *App {
 	t.Helper()
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -854,6 +868,7 @@ func TestWithdrawalNeverClearsANewerConfirmation(t *testing.T) {
 func TestDualStackWebsiteCanBeConfiguredAndReady(t *testing.T) {
 	journey := newCustomerJourney(t)
 	app := journey.f.app
+	publishDemoSite(t, app)
 	if _, err := app.Accounts.AssignSite("customer", "demo"); err != nil {
 		t.Fatal(err)
 	}

@@ -281,12 +281,32 @@ var errSiteUnavailable = errors.New("site does not exist or is no longer assigne
 // deletion may have finished since: state stored now would outlive the site
 // and reach the next site created under its name. Removals do not need it.
 func (a *App) acquireRequestSiteLock(ctx context.Context, r *http.Request, site string, others ...string) (context.Context, func(), error) {
+	return a.acquireSiteLockStillAllowed(ctx, func() bool { return a.canAccessSite(r, site) }, site, others...)
+}
+
+// acquireRequesterSiteLock is acquireRequestSiteLock for a service that runs
+// for an HTTP request or a durable job.
+func (a *App) acquireRequesterSiteLock(ctx context.Context, req siteRequester, site string, others ...string) (context.Context, func(), error) {
+	return a.acquireSiteLockStillAllowed(ctx, func() bool { return req.canAccess(site) }, site, others...)
+}
+
+// acquireAuthorizedSiteLock is acquireRequestSiteLock for a service that was
+// handed a capability: once the lock is held, actor must still be allowed to
+// act on the site, and the site must still belong to the same tenant.
+func (a *App) acquireAuthorizedSiteLock(ctx context.Context, actor string, access SiteCapability, others ...string) (context.Context, func(), error) {
+	return a.acquireSiteLockStillAllowed(ctx, func() bool {
+		_, err := a.authorizeDurableSiteJobForTenant(access.Site(), actor, access.TenantID(), a.Accounts != nil, false)
+		return err == nil
+	}, access.Site(), others...)
+}
+
+func (a *App) acquireSiteLockStillAllowed(ctx context.Context, allowed func() bool, site string, others ...string) (context.Context, func(), error) {
 	operationCtx, release, err := a.acquireSiteMutationLocksContext(ctx, append([]string{site}, others...)...)
 	if err != nil {
 		return nil, nil, err
 	}
 	exists, err := a.siteExists(site)
-	if err == nil && (!exists || !a.canAccessSite(r, site)) {
+	if err == nil && (!exists || !allowed()) {
 		err = errSiteUnavailable
 	}
 	if err != nil {
@@ -296,13 +316,19 @@ func (a *App) acquireRequestSiteLock(ctx context.Context, r *http.Request, site 
 	return operationCtx, release, nil
 }
 
+// siteLockFailure gives the status and message for a site lock that was not
+// granted.
+func siteLockFailure(err error, busy string) (int, string) {
+	if errors.Is(err, errSiteUnavailable) {
+		return http.StatusNotFound, err.Error()
+	}
+	return http.StatusConflict, busy
+}
+
 // writeSiteLockError answers a request whose site lock was not granted.
 func writeSiteLockError(w http.ResponseWriter, err error, busy string) {
-	if errors.Is(err, errSiteUnavailable) {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	http.Error(w, busy, http.StatusConflict)
+	status, message := siteLockFailure(err, busy)
+	http.Error(w, message, status)
 }
 
 // releaseDroppingSiteProbes wraps a site lock's release so a cached

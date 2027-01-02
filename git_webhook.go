@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"path"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -141,6 +142,22 @@ type authenticatedWebhook struct {
 	// legacyRepositories were stored lowercased by earlier releases and
 	// match case-insensitively; see webhookRepositoryAllowed.
 	legacyRepositories []string
+	// secretGeneration identifies the signing secret that was current.
+	secretGeneration int64
+}
+
+// webhookUnchanged reports whether the site's stored webhook is still the one
+// that authorized a delivery: same secret, same allowlists, not disabled.
+func (a *App) webhookUnchanged(authorized authenticatedWebhook) bool {
+	if a.Webhooks == nil {
+		return false
+	}
+	config, err := a.Webhooks.GetWebhookConfig(authorized.Site)
+	if err != nil || config == nil || config.WebhookSecret == "" || config.SecretShared {
+		return false
+	}
+	config.Site = authorized.Site
+	return reflect.DeepEqual(newAuthenticatedWebhook(config), authorized)
 }
 
 func newAuthenticatedWebhook(config *GitWebhookConfig) authenticatedWebhook {
@@ -149,6 +166,7 @@ func newAuthenticatedWebhook(config *GitWebhookConfig) authenticatedWebhook {
 		Repositories:       append([]string(nil), config.Repositories...),
 		AllowedRefs:        append([]string(nil), config.AllowedRefs...),
 		legacyRepositories: append([]string(nil), config.legacyRepositories...),
+		secretGeneration:   config.SecretGeneration,
 	}
 }
 
