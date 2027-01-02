@@ -45,8 +45,8 @@ Hosted results as of 2027-01-01. They count only for the commit they ran on:
 
 That run provisioned all 500 sites and 2,000 domains, but each Caddy reload
 closed connections whose first request it had not answered. It was reproduced
-locally and is fixed in the bundled Caddy (`scripts/build-caddy.sh`) and by a
-kernel setting; `scripts/test-caddy-reload-continuity.sh` covers it. Earlier
+locally and is fixed in the bundled Caddy (`scripts/build-caddy.sh`);
+`scripts/test-caddy-reload-continuity.sh` covers it. Earlier
 runs failed on a route batch that took longer than the request deadline
 ([53182647084](https://github.com/cyberducttape/StePanel/actions/runs/53182647084),
 fixed by #258) and on the HTTPS redirect beyond 100 hostnames (fixed by #247).

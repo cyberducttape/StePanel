@@ -41,9 +41,7 @@ jobs:
       - name: Redirect plain HTTP with more than 100 hostnames
         run: bash scripts/test-caddy-redirect-scale.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64" 500
       - name: Test request continuity while Caddy reloads
-        run: |
-          sudo sysctl -w net.ipv4.tcp_migrate_req=1
-          bash scripts/test-caddy-reload-continuity.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64"
+        run: bash scripts/test-caddy-reload-continuity.sh "$RUNNER_TEMP/caddy/caddy_linux_amd64"
       - name: Roll back ownership and ACLs so the service can write again
         run: |
           set -euo pipefail

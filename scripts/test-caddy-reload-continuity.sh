@@ -2,9 +2,8 @@
 # Check that a Caddy binary answers every new connection while its
 # configuration is reloaded again and again, as it is when domains are added.
 # Unpatched Caddy closes connections that are in their TLS handshake or sending
-# their first request; see the reload patch in scripts/build-caddy.sh. Needs no
-# root and no network. Connections reset by the closed listening socket are an
-# error only when net.ipv4.tcp_migrate_req is on, as the installer sets it.
+# their first request, and resets those still waiting to be accepted; see the
+# reload patches in scripts/build-caddy.sh. Needs no root and no network.
 #
 # usage: test-caddy-reload-continuity.sh CADDY_BINARY [SECONDS]
 set -Eeuo pipefail
@@ -123,15 +122,10 @@ try:
 except subprocess.TimeoutExpired:
     server.kill()
     problem = problem or "Caddy did not stop within 10 seconds"
-try:
-    migrate = open("/proc/sys/net/ipv4/tcp_migrate_req").read().strip() == "1"
-except OSError:
-    migrate = False
-fatal = {key: detail for key, detail in failures.items() if key[1] != "reset" or migrate}
 summary = ", ".join(f"{name} {kind} {count}" for (name, kind), count in sorted(counts.items()))
-if problem or fatal:
-    sys.exit(f"{problem or 'Caddy dropped requests while reloading'} ({reloads} reloads; {summary}); first: {fatal}")
+if problem or failures:
+    sys.exit(f"{problem or 'Caddy dropped requests while reloading'} ({reloads} reloads; {summary}); first: {failures}")
 if reloads < 3 or any(counts[name, "ok"] == 0 for name in clients):
     sys.exit(f"the reload check did not exercise Caddy ({reloads} reloads; {summary})")
-print(f"Caddy answered every new connection across {reloads} reloads ({summary}; tcp_migrate_req {'on' if migrate else 'off'})")
+print(f"Caddy answered every new connection across {reloads} reloads ({summary})")
 PY

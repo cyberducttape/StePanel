@@ -328,10 +328,7 @@ customer traffic.
 Caddy installs import `/etc/caddy/stepanel.d/*.caddy`. Root-owned helpers write
 validated, rollback-safe PHP site and `reverse_proxy` definitions there and
 validate/reload the complete Caddyfile after each change. Caddy manages HTTPS
-certificates automatically. So that reloads do not reset waiting connections, the
-installer enables `net.ipv4.tcp_migrate_req` in
-`/etc/sysctl.d/60-stepanel-caddy.conf`; kernels before 5.14 do not have it.
-Apache route and proxy helpers share one lifecycle
+certificates automatically. Apache route and proxy helpers share one lifecycle
 lock. They validate the complete Apache configuration, reload only a service
 that was already active, and verify the requested route revision through a
 loopback request before reporting success. Apache graceful activation sends

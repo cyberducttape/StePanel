@@ -11,9 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Requests dropped while Caddy reloads.** Adding or changing any route could
   leave HTTP/1.1 visitors of every site on the server with an empty reply, and
   reset a few waiting connections. The bundled Caddy now answers connections it
-  has accepted before it shuts the old configuration down, and the installer
-  enables `net.ipv4.tcp_migrate_req` (Linux 5.14 or later). HTTP/2 was not
-  affected.
+  has accepted before it shuts the old configuration down, and keeps its
+  listening sockets open across reloads. HTTP/2 was hardly affected.
 - **Route changes on large hosts.** With 500 sites and about 1,970 domains,
   adding domains took 20 to 30 seconds, and the panel gave up after 30 although
   the change was still being made. The Caddy helper no longer starts a process

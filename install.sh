@@ -1325,7 +1325,7 @@ if [[ "$WEB_SERVER" == "apache" && "$PKG" == "apt" ]]; then
 elif [[ "$WEB_SERVER" == "apache" ]]; then
   managed_targets+=(/etc/httpd/conf.d/stepanel.conf /etc/httpd/conf.d/stepanel-proxy.conf)
 elif [[ "$WEB_SERVER" == "caddy" ]]; then
-  managed_targets+=(/etc/sysctl.d/60-stepanel-caddy.conf /etc/caddy/Caddyfile /etc/caddy/stepanel.d/panel.caddy /etc/caddy/stepanel-global.caddy /etc/caddy/stepanel-cache-disabled /etc/systemd/system/caddy.service.d/stepanel-admin.conf)
+  managed_targets+=(/etc/caddy/Caddyfile /etc/caddy/stepanel.d/panel.caddy /etc/caddy/stepanel-global.caddy /etc/caddy/stepanel-cache-disabled /etc/systemd/system/caddy.service.d/stepanel-admin.conf)
   for caddy_route in /etc/caddy/stepanel.d/site-*.caddy; do
     [[ -e $caddy_route || -L $caddy_route ]] || continue
     managed_targets+=("$caddy_route")
@@ -1660,17 +1660,6 @@ if [[ "$WEB_SERVER" == "caddy" ]]; then
   } > /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chmod 0644 /etc/systemd/system/caddy.service.d/stepanel-admin.conf
   chown root:root /etc/systemd/system/caddy.service.d/stepanel-admin.conf
-  # Every route change reloads Caddy, which opens a new listening socket and
-  # closes the old one. Let the kernel hand connections still waiting on the
-  # old socket to the new one instead of resetting them. Best effort: kernels
-  # before 5.14 do not have the setting.
-  install -d -m 0755 /etc/sysctl.d
-  caddy_sysctl_tmp=$(mktemp /etc/sysctl.d/.60-stepanel-caddy.XXXXXX)
-  printf '%s\n' '# Managed by StePanel: keep waiting connections when Caddy reloads.' '-net.ipv4.tcp_migrate_req = 1' > "$caddy_sysctl_tmp"
-  chmod 0644 "$caddy_sysctl_tmp"
-  mv -f "$caddy_sysctl_tmp" /etc/sysctl.d/60-stepanel-caddy.conf
-  sysctl -q -w net.ipv4.tcp_migrate_req=1 >/dev/null 2>&1 ||
-    echo 'Warning: net.ipv4.tcp_migrate_req could not be enabled; a few connections can be reset while Caddy reloads.' >&2
   cat > /etc/caddy/stepanel-global.caddy <<'EOF'
 {
   admin unix//run/caddy/stepanel-admin.sock|0600
