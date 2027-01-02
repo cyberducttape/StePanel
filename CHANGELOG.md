@@ -24,6 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   progress record that had never been made durable, and restoring the database
   after another crash could then go wrong. Every attempt now makes the record
   durable first, and clears it durably.
+- **Revoked SSH keys could return.** Adding a key or changing SSH access while
+  another key was being revoked saved the earlier key list, so the revoked key was
+  authorized again. Requests now use the list as it is when their turn comes.
+- **SSH certificates as site keys.** They were stored although the host refuses
+  them, after which no key change for the site could be applied. They are now
+  refused.
 - **Upgrade rollback of file ownership and modes.** A rollback reported success
   when a database or audit file had its original content but not its original
   owner, group, mode or ACL, so StePanel might not be able to write to it. These
