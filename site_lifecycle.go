@@ -384,7 +384,7 @@ func (h *terminationHost) RemoveProxies(ctx context.Context) error {
 }
 
 func (h *terminationHost) RemoveTasks(ctx context.Context) error {
-	if err := h.app.removeSiteTasks(ctx, h.access); err != nil {
+	if err := h.app.removeSiteTasks(ctx, h.site); err != nil {
 		return err
 	}
 	if err := h.app.removeSiteBackupSchedule(ctx, h.site); err != nil {
@@ -591,11 +591,10 @@ func (a *App) labRootBrokerClient() (*rootbroker.Client, error) {
 	return rootbroker.NewClient("/usr/local/sbin/stepanel-root", a.Config.WebRoot)
 }
 
-func (a *App) removeSiteTasks(ctx context.Context, site SiteCapability) error {
+func (a *App) removeSiteTasks(ctx context.Context, siteName string) error {
 	if a.Tasks == nil {
 		return nil
 	}
-	siteName := site.Site()
 	a.Tasks.mu.RLock()
 	tasks := make([]ScheduledTask, 0)
 	for _, task := range a.Tasks.values {
@@ -663,15 +662,15 @@ func (a *App) removeSiteState(ctx context.Context, site SiteCapability) error {
 // secrets, tasks and workers behind, and a new site must not inherit them.
 // Domain claims and the resource profile are kept: the new site's owner may
 // already have been given them.
-func (a *App) clearInheritedSiteSettings(ctx context.Context, site SiteCapability) error {
+func (a *App) clearInheritedSiteSettings(ctx context.Context, siteName string) error {
 	// The timers run on the host; removing one is safe to repeat.
-	if err := a.removeSiteTasks(ctx, site); err != nil {
+	if err := a.removeSiteTasks(ctx, siteName); err != nil {
 		return fmt.Errorf("clear inherited tasks: %w", err)
 	}
-	if err := a.removeSiteBackupSchedule(ctx, site.Site()); err != nil {
+	if err := a.removeSiteBackupSchedule(ctx, siteName); err != nil {
 		return fmt.Errorf("clear inherited backup schedule: %w", err)
 	}
-	if err := a.removeStoredSiteSettings(ctx, site.Site()); err != nil {
+	if err := a.removeStoredSiteSettings(ctx, siteName); err != nil {
 		return fmt.Errorf("clear inherited settings: %w", err)
 	}
 	return nil

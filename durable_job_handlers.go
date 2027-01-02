@@ -138,7 +138,7 @@ func (a *App) handleCPMoveJob(ctx context.Context, item Job) ([]byte, error) {
 		intent.Failed(err.Error())
 		return nil, fmt.Errorf("inspect site: %w", err)
 	} else if !exists {
-		if err := a.clearInheritedSiteSettings(operationCtx, access); err != nil {
+		if err := a.clearInheritedSiteSettings(operationCtx, access.Site()); err != nil {
 			intent.Failed(err.Error())
 			return nil, err
 		}

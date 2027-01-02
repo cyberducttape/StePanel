@@ -776,7 +776,7 @@ func (a *App) restoreBackupToStaging(ctx context.Context, req siteRequester, inp
 	if _, e = os.Stat(dest); e == nil {
 		return nil, operationFailure(409, "staging destination already exists")
 	}
-	if e = a.clearInheritedSiteSettings(operationCtx, access); e != nil {
+	if e = a.clearInheritedSiteSettings(operationCtx, access.Site()); e != nil {
 		return nil, operationFailure(http.StatusServiceUnavailable, "could not clear settings left by an earlier site with this name")
 	}
 	if e = os.MkdirAll(a.Config.ImportRoot, 0700); e != nil {

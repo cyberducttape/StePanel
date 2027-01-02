@@ -121,7 +121,7 @@ func (a *App) handleSiteCreation(ctx context.Context, item Job) ([]byte, error) 
 			return nil, fmt.Errorf("clear inherited webhook authorization: %w", err)
 		}
 	}
-	if err := a.clearInheritedSiteSettings(operationCtx, access); err != nil {
+	if err := a.clearInheritedSiteSettings(operationCtx, access.Site()); err != nil {
 		return nil, err
 	}
 	if req.WordPress != nil && a.Routes != nil {

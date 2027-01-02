@@ -147,7 +147,7 @@ func TestRestoreCPMoveDomainSitesFailsClosedOnUnverifiableCandidate(t *testing.T
 		Domain: "shop.example.org", Kind: sitelayout.KindAddon, Source: "homedir/shop/public_html",
 	}}}
 
-	restored, unchanged, failures := restoreCPMoveDomainSites(context.Background(), cfg, db, nil, "alice", plan)
+	restored, unchanged, failures := restoreCPMoveDomainSites(context.Background(), cfg, db, nil, "alice", plan, nil)
 	if len(restored) != 0 || len(unchanged) != 0 || len(failures) != 1 {
 		t.Fatalf("ambiguous destination inventory did not stop before mutation: restored=%+v unchanged=%+v failures=%v", restored, unchanged, failures)
 	}
@@ -254,5 +254,49 @@ func TestRestoreCPMoveIntoAHostingAccount(t *testing.T) {
 		if check.Name == "Domain routes" && check.Status == "blocked" {
 			t.Fatalf("re-import blocked the domain-route check: %+v", check)
 		}
+	}
+}
+
+// An extra domain becomes a site whose name may have belonged to a deleted
+// site; it must not inherit that site's settings. A domain already served
+// keeps its own.
+func TestRestoredCPMoveDomainDoesNotInheritSettings(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "control.db")
+	app, db := siteStateProcess(t, path)
+	registerSitePlacementDB(db)
+	t.Cleanup(func() { registerSitePlacementDB(nil) })
+	app.Tasks = nil // no helper to remove timers from a host here
+	cfg := Config{WebRoot: filepath.Join(root, "www"), HomeRoot: filepath.Join(root, "home")}
+	app.Config = cfg
+	if err := os.MkdirAll(filepath.Join(cfg.WebRoot, "sites"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := newSiteManagerForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const site = "shop-example-org"
+	old := SiteAccess{Site: site, Keys: []SSHKey{{Label: "old", PublicKey: "ssh-ed25519 AAAA old"}}}
+	if err := app.saveSiteAccess(old); err != nil {
+		t.Fatal(err)
+	}
+	plan := cpmoveDomainPlan{Sites: []cpmoveDomainSite{{Domain: "shop.example.org", Kind: sitelayout.KindAddon}}}
+	restored, _, failures := restoreCPMoveDomainSites(t.Context(), cfg, db, manager, "alice", plan, app)
+	if len(failures) != 0 || len(restored) != 1 || restored[0].Site != site {
+		t.Fatalf("restored = %+v, failures = %v", restored, failures)
+	}
+	if access, ok := app.Access.values[site]; ok {
+		t.Fatalf("the restored site inherited %+v", access)
+	}
+	if err := app.saveSiteAccess(old); err != nil {
+		t.Fatal(err)
+	}
+	_, unchanged, failures := restoreCPMoveDomainSites(t.Context(), cfg, db, manager, "alice", plan, app)
+	if len(failures) != 0 || len(unchanged) != 1 {
+		t.Fatalf("unchanged = %+v, failures = %v", unchanged, failures)
+	}
+	if _, ok := app.Access.values[site]; !ok {
+		t.Fatal("importing again cleared an existing site's settings")
 	}
 }
