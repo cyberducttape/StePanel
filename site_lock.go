@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/cyberducttape/StePanel/internal/operations"
 )
@@ -89,10 +90,28 @@ func (a *App) tryAcquireSiteMutationLockContextUnchecked(ctx context.Context, ke
 	return a.holdSiteMutationLease(ctx, key, lease, localRelease)
 }
 
+// errSiteLeaseLost is the cause of an operation context cancelled because
+// another owner fenced its lease, as opposed to the caller giving up.
+var errSiteLeaseLost = errors.New("site mutation lease was lost")
+
+// siteRecordTimeout bounds recording the result of a finished host change.
+const siteRecordTimeout = 10 * time.Second
+
+// siteRecordContext is for recording the result of a host change while its
+// lock is still held. A request that reached its deadline or whose client left
+// does not stop the record; a lost lease does, because the next owner may
+// already have recorded newer state.
+func siteRecordContext(operationCtx context.Context) (context.Context, context.CancelFunc) {
+	if errors.Is(context.Cause(operationCtx), errSiteLeaseLost) {
+		return operationCtx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(operationCtx), siteRecordTimeout)
+}
+
 // holdSiteMutationLease renews an acquired durable lease until release and
 // cancels the returned context if another owner fences it.
 func (a *App) holdSiteMutationLease(ctx context.Context, key string, lease operations.Lease, localRelease func()) (context.Context, func(), error) {
-	operationCtx, cancelOperation := context.WithCancel(ctx)
+	operationCtx, cancelOperation := context.WithCancelCause(ctx)
 	operationCtx = operations.WithFencingTokens(operationCtx, lease.Token())
 	holdCtx, cancelHold := context.WithCancel(context.Background())
 	holdDone := make(chan struct{})
@@ -100,13 +119,13 @@ func (a *App) holdSiteMutationLease(ctx context.Context, key string, lease opera
 		defer close(holdDone)
 		if err := a.dbLocks.Hold(holdCtx, lease); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("durable site lock %s was lost: %v", key, err)
-			cancelOperation()
+			cancelOperation(errSiteLeaseLost)
 		}
 	}()
 	return operationCtx, func() {
 		cancelHold()
 		<-holdDone
-		cancelOperation()
+		cancelOperation(nil)
 		if err := a.dbLocks.Release(lease); err != nil && !errors.Is(err, operations.ErrLeaseLost) {
 			log.Printf("release durable site lock %s: %v", key, err)
 		}
@@ -133,7 +152,7 @@ func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys
 	if a.dbLocks == nil {
 		return ctx, localRelease, nil
 	}
-	operationCtx, cancelOperation := context.WithCancel(ctx)
+	operationCtx, cancelOperation := context.WithCancelCause(ctx)
 
 	type heldLease struct {
 		key    string
@@ -153,7 +172,7 @@ func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys
 				}
 			}
 			localRelease()
-			cancelOperation()
+			cancelOperation(nil)
 			return nil, nil, err
 		}
 		holdCtx, cancelHold := context.WithCancel(context.Background())
@@ -164,7 +183,7 @@ func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys
 			defer close(holdDone)
 			if err := a.dbLocks.Hold(holdCtx, lease); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("durable site lock %s was lost: %v", key, err)
-				cancelOperation()
+				cancelOperation(errSiteLeaseLost)
 			}
 		}(key, lease, holdCtx)
 	}
@@ -176,7 +195,7 @@ func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys
 				log.Printf("release durable site lock %s: %v", held[i].key, err)
 			}
 		}
-		cancelOperation()
+		cancelOperation(nil)
 		localRelease()
 	}, nil
 }

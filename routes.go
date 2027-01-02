@@ -554,24 +554,28 @@ func (a *App) reconcileRouteBatch(ctx context.Context, snapshot []RouteDesired) 
 	if verifyErr := runVhostBatchVerification(operationCtx, a.Config, first.Site, domains); verifyErr != nil {
 		log.Printf("route batch %s for site %s is not verified as live; attempting grouped activation: %v", first.BatchID, first.Site, verifyErr)
 		if err := runVhostBatchMutation(operationCtx, a.Config, first.Site, domains); err != nil {
+			recordCtx, cancelRecord := siteRecordContext(operationCtx)
+			defer cancelRecord()
 			failedTransitions := make([]routeTransition, len(members))
 			for index, route := range members {
 				failedTransitions[index] = routeTransition{name: route.Name, site: route.Site, domain: route.Domain, state: "pending", lastError: err.Error(), batchID: first.BatchID, batchSize: first.BatchSize}
 			}
-			if _, persistErr := a.Routes.transitionMany(operationCtx, failedTransitions); persistErr != nil {
+			if _, persistErr := a.Routes.transitionMany(recordCtx, failedTransitions); persistErr != nil {
 				err = fmt.Errorf("%w; grouped failure diagnostics could not be saved: %v", err, persistErr)
 			}
 			return failBatch(fmt.Sprintf("route batch %s could not be activated as a group: %v", first.BatchID, err))
 		}
 	}
-	if err := operationCtx.Err(); err != nil {
+	recordCtx, cancelRecord := siteRecordContext(operationCtx)
+	defer cancelRecord()
+	if err := recordCtx.Err(); err != nil {
 		return failBatch(fmt.Sprintf("route batch %s activation completed after its mutation lock was lost; grouped state remains pending: %v", first.BatchID, err))
 	}
 	transitions := make([]routeTransition, len(members))
 	for index, route := range members {
 		transitions[index] = routeTransition{name: route.Name, site: route.Site, domain: route.Domain, state: "applied"}
 	}
-	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+	if _, err := a.Routes.transitionMany(recordCtx, transitions); err != nil {
 		return failBatch(fmt.Sprintf("route batch %s is active but applied state could not be recorded; grouped recovery is required: %v", first.BatchID, err))
 	}
 	reconciled := make([]string, len(members))

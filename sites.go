@@ -953,7 +953,9 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 	if recoverySnapshot != "" {
 		outcome += " recovery_snapshot=" + recoverySnapshot
 	}
-	if err := operationCtx.Err(); err != nil {
+	recordCtx, cancelRecord := siteRecordContext(operationCtx)
+	defer cancelRecord()
+	if err := recordCtx.Err(); err != nil {
 		http.Error(w, "route publication cancelled because the mutation lock was lost", http.StatusConflict)
 		return
 	}
@@ -1122,7 +1124,10 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		http.Error(w, "could not persist pending route batch state", http.StatusServiceUnavailable)
 		return
 	}
-	if err := runVhostBatchMutation(operationCtx, a.Config, input.Site, domains); err != nil {
+	mutationErr := runVhostBatchMutation(operationCtx, a.Config, input.Site, domains)
+	recordCtx, cancelRecord := siteRecordContext(operationCtx)
+	defer cancelRecord()
+	if err := mutationErr; err != nil {
 		requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
 		log.Printf(`{"level":"error","request_id":%q,"path":"/api/sites/deploy","site":%q,"route_count":%d,"operation_error":%q}`, requestID, input.Site, len(domains), err.Error())
 		failed := make([]routeTransition, len(transitions))
@@ -1130,7 +1135,7 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		for index := range failed {
 			failed[index].lastError = err.Error()
 		}
-		if _, persistErr := a.Routes.transitionMany(operationCtx, failed); persistErr != nil {
+		if _, persistErr := a.Routes.transitionMany(recordCtx, failed); persistErr != nil {
 			log.Printf("route batch helper failed and desired-state update failed: %v", persistErr)
 		}
 		intent.Failed("combined web-server route activation failed")
@@ -1140,7 +1145,7 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 	// Host activation is now confirmed by the helper. Keep the audit outcome
 	// truthful if lock fencing or the subsequent durable transition fails.
 	outcome = fmt.Sprintf("%d routes activated; durable applied state requires reconciliation", len(domains))
-	if err := operationCtx.Err(); err != nil {
+	if err := recordCtx.Err(); err != nil {
 		http.Error(w, "route batch activation finished after its mutation lock was lost; desired state remains pending for reconciliation", http.StatusConflict)
 		return
 	}
@@ -1149,7 +1154,7 @@ func (a *App) siteDeployBatch(w http.ResponseWriter, r *http.Request, input site
 		transitions[index].batchID = ""
 		transitions[index].batchSize = 0
 	}
-	if _, err := a.Routes.transitionMany(operationCtx, transitions); err != nil {
+	if _, err := a.Routes.transitionMany(recordCtx, transitions); err != nil {
 		http.Error(w, "routes activated but durable applied state could not be recorded; reconciliation is required", http.StatusServiceUnavailable)
 		return
 	}
@@ -1315,7 +1320,9 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome = "managed PHP vhost removed recovery_snapshot=" + recoverySnapshot
-	if err := operationCtx.Err(); err != nil {
+	recordCtx, cancelRecord := siteRecordContext(operationCtx)
+	defer cancelRecord()
+	if err := recordCtx.Err(); err != nil {
 		if hasDesired {
 			desired.LastError = err.Error()
 			if saveErr := a.TransitionRouteState(desired); saveErr != nil {
@@ -1332,7 +1339,7 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := operationCtx.Err(); err != nil {
+	if err := recordCtx.Err(); err != nil {
 		http.Error(w, "route deletion cancelled because the mutation lock was lost", http.StatusConflict)
 		return
 	}

@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the change was still being made. The Caddy helper no longer starts a process
   per existing route or reloads systemd when nothing changed, and the panel now
   waits three minutes for route, proxy and app changes and Git rollbacks.
+- **Route state after a timeout.** When adding domains ran out of time, the panel
+  could not save the error either, and a route that went live at that moment
+  stayed "pending"; a removed one stayed "delete-pending". The result is now
+  recorded as long as the site lock is held.
 - **Deadlines under `/api/v1`.** Versioned requests always got the ordinary
   30-second limit, including Python service actions, archive uploads and the job
   event stream. They now get the same limit as the unversioned path.

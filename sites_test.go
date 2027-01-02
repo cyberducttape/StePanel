@@ -503,3 +503,52 @@ func TestSiteDeployBatchFailureRecordsOneFailedAuditOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestSiteDeployBatchRecordsFailureAfterRequestDeadline(t *testing.T) {
+	root := t.TempDir()
+	webRoot, vhostRoot := filepath.Join(root, "www"), filepath.Join(root, "vhosts")
+	for _, dir := range []string{filepath.Join(webRoot, "sites", "account", "public"), vhostRoot} {
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := filepath.Join(root, "started")
+	helper := filepath.Join(root, "vhostctl")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n: > '"+started+"'\nexec sleep 30\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := OpenRouteStore(filepath.Join(root, "routes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Config: Config{WebRoot: webRoot, VHostRoot: vhostRoot, VHostCtl: helper, WebServer: "caddy"}, Routes: routes}
+	previewResponse := httptest.NewRecorder()
+	app.siteDeploy(previewResponse, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(`{"site":"account","domains":["one.example.com","two.example.com"]}`)))
+	var preview ChangePreview
+	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil || preview.PreviewToken == "" {
+		t.Fatalf("batch preview = %s: %v", previewResponse.Body.String(), err)
+	}
+	// End the request while the helper runs, as its deadline would.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	response := httptest.NewRecorder()
+	body := `{"site":"account","domains":["one.example.com","two.example.com"],"preview_token":"` + preview.PreviewToken + `"}`
+	app.siteDeploy(response, httptest.NewRequest(http.MethodPost, "/api/sites/deploy", bytes.NewBufferString(body)).WithContext(ctx))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("batch status = %d, body = %s", response.Code, response.Body.String())
+	}
+	for _, name := range []string{"site-account-one_example_com.caddy", "site-account-two_example_com.caddy"} {
+		route, ok := routes.get(name)
+		if !ok || route.State != "pending" || route.BatchSize != 2 || route.LastError == "" {
+			t.Fatalf("route %q after the deadline = %#v, present=%t; want pending with the error", name, route, ok)
+		}
+	}
+}
