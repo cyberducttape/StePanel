@@ -208,3 +208,150 @@ func TestWordPressActionStopsWhenAccessEndsWhileWaiting(t *testing.T) {
 		t.Fatalf("status %d, WP-CLI ran = %v; want 404 and no run", got, ran())
 	}
 }
+
+// withdrawnRequester had access when an operation started and no longer has it
+// for lost by the time the operation holds its locks.
+type withdrawnRequester struct {
+	siteRequester
+	lost string
+}
+
+func (w withdrawnRequester) canAccess(site string) bool {
+	return site != w.lost && w.siteRequester.canAccess(site)
+}
+
+func wantSiteOperationFailure(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	var failure *siteOperationError
+	if !errors.As(err, &failure) || failure.status != status || !strings.Contains(failure.message, message) {
+		t.Fatalf("error = %v, want HTTP %d %q", err, status, message)
+	}
+}
+
+func TestStagingCreationStopsWhenEitherSiteIsLost(t *testing.T) {
+	for _, lost := range []string{"example", "example-staging"} {
+		t.Run(lost, func(t *testing.T) {
+			f := newInterruptionFixture(t)
+			f.writeSite(t, versionOne)
+			app, vhostLog := stagingRestoreApp(t, f, false)
+			requester := withdrawnRequester{durableSiteRequester{a: app, principal: siteOperationPrincipal{Actor: "admin"}}, lost}
+			_, err := app.createStaging(t.Context(), requester, StagingRequest{Source: "example", Site: "example-staging", Domain: "staging.example.org"})
+			wantSiteOperationFailure(t, err, http.StatusConflict, "site access or domain ownership changed")
+			if _, err := os.Stat(vhostLog); err == nil {
+				t.Fatal("a route was published for a site its requester lost")
+			}
+		})
+	}
+}
+
+func TestRestoreToStagingStopsWhenTheTargetIsLost(t *testing.T) {
+	f := newInterruptionFixture(t)
+	f.writeSite(t, versionOne)
+	backup := filepath.Join(f.cfg.BackupRoot, f.backup(t))
+	app, vhostLog := stagingRestoreApp(t, f, false)
+	requester := withdrawnRequester{durableSiteRequester{a: app, principal: siteOperationPrincipal{Actor: "admin"}}, "example-staging"}
+	_, err := app.restoreBackupToStaging(t.Context(), requester, RestoreToStagingRequest{Site: "example-staging", Backup: filepath.Base(backup), Domain: "staging.example.org"}, backup)
+	wantSiteOperationFailure(t, err, http.StatusUnprocessableEntity, "invalid restore destination")
+	if _, err := os.Stat(vhostLog); err == nil {
+		t.Fatal("a route was published for a site its requester lost")
+	}
+}
+
+func TestStagingPromotionStopsWhenEitherSiteIsLost(t *testing.T) {
+	for _, lost := range []string{"shop", "shop-stg"} {
+		t.Run(lost, func(t *testing.T) {
+			f := newPromotionFixture(t)
+			requester := withdrawnRequester{durableSiteRequester{a: f.app, principal: siteOperationPrincipal{Actor: "admin"}}, lost}
+			_, err := f.app.promoteStaging(t.Context(), requester, stagingPromotionRequest{Source: "shop-stg", Site: "shop"})
+			wantSiteOperationFailure(t, err, http.StatusForbidden, "access is no longer active")
+			if f.host.backups != 0 || f.production(t, "index.php") != "production" {
+				t.Fatal("the production site was touched")
+			}
+		})
+	}
+}
+
+// Requests that wait for the site while it goes to another customer must not
+// change what is now that customer's.
+func TestSiteRequestStopsWhenSiteIsReassignedWhileWaiting(t *testing.T) {
+	const route = "site-shop-example_com.caddy"
+	cases := map[string]struct {
+		status  int
+		request func(*App) siteRequestCase
+		changed func(*testing.T, *App) bool
+	}{
+		"file change": {http.StatusNotFound, func(app *App) siteRequestCase {
+			return siteRequestCase{http.MethodPost, "/", "", func(a *App) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					access, ok := a.requireSiteAccess(w, r, "shop", "denied", http.StatusForbidden)
+					if !ok {
+						return
+					}
+					a.siteFilesMutate(w, r, access, "site.files.mkdir", "planted", func(context.Context) error {
+						return os.Mkdir(filepath.Join(a.Config.WebRoot, "sites", "shop", "public", "planted"), 0750)
+					})
+				}
+			}, nil}
+		}, func(t *testing.T, app *App) bool {
+			_, err := os.Stat(filepath.Join(app.Config.WebRoot, "sites", "shop", "public", "planted"))
+			return err == nil
+		}},
+		"domain settings": {http.StatusNotFound, func(app *App) siteRequestCase {
+			return siteRequestCase{http.MethodPost, "/api/sites/domain-connection/shop", `{"domain":"example.com","network_mode":"proxy"}`,
+				func(a *App) http.HandlerFunc { return a.domainConnectionStatus }, nil}
+		}, func(t *testing.T, app *App) bool {
+			stored, _ := app.Routes.get(route)
+			return stored.NetworkMode == domainNetworkProxy
+		}},
+		"route deletion": {http.StatusForbidden, func(app *App) siteRequestCase {
+			return siteRequestCase{http.MethodDelete, "/api/sites/" + route, `{"preview_token":"stale"}`,
+				func(a *App) http.HandlerFunc { return a.siteManage }, nil}
+		}, func(t *testing.T, app *App) bool {
+			_, err := os.Stat(filepath.Join(app.Config.VHostRoot, route))
+			return err != nil
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			app := siteRequestApp(t)
+			app.Config.WebServer, app.Config.VHostRoot = "caddy", t.TempDir()
+			if err := os.WriteFile(filepath.Join(app.Config.VHostRoot, route), []byte("example.com {\n}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			routes, err := OpenRouteStore(filepath.Join(t.TempDir(), "routes.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := routes.save(routeState(route, "shop", "example.com", "applied")); err != nil {
+				t.Fatal(err)
+			}
+			app.Routes = routes
+			release := holdLocalSiteLock(t, app, "shop")
+			type answer struct {
+				code int
+				body string
+			}
+			done := make(chan answer, 1)
+			go func() {
+				response := c.request(app).send(app, "alice")
+				done <- answer{response.Code, response.Body.String()}
+			}()
+			select {
+			case got := <-done:
+				t.Fatalf("request did not wait for the site lock: %+v", got)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if _, err := app.Accounts.Update("alice", "starter", []string{}); err != nil {
+				t.Fatal(err)
+			}
+			seedInterruptionAccount(t, app.Accounts, "mallory", "starter", []string{"shop"})
+			release()
+			if got := <-done; got.code != c.status {
+				t.Errorf("status %d, want %d: %s", got.code, c.status, got.body)
+			}
+			if c.changed(t, app) {
+				t.Fatal("the request changed another customer's site")
+			}
+		})
+	}
+}
