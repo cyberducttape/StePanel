@@ -89,9 +89,9 @@ func (a *App) wordpressAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "WordPress is not installed for this site", 422)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 	if lockErr != nil {
-		http.Error(w, "WordPress operation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "WordPress operation is busy")
 		return
 	}
 	defer releaseUnlock()

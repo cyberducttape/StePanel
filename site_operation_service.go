@@ -55,7 +55,12 @@ func (h httpSiteRequester) siteAccess(site string) (SiteCapability, bool) {
 	return access, true
 }
 
-func (h httpSiteRequester) canAccess(site string) bool { return h.a.canAccessSite(h.r, site) }
+func (h httpSiteRequester) canAccess(site string) bool {
+	if webhook, ok := webhookAuthorization(h.r); ok {
+		return webhook.Site == site
+	}
+	return h.a.canAccessSite(h.r, site)
+}
 
 func (h httpSiteRequester) customerScope(scope string) bool {
 	return h.a.Auth.IsAdministrator(h.r) || h.a.Auth.HasRequiredCustomerScope(h.r, scope)
@@ -91,6 +96,10 @@ func (d durableSiteRequester) siteAccess(site string) (SiteCapability, bool) {
 }
 
 func (d durableSiteRequester) canAccess(site string) bool {
+	if webhook := d.principal.Webhook; webhook != nil {
+		_, err := d.a.authorizeDurableSiteJobForTenant(site, d.a.Auth.Username, d.principal.TenantID, d.principal.TenantBound, true)
+		return err == nil && webhook.Site == site && d.a.webhookUnchanged(*webhook)
+	}
 	_, err := d.a.authorizeDurableSiteJobForTenant(site, d.principal.Actor, d.principal.TenantID, d.principal.TenantBound, false)
 	return err == nil
 }

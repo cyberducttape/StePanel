@@ -1651,8 +1651,12 @@ test('cPanel preflight exposes compatibility evidence and downloadable report', 
 });
 
 test('navigation: Job Center opens', async ({ page }) => {
-  await page.getByRole('button', { name: /Open operations/ }).click();
-  await expect(page.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible();
+  // Status panels above this button fill in after the page loads and can move
+  // it between Playwright's position check and the click.
+  await expect(async () => {
+    await page.getByRole('button', { name: /Open operations/ }).click({ timeout: 2_000 });
+    await expect(page.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await expect(page.locator('#jobCenterList')).toBeVisible();
   await expect(page.getByRole('link', { name: 'View JSON' })).toHaveCount(0);
   await expect(page.locator('#jobFeed a[href^="/api/jobs/"]')).toHaveCount(0);

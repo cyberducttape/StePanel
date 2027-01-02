@@ -85,6 +85,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Lost resource limits.** A resource change and a plan change at the same time
   could undo each other, including bringing back limits above a smaller plan.
   Each now works from the limits as they are when its turn comes.
+- **Jobs that outlived the access they were started with.** A Git deployment,
+  release, build, Composer, Node or Python job, WordPress action, file change or
+  staging operation checked access before waiting for a busy site, not after. If
+  the site was unassigned, given to another customer or deleted meanwhile, it was
+  still changed. Access is now checked again once the wait is over. Disabling a
+  Git webhook, or changing its secret or allowlists, also stops a deployment that
+  is already waiting.
 - **Settings saved for a deleted site.** An SSH key, worker, task, environment or
   other change sent while its site was being deleted could be saved after the
   deletion. It then applied to the next site created with that name, even for

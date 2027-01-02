@@ -140,9 +140,10 @@ func (a *App) applyRunnerBuild(ctx context.Context, actor string, access SiteCap
 	if patterns := ParseImagePatternList(a.Config.RunnerAllowedImages); len(patterns) > 0 && !ImageAllowedByPatterns(ref, patterns) {
 		return nil, &runnerBuildFailure{http.StatusForbidden, "container image is not in the configured runner allowlist"}
 	}
-	operationCtx, release, err := a.acquireSiteMutationLockContext(ctx, access.Site())
+	operationCtx, release, err := a.acquireAuthorizedSiteLock(ctx, actor, access)
 	if err != nil {
-		return nil, &runnerBuildFailure{http.StatusConflict, "site build is busy"}
+		status, message := siteLockFailure(err, "site build is busy")
+		return nil, &runnerBuildFailure{status, message}
 	}
 	defer release()
 	if err := operationCtx.Err(); err != nil {

@@ -1219,6 +1219,11 @@ func (a *App) siteManage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "route deletion cancelled because the mutation lock was lost", http.StatusConflict)
 		return
 	}
+	// The site may have changed hands while this waited for the lock.
+	if hasDesired && !a.canAccessSite(r, desired.Site) {
+		http.Error(w, "site route is not assigned to this account", http.StatusForbidden)
+		return
+	}
 	if !hasDesired {
 		http.Error(w, "route has no durable ownership record; deletion preview is unavailable", http.StatusConflict)
 		return

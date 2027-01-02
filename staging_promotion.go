@@ -295,6 +295,10 @@ func (a *App) promoteStaging(ctx context.Context, req siteRequester, input stagi
 		return nil, operationFailure(http.StatusConflict, "production or staging site is busy")
 	}
 	defer release()
+	// Access may have been withdrawn while this waited for the locks.
+	if !req.canAccess(input.Site) || !req.canAccess(input.Source) {
+		return nil, operationFailure(http.StatusForbidden, "production or staging site access is no longer active")
+	}
 	before, proposed, err := a.stagingPromotionState(input.Source, input.Site)
 	if err != nil {
 		return nil, operationFailure(http.StatusConflict, err.Error())

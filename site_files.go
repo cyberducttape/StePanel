@@ -703,9 +703,9 @@ func (a *App) siteFilesMutate(w http.ResponseWriter, r *http.Request, site sitef
 	if !a.requireCustomerScope(w, r, "files:write") {
 		return
 	}
-	operationCtx, release, err := a.acquireSiteMutationLockContext(r.Context(), site.SiteID())
+	operationCtx, release, err := a.acquireRequestSiteLock(r.Context(), r, site.SiteID())
 	if err != nil {
-		http.Error(w, "the site has another change in progress; try again shortly", http.StatusConflict)
+		writeSiteLockError(w, err, "the site has another change in progress; try again shortly")
 		return
 	}
 	defer release()

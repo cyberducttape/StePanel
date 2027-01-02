@@ -739,6 +739,10 @@ func (a *App) restoreBackupToStaging(ctx context.Context, req siteRequester, inp
 		return nil, operationFailure(http.StatusConflict, "site restore is busy")
 	}
 	defer releaseUnlock()
+	// Access may have been withdrawn while this waited for the lock.
+	if !req.canAccess(input.Site) {
+		return nil, operationFailure(422, "invalid restore destination")
+	}
 	if claimed := claimedBackupSite(backup); claimed == "" || !req.canAccess(claimed) {
 		return nil, operationFailure(422, "backup verification failed")
 	}

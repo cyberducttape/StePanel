@@ -296,9 +296,10 @@ func (a *App) applyPythonDeployment(ctx context.Context, actor string, access Si
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return PythonApp{}, &pythonDeploymentFailure{http.StatusUnprocessableEntity, "site document root does not exist"}
 	}
-	operationCtx, release, err := a.acquireSiteMutationLockContext(ctx, access.Site())
+	operationCtx, release, err := a.acquireAuthorizedSiteLock(ctx, actor, access)
 	if err != nil {
-		return PythonApp{}, &pythonDeploymentFailure{http.StatusConflict, "Python application mutation is busy"}
+		status, message := siteLockFailure(err, "Python application mutation is busy")
+		return PythonApp{}, &pythonDeploymentFailure{status, message}
 	}
 	defer release()
 	if err := operationCtx.Err(); err != nil {

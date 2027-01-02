@@ -124,9 +124,9 @@ func (a *App) runReleasePipeline(ctx context.Context, req siteRequester, input R
 	if _, err := siteDocRoot(a.Config, input.Site); err != nil {
 		return nil, operationFailure(422, "invalid site root")
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(ctx, input.Site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequesterSiteLock(ctx, req, input.Site)
 	if lockErr != nil {
-		return nil, operationFailure(http.StatusConflict, "site is busy")
+		return nil, operationFailure(siteLockFailure(lockErr, "site is busy"))
 	}
 	defer releaseUnlock()
 	if err := operationCtx.Err(); err != nil {

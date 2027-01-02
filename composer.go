@@ -288,9 +288,10 @@ func (a *App) applyComposerInstall(ctx context.Context, actor string, access Sit
 	if info, err := os.Stat(filepath.Join(root, "composer.json")); err != nil || info.IsDir() {
 		return ComposerOperation{}, &composerOperationFailure{http.StatusUnprocessableEntity, "composer.json is required"}
 	}
-	operationCtx, release, err := a.acquireSiteMutationLockContext(ctx, site)
+	operationCtx, release, err := a.acquireAuthorizedSiteLock(ctx, actor, access)
 	if err != nil {
-		return ComposerOperation{}, &composerOperationFailure{http.StatusConflict, "Composer operation is busy"}
+		status, message := siteLockFailure(err, "Composer operation is busy")
+		return ComposerOperation{}, &composerOperationFailure{status, message}
 	}
 	defer release()
 	if err := operationCtx.Err(); err != nil {

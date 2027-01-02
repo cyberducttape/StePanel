@@ -120,7 +120,7 @@ func executeNodeToolingCommand(a *App, ctx context.Context, command siteOperatio
 	if !a.durableSiteOperationScopeAllowed(principal, "site:deploy") {
 		return nil, errors.New("Node tooling authorization: required site:deploy permission is no longer active")
 	}
-	operationCtx, release, err := a.acquireSiteMutationLockContext(ctx, access.Site())
+	operationCtx, release, err := a.acquireAuthorizedSiteLock(ctx, principal.Actor, access)
 	if err != nil {
 		return nil, fmt.Errorf("Node tooling operation is busy: %w", err)
 	}
