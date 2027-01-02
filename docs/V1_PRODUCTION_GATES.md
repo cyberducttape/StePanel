@@ -41,12 +41,16 @@ Hosted results as of 2027-01-01. They count only for the commit they ran on:
 | [Installation smoke](https://github.com/cyberducttape/StePanel/actions/runs/53129147408) | Passed, 6 of 6 hosts | `d8e5115a` |
 | [N-1 upgrade smoke](https://github.com/cyberducttape/StePanel/actions/runs/53145602755) | Passed, 8 of 8 | `d8e5115a` |
 | [Quota smoke](https://github.com/cyberducttape/StePanel/actions/runs/53054239893) | Passed | `05e62798` |
-| [500-site Caddy capacity](https://github.com/cyberducttape/StePanel/actions/runs/53062249780) | **Failed**: route batch rolled back | `6e68c1f1` |
+| [500-site Caddy capacity](https://github.com/cyberducttape/StePanel/actions/runs/53234068819) | **Failed**: 62 of 11,025 requests to a live site got no answer while routes were added | `7f9c84c4` |
 
-The Caddy capacity failure matches a Caddy defect reproduced locally: beyond
-100 hostnames, most plain-HTTP requests miss the automatic HTTPS redirect and
-reach another port-80 site. PR #247 patches the bundled Caddy. The gate stays
-open until a 500-site run passes with that fix.
+That run provisioned all 500 sites and 2,000 domains, but each Caddy reload
+closed connections whose first request it had not answered. It was reproduced
+locally and is fixed in the bundled Caddy (`scripts/build-caddy.sh`);
+`scripts/test-caddy-reload-continuity.sh` covers it. Earlier
+runs failed on a route batch that took longer than the request deadline
+([53182647084](https://github.com/cyberducttape/StePanel/actions/runs/53182647084),
+fixed by #258) and on the HTTPS redirect beyond 100 hostnames (fixed by #247).
+The gate stays open until a 500-site run passes.
 
 Update this section in place. Older dated updates are in the
 [evidence log](./archive/GATE_EVIDENCE_LOG_2026.md); per-commit results come from the

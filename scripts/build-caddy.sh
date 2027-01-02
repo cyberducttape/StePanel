@@ -118,6 +118,209 @@ if source.count(old) != 1:
 path.write_text(source.replace(old, new, 1))
 PY
 
+# A reload starts the new servers and then shuts the old ones down. Go's
+# http.Server closes a connection without an answer when it finds itself
+# shutting down after reading a request, so every connection that was still in
+# its TLS handshake or sending its first request got an empty reply, on every
+# site of the host. Stop accepting first, give those connections a bounded time
+# to get their first answer, and only then shut down.
+#
+# Caddy also opened a new SO_REUSEPORT socket per reload and closed the old one,
+# and the kernel reset whatever waited in the closed socket's queue. A reload
+# now takes over the socket it already has, as Caddy does for Unix sockets.
+# scripts/test-caddy-reload-continuity.sh fails without these two patches.
+cat > "$caddy_patch_dir/stepanel_listen.go" <<'GO'
+//go:build unix && !solaris
+
+package caddy
+
+import (
+	"net"
+	"os"
+	"strings"
+	"sync"
+)
+
+// stepanelTCPSocket is a listening socket shared by every configuration that
+// listens on the same address. It closes with its last user.
+type stepanelTCPSocket struct {
+	file  *os.File
+	users int
+}
+
+var (
+	stepanelTCPSocketsMu sync.Mutex
+	stepanelTCPSockets   = make(map[string]*stepanelTCPSocket)
+)
+
+// stepanelListen returns a listener on the socket already open for key, or
+// opens one with listen. Each listener owns a duplicate descriptor, so closing
+// one neither closes the socket nor disturbs connections waiting in its queue.
+func stepanelListen(key, network, address string, keepAlive net.KeepAliveConfig, listen func() (net.Listener, error)) (net.Listener, error) {
+	// Port 0 asks for a new port every time.
+	if !strings.HasPrefix(network, "tcp") || strings.HasSuffix(address, ":0") {
+		return listen()
+	}
+	stepanelTCPSocketsMu.Lock()
+	defer stepanelTCPSocketsMu.Unlock()
+	socket, shared := stepanelTCPSockets[key]
+	var ln net.Listener
+	var err error
+	if shared {
+		ln, err = net.FileListener(socket.file)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		ln, err = listen()
+		if err != nil {
+			return nil, err
+		}
+		tcp, ok := ln.(*net.TCPListener)
+		if !ok {
+			return ln, nil
+		}
+		file, err := tcp.File()
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		socket = &stepanelTCPSocket{file: file}
+		stepanelTCPSockets[key] = socket
+	}
+	socket.users++
+	return &stepanelTCPListener{Listener: ln, key: key, socket: socket, keepAlive: keepAlive}, nil
+}
+
+type stepanelTCPListener struct {
+	net.Listener
+	key       string
+	socket    *stepanelTCPSocket
+	keepAlive net.KeepAliveConfig
+	once      sync.Once
+	err       error
+}
+
+// Accept applies this configuration's keep-alive settings: a listener made
+// from a descriptor only knows Go's defaults.
+func (l *stepanelTCPListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if tcp, ok := conn.(*net.TCPConn); ok && err == nil && l.keepAlive.Enable {
+		_ = tcp.SetKeepAliveConfig(l.keepAlive)
+	}
+	return conn, err
+}
+
+func (l *stepanelTCPListener) Close() error {
+	l.once.Do(func() {
+		stepanelTCPSocketsMu.Lock()
+		defer stepanelTCPSocketsMu.Unlock()
+		l.err = l.Listener.Close()
+		if l.socket.users--; l.socket.users == 0 {
+			delete(stepanelTCPSockets, l.key)
+			if err := l.socket.file.Close(); l.err == nil {
+				l.err = err
+			}
+		}
+	})
+	return l.err
+}
+GO
+cat > "$caddy_patch_dir/modules/caddyhttp/stepanel_drain.go" <<'GO'
+package caddyhttp
+
+import (
+	"net"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// stepanelDrainTimeout matches the age at which http.Server.Shutdown treats a
+// connection that never sent a request as idle.
+const stepanelDrainTimeout = 5 * time.Second
+
+// stepanelDrain tracks the connections of one server that were accepted but
+// whose first request was not read yet.
+type stepanelDrain struct {
+	mu    sync.Mutex
+	fresh map[net.Conn]struct{}
+}
+
+func (d *stepanelDrain) connState(conn net.Conn, state http.ConnState) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if state != http.StateNew {
+		delete(d.fresh, conn)
+		return
+	}
+	if d.fresh == nil {
+		d.fresh = make(map[net.Conn]struct{})
+	}
+	d.fresh[conn] = struct{}{}
+}
+
+func (d *stepanelDrain) pending() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.fresh) > 0
+}
+
+// wait returns once no fresh connection is left or the timeout passed. The
+// server checks for shutdown just after reporting a connection active, so it
+// must look settled twice in a row.
+func (d *stepanelDrain) wait() {
+	const interval = 20 * time.Millisecond
+	settled := 0
+	for deadline := time.Now().Add(stepanelDrainTimeout); settled < 2 && time.Now().Before(deadline); {
+		time.Sleep(interval)
+		if d.pending() {
+			settled = 0
+		} else {
+			settled++
+		}
+	}
+}
+
+// stepanelListener can be closed before http.Server closes it again: Caddy
+// counts listener users on every Close.
+type stepanelListener struct {
+	net.Listener
+	once sync.Once
+	err  error
+}
+
+func (l *stepanelListener) Close() error {
+	l.once.Do(func() { l.err = l.Listener.Close() })
+	return l.err
+}
+GO
+python3 - "$caddy_patch_dir" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+def replace(name, old, new):
+    path = root / name
+    source = path.read_text()
+    if source.count(old) != 1:
+        raise SystemExit(f"pinned Caddy source did not match the expected reload code in {name}")
+    path.write_text(source.replace(old, new, 1))
+
+replace("listen_unix.go", "\t\t\tln, err = config.Listen(ctx, network, address)\n",
+        "\t\t\tln, err = stepanelListen(lnKey, network, address, config.KeepAliveConfig, func() (net.Listener, error) {\n"
+        "\t\t\t\treturn config.Listen(ctx, network, address)\n\t\t\t})\n")
+replace("modules/caddyhttp/server.go", "\tshutdownAt atomic.Pointer[time.Time]\n",
+        "\tshutdownAt atomic.Pointer[time.Time]\n\n\tstepanelDrain stepanelDrain\n")
+replace("modules/caddyhttp/app.go", "\t\tsrv.configureServer(srv.server)\n",
+        "\t\tsrv.server.ConnState = srv.stepanelDrain.connState\n\t\tsrv.configureServer(srv.server)\n")
+replace("modules/caddyhttp/app.go", "\t\t\t\t\tsrv.listeners = append(srv.listeners, ln)\n",
+        "\t\t\t\t\tln = &stepanelListener{Listener: ln}\n\t\t\t\t\tsrv.listeners = append(srv.listeners, ln)\n")
+replace("modules/caddyhttp/app.go",
+        "\t\tdefer finishedShutdown.Done()\n\t\tstartedShutdown.Done()\n\n\t\t// possible if server failed to Start\n\t\tif server.server == nil {\n\t\t\treturn\n\t\t}\n",
+        "\t\tdefer finishedShutdown.Done()\n\n\t\t// StePanel patch: stop accepting before returning to the caller, then\n\t\t// let fresh connections get their first answer. A process that exits\n\t\t// does not wait.\n\t\tfor _, ln := range server.listeners {\n\t\t\tif err := ln.Close(); err != nil {\n\t\t\t\tapp.logger.Error(\"listener close\", zap.Error(err))\n\t\t\t}\n\t\t}\n\t\tstartedShutdown.Done()\n\n\t\t// possible if server failed to Start\n\t\tif server.server == nil {\n\t\t\treturn\n\t\t}\n\t\tif !caddy.Exiting() {\n\t\t\tserver.stepanelDrain.wait()\n\t\t}\n")
+PY
+
 read -r -a caddy_targets <<< "${STEPANEL_CADDY_TARGETS:-amd64 arm64}"
 (( ${#caddy_targets[@]} > 0 )) || { echo 'STEPANEL_CADDY_TARGETS must name at least one architecture.' >&2; exit 64; }
 declare -A seen_caddy_targets=()
