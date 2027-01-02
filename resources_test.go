@@ -19,7 +19,7 @@ import (
 func TestResourceProfileApplyRequiresFreshPreview(t *testing.T) {
 	profile := ResourceProfile{Site: "demo", CPUPercent: 100, CPUWeight: 100, MemoryHighMB: 460, MemoryMB: 512, IOWeight: 100, TasksMax: 128, PHPWorkers: 8, DiskMB: 10240, Inodes: 200000, State: "applied", FilesystemQuotaState: "enforced"}
 	store := &ResourceStore{values: map[string]ResourceProfile{"demo": profile}}
-	app := &App{Auth: Auth{Username: "admin", Secret: "resource-preview-secret-at-least-32-bytes"}, Resources: store}
+	app := &App{Auth: Auth{Username: "admin", Secret: "resource-preview-secret-at-least-32-bytes"}, Resources: store, Config: Config{WebRoot: siteWebRoot(t, "demo")}}
 	request := func(method string, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"cpu_percent": 100, "memory_mb": 512, "tasks_max": 128, "php_workers": 10, "disk_mb": 10240, "inodes": 200000, "preview_token": token})
@@ -369,7 +369,7 @@ func resourceRaceApp(t *testing.T, profile ResourceProfile, plan string) *App {
 		Auth:      Auth{Username: "admin", Secret: "resource-preview-secret-at-least-32-bytes"},
 		Accounts:  newMemoryAccountStore(map[string]HostingAccount{"customer": {Username: "customer", Plan: plan, Sites: []string{profile.Site}}}),
 		Resources: store,
-		Config:    Config{AppCtl: helper, SiteCtl: helper, WebRoot: root, AuditLog: filepath.Join(root, "audit.jsonl")},
+		Config:    Config{AppCtl: helper, SiteCtl: helper, WebRoot: siteWebRoot(t, profile.Site), AuditLog: filepath.Join(root, "audit.jsonl")},
 	}
 }
 

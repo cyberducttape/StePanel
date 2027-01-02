@@ -556,9 +556,9 @@ func (a *App) tasks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 	if lockErr != nil {
-		http.Error(w, "task mutation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "task mutation is busy")
 		return
 	}
 	defer releaseUnlock()

@@ -87,9 +87,9 @@ func (a *App) nodeTooling(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "site document root does not exist", 422)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), input.Site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, input.Site)
 	if lockErr != nil {
-		http.Error(w, "Node tooling operation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "Node tooling operation is busy")
 		return
 	}
 	defer releaseUnlock()

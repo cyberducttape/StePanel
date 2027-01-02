@@ -69,9 +69,9 @@ func (a *App) selectNode(w http.ResponseWriter, r *http.Request) {
 	operationCtx := r.Context()
 	var releaseUnlock func()
 	var lockErr error
-	operationCtx, releaseUnlock, lockErr = a.acquireSiteMutationLockContext(operationCtx, input.Site)
+	operationCtx, releaseUnlock, lockErr = a.acquireRequestSiteLock(operationCtx, r, input.Site)
 	if lockErr != nil {
-		http.Error(w, "Node version mutation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "Node version mutation is busy")
 		return
 	}
 	defer releaseUnlock()
@@ -151,9 +151,9 @@ func (a *App) deployProxy(w http.ResponseWriter, r *http.Request) {
 	operationCtx := r.Context()
 	var releaseUnlock func()
 	var lockErr error
-	operationCtx, releaseUnlock, lockErr = a.acquireSiteMutationLocksContext(operationCtx, input.Site, "proxy:"+name)
+	operationCtx, releaseUnlock, lockErr = a.acquireRequestSiteLock(operationCtx, r, input.Site, "proxy:"+name)
 	if lockErr != nil {
-		http.Error(w, "proxy mutation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "proxy mutation is busy")
 		return
 	}
 	defer releaseUnlock()

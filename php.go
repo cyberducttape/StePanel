@@ -158,9 +158,9 @@ func (a *App) phpRuntime(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "PHP "+p.Version+" is not installed on this server; available versions: "+strings.Join(versions, ", "), http.StatusUnprocessableEntity)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 	if lockErr != nil {
-		http.Error(w, "PHP profile mutation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "PHP profile mutation is busy")
 		return
 	}
 	defer releaseUnlock()

@@ -142,9 +142,9 @@ func (a *App) workers(w http.ResponseWriter, r *http.Request) {
 		if !a.requireCustomerScope(w, r, "site:deploy") {
 			return
 		}
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+		operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 		if lockErr != nil {
-			http.Error(w, "worker operation is busy", http.StatusConflict)
+			writeSiteLockError(w, lockErr, "worker operation is busy")
 			return
 		}
 		defer releaseUnlock()
@@ -236,9 +236,9 @@ func (a *App) workers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Root = root
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 	if lockErr != nil {
-		http.Error(w, "worker mutation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "worker mutation is busy")
 		return
 	}
 	defer releaseUnlock()

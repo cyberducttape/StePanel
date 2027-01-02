@@ -56,6 +56,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Lost resource limits.** A resource change and a plan change at the same time
   could undo each other, including bringing back limits above a smaller plan.
   Each now works from the limits as they are when its turn comes.
+- **Settings saved for a deleted site.** An SSH key, worker, task, environment or
+  other change sent while its site was being deleted could be saved after the
+  deletion. It then applied to the next site created with that name, even for
+  another customer. Administrators could also save settings for a mistyped site
+  name. Both are now refused.
 - **Suspended or deleted sites whose PHP kept running.** If PHP-FPM could not be
   listed, stopped or reloaded, a retry reported the site disabled although its
   PHP still ran, and deletion ignored the failure. Both now fail until PHP-FPM

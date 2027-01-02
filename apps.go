@@ -522,9 +522,9 @@ func (a *App) appAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "insufficient token scope for app operations", http.StatusForbidden)
 		return
 	}
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), parts[0])
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, parts[0])
 	if lockErr != nil {
-		http.Error(w, "app operation is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "app operation is busy")
 		return
 	}
 	defer releaseUnlock()

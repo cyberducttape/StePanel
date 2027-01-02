@@ -858,9 +858,9 @@ func (a *App) siteDeploy(w http.ResponseWriter, r *http.Request) {
 	// Route publication changes both site-owned state and the vhost helper
 	// boundary.  Use the same compound lock set as route reconciliation and
 	// deletion so publication cannot race a concurrent route removal.
-	operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLocksContext(r.Context(), input.Site, "vhost:"+name)
+	operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, input.Site, "vhost:"+name)
 	if lockErr != nil {
-		http.Error(w, "site is busy", http.StatusConflict)
+		writeSiteLockError(w, lockErr, "site is busy")
 		return
 	}
 	defer releaseUnlock()

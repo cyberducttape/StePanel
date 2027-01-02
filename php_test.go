@@ -39,7 +39,7 @@ func TestPHPRuntimeRequiresCurrentPreviewBeforeApplying(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &PHPProfileStore{path: filepath.Join(dir, "profiles.json"), values: map[string]PHPProfile{"demo": testPHPProfile("demo", "applied")}}
-	app := &App{Config: Config{SiteCtl: helper}, Auth: Auth{Secret: "test-session-secret"}, PHP: store}
+	app := &App{Config: Config{SiteCtl: helper, WebRoot: siteWebRoot(t, "demo")}, Auth: Auth{Secret: "test-session-secret"}, PHP: store}
 	desired := testPHPProfile("demo", "")
 	desired.Version = "8.4"
 	body, err := json.Marshal(desired)
@@ -80,7 +80,7 @@ func TestPHPRuntimeRequiresCurrentPreviewBeforeApplying(t *testing.T) {
 
 func TestPHPRuntimeRefusesVersionThatIsNotInstalled(t *testing.T) {
 	usePHPVersions(t, "8.3", "8.4")
-	app := &App{Auth: Auth{Secret: "test-session-secret"}, PHP: &PHPProfileStore{path: filepath.Join(t.TempDir(), "profiles.json"), values: map[string]PHPProfile{}}}
+	app := &App{Config: Config{WebRoot: siteWebRoot(t, "demo")}, Auth: Auth{Secret: "test-session-secret"}, PHP: &PHPProfileStore{path: filepath.Join(t.TempDir(), "profiles.json"), values: map[string]PHPProfile{}}}
 	for version, want := range map[string]int{"8.4": http.StatusOK, "7.4": http.StatusUnprocessableEntity} {
 		desired := testPHPProfile("demo", "")
 		desired.Version = version

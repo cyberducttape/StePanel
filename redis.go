@@ -130,9 +130,9 @@ func (a *App) siteRedis(w http.ResponseWriter, r *http.Request) {
 		if !a.Auth.IsAdministrator(r) {
 			lockKeys = append(lockKeys, a.customerTenantLockKey(r))
 		}
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLocksContext(r.Context(), lockKeys...)
+		operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site, lockKeys...)
 		if lockErr != nil {
-			http.Error(w, "Redis allocation is busy", http.StatusConflict)
+			writeSiteLockError(w, lockErr, "Redis allocation is busy")
 			return
 		}
 		defer releaseUnlock()

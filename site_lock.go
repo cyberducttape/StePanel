@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/http"
 	"strings"
 
 	"github.com/cyberducttape/StePanel/internal/operations"
@@ -220,6 +221,40 @@ func (a *App) acquireSiteMutationLocksContext(ctx context.Context, keys ...strin
 		}
 	}
 	return operationCtx, a.releaseDroppingSiteProbes(release, keys...), nil
+}
+
+// errSiteUnavailable reports that a request's site was deleted, or is no
+// longer the requester's, once the request holds the site's lock.
+var errSiteUnavailable = errors.New("site does not exist or is no longer assigned to this account")
+
+// acquireRequestSiteLock takes the locks for a request that adds or changes
+// something on a site, then checks the requester's access and the site's
+// existence again. The handler's own check ran before the wait, and a
+// deletion may have finished since: state stored now would outlive the site
+// and reach the next site created under its name. Removals do not need it.
+func (a *App) acquireRequestSiteLock(ctx context.Context, r *http.Request, site string, others ...string) (context.Context, func(), error) {
+	operationCtx, release, err := a.acquireSiteMutationLocksContext(ctx, append([]string{site}, others...)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	exists, err := a.siteExists(site)
+	if err == nil && (!exists || !a.canAccessSite(r, site)) {
+		err = errSiteUnavailable
+	}
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return operationCtx, release, nil
+}
+
+// writeSiteLockError answers a request whose site lock was not granted.
+func writeSiteLockError(w http.ResponseWriter, err error, busy string) {
+	if errors.Is(err, errSiteUnavailable) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	http.Error(w, busy, http.StatusConflict)
 }
 
 // releaseDroppingSiteProbes wraps a site lock's release so a cached

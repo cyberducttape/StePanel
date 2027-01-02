@@ -547,9 +547,9 @@ func (a *App) siteEnvironment(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		operationCtx, releaseUnlock, lockErr := a.acquireSiteMutationLockContext(r.Context(), site)
+		operationCtx, releaseUnlock, lockErr := a.acquireRequestSiteLock(r.Context(), r, site)
 		if lockErr != nil {
-			http.Error(w, "environment mutation is busy", http.StatusConflict)
+			writeSiteLockError(w, lockErr, "environment mutation is busy")
 			return
 		}
 		defer releaseUnlock()
