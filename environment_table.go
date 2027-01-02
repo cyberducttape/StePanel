@@ -63,6 +63,7 @@ func insertEnvironmentVariables(ctx context.Context, tx *sql.Tx, site string, va
 func (s *EnvironmentStore) environmentRows() keyedRowTable[map[string]environmentValue] {
 	return keyedRowTable[map[string]environmentValue]{
 		name:  "environment variables",
+		table: "environment_sites",
 		equal: environmentValuesEqual,
 		clone: cloneEnvironmentValues,
 		load:  s.loadEnvironmentRows,

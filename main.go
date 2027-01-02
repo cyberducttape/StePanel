@@ -869,6 +869,12 @@ func Main() {
 		if err := CleanupSiteTransactions(cfg.RecoveryRoot, time.Duration(cfg.StageRetentionHours)*time.Hour, cfg.WebRoot, cfg.MailRoot, cfg.HomeRoot); err != nil {
 			app.observeStateError(state.NewCleanupError("site_recovery_cleanup", err, "site recovery cleanup during startup"))
 		}
+		// Before host state is applied: a deleted site's leftovers would fail.
+		cleanupCtx, cancelCleanup := context.WithTimeout(ctx, helperServiceLifecycleTimeout)
+		if err := app.cleanUpDeletedSites(cleanupCtx); err != nil {
+			app.observeStateError(state.NewCleanupError("deleted_site_cleanup", err, "cleanup of deleted sites during startup"))
+		}
+		cancelCleanup()
 		// Host state that was not applied keeps the panel unready: the
 		// failures are published separately and retried in the background.
 		var hostFailed []hostReconciler
@@ -931,6 +937,7 @@ func Main() {
 	go app.runOperatorNotificationLoop(runCtx)
 	go app.runOffsiteStagingSweepLoop(runCtx)
 	go app.runSiteRuntimeMetricsLoop(runCtx)
+	go app.runSharedStateRefreshLoop(runCtx)
 	visitorReconcilerDone := make(chan struct{})
 	go func() {
 		defer close(visitorReconcilerDone)
@@ -1014,7 +1021,7 @@ func Main() {
 	// every handler sees the bounded context. The server-level deadlines below
 	// use the longest supported request classes; the middleware keeps ordinary
 	// endpoints short without making large archive uploads impossible.
-	timedHandler := timeoutCfg.Middleware()(app.startupMutationGate(mux))
+	timedHandler := timeoutCfg.Middleware()(app.startupMutationGate(app.refreshSharedStateBefore(mux)))
 	secureHandler := securityHeadersMiddleware(cfg)(logging(normalizeAPIErrors(timedHandler), app.Metrics, cfg.Production))
 
 	// Configure differentiated timeouts to prevent malicious clients from holding

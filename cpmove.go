@@ -1190,7 +1190,7 @@ func restoreCPMoveArchiveContextWithApp(ctx context.Context, cfg Config, archive
 	setMigrationCheckpoint(&result, "recovery_journal", "committed", txn.ID, "Durable site transaction reached its committed state.")
 	if intoAccount {
 		result.Account, result.MainDomain, result.ParkedDomains = user, plan.MainDomain, plan.Parked
-		result.Domains, result.DomainsUnchanged, result.DomainErrors = restoreCPMoveDomainSites(ctx, cfg, db, manager, user, plan)
+		result.Domains, result.DomainsUnchanged, result.DomainErrors = restoreCPMoveDomainSites(ctx, cfg, db, manager, user, plan, app)
 		result.DomainsImportedTotal, result.DomainErrorCount = len(result.Domains), len(result.DomainErrors)
 		unchangedTotal := len(result.DomainsUnchanged)
 		result.Domains, _ = boundImportedDomains(result.Domains)

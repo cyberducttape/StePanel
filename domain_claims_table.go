@@ -58,6 +58,7 @@ const domainClaimInsert = `INSERT INTO domain_claims (domain, site, token, state
 
 var domainClaimRows = keyedRowTable[DomainClaim]{
 	name:  "domain claims",
+	table: "domain_claims",
 	equal: domainClaimEqual,
 	load:  loadDomainClaims,
 	insert: func(ctx context.Context, tx *sql.Tx, domain string, claim DomainClaim) (bool, error) {

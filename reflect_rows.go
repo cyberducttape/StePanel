@@ -199,6 +199,7 @@ func newReflectRowTable[V any](label, table string) keyedRowTable[V] {
 		}
 	}
 	return keyedRowTable[V]{
+		table: table,
 		name:  label,
 		clone: clone,
 		equal: func(a, b V) bool {

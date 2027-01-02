@@ -233,12 +233,24 @@ func (a *App) acquireSiteMutationLocksContextUnchecked(ctx context.Context, keys
 // lock is held: a suspension recorded before the lock was granted is always
 // seen, and the suspend job itself runs under the same lock.
 
+// siteLockGranted runs once the locks are held. The other process may have
+// changed these sites' settings while this one waited, so its copies are
+// brought up to date before anything is decided or written from them.
+func (a *App) siteLockGranted(ctx context.Context, keys ...string) error {
+	for _, key := range keys {
+		if err := a.checkSiteNotSuspended(ctx, key); err != nil {
+			return err
+		}
+	}
+	return a.refreshSharedState(ctx)
+}
+
 func (a *App) acquireSiteMutationLockContext(ctx context.Context, key string) (context.Context, func(), error) {
 	operationCtx, release, err := a.acquireSiteMutationLockContextUnchecked(ctx, key)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := a.checkSiteNotSuspended(ctx, key); err != nil {
+	if err := a.siteLockGranted(ctx, key); err != nil {
 		release()
 		return nil, nil, err
 	}
@@ -250,7 +262,7 @@ func (a *App) tryAcquireSiteMutationLockContext(ctx context.Context, key string)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := a.checkSiteNotSuspended(ctx, key); err != nil {
+	if err := a.siteLockGranted(ctx, key); err != nil {
 		release()
 		return nil, nil, err
 	}
@@ -262,11 +274,9 @@ func (a *App) acquireSiteMutationLocksContext(ctx context.Context, keys ...strin
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, key := range keys {
-		if err := a.checkSiteNotSuspended(ctx, key); err != nil {
-			release()
-			return nil, nil, err
-		}
+	if err := a.siteLockGranted(ctx, keys...); err != nil {
+		release()
+		return nil, nil, err
 	}
 	return operationCtx, a.releaseDroppingSiteProbes(release, keys...), nil
 }

@@ -333,7 +333,7 @@ func (i cpmoveSiteNameInventory) taken(name, account string) (bool, error) {
 // cannot be restored is reported and fully cleaned up, never half-created. A
 // domain already served in the account is returned as unchanged, matching the
 // destination planner, which admits it with a warning (re-import, retry).
-func restoreCPMoveDomainSites(ctx context.Context, cfg Config, db *sql.DB, manager siteauthority.Manager, account string, plan cpmoveDomainPlan) (restored, unchanged []ImportedDomain, failures []string) {
+func restoreCPMoveDomainSites(ctx context.Context, cfg Config, db *sql.DB, manager siteauthority.Manager, account string, plan cpmoveDomainPlan, app *App) (restored, unchanged []ImportedDomain, failures []string) {
 	if len(plan.Sites) == 0 {
 		return nil, nil, nil
 	}
@@ -365,7 +365,7 @@ func restoreCPMoveDomainSites(ctx context.Context, cfg Config, db *sql.DB, manag
 			continue
 		}
 		placement := sitelayout.Placement{Site: name, Account: account, UnixUser: account, Kind: domain.Kind, Directory: domain.Domain}
-		if err := restoreCPMoveDomainSite(ctx, cfg, db, manager, placement, domain.Source); err != nil {
+		if err := restoreCPMoveDomainSite(ctx, cfg, db, manager, placement, domain.Source, app); err != nil {
 			failures = append(failures, domain.Domain+": "+err.Error())
 			continue
 		}
@@ -375,7 +375,7 @@ func restoreCPMoveDomainSites(ctx context.Context, cfg Config, db *sql.DB, manag
 	return restored, unchanged, failures
 }
 
-func restoreCPMoveDomainSite(ctx context.Context, cfg Config, db *sql.DB, manager siteauthority.Manager, placement sitelayout.Placement, source string) (err error) {
+func restoreCPMoveDomainSite(ctx context.Context, cfg Config, db *sql.DB, manager siteauthority.Manager, placement sitelayout.Placement, source string, app *App) (err error) {
 	placedNew, err := placeSiteInAccount(ctx, cfg, db, placement)
 	if err != nil {
 		return err
@@ -399,6 +399,13 @@ func restoreCPMoveDomainSite(ctx context.Context, cfg Config, db *sql.DB, manage
 			}
 		}
 	}()
+	// Placed, the site is covered by the account's lock, which this import
+	// holds.
+	if app != nil {
+		if err := app.clearInheritedSiteSettings(ctx, placement.Site); err != nil {
+			return err
+		}
+	}
 	stage, owner, err := manager.CreateSiteStagingLease(ctx, placement.Site, ".stepanel-cpmove-")
 	if err != nil {
 		return fmt.Errorf("create staging: %w", err)

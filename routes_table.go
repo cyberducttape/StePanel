@@ -42,6 +42,7 @@ const desiredRouteInsert = `INSERT INTO desired_routes (name, site, domain, stat
 
 var routeRows = keyedRowTable[RouteDesired]{
 	name:  "desired routes",
+	table: "desired_routes",
 	equal: routeEqual,
 	load:  loadDesiredRoutes,
 	insert: func(ctx context.Context, tx *sql.Tx, name string, route RouteDesired) (bool, error) {
