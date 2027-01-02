@@ -43,12 +43,20 @@ apache_test() {
 apache_service=$APACHE_SERVICE
 
 domain_in_use() {
-  local domain=$1 own=$2 candidate
+  local domain=$1 own=$2 candidate matches
+  local -a candidates=()
   for candidate in "$CONFIG_ROOT"/*.conf "$SITE_ROOT"/*.conf /etc/apache2/sites-enabled/*.conf /etc/httpd/conf.d/*.conf; do
     [[ -f $candidate && $candidate != "$own" ]] || continue
-    awk -v expected="$domain" 'tolower($1) == "servername" && tolower($2) == expected { found=1 } END { exit !found }' "$candidate" && return 0
+    candidates+=("$candidate")
   done
-  return 1
+  (( ${#candidates[@]} )) || return 1
+  # One awk for every file: a process per file took most of the time of a
+  # route change on a host with 2,000 routes.
+  matches=$(printf '%s\0' "${candidates[@]}" | xargs -0 -r awk -v expected="$domain" 'tolower($1) == "servername" && tolower($2) == expected { print FILENAME }') || {
+    echo 'could not inspect existing Apache domain ownership' >&2
+    return 0 # unknown counts as in use
+  }
+  [[ -n $matches ]]
 }
 
 valid_backend() {

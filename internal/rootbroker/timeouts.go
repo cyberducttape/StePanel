@@ -94,6 +94,29 @@ var typedTimeouts = map[string]map[string]time.Duration{
 	"certificate": {"issue": 15 * time.Minute},
 }
 
+// finishesWithoutCaller reports whether a request is a host change that must
+// run to its end, or to its own rollback, once it was sent: the caller's locks
+// then stay held until the broker answers. Builds, clones, package updates,
+// dumps and restores are long and are still stopped when their caller leaves.
+func finishesWithoutCaller(req *Request) bool {
+	if req == nil || !requestRequiresFencing(req) {
+		return false
+	}
+	switch req.RequestType {
+	case "site":
+		// Sealing, preparing and removing scale with the site's size, but
+		// stopping them part-way leaves mixed ownership or half a tree.
+		return true
+	case "db":
+		switch req.DB.Action {
+		case "provision", "rotate", "drop", "drop-managed", "suspend-logins", "resume-logins":
+			return true
+		}
+		return false
+	}
+	return RequestTimeout(req) <= timeoutRouteBatch
+}
+
 // RequestTimeout returns the broker-side safety deadline for a request.
 func RequestTimeout(req *Request) time.Duration {
 	if req == nil {

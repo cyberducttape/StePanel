@@ -102,6 +102,10 @@ func TestAcquireSiteMutationLockContextCancelsAfterLeaseLoss(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("operation context was not cancelled after durable lease loss")
 	}
+	if record, cancel := siteRecordContext(operationCtx); record.Err() == nil {
+		cancel()
+		t.Fatal("a lost durable lease still allowed the result to be recorded")
+	}
 }
 
 func TestAcquireSiteMutationLocksContextCancelsWhenAnyLeaseIsLost(t *testing.T) {
@@ -445,5 +449,27 @@ func TestStartupDatabaseReconcileHoldsLease(t *testing.T) {
 	}
 	if _, err := locks.TryAcquire(databaseReconcileLease); err != nil {
 		t.Fatalf("reconcile did not release its lease: %v", err)
+	}
+}
+
+func TestSiteRecordContextOutlivesTheRequestButNotTheLease(t *testing.T) {
+	request, endRequest := context.WithCancel(context.Background())
+	endRequest()
+	record, cancel := siteRecordContext(request)
+	defer cancel()
+	if err := record.Err(); err != nil {
+		t.Fatalf("an ended request stopped the record: %v", err)
+	}
+	if _, bounded := record.Deadline(); !bounded {
+		t.Fatal("the record has no deadline")
+	}
+	operation, lose := context.WithCancelCause(context.Background())
+	child, cancelChild := context.WithCancel(operation)
+	defer cancelChild()
+	lose(errSiteLeaseLost)
+	record, cancel = siteRecordContext(child)
+	defer cancel()
+	if record.Err() == nil {
+		t.Fatal("a lost lease still allowed the record")
 	}
 }

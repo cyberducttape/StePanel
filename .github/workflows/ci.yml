@@ -45,6 +45,7 @@ jobs:
       - name: ShellCheck changed privileged and lab helpers
         run: shellcheck -S warning -x -P SCRIPTDIR deploy/integrations/stepanel-filectl deploy/integrations/stepanel-userctl deploy/integrations/stepanel-appctl deploy/lib/install-apache-selinux.sh deploy/lib/install-appctl-preflight.sh deploy/lib/install-caddy-home-isolation.sh deploy/lab/install-smoke.sh deploy/lab/task-apply-retry.sh deploy/lab/task-safeguards-smoke.sh deploy/lab/userctl-interruption-smoke.sh scripts/test-apache-reload-liveness.sh scripts/test-caddy-view-namespace-policy.sh scripts/test-caddy-stopped-migration-and-cleanup.sh scripts/test-install-apache-selinux-labels.sh scripts/test-task-apply-publication-order.sh scripts/test-task-apply-transient-retry.sh scripts/test-task-disable-failures.sh scripts/test-install-appctl-preflight.sh scripts/test-appctl-delete-transaction.sh scripts/test-install-caddy-home-isolation.sh scripts/test-caddy-service-run.sh scripts/test-upgrade-scheduled-backup.sh scripts/test-upgrade-login-diagnostics.sh scripts/test-upgrade-legacy-service-order.sh deploy/lab/apache-restart-policy-smoke.sh
       - run: shellcheck -S warning scripts/test-caddy-mount-lifecycle-failures.sh
+      - run: shellcheck -S warning scripts/test-apache-config-scan.sh
 
   race:
     name: Race tests (sharded)

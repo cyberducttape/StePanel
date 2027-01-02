@@ -128,7 +128,7 @@ func TestReconcileSiteAccessDoesNotReapplyAccessChangedWhileWaiting(t *testing.T
 	store.values["demo"] = SiteAccess{Site: "demo", SFTPEnabled: true, Keys: []SSHKey{{PublicKey: "ssh-ed25519 AAAA revoked"}}, State: "pending"}
 	app := &App{Config: Config{SiteCtl: helper}, Access: store}
 
-	release := app.siteOperations.Acquire("demo")
+	release := holdLocalSiteLock(t, app, "demo")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -176,7 +176,7 @@ func TestSiteAccessChangeKeepsKeyRevokedWhileWaiting(t *testing.T) {
 			store.values["demo"] = SiteAccess{Site: "demo", SFTPEnabled: true, Keys: []SSHKey{{Label: "old", PublicKey: "ssh-ed25519 AAAA revoked", Fingerprint: "old"}}, State: "applied"}
 			app := &App{Config: Config{SiteCtl: helper, WebRoot: siteWebRoot(t, "demo"), AuditLog: filepath.Join(dir, "audit.jsonl")}, Access: store}
 
-			release := app.siteOperations.Acquire("demo")
+			release := holdLocalSiteLock(t, app, "demo")
 			response := httptest.NewRecorder()
 			done := make(chan struct{})
 			go func() {

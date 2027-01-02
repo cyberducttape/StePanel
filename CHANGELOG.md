@@ -13,6 +13,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the change was still being made. The Caddy helper no longer starts a process
   per existing route or reloads systemd when nothing changed, and the panel now
   waits three minutes for route, proxy and app changes and Git rollbacks.
+- **Apache route, proxy and suspension changes on large hosts.** Each started one
+  process per existing config file, several seconds with 2,000 domains and again
+  for every domain of a suspended site. They now read all files in one pass, and
+  refuse the change if the files cannot be read.
+- **Route state after a timeout.** When adding domains ran out of time, the panel
+  could not save the error either, and a route that went live at that moment
+  stayed "pending"; a removed one stayed "delete-pending". The result is now
+  recorded as long as the site lock is held.
+- **Host changes cut off when the browser left.** Closing the page or reaching
+  the request deadline released the site lock, and within five seconds the root
+  broker killed the helper part-way through its change. The lock is now held
+  until the helper finishes or rolls back, while the caller is answered at once.
+  Builds, clones, package updates, dumps and restores can still be cancelled.
+- **Waiting for a busy site.** A request waiting for another operation on the
+  same site now stops at its deadline instead of hanging until that ends.
 - **Deadlines under `/api/v1`.** Versioned requests always got the ordinary
   30-second limit, including Python service actions, archive uploads and the job
   event stream. They now get the same limit as the unversioned path.

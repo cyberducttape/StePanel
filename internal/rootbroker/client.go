@@ -498,19 +498,42 @@ func (c *Client) executeSocket(ctx context.Context, req *Request, socketPath str
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to connect to root broker socket: %w", ErrUnavailable, err)
 	}
-	defer conn.Close()
-	closed := make(chan struct{})
-	defer close(closed)
+	if !finishesWithoutCaller(req) {
+		return exchange(ctx, conn, req)
+	}
+	// The broker finishes this change whether or not the caller waits. Keep
+	// its locks (operations.BeginInflight) until the broker answers, and only
+	// stop waiting here.
+	type result struct {
+		response *Response
+		err      error
+	}
+	answered := make(chan result, 1)
+	finished := operations.BeginInflight(ctx)
 	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-closed:
-		}
+		defer finished()
+		// The broker may queue the request for its full budget before it runs.
+		exchangeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*RequestTimeout(req)+time.Minute)
+		defer cancel()
+		response, err := exchange(exchangeCtx, conn, req)
+		answered <- result{response, err}
 	}()
+	select {
+	case answer := <-answered:
+		return answer.response, answer.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("stopped waiting for the root broker, which finishes the %s change: %w", req.RequestType, ctx.Err())
+	}
+}
+
+// exchange sends req on conn and reads the answer, closing conn when ctx ends.
+func exchange(ctx context.Context, conn net.Conn, req *Request) (*Response, error) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return nil, fmt.Errorf("failed to encode root broker socket request: %w", err)
+		return nil, fmt.Errorf("failed to encode root broker socket request: %w", errors.Join(ctx.Err(), err))
 	}
 	if unixConn, ok := conn.(*net.UnixConn); ok {
 		_ = unixConn.CloseWrite()
@@ -518,7 +541,7 @@ func (c *Client) executeSocket(ctx context.Context, req *Request, socketPath str
 
 	var resp Response
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return nil, fmt.Errorf("failed to decode root broker socket response: %w", err)
+		return nil, fmt.Errorf("failed to decode root broker socket response: %w", errors.Join(ctx.Err(), err))
 	}
 	return &resp, nil
 }
