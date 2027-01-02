@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the change was still being made. The Caddy helper no longer starts a process
   per existing route or reloads systemd when nothing changed, and the panel now
   waits three minutes for route, proxy and app changes and Git rollbacks.
+- **Apache route, proxy and suspension changes on large hosts.** Each started one
+  process per existing config file, several seconds with 2,000 domains and again
+  for every domain of a suspended site. They now read all files in one pass, and
+  refuse the change if the files cannot be read.
 - **Route state after a timeout.** When adding domains ran out of time, the panel
   could not save the error either, and a route that went live at that moment
   stayed "pending"; a removed one stayed "delete-pending". The result is now

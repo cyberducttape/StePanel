@@ -74,7 +74,8 @@ case "$action" in
 esac
 
 domain_in_use() {
-  local domain=$1 own=$2 candidate
+  local domain=$1 own=$2 candidate matches
+  local -a candidates=()
   if [[ $action == apply-staged &&
         ${STEPANEL_APACHE_BATCH_TXN:-} == "${route_batch_journal_transaction:-}" &&
         ${STEPANEL_APACHE_BATCH_PREFLIGHTED:-} == "${route_batch_journal_transaction:-}" &&
@@ -83,9 +84,16 @@ domain_in_use() {
   fi
   for candidate in "$config_root"/*.conf "$proxy_root"/*.conf "${apache_external_config_roots[@]}"/*.conf; do
     [[ -f $candidate && $candidate != "$own" ]] || continue
-    awk -v expected="$domain" 'tolower($1) == "servername" && tolower($2) == expected { found=1 } END { exit !found }' "$candidate" && return 0
+    candidates+=("$candidate")
   done
-  return 1
+  (( ${#candidates[@]} )) || return 1
+  # One awk for every file: a process per file took most of the time of a
+  # route change on a host with 2,000 routes.
+  matches=$(printf '%s\0' "${candidates[@]}" | xargs -0 -r awk -v expected="$domain" 'tolower($1) == "servername" && tolower($2) == expected { print FILENAME }') || {
+    echo 'could not inspect existing Apache domain ownership' >&2
+    return 0 # unknown counts as in use
+  }
+  [[ -n $matches ]]
 }
 
 # Parse all existing Apache and proxy configurations in one awk invocation.
@@ -662,14 +670,21 @@ EOF
       fi
     }
     if [[ $action == suspend ]]; then
+      candidates=()
       for candidate in "$config_root"/*.conf /etc/apache2/sites-enabled/*.conf /etc/httpd/conf.d/*.conf; do
-        [[ -f $candidate ]] || continue
-        awk -v root="$public_root" 'tolower($1) == "documentroot" && $2 == root { found=1 } END { exit !found }' "$candidate" || continue
+        [[ ! -f $candidate ]] || candidates+=("$candidate")
+      done
+      site_vhosts=$(printf '%s\0' "${candidates[@]}" | xargs -0 -r awk -v root="$public_root" 'tolower($1) == "documentroot" && $2 == root { print FILENAME }') || {
+        echo 'could not inspect the vhosts serving this site; it was not suspended' >&2
+        exit 1
+      }
+      while IFS= read -r candidate; do
+        [[ -n $candidate ]] || continue
         grep -Fq "IncludeOptional $suspended_file" "$candidate" || {
           echo "vhost $candidate serves $site without the suspension include; reapply its route or reissue its certificate before suspending" >&2
           exit 1
         }
-      done
+      done <<< "$site_vhosts"
       staged=$(mktemp "$config_root/.stepanel-suspended.XXXXXX")
       cat > "$staged" <<'EOF'
 # Managed by StePanel: this site is suspended.
